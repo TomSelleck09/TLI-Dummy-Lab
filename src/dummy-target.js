@@ -11,6 +11,14 @@ export const dummyTarget = Object.freeze({ boss: true, elite: true, withinMeters
 // 2026-11-08; the other readers 2026-11-13: src/boss-enemy-count.js). Per-enemy records without the flag (14773965, 137974192) keep 1.
 export const BOSS_ENEMY_COUNT = 5;
 
+// The training dummy's Max Life and Max Energy Shield (sourced: config_npc 1021 / 1023 "Invincible No.2", attribute template 103
+// "木桩（血+魔+盾）": attribute 1001 Max Life 199,999,999,999,999, Max Energy Shield 0; research/monster-hp-ss13-vs-ss14-2026-10-25.md §1.1,
+// research/numbed-stacks-thunder-spike-2026-12-07.md §3.3). Not traced: whether the level row's Hp and the Boss HpRarity multiply the template
+// as for map monsters (about 3 × 10²⁰ if they do; it can only be larger). Its buff 19999 and NPC affix 986053 keep it alive, so its Max Life
+// stays the template's. Read by Numbed's per-attacker store (src/numbed-stacks.js) only; Ill Omen and the other Max Life readers do not use it yet.
+export const DUMMY_MAX_LIFE = 199999999999999;
+export const DUMMY_MAX_ENERGY_SHIELD = 0;
+
 // The game's per-target damage limit (research/dummy-damage-cap-2026-12-01.md, proven): at most 3,000,000,000,000 damage (config_c 614)
 // lands from one attacker root owner on one target per 6 logic frames (config_c 626), 0.2 s at 30 Hz, so 15 T per second. A window opens at
 // the first damage record and lasts 6 frames; the record that crosses the budget is cut, later ones deal 0, the excess is lost. Not a dummy

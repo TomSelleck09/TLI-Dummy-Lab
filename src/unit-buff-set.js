@@ -397,10 +397,11 @@ export function putFollowerDebuffs(set, timedEffects = []) {
   return set;
 }
 
-export function putCurses(set, { names = [], cursed = false } = {}) {
+export function putCurses(set, { names = [], cursed = false, shares = {} } = {}) {
   if (!(set instanceof UnitBuffSet)) return set;
   set.removeWhere((entry) => entry.stage === "curse");
-  for (const name of names) set.add({ name: "Curse", label: name, stage: "curse", source: name });
+  // A Terrain of Malice curse up part of the time (src/terrain-curse.js, 2026-12-07) carries its area's uptime as the entry's share.
+  for (const name of names) set.add({ name: "Curse", label: name, stage: "curse", source: name, ...(Number.isFinite(shares?.[name]) && shares[name] < 1 ? { share: shares[name] } : {}) });
   if (cursed && !names.length) set.add({ name: "Curse", label: "Curse", stage: "curse", source: "a granted curse" });
   return set;
 }

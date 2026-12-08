@@ -96,18 +96,36 @@ function igniteAilment({ ignite, retention, count, fullAfflictionScale, afflicti
 // Several inflicting skills (ailment-model.js `appliers`): the timeline attempts at the main-skill rate, so
 // their pooled successes per second become a success-equivalent chance per main use (capped at 100%, so a
 // faster secondary stream saturates). A single applier at the main rate keeps its chance as is.
-function pooledChancePercent(ailment, rate) {
+// The beam applier's attempts include its explosions (src/scorching-beam-explosions.js, 2026-12-07); the continuous recount attempts once per beam use
+// and leaves the explosion's roll out (the tick engine rolls it on the exploding use's frame; reading beamExplosionRoll: false is this one), so the
+// beam's stream is pooled at its uses only: its rate and successes ÷ (1 + explosions per use). With no explosion every applier is as before.
+const beamUsesOnly = (applier, explosionsPerUse) => applier.key === "beam" && explosionsPerUse > 0
+  ? { ...applier, applicationsPerSecond: applier.applicationsPerSecond / (1 + explosionsPerUse), successesPerSecond: (Number(applier.successesPerSecond) || 0) / (1 + explosionsPerUse) }
+  : applier;
+// The average application pooled the same way: the ailment model weighs each stream's value by its successes × stacks per success, the beam's
+// explosions included; at the beam's uses only the weights are those streams' ÷ (1 + explosions per use). Unchanged with no beam explosion.
+function pooledAverageApplication(ailment, explosionsPerUse = 0) {
+  const own = ailment.combat?.averageApplication;
   const active = (ailment.appliers || []).filter((applier) => !applier.blocked && applier.applicationsPerSecond > 0);
+  if (!(explosionsPerUse > 0) || active.length < 2 || !active.some((applier) => applier.key === "beam") || active.some((applier) => !Number.isFinite(applier.averageApplication))) return own;
+  const per = Math.max(1, Number(ailment.stacksPerApplication) || 1);
+  const weight = (applier) => beamUsesOnly(applier, explosionsPerUse).successesPerSecond * (per + (applier.extraStacks || 0));
+  const total = active.reduce((sum, applier) => sum + weight(applier), 0);
+  return total > 0 ? active.reduce((sum, applier) => sum + applier.averageApplication * weight(applier), 0) / total : own;
+}
+function pooledChancePercent(ailment, rate, explosionsPerUse = 0) {
+  const active = (ailment.appliers || []).filter((applier) => !applier.blocked && applier.applicationsPerSecond > 0).map((applier) => beamUsesOnly(applier, explosionsPerUse));
   if (!ailment.appliers || !active.length || (active.length === 1 && Math.abs(active[0].applicationsPerSecond - rate) < 1e-9)) return ailment.chancePercent;
-  return rate > 0 ? 100 * (ailment.combat?.successesPerSecond || 0) / rate : 0;
+  const beamExplosions = explosionsPerUse > 0 && (ailment.appliers || []).some((applier) => applier.key === "beam");
+  return rate > 0 ? 100 * (beamExplosions ? active.reduce((sum, applier) => sum + (Number(applier.successesPerSecond) || 0), 0) : ailment.combat?.successesPerSecond || 0) / rate : 0;
 }
 
 // The chance while nothing of yours is held, pooled the same way: an applier's steady not-Ignited chance ("+X% Ignite Chance against enemies
 // that haven't been Ignited", src/ailment-model.js steadyNotActiveChancePercent: the share another unit leaves the dummy un-Ignited), else its
 // regular chance (10 T Barrier Burst triage L1, 2026-11-18). The tick engine gates it on the loop instead (src/tick-ailments.js).
-function pooledNotActiveChancePercent(ailment, rate) {
-  const active = (ailment.appliers || []).filter((applier) => !applier.blocked && applier.applicationsPerSecond > 0);
-  if (!active.some((applier) => applier.steadyNotActiveChancePercent !== undefined)) return pooledChancePercent(ailment, rate);
+function pooledNotActiveChancePercent(ailment, rate, explosionsPerUse = 0) {
+  const active = (ailment.appliers || []).filter((applier) => !applier.blocked && applier.applicationsPerSecond > 0).map((applier) => beamUsesOnly(applier, explosionsPerUse));
+  if (!active.some((applier) => applier.steadyNotActiveChancePercent !== undefined)) return pooledChancePercent(ailment, rate, explosionsPerUse);
   const fresh = (applier) => applier.steadyNotActiveChancePercent ?? applier.chancePercent ?? 0;
   if (active.length === 1 && Math.abs(active[0].applicationsPerSecond - rate) < 1e-9) return fresh(active[0]);
   return rate > 0 ? 100 * active.reduce((sum, applier) => sum + applier.applicationsPerSecond * fresh(applier) / 100, 0) / rate : 0;
@@ -143,8 +161,8 @@ function rollScale(ailment) {
   return (active.find((applier) => applier.main) ?? (active.length === 1 ? active[0] : null))?.scale ?? 1;
 }
 
-function otherAilment({ ailment, retention, count: mainCount, critChancePercent, rate = 0, afflictionPerSecond = 0, seconds = 60 }) {
-  const chancePercent = pooledChancePercent(ailment, rate);
+function otherAilment({ ailment, retention, count: mainCount, critChancePercent, rate = 0, afflictionPerSecond = 0, seconds = 60, explosionsPerUse = 0 }) {
+  const chancePercent = pooledChancePercent(ailment, rate, explosionsPerUse);
   const uses = ownUses(ailment, rate);
   const count = uses ? Math.max(1, Math.min(MAX_RETAINED_SUCCESSES, Math.floor(uses.rate * seconds + 1e-9) + 1)) : mainCount;
   const common = {
@@ -154,7 +172,7 @@ function otherAilment({ ailment, retention, count: mainCount, critChancePercent,
     // A skill DoT its link keeps on the target (Mind Control: src/skill-damage-profiles.js `linked`): the tick engine adds it again the frame after a
     // removal (Approaching Nightfall). The recount does not read it.
     ...(ailment.profile?.linked ? { relink: true } : {}),
-    chance: clampChance(chancePercent), notActiveChance: clampChance(pooledNotActiveChancePercent(ailment, rate)),
+    chance: clampChance(chancePercent), notActiveChance: clampChance(pooledNotActiveChancePercent(ailment, rate, explosionsPerUse)),
     duration: ailment.durationSeconds,
     ...(uses ? { uses } : {}),
     damagePerBase: ailment.combat.factor,
@@ -163,22 +181,23 @@ function otherAilment({ ailment, retention, count: mainCount, critChancePercent,
     maxAffliction: maxAfflictionAdditionalRatios(ailment, afflictionPerSecond)
   };
   // A Terra's area layers (src/area-dot-layers.js, 8 T Thornfield audit S1): each layer its own 2 s, no cap. The recount places a recast's layers
-  // at the recast (its expected adds × one layer's value, so the steady mean is the closed form's); the tick engine places each layer on its own
-  // check frame from `areaLayers`.
+  // at the recast (the layer ticks it settles, in whole layers' worth, × one layer's value, so the steady mean is the closed form's: a replaced
+  // area's live layer comes off after the recast, 2026-12-07); the tick engine places each layer on its own check frame from `areaLayers` and
+  // removes a replaced area's live layer `removalTicks` after the recast frame.
   if (ailment.areaLayers) {
     const layer = ailment.combat.averageApplication ?? ailment.base.min;
-    return { ...common, stacking: "independent", limit: Infinity, averageApplication: layer * ailment.areaLayers.addsPerUse,
-      areaLayers: { layerValue: layer, layerSeconds: ailment.areaLayers.layerSeconds, lifeFrames: ailment.areaLayers.lifeFrames, layerFrames: ailment.areaLayers.layerFrames, checks: ailment.areaLayers.checks, addsPerUse: ailment.areaLayers.addsPerUse } };
+    return { ...common, stacking: "independent", limit: Infinity, averageApplication: layer * (ailment.areaLayers.settledPerUse ?? ailment.areaLayers.addsPerUse),
+      areaLayers: { layerValue: layer, layerSeconds: ailment.areaLayers.layerSeconds, lifeFrames: ailment.areaLayers.lifeFrames, layerFrames: ailment.areaLayers.layerFrames, checks: ailment.areaLayers.checks, addsPerUse: ailment.areaLayers.addsPerUse, settledPerUse: ailment.areaLayers.settledPerUse, removalTicks: ailment.areaLayers.removalTicks ?? Infinity } };
   }
   if (ailment.combat.stacking === "independent") {
     // Pooled successes above one per main use cannot raise the chance past 100%; the extra stacks are carried
     // in the average stack instead (the stack limit then applies to main-use stacks only).
-    return { ...common, stacking: "independent", limit: ailment.stackLimit, averageApplication: ailment.combat.averageApplication * Math.max(1, chancePercent / 100) };
+    return { ...common, stacking: "independent", limit: ailment.stackLimit, averageApplication: pooledAverageApplication(ailment, explosionsPerUse) * Math.max(1, chancePercent / 100) };
   }
   const critFactor = ailment.combat.critOnlyFactor ?? 1;
   const crit = clampChance(critChancePercent);
   const scale = rollScale(ailment), min = ailment.base.min * scale, max = ailment.base.max * scale;
-  const averageApplication = ailment.combat.averageApplication ?? (min + max) / 2 * (1 + crit * (critFactor - 1));
+  const averageApplication = pooledAverageApplication(ailment, explosionsPerUse) ?? (min + max) / 2 * (1 + crit * (critFactor - 1));
   // A limit above 1 (Trauma with Open Wounds, generic Ignite): the run keeps its strongest stacks, as the beam's Ignite chain does
   // (user-confirmed 2026-10-19: a weaker application refreshes them without overwriting them; src/ailment-model.js expectedStrongestStacks).
   const limit = Math.max(1, Number(ailment.stackLimit) || 1);
@@ -263,9 +282,9 @@ export function collectDummyRecountInputs({
       scorchFraction: Array.from({ length: count + 1 }, (_, n) => Math.min(Math.max(1, scorch.activeStacks || 1), n * Math.max(1, scorch.stacksPerApplication || 1)) / Math.max(1, scorch.activeStacks || 1))
     });
   }
-  for (const ailment of ailments || []) if (ailment?.modeled) recountAilments.push(otherAilment({ ailment, retention: normalized.retention, count, critChancePercent, rate, afflictionPerSecond: Number(afflictionPerSecond) || 0, seconds }));
+  for (const ailment of ailments || []) if (ailment?.modeled) recountAilments.push(otherAilment({ ailment, retention: normalized.retention, count, critChancePercent, rate, afflictionPerSecond: Number(afflictionPerSecond) || 0, seconds, explosionsPerUse: Number(nativeCycle?.explosionsPerUse) || 0 }));
   for (const ailment of (ailments || []).filter((item) => item?.modeled && (item.appliers || []).filter((applier) => !applier.blocked && applier.applicationsPerSecond > 0).length > 1)) {
-    assumptions.push({ id: `ailmentAppliers:${ailment.key}`, value: ailment.appliers.filter((applier) => applier.successesPerSecond > 0).map((applier) => applier.name).join(", "), text: `${ailment.name} is applied by ${ailment.appliers.filter((applier) => applier.successesPerSecond > 0).map((applier) => `${applier.name} (${Math.round(applier.share * 1000) / 10}%)`).join(", ")}; the timeline attempts at the main-skill rate with their pooled success rate (${Math.round(pooledChancePercent(ailment, rate) * 100) / 100}% per use) and the base roll of the main skill's applications.` });
+    assumptions.push({ id: `ailmentAppliers:${ailment.key}`, value: ailment.appliers.filter((applier) => applier.successesPerSecond > 0).map((applier) => applier.name).join(", "), text: `${ailment.name} is applied by ${ailment.appliers.filter((applier) => applier.successesPerSecond > 0).map((applier) => `${applier.name} (${Math.round(applier.share * 1000) / 10}%)`).join(", ")}; the timeline attempts at the main-skill rate with their pooled success rate (${Math.round(pooledChancePercent(ailment, rate, Number(nativeCycle?.explosionsPerUse) || 0) * 100) / 100}% per use) and the base roll of the main skill's applications.` });
   }
 
   let hits = null;

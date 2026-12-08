@@ -166,7 +166,9 @@ const SKILL_DOT_PROFILES = Object.freeze(Object.fromEntries([
     // The area (Split 411245, component buffArea "jisiArea": time 6 × attr 3402 with tag 5100310, bufftime 2, one at a time by field 2403100): the
     // 2 s status holds while the dummy stands in it (G6, 2026-11-13). S1 (applied 2026-11-13, user decision; src/area-dot-layers.js): the area checks
     // every 0.1 s (a float), adds one "persistent" 2 s layer of buff 11760 per target (limit 1, no refresh, re-added once it ends), and the buff
-    // has no cap (subtype 3, cap −1, stack mode 1), so a recast's new area adds its layer while the deleted area's last one ticks on. Gated to this
+    // has no cap (subtype 3, cap −1, stack mode 1), so a recast's new area adds its layer while the deleted area's last one ticks on (superseded
+    // 2026-12-07, user decision: the recast destroys the old area and its teardown removes that layer 1 tick after the recast frame, nothing
+    // settled; research/vulnerability-terrain-uptime-2026-12-07.md "Thornfield recast 2026-12-07"). Gated to this
     // profile: Frost Terra (290371, buff 10200), Nether Grasp's Terra (606837, buff 11780) and Flame Jet's area (869450, buff 10210) carry the same
     // flags and no cap but stack mode 2, and the Frost Terra Lv16 run (25 recasts in 20 s, tests/frost-terra-dummy-reference.test.js) reads one
     // layer's damage, not the 2.5 this reading would give there; open question thornfield-area-layers.

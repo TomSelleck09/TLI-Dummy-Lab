@@ -111,7 +111,7 @@ function areaEffects(hit, path, reading, paths) {
       const ticks = tickTimes(detail, reading);
       for (const tick of ticks) effects.push(later(tick.seconds, { kind: "hit", path: key, count: tick.share }));
       counts.push(`${component.label}: ${ticks.length} events, every ${detail[2]} s over ${detail[3]} s`);
-    } else effects.push(later(ENDS_THE_AREA.test(component?.note ?? "") ? hit.rate.terraDurationSeconds : 0, { kind: "hit", path: key }));
+    } else effects.push(later(ENDS_THE_AREA.test(component?.note ?? "") ? hit.rate.autoRecast?.lifeSeconds ?? hit.rate.terraDurationSeconds : 0, { kind: "hit", path: key }));
   });
   return { effects, text: counts.join("; ") };
 }
@@ -148,16 +148,28 @@ function cycleSteps(hit, path, paths) {
 }
 
 // Demolisher Charge: a line "… × 0.2222 share of cycles" comes out of the static product and goes back in full while a charge is held.
+// The charge comes every `rate.demolisherEverySeconds` (the skill's own interval after its Charge Restoration Speed lines; the profile's
+// base 3 s only without the rate field), and each Demolisher skill holds its own charge (buff key per skill: one skill's consume never
+// spends another's).
+export const demolisherBuffKey = (hit) => `demolisher:${hit.setupKey ?? hit.key}`;
 function demolisherLayer(planner, hit, path, reading) {
-  const every = hit.profile?.demolisher?.everySeconds, share = hit.rate.demolisherShare;
-  if (!(every > 0) || !(share > 0) || hit.components.some((component) => component.demolisher?.gated)) return null;
+  const every = Number.isFinite(hit.rate?.demolisherEverySeconds) && hit.rate.demolisherEverySeconds > 0 ? hit.rate.demolisherEverySeconds : hit.profile?.demolisher?.everySeconds, share = hit.rate.demolisherShare;
+  if (!(every > 0) || !(share > 0)) return null;
+  const buff = demolisherBuffKey(hit);
   const parts = path.parts.map((part) => ({ ...part })), modifiers = [], lines = [];
   for (const part of parts) {
     const component = componentOf(hit, part);
+    // A part only a consuming use deals (`demolisher.gated`: Hammer of Ash's Explosions, Frost Impact's waves, Groundshaker's fissure): its
+    // steady value holds the share; on the loop it deals 1 ÷ share of that while a charge is held, nothing without one.
+    if (component?.demolisherGated || component?.demolisher?.gated) {
+      modifiers.push({ source: `${hit.name}: Demolisher Charge`, text: `${component.label}: lands only on a use that consumes a charge (× 1 ÷ ${Math.round(share * 1e4) / 1e4} held, × 0 without)`, layer: "additional", parts: [part.key], steadyAmount: 0, amount: (world) => (buffStacks(world, buff) > 0 ? 1 / share - 1 : -1) * 100 });
+      lines.push({ layer: "additional", source: `${hit.name}: Demolisher Charge`, text: `${component.label}: consuming uses only`, value: 0 });
+      continue;
+    }
     for (const line of [...(component?.additional || []), ...(component?.combatAdditional || [])]) {
       if (!SHARE_OF_USES.test(line.text)) continue;
       part.additionalFactor /= 1 + line.value / 100;
-      modifiers.push({ source: line.source, text: line.text, buff: "demolisher", layer: "additional", parts: [part.key], percent: line.value / share, steadyAmount: line.value });
+      modifiers.push({ source: line.source, text: line.text, buff, layer: "additional", parts: [part.key], percent: line.value / share, steadyAmount: line.value });
       lines.push({ layer: "additional", source: line.source, text: line.text, value: line.value });
     }
   }
@@ -165,8 +177,9 @@ function demolisherLayer(planner, hit, path, reading) {
   const opening = reading ?? (planner.conditions?.prebuiltSelfBuffs !== false ? "banked" : "empty");
   return {
     path: { ...path, parts, modifiers: [...(path.modifiers || []), ...modifiers] },
-    periodic: { key: `demolisher:${hit.setupKey ?? hit.key}`, actor: "player", label: `${hit.name}: Demolisher Charge`, intervalSeconds: every, ...(opening === "banked" ? {} : { startFrame: Math.round(every * 30) + 1 }), effects: [{ kind: "buff", buff: "demolisher", seconds: Infinity, stacks: 1, maxStacks: 1 }] },
-    onHit: [{ kind: "consume", buff: "demolisher" }],
+    buff,
+    periodic: { key: `demolisher:${hit.setupKey ?? hit.key}`, actor: "player", label: `${hit.name}: Demolisher Charge`, intervalSeconds: every, ...(opening === "banked" ? {} : { startFrame: Math.round(every * 30) + 1 }), effects: [{ kind: "buff", buff, seconds: Infinity, stacks: 1, maxStacks: 1 }] },
+    onHit: [{ kind: "consume", buff }],
     report: { key: "demolisher", label: "Demolisher Charge", lines, events: `one charge every ${every} s${opening === "banked" ? ", the first banked at engagement" : ", none banked"}, held to the next hit, which reads the bonus in full and spends it` }
   };
 }
@@ -232,17 +245,44 @@ export function compilePlainProgram(planner, hits, staticPaths, readings = {}, a
     dots.push(compiled.spec);
     return compiled.effect;
   };
+  // Demolisher Charges gained on your uses of a tagged skill (rate.demolisherChargeGains, src/demolisher-charge-gains.js; 10 T Hammer of Ash audit
+  // G2): on a cast Demolisher skill whose charge runs live, each stream skill's use rolls the line's gate (record 168890: node 206, fixed interval)
+  // and grants the charge (one held at most, a gain while one is held is lost). A stream skill this program does not place gains at its rate
+  // from a periodic of its own (phase provisional).
+  // One gate roll per stream use and gain line: a passing roll grants every live Demolisher skill its own charge (node 2230 addRank on
+  // every skill with the Demolisher tag), so the effects of one line are one chance effect with a buff per skill.
+  const demolisherLayers = new Map(), gainOnUse = new Map(), gainEffects = new Map();
+  for (const hit of hits) {
+    if (plainUseKind(hit) !== "cast") continue;
+    const layer = demolisherLayer(planner, hit, layered.get(hit.key)?.path || staticPaths[hit.key], readings.demolisherOpening);
+    if (!layer) continue;
+    demolisherLayers.set(hit.key, layer);
+    const grant = { kind: "buff", buff: layer.buff, seconds: Infinity, stacks: 1, maxStacks: 1 };
+    for (const gain of hit.rate.demolisherChargeGains || []) {
+      const gainKey = `demolisherGain:${gain.source}:${gain.text}`;
+      const placed = (gain.streams || []).filter((stream) => hits.some((item) => item.setupKey === stream.setupKey && plainUseKind(item)));
+      if (!gainEffects.has(gainKey)) {
+        const effect = { kind: "chance", key: gainKey, probability: 1, gate: { fixedSeconds: gain.gateSeconds }, effects: [] };
+        gainEffects.set(gainKey, effect);
+        for (const stream of placed) gainOnUse.set(stream.setupKey, [...(gainOnUse.get(stream.setupKey) || []), effect]);
+      }
+      gainEffects.get(gainKey).effects.push(grant);
+      const missing = (gain.streams || []).filter((stream) => !placed.includes(stream)).reduce((total, stream) => total + stream.usesPerSecond, 0);
+      const share = gain.usesPerSecond > 0 ? missing / gain.usesPerSecond : 0;
+      if (share > 0) periodics.push({ key: `demolisherGain:${hit.setupKey ?? hit.key}:${gain.source}`, actor: "player", label: `${hit.name}: Demolisher Charge from ${gain.source}`, intervalSeconds: 1 / (gain.chargesPerSecond * share), effects: [{ ...grant }] });
+    }
+  }
   for (const hit of hits) {
     const kind = plainUseKind(hit), { rate } = hit;
     // The general layers' path (src/tick-layers.js): its parts and modifiers, and the events its uses and hits fire.
     const live = layered.get(hit.key) || null;
     let path = live?.path || staticPaths[hit.key];
-    const demolisher = kind === "cast" ? demolisherLayer(planner, hit, path, readings.demolisherOpening) : null;
+    const demolisher = demolisherLayers.get(hit.key) || null;
     if (demolisher) { path = demolisher.path; periodics.push(demolisher.periodic); layers.push(demolisher.report); }
     const lingering = lingerReactivationLayer(hit, path);
     if (lingering) { path = lingering.path; layers.push(lingering.report); }
     paths[hit.key] = path;
-    const onHit = [...(demolisher?.onHit || []), ...(live?.onHit || [])], onUse = live?.onUse || [], after = [...(live?.after || []), ...(lingering?.after || [])];
+    const onHit = [...(demolisher?.onHit || []), ...(live?.onHit || [])], onUse = [...(live?.onUse || []), ...(gainOnUse.get(hit.setupKey) || [])], after = [...(live?.after || []), ...(lingering?.after || [])];
     const strike = { kind: "hit", path: hit.key, ...(onHit.length ? { onHit } : {}) };
     const dotEffects = dotFor(hit.setupKey).filter((dot) => Math.abs(dot.applicationsPerSecond / rate.usesPerSecond - 1) < 1e-9).map(placeDot);
     const base = { key: `${hit.key}:use`, label: `${hit.name} uses`, actor: "player", ...timerField(readings) };
@@ -270,7 +310,7 @@ export function compilePlainProgram(planner, hits, staticPaths, readings = {}, a
       const area = areaEffects(hit, path, readings.areaTicks ?? "planner", paths);
       const { batch, ...timing } = useTiming(hit, speedKey);
       actions.push({ ...base, ...timing, effects: repeatEffects([...onUse, ...(onHit.length ? area.effects.map((effect) => withOnHit(effect, onHit)) : area.effects), ...after, ...dotEffects], batch) });
-      assumptions.push({ id: `tick:plain:${hit.setupKey}`, value: readings.areaTicks ?? "planner", text: `${hit.name}: the use lands a ${rate.terraDurationSeconds} s area. ${area.text} (open question tick-area-ticks).` });
+      assumptions.push({ id: `tick:plain:${hit.setupKey}`, value: readings.areaTicks ?? "planner", text: `${hit.name}: the use lands a ${rate.autoRecast ? `${rate.autoRecast.lifeSeconds} s (recast replaces it) of a ${rate.terraDurationSeconds}` : rate.terraDurationSeconds} s area. ${area.text} (open question tick-area-ticks).` });
     } else {
       // Banishment's Steep Strike trigger (rate.steepRetrigger, src/skill-hit-model.js; 3 T Berserking audit G1): its triggered casts are their own
       // action, the first one Wait (0.2 s) after the skill's first use, each one triggered cast's damage (count = its per-use ÷ the path's), raising

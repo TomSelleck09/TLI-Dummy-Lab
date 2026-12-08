@@ -662,8 +662,12 @@ export function applyBatch5ProfileEdits(profile, effects, { weapon = null, chain
   }
   if (first("blastQuake")) {
     const clause = first("blastQuake"), component = find("explosion");
-    if (component && typeof component.perUse === "number") component.perUse *= 1 + clause.value;
-    note(clause, `${1 + clause.value} explosions per attack, each keeping 30% as a repeat hit (provisional)`);
+    // Since 2026-12-05 the Explosions are a consuming use's count (consumingExplosions, 10 T Hammer of Ash audit G7): each Explosion source
+    // causes the additional ones, so the count is × (1 + N) (the reading before, one Explosion per attack × (1 + N), kept; provisional).
+    const spec = component?.perUse?.consumingExplosions;
+    if (spec) component.perUse = { ...component.perUse, consumingExplosions: { ...spec, multiplier: (spec.multiplier ?? 1) * (1 + clause.value) } };
+    else if (component && typeof component.perUse === "number") component.perUse *= 1 + clause.value;
+    note(clause, spec ? `${1 + clause.value} explosions for each one on a charge-consuming attack, each keeping 30% as a repeat hit (provisional)` : `${1 + clause.value} explosions per attack, each keeping 30% as a repeat hit (provisional)`);
   }
   if (first("eruptionBombs")) {
     const clause = first("eruptionBombs"), bombs = find("bombs");

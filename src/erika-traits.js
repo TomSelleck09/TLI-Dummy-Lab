@@ -159,7 +159,7 @@ export function felineNumbedSchedule({ intervalSeconds, durationSeconds, perTrig
  * @param {number|null} p.critChancePercent the Main Skill's crit chance the hit pass measured (Charging Tail), null before
  * @returns {object|null} null unless Lightning Shadow is the selected loadout and its Feline Figure line is present
  */
-export function felineFigureState({ heroId = "", modifierTexts = [], movementSpeedPercent = 0, otherNumbed = false, otherNumbedOwn = otherNumbed, storeKeeps = false, requestedConditions = {}, mainUsesPerSecond = 0, critChancePercent = null } = {}) {
+export function felineFigureState({ heroId = "", modifierTexts = [], movementSpeedPercent = 0, otherNumbed = false, otherNumbedOwn = otherNumbed, otherStacks = NUMBED.maxStacks, storeKeeps = false, storeStacks = NUMBED.maxStacks, requestedConditions = {}, mainUsesPerSecond = 0, critChancePercent = null } = {}) {
   if (heroId !== LIGHTNING_SHADOW) return null;
   const lines = traitLinesOf(modifierTexts, heroId);
   const electrify = first(lines, LIGHTNING_PATTERNS.electrify);
@@ -176,10 +176,11 @@ export function felineFigureState({ heroId = "", modifierTexts = [], movementSpe
   const charging = first(lines, P.chargingTrigger);
   const active = Boolean(trigger) && perTrigger > 0;
   // Feline Figure's opening cast Numbs the dummy (buff 170). While a target is Numbed, each attacker's Lightning hits fill that attacker's
-  // store and every whole 10% of the target's Max Life + Energy Shield in it adds a Numbed stack (client 0x141ef1180, field 2006882; manual
-  // rule 1002000720), so with Lightning hits of hers that store keeps the dummy Numbed after the opening's 2 s, as it keeps every other
-  // Numbed source at the planner's 10 stacks (src/combat-states.js). The dummy's Max Life is in no table: held as the best case (switch
-  // NUMBED_STORE_CONDITION; open question erika-feline-figure-store). Off: the opening's stacks, then none.
+  // store and every whole θ (field 2006882, 10% less the threshold lines) of the target's Max Life + Energy Shield in it adds a Numbed stack
+  // (client 0x141ef1180; manual rule 1002000720). The dummy's Max Life is template 103's 199,999,999,999,999 (src/dummy-target.js, 2026-12-07),
+  // so the store keeps the opening up only when your Lightning damage adds a stack within a layer's life (`storeKeeps`, src/numbed-stacks.js;
+  // `storeStacks` the layers it then holds). Switch NUMBED_STORE_CONDITION (open question erika-feline-figure-store). Off: the opening's stacks, then none.
+  // `otherStacks`: the stacks the dummy's other Numbed sources hold (src/numbed-stacks.js; 10 when not given, the reading before 2026-12-07).
   const storeKept = active && !otherNumbed && Boolean(storeKeeps) && requestedConditions?.[NUMBED_STORE_CONDITION] !== false;
   // The dummy's Numbed held by more than Feline Figure's own casts, and whether that Numbed is Erika's (her applications raise the
   // trigger events on her, 1000150 / 1000160: research/remaining-triggers-2026-11-04.md §1).
@@ -194,14 +195,17 @@ export function felineFigureState({ heroId = "", modifierTexts = [], movementSpe
   const durationSeconds = NUMBED.durationSeconds * Math.max(0, 1 + durationPercent / 100) * (doubled ? 2 : 1);
   const schedule = active ? felineNumbedSchedule({ intervalSeconds, durationSeconds, perTrigger }) : { points: [], average: 0, afterTrigger: 0 };
   const ffStacks = schedule.average;
-  const totalStacks = held ? NUMBED.maxStacks : Math.min(NUMBED.maxStacks, ffStacks);
+  // Buff 170's layers from every source on one instance, capped at 10: the other sources' (or the store's) and, when Charging Equation retriggers,
+  // Feline Figure's own.
+  const heldOther = otherNumbed ? Math.min(NUMBED.maxStacks, Number(otherStacks) || 0) : storeKept ? Math.min(NUMBED.maxStacks, Number(storeStacks) || 0) : 0;
+  const totalStacks = held ? Math.min(NUMBED.maxStacks, heldOther + (retriggers ? ffStacks : 0)) : Math.min(NUMBED.maxStacks, ffStacks);
   const ffShare = totalStacks > 0 ? Math.min(1, ffStacks / totalStacks) : 0;
   // Swift as Lightning (267709): its counter steps on trigger 1000160, which the buff-add routine raises on the applier once per layer added
   // (SS14 client 0x141f71170, research/remaining-triggers-2026-11-04.md §1), so it counts Numbed stacks. Feline Figure's recasts add their
-  // layers; the dummy's other Numbed of hers is held at the planner's 10 stacks (each its own 2 s × (1 + Numbed Duration)), which needs at least
+  // layers; the dummy's other Numbed of hers holds the stacks its sources keep (otherStacks, src/numbed-stacks.js; 10 before 2026-12-07) (each its own 2 s × (1 + Numbed Duration)), which needs at least
   // that many ÷ the duration layers per second (each held stack was one layer added), so the count is at least that, else 1 per Main Skill use.
   const otherSeconds = NUMBED.durationSeconds * Math.max(0, 1 + durationPercent / 100);
-  const otherHeld = heldOwn ? Math.max(0, NUMBED.maxStacks - (active && retriggers ? Math.min(NUMBED.maxStacks, ffStacks) : 0)) : 0;
+  const otherHeld = heldOwn ? Math.max(0, Math.min(heldOther, NUMBED.maxStacks - (active && retriggers ? Math.min(NUMBED.maxStacks, ffStacks) : 0))) : 0;
   const heldLayersPerSecond = otherSeconds > 0 ? otherHeld / otherSeconds : 0;
   const countedPerSecond = heldOwn ? Math.max(0, Number(mainUsesPerSecond) || 0) : 0;
   const inflictedPerSecond = (active && retriggers ? perTrigger / intervalSeconds : 0) + Math.max(countedPerSecond, heldLayersPerSecond);
@@ -222,7 +226,7 @@ export function felineFigureState({ heroId = "", modifierTexts = [], movementSpe
   const chargingMatch = first(lines, P.chargingEffect);
   // Charging Equation's l0 (659138752) is GetBuffStack(170) on the target when Feline Figure inflicts Numbed, kept until its next cast: the
   // dummy's held stacks when it recasts, else its one opening cast's own stacks on the clean dummy (read after they land: provisional).
-  const stacksAtTrigger = held && retriggers ? NUMBED.maxStacks : schedule.afterTrigger;
+  const stacksAtTrigger = held && retriggers ? Math.min(NUMBED.maxStacks, heldOther + perTrigger) : schedule.afterTrigger;
   const chargingEffect = chargingMatch && active ? { perStackPercent: Number(chargingMatch.match[1]), maxStacks: Number(chargingMatch.match[2]), stacks: Math.min(Number(chargingMatch.match[2]), stacksAtTrigger), value: round(Number(chargingMatch.match[1]) * Math.min(Number(chargingMatch.match[2]), stacksAtTrigger)), source: chargingMatch.line.source } : null;
   // Charging Tail (3160357 row 0): on a Feline Figure cast that crits, a 10 s carrier on Erika (node 306 mode 2) of +50% additional Numbed
   // Effect on the Numbed tag alone (attr 34011 mod 4, tags [5100009]; node 622 then refreshes buff 170's effect), so it scales every Numbed

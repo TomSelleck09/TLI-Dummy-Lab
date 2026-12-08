@@ -395,7 +395,11 @@ const TOWN_HELD_CONDITIONS = {
   // attribute, met in town too: the 15 T Chain Lightning town panel's Movement Speed Bonus 268 holds its +140.43% (2026-11-18, G2).
   perStat: () => true,
   dualWielding: () => true,
-  shield: () => true
+  shield: () => true,
+  // "For every Active <Type> Skill equipped" (Keen Intellect, record 17517624 / node 208): the equipped skills, met in town. Only an entry whose
+  // bodies no damage reader takes (its Defensive "+13% additional Max Mana"; Rosa bug report check 2026-12-07), as the combat fold reads it
+  // (src/static-held-stats.js): the clauses with readers stay with their combat readers.
+  perEquippedSkill: (entry) => Boolean(entry.bodies?.length) && entry.bodies.every((body) => !body.readers?.length)
 };
 
 function heldEntryBodies(entry) {

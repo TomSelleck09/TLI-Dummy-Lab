@@ -152,6 +152,7 @@ import { landingsPerUse, strikeHitsPerUse } from "./skill-hit-model.js";
 import { scheduleLevelAt, sustainedLevel } from "./timed-effects.js";
 import { SCORCHING_PULSE_DATA, scorchingPulseStacks } from "./follower-model.js";
 import { regainsIn } from "./regain-model.js";
+import { BLUR_TARGET_TRIGGER } from "./blur-sources.js";
 // No tick module is imported (the engine's one seam, tests/tick-engine-core.test.js): src/tick-recount.js compiles the bus and hands it to
 // src/tick-ledger.js, and the engine hands its timer helpers (buffExpiryFrame, fixedIntervalFrames, the tick rate) to the runtime it creates.
 
@@ -233,10 +234,7 @@ const BLUR_BUFF = Object.freeze({ 220: "Blur" });
 // a full Blur lasts 10 s (SS14 client, research/use-events-rea-2026-11-04.md §3; the loss rate and what a second gain does are inferred).
 // Open question trigger-bus-blur-from-reaps.
 export const BLUR_RECORD_SECONDS = 10;
-// A Blur gain the dummy drives (src/blur-sources.js triggers): Reaping, inflicting an ailment or crowd control, dealing Damage Over Time (Phantom
-// Trace), the follower's Shadows hitting. Any other gain (Energy Shield starting to charge, evading, a Terra cast, a fixed Rating, "after losing
-// Blur") needs no target: it keeps the whole Blur pre-built (user decisions 2026-11-02, 2026-11-04).
-const BLUR_TARGET_TRIGGER = /^(?:Reaping|Inflicting\b|Dealing Damage Over Time)|follower|Shadows/i;
+// A Blur gain the dummy drives: src/blur-sources.js BLUR_TARGET_TRIGGER (any other gain keeps the whole Blur pre-built).
 // A ledger line the planner holds only while Blur is active: Blur's own damage lines (src/blur-effects.js damageSources, "Configured Blur state"
 // in the Ignite ledger) and the cores read "while Blur is active" (Subtle Impact, src/core-talent-model.js: "Blur active").
 const BLUR_LINE_CONFIDENCE = new Set(["Configured Blur state", "Blur active"]);
@@ -1035,7 +1033,8 @@ export function compileTriggerBus(planner, { mode = undefined, blessingSeconds =
   // of the planner's held 1 (`blurCorrection`). A reader the loop does not take (the Blur Rating line conditions: Chain behind the Curtain's
   // Affliction Effect, Chaotic Ending's added damage; Phantom Trace's per-Rating clause) keeps Blur the planner's.
   const blurEffects = planner?.blurEffects || null;
-  const blurNames = new Set((blurEffects?.damageSources || []).map((line) => line.source));
+  // (Stealth Stab's after-end damage with Blur held again, `blurLoss`, is no Blur-held line: its opening is its own timed part.)
+  const blurNames = new Set((blurEffects?.damageSources || []).filter((line) => !line.blurLoss).map((line) => line.source));
   const isBlurLine = (line) => Boolean(line) && (BLUR_LINE_CONFIDENCE.has(line.confidence) || blurNames.has(line.source));
   // The factor a path's value takes with Blur off, from its ledger: (100 + I − the Blur increased) ÷ (100 + I) ÷ Π(1 + each Blur additional), or
   // null when no Blur line is on it. I is the path's increased total.

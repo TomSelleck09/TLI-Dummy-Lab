@@ -71,7 +71,7 @@ export const DEFAULT_RECOUNT_OPTIONS = Object.freeze({
   afflictionAccrual: "whileDot", // "whileDot": only while a DoT is active (SS14 client, research/oq-r1-r2-rea-2026-11-04.md R1.3); "windowStart": from engagement
   reapTiming: "continuous",        // "continuous": Reaps fire as soon as ready; "tick": triggers wait for the next 1/30 s tick
   retention: "strongest",          // "strongest": the run keeps its strongest rolls; "newest": the newest rolls replace older ones
-  recountStart: "engage"           // "engage": the meter starts at engagement; "firstDamage": at the first hit
+  recountStart: "firstDamage"      // "firstDamage": the meter starts at the first damage instance of any kind on the dummy (user rule 2026-12-04); "engage": at engagement
 });
 
 const OPTION_VALUES = Object.freeze({
@@ -112,7 +112,7 @@ const OPTION_TEXT = {
   },
   recountStart: {
     engage: "The recount starts at engagement (recountStart = engage).",
-    firstDamage: "The recount starts at the first hit (recountStart = firstDamage)."
+    firstDamage: "The recount starts at the first damage instance on the dummy, from any source (recountStart = firstDamage; user rule 2026-12-04)."
   }
 };
 
@@ -359,7 +359,8 @@ function timedEffectsFn(timed) {
     return types.reduce((sum, [type, value]) => sum + value * product(type), 0) + Math.max(0, 1 - types.reduce((sum, [, value]) => sum + value, 0)) * product(null);
   };
   const boundaries = [...new Set(parts.flatMap((part) => part.edges.filter((edge) => edge > EPS)))].sort((a, b) => a - b);
-  return { at: (key, time) => shares[key] ? shareAt(shares[key], time) : 1, shareAt, boundaries };
+  // A share read under its map key carries that key (a part keyed to "beam" / "ignite" reaches those keyless shares; 2026-12-07).
+  return { at: (key, time) => shares[key] ? shareAt({ key, ...shares[key] }, time) : 1, shareAt, boundaries };
 }
 
 // Ratio of the ailment's resistance factor to the steady-state factor its damagePerBase uses.
@@ -623,6 +624,8 @@ export function simulateDummyTimeline(inputs, { seconds = 60, stepSeconds = RECO
   if (turbulence) bySource.turbulence = turbulenceSeries(bySource, turbulence, bins, stepSeconds);
   const total = new Float64Array(bins);
   for (const series of Object.values(bySource)) for (let b = 0; b < bins; b++) total[b] += series[b];
+  // With hits, the first damage is the main skill's first use (the beam's residual and other smeared series spread from t = 0 would otherwise read as
+  // damage at 0); without, the first damaged bin of the total. The planner's shown recount is the tick engine's, which reads the total (src/tick-recount.js).
   if (!Number.isFinite(firstDamageSeconds)) {
     const first = total.findIndex((value) => value > 0);
     firstDamageSeconds = first >= 0 ? first * stepSeconds : Infinity;
@@ -886,7 +889,11 @@ export function steadyState(inputs) {
 
 /** Timeline plus the 5 s and 20 s windows, the steady figure and a 20 s recount. */
 export function calculateDummyRecount(inputs, { seconds = 60 } = {}) {
-  const timeline = simulateDummyTimeline(inputs, { seconds });
+  // The recount spans `seconds` from the first damage (user rule 2026-12-04), so a timeline whose first damage lands after bin 0 is simulated
+  // again that many bins longer (the frames before it are the same simulation).
+  let timeline = simulateDummyTimeline(inputs, { seconds });
+  const startBin = Number.isFinite(timeline.firstDamageSeconds) ? Math.floor(timeline.firstDamageSeconds / timeline.stepSeconds + EPS) : 0;
+  if (startBin > 0 && timeline.options?.recountStart === "firstDamage") timeline = simulateDummyTimeline(inputs, { seconds: seconds + startBin * timeline.stepSeconds });
   return {
     timeline,
     fiveSeconds: windowTotals(timeline, 5),

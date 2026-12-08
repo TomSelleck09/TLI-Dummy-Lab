@@ -14,7 +14,7 @@ import { allHeroTraitsSs13 } from "./data/heroes/all-hero-traits-ss13.generated.
 import { baseTraitDescriptionForLevel, endsArtificialMoonSection } from "./hero-memory-rules.js";
 import { artificialMoonGate } from "./hero-memory-rules.js";
 import { heroTraitSlotLevel } from "./character-stats.js";
-import { heldStatLineStatus, refineCoverage, engineLineStatus, neutralStatuses, routeStatus, coverageContext, combineStatuses, inForceStatus, dazeStatus, heroModuleLineStatus, skillLevelLineStatus, intelligenceLineStatus, mainStatLineStatus, nameReadCoreStatus, CURSE_LIMIT_LINE, CURSE_LIMIT_LINE_REASON } from "./line-coverage.js";
+import { heldStatLineStatus, refineCoverage, engineLineStatus, neutralStatuses, routeStatus, coverageContext, combineStatuses, inForceStatus, dazeStatus, heroModuleLineStatus, skillLevelLineStatus, intelligenceLineStatus, mainStatLineStatus, nameReadCoreStatus, weaponSpeedOnlyBombs, CURSE_LIMIT_LINE, CURSE_LIMIT_LINE_REASON } from "./line-coverage.js";
 import { isNameReadCoreClause, nameReadCoreGrant, slateCoreName, talentGrantLines } from "./granted-core-lines.js";
 import { matchTalentTextClause, talentKeyRoute } from "./talent-text-effects.js";
 import { prismMutationDownside, signedPrismEffect } from "./prism-crafting.js";
@@ -50,7 +50,9 @@ function baseGearLineCoverage(item, text, active, block, lowResources, blurEffec
   if (gainedAura) return gainedAura;
   // The refresh itself is planner-only (Blur is assumed held); a trailing "+X% Blur Effect" is in calc.
   // reference data writes "+50 %" with a space (Valerie's Night Stroll corroded; survey 2026-10-13 §4.1).
-  if (/^Refreshes Blur upon gaining Blur/i.test(text)) return /[\d.]+ ?% Blur Effect$/i.test(text) ? (blurEffects?.active ? "In calc" : "Inactive") : "Planner only";
+  // The refresh ends Blur and holds it again (node 302, user decision 2026-12-07; src/blur-effects.js): In calc where it keeps Stealth Stab's
+  // after-end damage up.
+  if (/^Refreshes Blur upon gaining Blur/i.test(text)) return /[\d.]+ ?% Blur Effect$/i.test(text) ? (blurEffects?.active ? "In calc" : "Inactive") : blurEffects?.afterEndHeld?.removers?.some((remover) => remover.kind === "refresh") ? "In calc" : "Planner only";
   if (/^Grants [\d.]+ Blur Rating per second when equipped in the right Ring slot$/i.test(text)) return item.slot === "rightRing" ? "In calc" : "Inactive";
   // Folklore of Locking Fingers' left-ring grant: a Blur source (src/blur-sources.js) once the item sits in the left Ring slot.
   if (/^Grants Blur [\d.]+ ?s after losing Blur when equipped in the left Ring slot$/i.test(text)) return item.slot === "leftRing" && blurEffects?.active ? "In calc" : "Inactive";
@@ -86,6 +88,7 @@ function baseGearLineCoverage(item, text, active, block, lowResources, blurEffec
     // Twisted Branch's local lines moved Erika while they read Inactive). Its cadence is fixed, so a local Attack Speed line needs an
     // attack-speed hit (badge movement probe 2026-11-01: Twisted Branch's +X% gear Attack Speed read In calc there and moved nothing).
     const speedLine = /gear Attack Speed$/i.test(lines[0]);
+    if ((speedLine || /^[\d.]+ Attack Speed$|Attack Speed for this gear$/i.test(lines[0])) && weaponSpeedOnlyBombs(planner)) return "No DPS effect";
     return (planner.skillHits || []).some((hit) => hit.modeled && (hit.rate?.speedType === "attack-speed" || (!speedLine && hit.profile?.weaponScaling))) ? "In calc" : "Inactive";
   }
   const recognized = new Set(collectNormalizedGearModifiers([{ ...item, legendaryBaseLines: [], modifiers: lines, corrosionModifiers: [] }]).map((entry) => entry.text));
@@ -203,7 +206,9 @@ function gearStatStatus(item, line) {
   if (level) return level;
   // "+X% Strength / Dexterity" (gear affix audit 2026-10-22: "+7% Dexterity" moved the Erika build while it read Counted in stats):
   // main-stat damage where a modeled skill takes that main stat, as for the flat lines (src/line-coverage.js mainStatLineStatus).
-  if (/^[+-][\d.]+% (?:Strength|Dexterity)$/i.test(normalizePercentageText(line).trim())) {
+  // The flat lines too (10 T Hammer of Ash line sweep L10, 2026-12-05: "+8 Dexterity" on a Strength-only Hammer of Ash read In calc here and
+  // Counted in stats on every other origin; ×1 on leave-one-out).
+  if (/^[+-][\d.]+%? (?:Strength|Dexterity)$/i.test(normalizePercentageText(line).trim())) {
     const mainStat = mainStatLineStatus(normalizePercentageText(line).trim(), coverageContext());
     if (mainStat) return mainStat;
   }
@@ -291,7 +296,22 @@ function prismPlacedClause(clause) {
 }
 
 // Badge tooltip for prism affixes whose status needs a reason.
+// Why a Haze base-affix clause is not in force (10 T Hammer of Ash line sweep L15, 2026-12-05: the prism read Inactive with no reason).
+export function hazeClauseReason(text, planner = coverageContext()) {
+  const clean = normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim();
+  const dots = (planner?.skillDots || []).some((dot) => dot?.modeled) || Object.values(planner?.ailments || {}).some((ailment) => ailment?.modeled) || (planner?.theoretical?.totals?.baseIgniteDamage?.max > 0 && (planner?.activation?.activeNames?.has?.("Scorching Beam") || (planner?.igniteAppliers || []).some((applier) => applier.chancePercent > 0)));
+  if (/Damage Over Time$/i.test(clean) && !dots) return `${clean}: the build deals no damage over time (Deterioration is not a damage over time: buff 180 carries no DoT tag)`;
+  if (/Affliction inflicted per second$/i.test(clean) && !dots) return `${clean}: Affliction builds only while a damage over time of yours is held, and the build holds none`;
+  if (/Affliction/i.test(clean) && planner?.afflictionRating?.text) return `${clean}: ${planner.afflictionRating.text}`;
+  return `${clean}: not in force in this build`;
+}
+
 export function prismAffixCoverageReason(prism, kind) {
+  // Haze's base affix (L15): each clause not in force, with its reason.
+  if (kind === "base" && prism?.type === "ethereal" && prism.base === "Haze" && prism.baseAffix) {
+    const inactive = String(prism.baseAffix).split(/;\s*/).filter((line) => refineCoverage("Not modeled", line) === "Inactive");
+    return inactive.length ? `Inactive in this build: ${inactive.map((line) => hazeClauseReason(line)).join("; ")}` : "";
+  }
   // A core prism base whose clause is Inactive beside In calc ones (inForceStatus in prismAffixCoverage): the Inactive clauses named.
   if (kind === "base" && prism?.type === "ethereal" && prism.base !== "Haze" && prismAffixCoverage(prism, "base") === "In calc") {
     const inactive = (coverageContext()?.modifierTexts || []).filter((line) => line.grantedCore === prism.base && line.origin === "core" && refineCoverage("Not modeled", line.text) === "Inactive").map((line) => line.text);

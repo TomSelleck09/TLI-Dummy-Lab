@@ -29,4 +29,4 @@ createServer((request, response) => {
     "Expires": "0"
   });
   createReadStream(file).on("error", () => response.destroy()).pipe(response);
-}).listen(port, "127.0.0.1", () => console.log(`TLI Builder running at http://localhost:${port}`));
+}).listen(port, "127.0.0.1", () => console.log(`TLI Dummy Lab running at http://localhost:${port}`));

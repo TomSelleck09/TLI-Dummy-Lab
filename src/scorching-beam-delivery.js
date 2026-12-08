@@ -69,7 +69,7 @@ export function estimateBardBeamDelivery({ heroId, beamActive, sourceScale = 1, 
   const bubbleUseDamage = nativeCycle
     ? (nativeCycle.beam.min + nativeCycle.beam.max) / 2 * nativeCycle.criticalFactor : null;
   const fullChannelDamage = nativeCycle && nativeCycle.castsPerSecond > 0
-    ? nativeCycle.expectedDps * nativeCycle.cycleUses / nativeCycle.castsPerSecond : null;
+    ? nativeCycle.expectedDps * (nativeCycle.channelUses ?? nativeCycle.cycleUses) / nativeCycle.castsPerSecond : null;
   const bubbleScenarios = nativeCycle ? {
     oneBeamDps: bubbleUseDamage / cycleSeconds,
     fullChannelDps: fullChannelDamage / cycleSeconds

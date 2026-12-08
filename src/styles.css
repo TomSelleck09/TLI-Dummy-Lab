@@ -3437,6 +3437,13 @@ body.unified-planner #equipment-view .inventory-item .inventory-item-icon img[sr
 .import-build-dialog textarea{box-sizing:border-box;width:100%;padding:10px;border:1px solid #806341;border-radius:3px;color:#eee5d7;background:#111922;font:inherit}
 .import-build-dialog textarea{resize:vertical;min-height:86px}
 .import-build-dialog textarea:focus-visible{outline:2px solid #f9ca65;outline-offset:2px}
+/* Import code: a Torch of Building ("TOB1:") code's import report (src/tob1-import-view.js), in the "Import from game" summary's look. */
+#import-build-dialog [hidden]{display:none!important}
+#import-build-dialog>#import-build-summary{display:block;margin-top:0}
+#import-build-dialog .game-log-step{margin:18px 0 8px;color:#f0c77e;font-size:.76rem;font-weight:700}
+#import-build-dialog .game-log-provisional{margin-top:10px;color:#a9b5c4;font-size:.74rem}
+#import-build-dialog .game-log-status{margin-top:12px;color:#ffbd8b}
+#import-build-dialog .game-log-status:empty{display:none}
 /* Import from game: the game log picker, snapshot list and import summary. */
 .import-game-log-dialog code{color:#f0c77e;font-size:.8rem;overflow-wrap:anywhere}
 .import-game-log-dialog input[type=file]{box-sizing:border-box;width:100%;padding:8px;border:1px solid #806341;border-radius:3px;color:#eee5d7;background:#111922;font:inherit;font-weight:400}
@@ -4174,6 +4181,12 @@ button.qol-help{display:inline-grid;place-items:center;flex:none;box-sizing:bord
 button.qol-help:hover,button.qol-help:focus-visible{border-color:var(--gold);color:#ffd29a;box-shadow:0 0 6px rgba(249,202,101,.35);outline:none}
 .loadout-strip>button.qol-help,.dummy-recount-head>button.qol-help,.talent-board-actions>button.qol-help,.slate-board-toolbar-actions>button.qol-help{align-self:center}
 .dummy-recount-head>button.qol-help{margin-left:-.8rem}
+/* The craft dialogs' "?" (src/qol-help.js craftGear … supportCraft): their headers' own button rules (close buttons) would
+   restyle it, so it keeps the help button's look here. */
+:is(#equipment-crafter,#inventory-item-dialog,#hero-memory-selector,#prism-crafter-dialog,#skill-selector,.slate-inventory) :is(header,.slate-inventory-tabs) button.qol-help{width:18px;height:18px;padding:0;border:1px solid #786044;border-radius:50%;background:rgba(16,20,27,.65);color:var(--gold);-webkit-text-fill-color:currentColor;font:700 .68rem/1 Georgia,serif;font-style:normal;cursor:help;box-shadow:none}
+:is(#equipment-crafter,#inventory-item-dialog,#hero-memory-selector,#prism-crafter-dialog,#skill-selector,.slate-inventory) :is(header,.slate-inventory-tabs) button.qol-help:hover,:is(#equipment-crafter,#inventory-item-dialog,#hero-memory-selector,#prism-crafter-dialog,#skill-selector,.slate-inventory) :is(header,.slate-inventory-tabs) button.qol-help:focus-visible{border-color:var(--gold);color:#ffd29a;box-shadow:0 0 6px rgba(249,202,101,.35);outline:none}
+:is(#equipment-crafter,#inventory-item-dialog,#hero-memory-selector,#skill-selector) header button.qol-help[hidden]{display:none}
+.slate-inventory .slate-inventory-tabs>button.qol-help{align-self:center;margin:0 0 0 -.5rem;font-weight:700}
 .planner-tooltip.qol-help-tooltip{width:min(340px,calc(calc(100vw / var(--page-zoom)) - 24px))}
 .planner-tooltip.qol-help-tooltip>strong{font-size:.92rem;color:#f9ca65}
 .qol-help-list{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:5px}

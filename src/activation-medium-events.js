@@ -7,7 +7,7 @@
 //   - Spell Burst: every Spell Burst activation of the build's other skills (src/skill-hit-model.js spellBurst.activationsPerSecond:
 //     1 / max(full charge time, use interval); Burst Activation and Solid River activations included);
 //   - Demolisher: Demolisher Charges gained per second by the build's Demolisher skills (a charge every N s while one is consumed per
-//     use: the uses that consume one, demolisherShare ÷ use interval);
+//     use: the uses that consume one, demolisherShare × the skill's uses per second);
 //   - Resonance: the player's uses per second of the skills with Activation Medium: Resonance Activation (a skill with no modeled
 //     hit: one use per cooldown, best case; with neither, not measured);
 //   - Lock On: the player's uses per second of the skills with Activation Medium: Lock On; Track's T1 "Always Locks On" locks the
@@ -34,7 +34,8 @@ export function needsAmEventRates(setups = [], activeNames = new Set()) {
  * @param {object[]} p.setups the resolved setups (supportEffects)
  * @param {Set<string>} p.activeNames
  * @param {object[]} p.skillHits the pass's skill hits
- * @param {{ setupKey, castsPerSecond, critChancePercent }|null} p.beam the Scorching Beam (its casts are channel uses)
+ * @param {{ setupKey, castsPerSecond, hitEventsPerSecond, critChancePercent }|null} p.beam the Scorching Beam (its casts are channel uses; its hit
+ *   events, the explosions included, are its crit events: src/scorching-beam-explosions.js)
  * @param {(setup) => number} p.cooldownFor a setup's skill cooldown in seconds (0: none), for skills with no modeled hit
  * @param {number} p.maxSpellBurst the build's Max Spell Burst (stacks consumed per activation)
  */
@@ -47,8 +48,9 @@ export function amEventFacts({ setups = [], activeNames = new Set(), skillHits =
   for (const hit of skillHits.filter((item) => item.modeled)) {
     const burst = hit.rate?.spellBurst?.activationsPerSecond || 0;
     if (burst > 0) sources.spellBurst[hit.setupKey] = burst;
-    const share = hit.rate?.demolisherShare || 0, interval = hit.rate?.intervalSeconds || 0;
-    if (share > 0 && interval > 0) sources.demolisher[hit.setupKey] = share / interval;
+    // Charges consumed per second = gained while every use cannot take one (the share per use × the skill's uses; 10 T Hammer of Ash G4).
+    const consumed = hit.rate?.demolisherConsumedPerSecond ?? (hit.rate?.demolisherShare || 0) * (hit.rate?.usesPerSecond || 0);
+    if ((hit.rate?.demolisherShare || 0) > 0 && consumed > 0) sources.demolisher[hit.setupKey] = consumed;
   }
   // The player's uses per second of a setup: a modeled hit's player uses, the beam's casts, else one per cooldown (best case).
   const playerUses = (setup) => {
@@ -71,7 +73,7 @@ export function amEventFacts({ setups = [], activeNames = new Set(), skillHits =
         const isBeam = beam && setup.setupKey === beam.setupKey;
         if (clause.source === "crit") {
           // Crit events: every landing hit of a critting group (SS14 client R-b, 2026-11-04; determinations before).
-          const critHits = hit ? (hit.rate?.critEventsPerSecond ?? hit.rate?.hitsPerSecond ?? 0) * Math.max(0, Math.min(100, hit.crit?.chancePercent || 0)) / 100 : isBeam ? (beam.castsPerSecond || 0) * Math.max(0, Math.min(100, beam.critChancePercent || 0)) / 100 : 0;
+          const critHits = hit ? (hit.rate?.critEventsPerSecond ?? hit.rate?.hitsPerSecond ?? 0) * Math.max(0, Math.min(100, hit.crit?.chancePercent || 0)) / 100 : isBeam ? (beam.hitEventsPerSecond ?? beam.castsPerSecond ?? 0) * Math.max(0, Math.min(100, beam.critChancePercent || 0)) / 100 : 0;
           const events = clause.interval > 0 ? Math.min(critHits, 1 / clause.interval) : critHits;
           const perSecond = (clause.perEvent || 0) * events;
           instructions.push({ setupKey: setup.setupKey, source: clause.source, support: clause.support, perSecond, text: `${setup.name}: ${clause.perEvent} Instruction(s) per Critical Strike, ${round(critHits)} crit hits/s, at most one send per ${clause.interval} s → ${round(perSecond)}/s` });

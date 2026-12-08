@@ -84,7 +84,12 @@ export const prepareEvery = (planner, skill) => {
   const setup = (planner.activation?.setups || []).find((item) => item.name === skill && item.enabled !== false);
   const support = (setup?.supports || []).find((item) => item.enabled !== false && item.name === "Activation Medium: Preparation");
   const configured = (support?.effects || []).find((text) => /^Configured T\d affix:/.test(text)) || "";
-  return Number((String(configured).match(/Prepares the supported skill every ([\d.]+) ?s/) || [])[1]) || null;
+  const rolled = Number((String(configured).match(/Prepares the supported skill every ([\d.]+) ?s/) || [])[1]) || null;
+  if (rolled) return rolled;
+  // The plain Preparation (record 80629904: node 206, 8 s from Lv20) and an unrolled Activation Medium: Preparation: the setup's trigger clause
+  // ("Prepares the supported skill every N s"; it read one frame before 2026-12-07, a label-only slip: the curse it cast was held for good).
+  const clause = (setup?.supportEffects?.clauses || []).find((item) => item.family === "trigger" && item.kind === "interval" && /Preparation$/.test(String(item.support || "")) && item.interval > 0);
+  return clause ? clause.interval : null;
 };
 
 // Own entries in a 4 s window at the planner's rate, for a build whose stacks were built before engaging (oldest first, ticks ≤ 0).
@@ -994,16 +999,21 @@ export function numbedLayer(ctx) {
   // Numbed's stack series from the dummy's unit buff set (W8 step 3), else the combat pass's timed effect.
   const buffs = enemyBuffSet(ctx.planner.lineEffects?.state);
   const part = buffs ? buffs.seriesOf("Numbed")?.part ?? undefined : (ctx.planner.lineEffects?.combat?.timedEffects || []).find((item) => item.id === "numbed")?.parts?.[0];
-  const maxStacks = part?.schedule?.maxStacks ?? 10;
+  // The sources the planner rated (src/numbed-stacks.js, user decision 2026-12-07): the loop runs each by its own rule from the clean dummy, up to
+  // buff 170's cap of 10 (the held mean is the sustained figure's, not the loop's cap).
+  const held = ctx.planner.lineEffects?.state?.numbedHeld?.sources ? ctx.planner.lineEffects.state.numbedHeld : null;
+  const maxStacks = held ? held.cap ?? 10 : part?.schedule?.maxStacks ?? 10;
   const stacks = ctx.options.numbedStacks ?? maxStacks;
   // Numbed only your Minions keep, held by the trigger bus from their Lightning landings (W10 step 3c): its stacks the planner's (src/combat-states.js
   // minionNumbedStacks: stacks × the share) scaled by the bus's share on this tick over the planner's.
   const busShare = ctx.bus?.ownsMinionAilment?.("Numbed") ? ctx.bus.minionAilmentShare("Numbed") : null;
+  // The per-stack value: the held line ÷ the planner's stacks (its Numbed Effect and base), else the timed part's.
+  const heldStacks = Number(ctx.planner.lineEffects?.combat?.debuffs?.numbedStacks) || 0;
   let any = false;
   for (const target of ctx.targets) {
     const line = target.claimPattern("numbed", /^Numbed\b/)[0];
     if (!line) continue;
-    const perStack = part?.percent ?? line.value / maxStacks;
+    const perStack = part?.percent ?? (held && heldStacks > 0 ? line.value / heldStacks : line.value / maxStacks);
     if (busShare > 0) target.addModifier(line, { percent: line.value, amount: (world) => line.value * world.bus.share("Numbed") / busShare, steadyAmount: line.value });
     else target.addModifier(line, { collector: "numbed", perStack: true, percent: perStack, capPercent: perStack * stacks, steadyAmount: line.value });
     for (const id of TIMED_IDS.numbed) target.timedIds.add(id);
@@ -1014,22 +1024,95 @@ export function numbedLayer(ctx) {
   // Feline Figure's opening Numbed, kept by your Lightning hits' store (src/erika-traits.js storeKept): its stacks land at t = 0 (each on its own
   // 2 s; Electroplated Motif's 4 s is read as 2 s here), then your hits add theirs.
   const opening = part?.schedule?.opening;
-  ctx.collectors.push({ key: "numbed", windowSeconds: AILMENT_SECONDS.Numbed, ...(opening?.stacks > 0 ? { seed: [{ frame: 0, value: opening.stacks }] } : {}) });
-  // Your Numbing hits add 1 + the "Inflicts N additional stack(s) of Numbed" lines' N (record 173497728; 15 T Chain Lightning audit G4,
-  // 2026-11-18: the sustained figure holds 10 stacks already); the follower's inflictions add 1.
+  // Each layer lasts your Numbed duration (2 s × (1 + Numbed Duration), attr 3601 on 5100009); the follower's and Minions' own 2 s when only they Numb.
+  const ownSource = held && held.sources.some((source) => source.holder === undefined || source.holder === "you");
+  const windowSeconds = held && ownSource ? held.durationSeconds : AILMENT_SECONDS.Numbed;
+  ctx.collectors.push({ key: "numbed", windowSeconds, ...(opening?.stacks > 0 ? { seed: [{ frame: 0, value: opening.stacks }] } : {}) });
   const extra = numbedExtraStacks(ctx.planner);
-  addAilmentEvent(ctx, "Numbed", { kind: "collect", collector: "numbed" }, "Lightning", extra > 0 ? { kind: "collect", collector: "numbed", value: 1 + extra } : undefined);
-  ctx.reported("numbed").events = `${extra > 0 ? `1 + ${extra} stacks per Numbing hit of yours ("Inflicts N additional stack(s) of Numbed", record 173497728), one per the follower's` : "one stack per Numbing hit"}, each on its own ${AILMENT_SECONDS.Numbed} s (keyword 762), up to ${stacks}; the per-damage threshold is not counted (open question tick-numbed-stacks)`;
+  if (!held) {
+    // Your Numbing hits add 1 + the "Inflicts N additional stack(s) of Numbed" lines' N (record 173497728; 15 T Chain Lightning audit G4,
+    // 2026-11-18: the sustained figure holds 10 stacks already); the follower's inflictions add 1.
+    addAilmentEvent(ctx, "Numbed", { kind: "collect", collector: "numbed" }, "Lightning", extra > 0 ? { kind: "collect", collector: "numbed", value: 1 + extra } : undefined);
+    ctx.reported("numbed").events = `${extra > 0 ? `1 + ${extra} stacks per Numbing hit of yours ("Inflicts N additional stack(s) of Numbed", record 173497728), one per the follower's` : "one stack per Numbing hit"}, each on its own ${AILMENT_SECONDS.Numbed} s (keyword 762), up to ${stacks}`;
+    return;
+  }
+  const lightningTargets = ctx.targets.filter((target) => dealsType(target, "Lightning"));
+  // A rate-driven source rolls on the targets' on-hit events: one per use's strike on the loop (src/tick-plain-skills.js), not one per landing.
+  const lightningHits = lightningTargets.reduce((total, target) => total + (Number(target.hit?.rate?.usesPerSecond) || Number(target.hit?.rate?.hitsPerSecond) || 0), 0);
+  const notes = [];
+  const collect = (value, seconds = null) => ({ kind: "collect", collector: "numbed", value, ...(seconds != null && Math.abs(seconds - windowSeconds) > 1e-9 ? { seconds } : {}) });
+  for (const source of held.sources) {
+    if (source.kind === "gated") {
+      // Node 347 behind its own gate (True Body: gate 206 on whole frames, ready at engagement), on that skill's own hits only.
+      const effect = { kind: "chance", key: `numbed:gate:${source.setupKey}`, probability: 1, gate: { fixedSeconds: source.gateSeconds }, effects: [collect(source.layers)] };
+      for (const target of ctx.targets) if (target.hit?.setupKey === source.setupKey) target.onHit.push(effect);
+      notes.push(`${source.label}: ${source.layers} layer(s) on its hit once every ${Math.round(source.gateSeconds * 1e4) / 1e4} s`);
+    } else if (source.kind === "periodic") {
+      // The revived family: every N Lightning hits, behind its Interval, M + N layers.
+      if (!(lightningHits > 0) || !(source.groupsPerSecond > 0)) continue;
+      const effect = { kind: "chance", key: "numbed:periodic", probability: Math.min(1, source.groupsPerSecond / lightningHits), effects: [collect(source.layers)] };
+      for (const target of lightningTargets) target.onHit.push(effect);
+      notes.push(`${source.label}: ${source.layers} layer(s), ${Math.round(source.groupsPerSecond * 1e4) / 1e4} a second`);
+    } else if (source.kind === "direct") {
+      // Thunder Spike: Numb (record 705160704): node 347 on each of its skill's Shadow hits at its chance, Numbed or not, on that skill's own target
+      // only. The loop's on-hit event is one per use (src/tick-plain-skills.js), so a use carries its expected successes (landings × p): a chance
+      // of them when below 1, else every use with that many successes' layers.
+      const target = ctx.targets.find((item) => item.hit?.setupKey === source.setupKey);
+      const uses = Number(target?.hit?.rate?.usesPerSecond) || 0;
+      if (!target || !(uses > 0) || !(source.successesPerSecond > 0)) continue;
+      const perUse = source.successesPerSecond / uses;
+      const effect = { kind: "chance", key: `numbed:direct:${source.setupKey}`, probability: Math.min(1, perUse), effects: [collect(source.layers * Math.max(1, perUse))] };
+      for (const item of ctx.targets) if (item.hit?.setupKey === source.setupKey) item.onHit.push(effect);
+      notes.push(`${source.label}: ${source.layers} layer(s) per success, ${Math.round(perUse * 1e4) / 1e4} successes per use on its own hits`);
+    } else if (source.kind === "chance" && source.holder === "follower") {
+      // On the follower's own strikes (its skill named in the source; a source with no skill name: the enemy-ailment model's first source).
+      const effect = { kind: "chance", key: "numbed:follower", probability: 1, unlessCollector: "numbed", effects: [collect(1, AILMENT_SECONDS.Numbed)] };
+      const skill = String(source.followerSource || "").match(/^Follower: (.+?) [IVX]+\b/)?.[1];
+      if (skill) { if (!ctx.followerEvents.has(skill)) ctx.followerEvents.set(skill, []); ctx.followerEvents.get(skill).push(effect); }
+      else addAilmentEvent(ctx, "Numbed", effect, "Lightning");
+      notes.push("the follower: 1 layer from a strike on a clean dummy");
+    } else if (source.kind === "chance" && source.attemptsPerSecond > 0 && source.successesPerSecond > 0) {
+      // Your Numbed chance: a Lightning hit rolls on a clean dummy only (the manual; NUMBED_CHANCE_ON_NUMBED "store").
+      const effect = { kind: "chance", key: "numbed:chance", probability: Math.min(1, source.successesPerSecond / source.attemptsPerSecond), unlessCollector: "numbed", effects: [collect(source.layers)] };
+      for (const target of lightningTargets) target.onHit.push(effect);
+      notes.push(`your Numbed chance: ${source.layers} layer(s) on a clean dummy`);
+    } else if (source.kind === "unrated") {
+      // A source with no rate: each Lightning hit of yours adds 1 + N layers (the reading before 2026-12-07; it sits at the cap).
+      for (const target of lightningTargets.length ? lightningTargets : ctx.targets) target.onHit.push(collect(1 + extra));
+      notes.push(`${source.label}: 1 + ${extra} layers per Lightning hit (unrated)`);
+    }
+  }
+  // Feline Figure retriggered by Charging Equation (978270: on another Numbed of hers, every Interval): its Electrify stacks as layers, while the
+  // dummy holds Numbed (src/erika-traits.js retriggers; its opening is the seed above).
+  const feline = ctx.planner.lineEffects?.state?.felineFigure;
+  if (feline?.active && feline.retriggers && Number.isFinite(feline.intervalSeconds) && feline.perTrigger > 0) {
+    ctx.periodics.push({ key: "numbed:feline", actor: "player", label: "Feline Figure (Charging Equation)", intervalSeconds: feline.intervalSeconds, effects: [{ kind: "chance", key: "numbed:feline", probability: 1, requiresCollector: "numbed", effects: [collect(feline.perTrigger, feline.durationSeconds)] }] });
+    notes.push(`Feline Figure: ${feline.perTrigger} layer(s) of ${feline.durationSeconds} s every ${feline.intervalSeconds} s on a Numbed dummy (Charging Equation)`);
+  }
+  // The per-attacker store: while the dummy is Numbed, your Lightning damage adds a stack every θ × the dummy's Max Life (0x141ef1180).
+  // Its rate is the held solution's (its input at the stacks held: src/planner.js resolveNumbedHeld), each conversion the store's layers.
+  const store = ctx.planner.lineEffects?.state?.numbedStore;
+  const storeRate = Number(held.parts.find((item) => item.kind === "store")?.layersPerSecond) || 0;
+  if (store && storeRate > 1e-9 && lightningHits > 0) {
+    const effect = { kind: "chance", key: "numbed:store", probability: Math.min(1, storeRate / store.layers / lightningHits), requiresCollector: "numbed", effects: [collect(store.layers)] };
+    for (const target of lightningTargets) target.onHit.push(effect);
+    notes.push(`the store: ${store.layers} layer(s) every ${(1 / (storeRate / store.layers)).toPrecision(4)} s while Numbed`);
+  }
+  ctx.reported("numbed").events = `${notes.join("; ") || "no source on the loop"}; each layer ${Math.round(windowSeconds * 1e4) / 1e4} s, up to ${stacks} (buff 170; src/numbed-stacks.js)`;
 }
 
 // A gear curse cast by your own damage ("Triggers Lv. N X Curse upon dealing damage to enemies / on hit", records on 1000030 / 1000033, node 2320;
 // src/build-mechanics.js gearCurses): the curse lands after your first damage event, not at engagement.
 const CURSE_ON_DAMAGE = /\b(?:upon dealing damage to enemies|on hit|upon inflicting damage|when you or your Minions deal damage to enemies)\b/i;
 
+// A Terrain of Malice curse up part of the time (src/terrain-curse.js): its own value line ("… × u Terrain of Malice uptime") is a periodic timed
+// part (src/planner.js) the `timed` layer reads on hits, DoT ticks and Reaps, so the curse layer leaves it unclaimed.
+const TERRAIN_VALUE_LINE = /Terrain of Malice uptime/;
+
 export function curseLayer(ctx) {
   if (!ctx.isLive("curse")) return;
   let any = false;
-  for (const target of ctx.targets) for (const line of target.claimPattern("curse", /curse \(Lv\./)) { target.addModifier(line, { buff: "curse", percent: line.value, steadyAmount: line.value }); any = true; }
+  for (const target of ctx.targets) for (const line of target.claim("curse", (item) => /curse \(Lv\./.test(`${item.source} ${item.text}`) && !TERRAIN_VALUE_LINE.test(item.source))) { target.addModifier(line, { buff: "curse", percent: line.value, steadyAmount: line.value }); any = true; }
   const buffs = enemyBuffSet(ctx.planner.lineEffects?.state);
   // A DoT ledger's "against Cursed" copy (R4, src/tick-ailments.js dotStateLines) needs the curse on the loop too, so a cursed dummy puts it there
   // even when no hit line claims it (frost-terra-30t: its Terra's Goddess of Deception and Space Rift lines; 2026-11-22).
@@ -1049,8 +1132,19 @@ export function curseLayer(ctx) {
     ctx.reported("curse").events = `${gear.map((curse) => curse.name).join(", ")} from ${[...new Set(gear.map((curse) => curse.source))].join(", ")}: cast by your first damage on the dummy (its trigger), held after it`;
     return;
   }
+  // Only Terrain of Malice curses up part of the time keep the dummy Cursed (planner.curseState.terrainOnly; user decision 2026-12-07): each area
+  // holds the state D of every P from its first cast (a layer each, so overlapping areas of two curses keep it while either lives); the "against
+  // Cursed" DoT copies read it at each application (R4, driveDotState).
+  const areas = ctx.planner.curseState?.terrainOnly ? (ctx.planner.terrainCurses || []).filter((entry) => entry.uptimeExact < 1) : [];
+  if (areas.length) {
+    for (const entry of areas) ctx.periodics.push({ key: `curse:${entry.name}`, actor: "player", label: `${entry.name} (Terrain of Malice: a ${entry.durationSeconds} s area every ${entry.periodSeconds} s)`, startFrame: Math.max(1, Math.ceil((entry.firstSeconds || 0) * TICKS_PER_SECOND - 1e-9)),
+      intervalSeconds: entry.periodSeconds, effects: [{ kind: "buff", buff: "curse", seconds: entry.durationSeconds, layered: true, stacks: 1, maxStacks: 99 }] });
+    driveDotState(ctx, "curse", "curse", DOT_STATE_WORDS.curse);
+    ctx.reported("curse").events = `${areas.map((entry) => `${entry.name}'s Terrain of Malice area ${entry.durationSeconds} s of every ${entry.periodSeconds} s from ${entry.firstSeconds} s`).join("; ")}: the dummy is Cursed while an area lives (the client removes its layers when it ends; open question terrain-curse-area-end)`;
+    return;
+  }
   const interval = prepareEvery(ctx.planner, skill) ?? FRAME_SECONDS;
-  // Terrain of Malice holds the curse on enemies in the area, so one cast keeps it (src/skill-coverage.js: curse uptime is continuous).
+  // A curse held for good (no Terrain area that lapses, or another source keeps the dummy Cursed): one cast keeps it.
   ctx.triggers.push({ key: "curse", actor: "player", label: `${skill} (Preparation every ${interval} s)`, intervalSeconds: interval, effects: [{ kind: "buff", buff: "curse", seconds: Infinity }] });
   driveDotState(ctx, "curse", "curse", DOT_STATE_WORDS.curse);
   ctx.reported("curse").events = `Preparation's first check (node 206, inCdOnCreating false) casts it on tick 1; one cast holds it`;

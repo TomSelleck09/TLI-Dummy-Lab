@@ -8,7 +8,7 @@ import { curseTakenEffect, NO_DUMMY_EFFECT_CURSES } from "./curse-effects.js";
 import { refdataSkillCatalogSs13, refdataSupportCatalogSs13 } from "./data/catalogs/refdata-ss13.js";
 import { installedSupportRejected, supportRuleText } from "./support-compatibility.js";
 import { isMinionOwnedSkill, minionOwnedSkill } from "./minion-skill-owners.js";
-import { engineLineStatus, plannerEngines } from "./line-coverage.js";
+import { engineLineStatus, plannerEngines, refineCoverage } from "./line-coverage.js";
 import { CURSE_SECONDS } from "./press-schedule.js";
 
 // Coverage badges for skills, auras, curses and supports, derived from the
@@ -74,12 +74,28 @@ const NON_DAMAGE_SUPPORTS = {
 // own) they have no dummy-DPS effect.
 const OWN_DAMAGE_OR_AREA_SUPPORTS = {
   "Increased Area": "skill area; its additional damage applies only to the supported skill's own damage",
-  "Terrain of Malice": "instant cast and curse area; curse uptime is already continuous"
+  "Terrain of Malice": "instant cast and curse area; the dummy stands inside the area (best case)"
 };
 
-// On a curse: the planner treats curse uptime as continuous (Terrain of Malice
-// recasts before the curse expires), so duration and cooldown supports change nothing.
+// On a curse: the planner treats curse uptime as continuous (a curse without Terrain of Malice is pressed when it lapses), so duration and
+// cooldown supports change nothing. With Terrain of Malice (src/terrain-curse.js, user decision 2026-12-07) the curse holds only while its area
+// lives, D of every max(trigger, cooldown): its duration, cooldown and trigger supports move that uptime (terrainCurseCoverage).
 const CURSE_UPTIME_SUPPORTS = new Set(["Activation Medium: Preparation", "Extended Duration", "Cooldown Reduction"]);
+
+// A curse with Terrain of Malice (planner.terrainCurses): Terrain itself and the supports or clauses that set the area's duration, its cooldown or
+// its trigger. In calc (provisional: open question terrain-curse-area-end) where the area is up part of the time, else No DPS effect (the area
+// outlasts its period, so the curse holds). Null when the setup carries no Terrain area or the support / clause is none of these.
+function terrainCurseCoverage(planner, supportName, setup, clause = null) {
+  const entry = (planner?.terrainCurses || []).find((item) => item.setupKey === setup?.setupKey) || (planner?.terrainCurses || []).find((item) => item.name === setup?.name);
+  if (!entry) return null;
+  const family = clause?.family;
+  const timing = clause ? ["trigger", "cooldown", "duration"].includes(family) || /persistently|instant-cast/i.test(clause.text || "") : supportName === "Terrain of Malice" || supportName === "Preparation" || CURSE_UPTIME_SUPPORTS.has(supportName);
+  if (!timing) return null;
+  const pct = `${Math.round((entry.uptimeExact ?? entry.uptime) * 10000) / 100}%`;
+  if (entry.uptimeExact < 1) return result("Provisional", `${supportName === "Terrain of Malice" ? `${setup.name} holds on the dummy only while its Terrain of Malice area lives` : `sets ${setup.name}'s Terrain of Malice area cadence`}: ${entry.cadence}, uptime ${pct} (src/terrain-curse.js; open question terrain-curse-area-end)`);
+  // The area outlasts its period, so the curse holds: the press-time reading (terrainHeldCurse) and the rules below decide.
+  return null;
+}
 
 // On Aim: these change Aim's duration, cooldown or trigger cadence, which feed the
 // derived Aim uptime (src/aim-model.js).
@@ -101,6 +117,17 @@ function categoryText(category) {
 const contributionCache = new WeakMap();
 // Keys holding lines an engine read but did not apply (build-mechanics' generic.inactive, the Minion model's unread lines,
 // the Ignite ledger's inactive sources, dropped curses): never a contribution.
+// A hit's `ledger` is its primary component's lists; a line that lands only on another part (a converted part such as Hammer of Ash's
+// "pummel>Erosion", an Explosion) sits in that component's own lists (10 T Hammer of Ash line sweep L2, 2026-12-05: Precise: Erosion
+// Amplification's "+60.69% additional Erosion Damage" moved the build ×1.6 while its badge read "the build deals no Erosion damage").
+// Only components that deal damage (perUse > 0) count, so a line on a 0-hit or gated-off part does not read In calc.
+const COMPONENT_LINE_LISTS = ["added", "increased", "additional", "combatAdditional", "taken", "penetration", "armourPenetration", "maxOnly", "minOnly"];
+function visitDealingComponents(hit, visitList) {
+  for (const component of hit?.components || []) {
+    if (!(Number(component?.perUse) > 0)) continue;
+    for (const key of COMPONENT_LINE_LISTS) if (component[key] && typeof component[key] === "object") visitList(component[key]);
+  }
+}
 const SKIPPED_KEYS = new Set(["inactive", "inactiveSources", "unread", "unrecognized", "unsupported", "dropped", "overLimit"]);
 // Shared with src/line-coverage.js, which matches tooltip lines against the same ledgers.
 export function plannerContributions(planner) { return contributions(planner); }
@@ -149,7 +176,7 @@ function contributions(planner) {
   if (beam || !planner.activation) visit(planner.directHit?.ledger, 0, "hit damage");
   // The generic engines (talent batch T7): spell / attack hits, skill DoTs, Minions and the weapon model, so a line one of
   // them applied reads "In calc" (it read "Inactive" / "No DPS effect" when only the beam and the Ignite path were visited).
-  for (const hit of planner.skillHits || []) if (hit?.modeled) { visit(hit.ledger, 0, "hit damage"); visit(hit.rate?.castSpeedSources, 0); visit(hit.rate?.cooldownSources, 0); visit(hit.crit?.conditionalSources, 0); }
+  for (const hit of planner.skillHits || []) if (hit?.modeled) { visit(hit.ledger, 0, "hit damage"); visit(hit.rate?.castSpeedSources, 0); visit(hit.rate?.cooldownSources, 0); visit(hit.crit?.conditionalSources, 0); visitDealingComponents(hit, (list) => visit(list, 0, "hit damage")); }
   for (const dot of planner.skillDots || []) if (dot?.modeled) visit(dot.ledger, 0, "damage over time");
   for (const minion of planner.minions || []) if (minion?.modeled) visit(minion.lines, 0, "minion");
   if ((planner.skillHits || []).some((hit) => hit?.modeled && hit.rate?.speedType === "attack-speed")) {
@@ -174,7 +201,7 @@ function skillLedgerContributions(planner, skillName) {
     if (typeof node.source === "string" && value !== null) list.push({ source: node.source, value, category: node.category || "", bucket: "", text: typeof node.text === "string" ? node.text : "" });
     for (const [key, child] of Object.entries(node)) if (!["state", "profile", "setup"].includes(key) && child && typeof child === "object") visit(child, depth + 1);
   };
-  for (const hit of planner?.skillHits || []) if (hit?.name === skillName) { visit(hit.ledger, 0); visit(hit.crit?.critOnlySources, 0); visit(hit.rate?.castSpeedSources, 0); visit(hit.rate?.cooldownSources, 0); }
+  for (const hit of planner?.skillHits || []) if (hit?.name === skillName) { visit(hit.ledger, 0); visit(hit.crit?.critOnlySources, 0); visit(hit.rate?.castSpeedSources, 0); visit(hit.rate?.cooldownSources, 0); visitDealingComponents(hit, (list) => visit(list, 0)); }
   for (const minion of planner?.minions || []) if ((minion?.setupNames || []).includes(skillName)) visit(minion.lines, 0);
   return list;
 }
@@ -480,7 +507,10 @@ function incompatibleSupport(supportName, skillName, setup) {
 function terrainHeldCurse(planner, supportName, setup) {
   if (supportName !== "Terrain of Malice" || !setup?.setupKey || !planner?.pressRotation) return null;
   const input = (planner.hitRateFacts?.pressInputs?.skills || []).find((item) => item.key === setup.setupKey);
-  return input?.kind === "held" ? result("In calc", `one cast holds ${setup.name} on the dummy in its area, so it is not pressed again every ${CURSE_SECONDS} s (src/press-schedule.js: the Main Skill keeps that time); the curse's own effect is unchanged`) : null;
+  // Since 2026-12-07 (src/terrain-curse.js) a Terrain curse is pressed when its area ends, an instant cast (no time): it still frees the press time
+  // a curse without Terrain takes every 5 s.
+  const freed = input?.kind === "held" || (input?.kind === "pressed" && input.pressSeconds === 0 && /Terrain of Malice/.test(String(input.useNote || "")));
+  return freed ? result("In calc", `${setup.name} is an instant cast with Terrain of Malice, recast when its area ends, so it takes none of the Main Skill's time where it would be pressed every ${CURSE_SECONDS} s (src/press-schedule.js); the curse's own effect is unchanged`) : null;
 }
 
 // A trigger clause (an Activation Medium's trigger, a Tangle) that makes a setup the press rotation would press triggered-only (src/press-schedule.js
@@ -521,6 +551,8 @@ function classifySupport(planner, supportName, skillName, setup) {
     if (OWN_DAMAGE_OR_AREA_SUPPORTS[supportName]) return result("No DPS effect", OWN_DAMAGE_OR_AREA_SUPPORTS[supportName]);
   }
   if (role === "curse") {
+    const terrain = terrainCurseCoverage(planner, supportName, setup);
+    if (terrain) return terrain;
     const held = terrainHeldCurse(planner, supportName, setup);
     if (held) return held;
     if (CURSE_UPTIME_SUPPORTS.has(supportName)) return result("No DPS effect", "duration/cooldown only; curse uptime is already continuous");
@@ -598,6 +630,32 @@ function supportClauseEntries(planner, setup, supportName) {
   return resolveSupportEffects({ ...setup, supports: [{ ...support, enabled: true }] }, { engine: effects?.engine ?? null, specialSupportConfigs: planner?.state?.skills?.specialSupportConfigs || {} }).clauses;
 }
 
+// The build's readers of sealed Life (10 T Hammer of Ash line sweep L3, 2026-12-05: Seal Conversion on Precise: Charged Flames moved the build
+// ×1.21 while its clauses read Counted in stats). `gates`: lines that hold only while Life is sealed (record 97720264 "+X% additional damage when
+// having both Sealed Mana and Life": GetStatReserve(1001) > 0 and GetStatReserve(1301) > 0); a held Low Life / not-at-Full-Life line while the
+// Life left after sealing sets it. `amount`: lines that read the sealed share itself (per % Life sealed; per % Life lost while sealed Life is
+// the Life lost, 2026-11-05). Threshold-only and current-Life readers are not listed (no static rule settles them).
+function sealedLifeReaders(planner) {
+  const state = planner?.lineEffects?.state || {};
+  const lifeSealed = Number(state.lifeSealedPercent) > 0, manaSealed = Number(state.manaRemainingPercent) < 100;
+  // A reader counts only where its own badge moves damage (a per-Life-lost Attack Speed line on a build with no attack reads Counted in stats).
+  const moves = (text) => ["In calc", "Provisional"].includes(refineCoverage("Not modeled", text, planner));
+  const inForce = (line) => line?.active && ["In calc", "Provisional"].includes(line.status) && moves(line.text);
+  const lines = (planner?.lineEffects?.lines || []).filter(inForce);
+  const amount = [], gates = [];
+  if (lifeSealed) {
+    for (const line of lines) {
+      if (line.condition === "perLifeSealed" || (line.condition === "perLifeLost" && /sealed/i.test(String(state.lifeLostReason || "")))) amount.push(`"${line.text}" (${line.source})`);
+      else if (["lowLife", "notFullLife"].includes(line.condition) && /sealing/i.test(String(state.lifeReason || ""))) gates.push(`"${line.text}" (${line.source})`);
+    }
+    if (manaSealed) for (const line of planner?.modifierTexts || []) if (/^\+[\d.]+% additional damage when having both Sealed Mana and Life$/i.test(String(line.text || "").trim())) gates.push(`"${line.text}" (${line.source})`);
+  }
+  // A gate needs this seal only when it is the build's one Life seal (20 T Mind Control and the Trauma fixture seal Life on two Auras:
+  // switching one Seal Conversion off moved nothing).
+  const lifeSeals = (planner?.aura?.entries || []).filter((entry) => entry?.reservation?.resource === "life" && (entry.reservation.reservedPercent ?? 0) > 0).length;
+  return { amount: [...new Set(amount)], gates: [...new Set(gates)], lifeSeals };
+}
+
 function auraClauseStatus(planner, setup, supportName, clause) {
   const entry = planner?.aura?.entries?.find((item) => item.name === setup.name);
   const text = clause.text;
@@ -617,11 +675,19 @@ function auraClauseStatus(planner, setup, supportName, clause) {
     if (!lines.length) return result("Not modeled", `not read into ${setup.name}'s Sealed Mana Compensation`);
     const value = lines.map((item) => `${signed(item.percent)}%${item.additional ? " additional" : ""}`).join(", ");
     const seal = `${setup.name}'s own Sealed Mana Compensation ${round(smc.ownPercent)}%: its ${entry.reservation?.resource === "life" ? "Life" : "Mana"} seal (${round(entry.reservation?.reservedPercent ?? 0)}% reserved)`;
-    return smc.auraEffectPerPercent
-      ? result("In calc", `${value} → ${seal} and its Aura Effect (${signed(smc.auraEffectPerPercent)}% Aura Effect per 1% Sealed Mana Compensation: ${signed(smc.auraEffectPercent)}%)`)
+    if (smc.auraEffectPerPercent) return result("In calc", `${value} → ${seal} and its Aura Effect (${signed(smc.auraEffectPerPercent)}% Aura Effect per 1% Sealed Mana Compensation: ${signed(smc.auraEffectPercent)}%)`);
+    // The seal's size has a reader when the Aura seals Life and a per-%-Life-sealed or per-%-Life-lost line reads it.
+    const amount = entry.reservation?.resource === "life" ? sealedLifeReaders(planner).amount : [];
+    return amount.length
+      ? result("In calc", `${value} → ${seal}, which ${amount.join("; ")} read${amount.length === 1 ? "s" : ""}`)
       : result("Counted in stats", `${value} → ${seal}; the build has no line that turns it into damage`);
   }
-  if (/Replaces Sealed Mana .*Sealed Life/i.test(text)) return result("Counted in stats", `${setup.name} seals Life instead of Mana (${round(entry.reservation?.reservedPercent ?? 0)}% reserved); Full Life and "Life sealed" lines read the sealed Life`);
+  if (/Replaces Sealed Mana .*Sealed Life/i.test(text)) {
+    const readers = sealedLifeReaders(planner);
+    const all = [...(readers.lifeSeals === 1 ? readers.gates : []), ...readers.amount];
+    if (all.length && entry.reservation?.resource === "life" && (entry.reservation?.reservedPercent ?? 0) > 0) return result("In calc", `${setup.name} seals Life instead of Mana (${round(entry.reservation?.reservedPercent ?? 0)}% reserved), which ${all.join("; ")} read${all.length === 1 ? "s" : ""}`);
+    return result("Counted in stats", `${setup.name} seals Life instead of Mana (${round(entry.reservation?.reservedPercent ?? 0)}% reserved); Full Life and "Life sealed" lines read the sealed Life`);
+  }
   if (/other allies/i.test(text)) return entry.alliesExcluded && (planner?.minions || []).some((minion) => minion?.modeled) ? result("In calc", `${setup.name}'s buff does not reach your Minions (allies; src/aura-damage.js auraAllyMinionLines, provisional)`) : result("No DPS effect", "allies only; no Minion is modeled in this build");
   // A Focus Aura with its own hits (Acuteness / Thunder / Corrosion / Ice Focus: src/skill-hit-profiles.js rate models) deals damage, so
   // its damage clauses keep their own status (batch 7 damage fixes 2026-10-28: Acuteness Focus: Sharpening's and Thunder Focus: Tremor's
@@ -673,6 +739,33 @@ function aegisClauseStatus(planner, supportName, clause) {
 }
 
 const DAMAGING_AILMENT_KEYS = ["ignite", "trauma", "wilt"];
+// A support's speed or cooldown clause on a skill whose uses it cannot change (10 T Hammer of Ash line sweep L7 / L9, 2026-12-05; each ×1
+// exactly on leave-one-out): a Main Skill cast only by Blast Nova's bombs (src/skill-hit-model.js rate.bombs: the throws read the character's
+// Attack Speed, record 4881501's node 114 has no tags, so the supported skill's own speed lines reach no throw); a skill with a fixed use time
+// (rate.speedType "fixed"); a cooldown on a skill pressed for its damage windows less often than its cooldown before any reduction
+// (rate.rotation.pressEverySeconds ≥ rate.cooldownSeconds), unless the skill's own Empower buff is cast on its cooldown (src/empower-buffs.js).
+function useCadenceClauseStatus(planner, setup, clause, keep) {
+  if (!["speed", "cooldown"].includes(clause.family) || !["In calc", "Provisional"].includes(keep.status) || !setup) return null;
+  const hits = (planner?.skillHits || []).filter((hit) => hit.modeled && hit.setupKey === setup.setupKey);
+  if (!hits.length) return null;
+  if (clause.family === "speed") {
+    if (clause.kind === "castFrequency") return null;
+    if (hits.every((hit) => hit.rate?.bombs)) return result("No DPS effect", `${setup.name} is cast only by Blast Nova's bombs: the throws read the character's Attack Speed bonuses (record 4881501, node 114 with no tags), so the supported skill's own speed lines reach no throw`);
+  }
+  // Only a skill pressed for its damage windows (rate.rotation) with no Empower buff of its own: an Empower buff is cast on the skill's own
+  // cooldown and use (Speed Phantom: Quick Mobility moved the 10 T Barrier Burst build ×1.08), and an unpressed skill's speed can gate other
+  // casts (Barrier Burst's Spell Burst frames).
+  const empowerBuff = (planner?.empowerEffects?.entries || []).some((entry) => entry?.active && !entry.item && (entry.setupKey === setup.setupKey || entry.skill === setup.name));
+  if (empowerBuff) return null;
+  // A Mobility skill the planner does not press (src/press-schedule.js notPressed: it keeps no damage window) has no use to speed up or recover.
+  if (planner?.pressRotation?.bySetup?.[setup.setupKey]?.notPressed) return result("No DPS effect", `${setup.name} is not pressed (it keeps no damage window), so its use time and cooldown change nothing`);
+  const press = (hit) => Number(hit.rate?.rotation?.pressEverySeconds) || 0;
+  if (!hits.every((hit) => press(hit) > 0)) return null;
+  if (clause.family === "speed") return hits.every((hit) => hit.rate?.speedType === "fixed") ? result("No DPS effect", `${setup.name} has a fixed use time (${round(hits[0].rate?.useTimeSeconds ?? 0)} s) and is pressed every ${round(press(hits[0]))} s for its damage windows: Attack and Cast Speed change neither`) : null;
+  if (hits.every((hit) => press(hit) > 0 && Number(hit.rate?.cooldownSeconds) > 0 && press(hit) >= Number(hit.rate.cooldownSeconds) - 1e-9)) return result("No DPS effect", `${setup.name} is pressed every ${round(press(hits[0]))} s for its damage windows, longer than its ${round(hits[0].rate.cooldownSeconds)} s cooldown before any reduction: Cooldown Recovery Speed changes no press`);
+  return null;
+}
+
 function refineSupportClause(planner, setup, supportName, clause, base) {
   const keep = result(clause.status, clause.reason || "");
   const noEngine = NO_ENGINE_REASON.test(clause.reason || "");
@@ -681,6 +774,8 @@ function refineSupportClause(planner, setup, supportName, clause, base) {
   if (skillName === AEGIS_OF_FIRE) return aegisClauseStatus(planner, supportName, clause);
   const recallBadge = yougaRecallClauseStatus(planner, setup, clause, keep);
   if (recallBadge) return recallBadge;
+  const cadence = useCadenceClauseStatus(planner, setup, clause, keep);
+  if (cadence) return cadence;
   // "+N Max Charges for the supported skill" (record 200000372: field 2006020 on this skill; Magic Dash) on a Mobility skill the planner does
   // not press (src/press-schedule.js: it keeps no damage window, so it takes none of your time and deals nothing): nothing reads its charges
   // (only Aim's charges and an Empower per-charge Effect do), so No DPS effect (build-12t review B2, 2026-11-30). A pressed or otherwise
@@ -748,10 +843,12 @@ function refineSupportClause(planner, setup, supportName, clause, base) {
     if (speedHit && speedHit.projectileSpeed.sources.some((line) => line.source === clause.source && line.text === clause.text)) return result("In calc", `joins ${skillName}'s +${round(speedHit.projectileSpeed.increasedPercent)}% increased Projectile Speed, which ${speedHit.projectileSpeed.converters.map((line) => `${line.source} (${line.share}%)`).join(", ")} turns into ${speedHit.projectileSpeed.lines.map((line) => line.text.split(" (")[0]).join(", ")}`);
   }
   if (setup?.role === "curse" && noEngine) {
+    const terrain = terrainCurseCoverage(planner, supportName, setup, clause);
+    if (terrain) return terrain;
     const held = /persistently|instant-cast/i.test(clause.text) ? terrainHeldCurse(planner, supportName, setup) : null;
     if (held) return held;
     if (/^[+-]?\d+(?:\.\d+)?% (?:additional )?Curse Effect/i.test(clause.text)) return base.status === "In calc" ? result("In calc", base.reason) : result("Not modeled", "curse effect from supports is not applied");
-    return result("No DPS effect", ["trigger", "cooldown", "duration"].includes(clause.family) ? "duration/cooldown only; curse uptime is already continuous" : ["additional", "increased"].includes(clause.family) ? "applies only to the supported skill's own damage; the curse deals none" : "curse area / cast behaviour only; curse uptime is already continuous");
+    return result("No DPS effect", ["trigger", "cooldown", "duration"].includes(clause.family) ? "duration/cooldown only; curse uptime is already continuous" : ["additional", "increased"].includes(clause.family) ? "applies only to the supported skill's own damage; the curse deals none" : "curse area / cast behaviour only: the dummy stands inside the area (best case)");
   }
   const hit = (planner?.skillHits || []).find((item) => item.name === skillName && item.modeled);
   if (hit && /no Sentries are within/i.test(clause.text)) return result("No DPS effect", `the model keeps ${skillName}'s Sentry deployed for the whole window anyway (recast on expiry; best case), so the automatic re-deploy changes no figure`);

@@ -1,6 +1,7 @@
 // Markup for the "Import from game" dialog (src/app.js wires it). Pure functions: rows and reports come from
 // src/game-log-import.js and carry no account data.
 import { escapeHtml } from "./html.js";
+import { GAME_LOG_LOGGING_OFF_MESSAGE } from "./game-log-import.js";
 
 const SECTION_LABELS = { character: "Character", gear: "Gear", talents: "Talents", skills: "Skills", slates: "Slates", pacts: "Pacts", hero: "Hero traits and memories" };
 const pad = (value) => String(value).padStart(2, "0");
@@ -17,6 +18,7 @@ const BACKUP_HINT = "pick a UE_game-backup-*.log file from the same folder.";
 export const GAME_LOG_FILE_MESSAGES = {
   ok: "",
   "no-login": `No character data in this log yet. Log in to a character in game, then choose UE_game.log again, or ${BACKUP_HINT}`,
+  "logging-off": GAME_LOG_LOGGING_OFF_MESSAGE,
   writing: `The game is still writing the character data to this log. Wait a few seconds, then choose UE_game.log again, or ${BACKUP_HINT}`,
   unreadable: `The browser could not read this file. If the game is running, it is still writing UE_game.log: choose it again (or close the game first), or ${BACKUP_HINT}`,
   "unknown-format": `This file could not be read as a game log. Choose UE_game.log, or ${BACKUP_HINT}`
@@ -41,6 +43,7 @@ export function gameLogFileDetails(read, fileName = "") {
   else if (read?.status !== "ok" || details.incompleteDumps) {
     const parts = [`game log, ${plural(details.logins || 0, details.incompleteDumps ? "complete character login" : "character login")}`];
     if (details.incompleteDumps) parts.push(`${details.incompleteDumps} still being written`);
+    if (details.loginsWhileLoggingOff) parts.push(`${plural(details.loginsWhileLoggingOff, "login")} while the game's logging was off`);
     if (details.skippedDumps) parts.push(`${plural(details.skippedDumps, "login")} could not be parsed`);
     if (details.scanError) parts.push(`scan failed (${details.scanError})`);
     text = parts.join(", ");

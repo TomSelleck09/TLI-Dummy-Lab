@@ -106,18 +106,24 @@ const DEFINITIONS = [
   // hit) needs about 2.2 hit-equivalents per attack with the Demolisher Pummel's 1.48. Pummel + one Explosion on the same enemy
   // (reference data: "the pummel and explosion can hit the same enemy; Shotgun falloff 70%"): by the client's repeat multiplier (user
   // decision 2026-11-05) the 70% is the share lost, so the Explosion keeps 30%: 529 (−13.4% against run 1's 611, −18.2% against
-  // run 2's ≈647); the 2026-10-12 reading (Explosion keeps 70%) gave 648 (+6.1%, +0.1%), the Pummel alone 440. Kept, not the
-  // client's structure (open question shotgun-brother-group-none, 2026-11-08): Split 758458 has no Explosion in a plain attack (the
-  // Pummel, rule in brother group −1 with no table, 100%, and the Ember Projectiles, row 12, group 2 with bHitBrother 0: at most one
-  // per target, 100%); the Explosions (row 11) come only from an attack that consumes a Demolisher Charge, where the Pummel and up to
-  // 4 bullet-hit Explosions (1 + 3 repeats) all share brother group 1, table 30: the first 100%, each later one 30%.
+  // run 2's ≈647); the 2026-10-12 reading (Explosion keeps 70%) gave 648 (+6.1%, +0.1%), the Pummel alone 440. Since 2026-12-05 (G7
+  // below) the client's structure: Split 758458 has no Explosion in a plain attack (the Pummel, rule in brother group −1 with no table,
+  // 100%, and the Ember Projectiles, row 12, group 2 with bHitBrother 0: at most one per target); the Explosions (row 11) come only from
+  // an attack that consumes a Demolisher Charge, where the Pummel and the Explosions share brother group 1, table 30: 499.5 on the run.
   { name: "Hammer of Ash", delivery: "attack-melee", demolisher: DEMOLISHER, useRefdataTiming: true,
     timingFallback: { useTime: 1, speedType: "attack-speed", cooldown: 0, cdTimes: 0, source: "observed: one attack per weapon interval (Hammer of Ash Lv16 run 2026-10-12: panel 1.50/s, 298 DPS = 193.6 × 1.5 × 1.025); the Split 758458 / reference data 0.2 s is not the attack interval" },
     weaponScaling: { baseTypes: ["Physical"], restriction: restriction("Limited to swords, axes, hammers, cudgels, tin staffs, and unarmed") },
     conversion: convert("Fire"),
     components: [
       { key: "pummel", label: "Pummel", groupId: 11, perUse: 1, demolisher: ASH_DEMOLISHER, ...text("one Pummel per attack (game description: a circular area slam, radius 200); the Lv16 run's floating ~610 hit is the Demolisher Pummel (193.6 × 3.15)") },
-      { key: "explosion", label: "Explosion", groupId: 12, perUse: 0.3, basis: "observed", note: "Reference data: the pummel and the explosion can hit the same enemy with a 70% Shotgun falloff, the share lost by the client's repeat multiplier (user decision 2026-11-05): one Explosion per attack at ×0.3 as the second hit on the dummy (group 12 is the projectile-hit row; the reference data's Explosion line has no further game group). The Lv16 run (611 / ≈647 over 20 s) reads Pummel + 0.3 Explosion = 529 (−13.4% / −18.2%; the 2026-10-12 ×0.7 gave 648, +6.1% / +0.1%) against the Pummel alone 440; whether Demolisher also boosts the Explosion is open. Open question shotgun-brother-group-none: by Split 758458 the Explosions (row 11) come only from an attack that consumes a Demolisher Charge, sharing brother group 1 (table 30) with its Pummel (690 with 4 landing and the +215%, 519 without), and a plain attack's Pummel rule is in group −1." }
+      // The Explosions (10 T Hammer of Ash audit G7, user-approved 2026-12-04; provisional, open question shotgun-brother-group-none): only an
+      // attack that consumes a Demolisher Charge makes them (Split 758458's enhanced reaction: its Ember Projectiles deal nothing themselves and
+      // set off an Explosion each on hit, row 11, bHitParent 1). Each consuming attack makes 3 (1 base + the skill's own 2 Ember Projectiles) +
+      // 1 per extra Projectile Quantity (user-approved). Every Explosion's hit rule is in brother group 1 with table 30, and so is the enhanced
+      // Pummel's rule, which hits first: by the client's repeat multiplier each Explosion keeps 30% on one dummy (the user's reading, the first
+      // Explosion at 100%, would need the Pummel outside that group; the records put it inside). The +215% stays on the Pummel
+      // (hammer-of-ash-explosion-demolisher-bonus).
+      { key: "explosion", label: "Explosion", groupId: 11, perUse: { consumingExplosions: { base: 3, keep: 0.3, perExtraProjectile: 1, afterPummel: true } }, demolisher: { gated: true }, basis: "game data (partial)", note: "Split 758458: a charge-consuming attack's Ember Projectiles each set off an Explosion (row 11, brother group 1, table 30, the enhanced Pummel's group too): 3 + 1 per extra Projectile Quantity, each keeping 30% after the Pummel's first hit (10 T Hammer of Ash audit G7; provisional). A plain attack makes none." }
     ],
     notes: [CONVERSION_NOTE("Hammer of Ash", "Fire"), "Hammer of Ash: the game description (group 11) reads 50% Physical→Fire; the reference data's 100% is used (the run's 194 per Pummel = 130 × 304% × 0.7 × 0.7 confirms Fire mitigation). The 3 Ember Projectiles fly outward from the slam and are not counted on a single dummy (observed)."] },
   { name: "Focused Slash", delivery: "attack-melee", fervorBonus: { every: 1, percent: 0.4 }, weaponScaling: { baseTypes: ["Physical"], restriction: restriction("Limited to swords, axes, and hammers") },

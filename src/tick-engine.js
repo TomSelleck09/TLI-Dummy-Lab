@@ -164,12 +164,22 @@ export function scaledGateReady(gate, frame, baseSeconds, speedFactor) {
 export function createCollector(windowSeconds = RECENT_WINDOW_SECONDS) {
   return { frames: fixedIntervalFrames(windowSeconds), entries: [], head: 0, total: 0 };
 }
-export function collectorAdd(collector, frame, value = 1) {
-  collector.entries.push({ frame, value });
+// An entry may carry its own life in frames (`frames`: Numbed layers of another duration, Feline Figure's under Electroplated Motif); then the
+// collector prunes every entry by its own life (`mixed`), not only from the head.
+export function collectorAdd(collector, frame, value = 1, frames = null) {
+  if (frames != null && frames !== collector.frames) { collector.entries.push({ frame, value, frames }); collector.mixed = true; }
+  else collector.entries.push({ frame, value });
   collector.total += value;
 }
 export function collectorPrune(collector, frame) {
   const { entries, frames } = collector;
+  if (collector.mixed) {
+    let total = 0;
+    const kept = [];
+    for (let index = collector.head; index < entries.length; index += 1) { const entry = entries[index]; if (frame - entry.frame < (entry.frames ?? frames)) { kept.push(entry); total += entry.value; } }
+    collector.entries = kept; collector.head = 0; collector.total = kept.length ? total : 0;
+    return;
+  }
   while (collector.head < entries.length && frame - entries[collector.head].frame >= frames) collector.total -= entries[collector.head++].value;
   if (collector.head > 512) { entries.splice(0, collector.head); collector.head = 0; }
   // Whole-window sums stay exact when the window empties.
@@ -531,6 +541,10 @@ function rollAccumulator(world, effect, origin) {
   let state = world.accumulators.get(effect.key);
   if (!state) { state = { sum: 0, gate: newGate(), fires: 0 }; world.accumulators.set(effect.key, state); }
   if (effect.requiresAny && !effect.requiresAny.some((key) => buffStacks(world, key) > 0)) return;
+  // A roll gated on a collector (Numbed's layers, src/tick-layers.js numbedLayer): `unlessCollector` only while it holds nothing (a Numbed chance
+  // inflicts on a clean dummy only), `requiresCollector` only while it holds something (the per-attacker store fills while the dummy is Numbed).
+  if (effect.unlessCollector && (world.collectors.get(effect.unlessCollector)?.total || 0) > 1e-12) return;
+  if (effect.requiresCollector && !((world.collectors.get(effect.requiresCollector)?.total || 0) > 1e-12)) return;
   if (effect.gate && !fixedGateReady(state.gate, world.frame, effect.gate.fixedSeconds)) return;
   state.sum += effect.probability;
   if (state.sum < 1 - 1e-9) return;
@@ -803,7 +817,8 @@ function expiringLayers(world, spec, dot) {
   }
   const { stacks } = dot;
   let at = dot.head, base = 0, held = 0;
-  for (; at < stacks.length && world.frame >= stacks[at].expiryFrame; at += 1) { base += stacks[at].weight * stacks[at].value; held += stacks[at].weight; }
+  // A layer a buff area's teardown removed (`cut`, effect "area") settles its last tick in full: no remainder (2026-12-07).
+  for (; at < stacks.length && world.frame >= stacks[at].expiryFrame; at += 1) if (!stacks[at].cut) { base += stacks[at].weight * stacks[at].value; held += stacks[at].weight; }
   if (at === dot.head) return null;
   let none = 1;
   for (let other = at; other < stacks.length && none > 0; other += 1) none *= 1 - Math.min(1, stacks[other].weight);
@@ -845,7 +860,7 @@ function snapshotDotAmount(world, path, dot, fresh, expiring = null) {
   // The group of this tick holds the moved successes (settling now) and the fresh runs (settling from the next tick): only the fresh base waits.
   // An expiring layer keeps its share of this tick (expiringLayers).
   if (dot.chain) { dot.groups.forEach((group, index) => { total += (group.base * group.scale - (fresh && group.frame === world.frame ? dot.freshBase : 0)) * (expiring && index < expiring.groups ? expiring.share : 1) * valueOf(group.snap ?? null); }); }
-  else if (dot.stacks) { const shared = dot.snap !== undefined, until = freshStacks(world, dot).from; for (let at = dot.head; at < until; at += 1) { const stack = dot.stacks[at]; total += stack.weight * stack.value * (expiring && at < expiring.until ? expiring.share : 1) * valueOf(shared ? dot.snap : stack.snap ?? null); } }
+  else if (dot.stacks) { const shared = dot.snap !== undefined, until = freshStacks(world, dot).from; for (let at = dot.head; at < until; at += 1) { const stack = dot.stacks[at]; total += stack.weight * stack.value * (expiring && at < expiring.until && !stack.cut ? expiring.share : 1) * valueOf(shared ? dot.snap : stack.snap ?? null); } }
   else total = dotBase(dot) * valueOf(dot.snap ?? null);
   return total * FRAME_SECONDS;
 }
@@ -1056,6 +1071,25 @@ function flushReaps(world, dotDealt) {
   }
 }
 
+// A buff area's adds (effect "area"): fired as any effects, the stacks they pushed kept as the area's live layers (one area holds one layer at a
+// time, so the last add's), which a replacing recast cuts.
+function fireAreaEffects(world, area, effects = [], origin) {
+  const keys = [...new Set(effects.filter((item) => item.kind === "ailment").map((item) => item.ailment))];
+  const before = keys.map((key) => { const record = world.dots.get(key); return { key, record, length: record?.stacks?.length ?? 0 }; });
+  fireEffects(world, effects, origin);
+  const live = [];
+  for (const { key, record, length } of before) {
+    const now = world.dots.get(key);
+    if (now?.stacks) live.push(...now.stacks.slice(now === record ? length : 0));
+  }
+  if (live.length) area.live = live;
+}
+// The replaced area's live layers end on `lastFrame` (they settle it, then expire): removed, no remainder (`cut`).
+function cutAreaLayers(area, lastFrame) {
+  if (!Number.isFinite(lastFrame)) return;
+  for (const stack of area.live || []) if (stack.expiryFrame > lastFrame) { stack.expiryFrame = lastFrame; stack.cut = true; }
+}
+
 function fireEffects(world, effects = [], origin) {
   for (const effect of effects) {
     switch (effect.kind) {
@@ -1109,7 +1143,7 @@ function fireEffects(world, effects = [], origin) {
         countReapUse(world, effect.reap);
         break;
       case "collect":
-        collectorAdd(world.collectors.get(effect.collector), world.frame, effect.value ?? 1);
+        collectorAdd(world.collectors.get(effect.collector), world.frame, effect.value ?? 1, effect.seconds != null ? fixedIntervalFrames(effect.seconds) : null);
         break;
       case "event":
         // No damage of its own, but the same place in the tick as a hit (a follower strike whose damage is carried as averaged).
@@ -1133,10 +1167,16 @@ function fireEffects(world, effects = [], origin) {
         note(world, "cooldownReduced", { seconds: effect.seconds, by: origin });
         break;
       case "area": {
-        // A Terra's buff area (src/area-dot-layers.js, S1): it replaces the previous area of its key (one at a time), which stops checking; the
-        // layers it added stay and tick to their own ends. The new area's creation check adds its layer now; later checks run in the Buff stage.
-        world.areas.set(effect.area, { effect, origin, startFrame: world.frame, lastAddFrame: world.frame, checks: new Set(effect.checks) });
-        fireEffects(world, effect.effects, origin);
+        // A Terra's buff area (src/area-dot-layers.js, S1): it replaces the previous area of its key (one at a time), which stops checking. The
+        // replaced area's teardown removes its live layer `removalTicks` ticks after this frame (2026-12-07, user decision: the recast destroys the
+        // old area entity; nothing settled; Infinity keeps the 2026-11-13 reading, the layer ticking to its end). The cut lands before the new
+        // layer is pushed, so the stacks keep their expiry order. The new area's creation check adds its layer now; later checks run in the Buff
+        // stage.
+        const old = world.areas.get(effect.area);
+        if (old) cutAreaLayers(old, world.frame + (effect.removalTicks ?? Infinity));
+        const area = { effect, origin, startFrame: world.frame, lastAddFrame: world.frame, checks: new Set(effect.checks), live: [] };
+        world.areas.set(effect.area, area);
+        fireAreaEffects(world, area, effect.effects, origin);
         note(world, "area", { area: effect.area, by: origin });
         break;
       }
@@ -1370,7 +1410,7 @@ const STAGES = {
       if (offset >= area.effect.lifeFrames) { world.areas.delete(key); continue; }
       if (offset <= 0 || !area.checks.has(offset) || world.frame < area.lastAddFrame + area.effect.layerFrames) continue;
       area.lastAddFrame = world.frame;
-      fireEffects(world, area.effect.readd, area.origin);
+      fireAreaEffects(world, area, area.effect.readd, area.origin);
     }
   },
   // 7. Attack: hit records, read after this tick's expiries.
@@ -1540,11 +1580,12 @@ export const firstHitTimeline = (run) => ({ ...run, firstDamageSeconds: Number.i
  *   with a `busEvent` raises that event, each DoT record dealt raises its DoT's event (the bus knows which are yours) in the share of the tick it is
  *   on the dummy (`record.presence`), and each Reap its Reap event (its spec's `holder`) in the share that fired
  * Effects: { kind: "hit", path, count, weight (a use's share, for the trace), onHit, landings (a Minion hit's landings for the trigger bus, W10 step 3c) } | { kind: "event", effects } | { kind: "buff", buff, seconds, stacks, maxStacks, layered (each gain its own layers and timers, the oldest out at the cap: the Blessings) } |
- * { kind: "dot", dot, seconds } | { kind: "collect", collector, value } | { kind: "delay", seconds, effects } |
- * { kind: "chance", key, probability, gate: { fixedSeconds }, requiresAny: [buff], effects } | { kind: "reduceCooldowns", seconds } |
+ * { kind: "dot", dot, seconds } | { kind: "collect", collector, value, seconds (an entry's own life; default the collector's window) } | { kind: "delay", seconds, effects } |
+ * { kind: "chance", key, probability, gate: { fixedSeconds }, requiresAny: [buff], unlessCollector, requiresCollector, effects } | { kind: "reduceCooldowns", seconds } |
  * { kind: "use", event, units } (a skill use for the trigger bus, W10 step 3b) | { kind: "consume", buff, stacks } | { kind: "ailment", ailment, key, chance, notActiveChance, attempts, stream, stacks, value, reapUses: [reap key] } |
- * { kind: "reapUse", reap } | { kind: "area", area, checks: [frame offsets], lifeFrames, layerFrames, effects, readd } (a buff area replacing the previous
- *   one of its key: `effects` at its creation, `readd` at each later check once its last layer has ended; src/area-dot-layers.js).
+ * { kind: "reapUse", reap } | { kind: "area", area, checks: [frame offsets], lifeFrames, layerFrames, effects, readd, removalTicks } (a buff area replacing the previous
+ *   one of its key: `effects` at its creation, `readd` at each later check once its last layer has ended, the replaced area's live layer removed
+ *   `removalTicks` ticks after the recast frame (Infinity or absent: it ticks to its end); src/area-dot-layers.js).
  * { kind: "areaStream", stream, everySeconds, count, effect } (a held area's ticks: `effect`, a hit or an event, every `everySeconds` from one
  *   interval in, `count` ticks, a fractional last one scaled; a new stream of the same key replaces it and the run part of its next tick lands
  *   as damage only).

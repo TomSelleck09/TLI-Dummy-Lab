@@ -380,8 +380,9 @@ const ALTERNATE = {
   "Thunderbolt Overload": { read: (ctx, effect) => {
     const splits = parabolicSplitBonus(ctx), own = Math.min(150 * effect, 50 * effect * splits.total), build = numbedEffectPercent(ctx.modifierTexts);
     return { lines: [{ text: "+50% additional Lightning Damage", settle: (env) => {
-      const held = 10, per = (effectPercent) => 5 * (1 + effectPercent / 100);
+      // The dummy's held stacks from the other sources (src/numbed-stacks.js, 2026-12-07), else its own node 347 stacks on every hit: the cap.
       const other = Number(env.target?.numbedStacks) > 0;
+      const held = other ? Math.min(10, Number(env.target.numbedStacks)) : 10, per = (effectPercent) => 5 * (1 + effectPercent / 100);
       const value = other ? ((1 + held * per(build + own) / 100) / (1 + held * per(build) / 100) - 1) * 100 : held * per(build + own);
       return value > 0 ? { text: `+${round(value)}% additional Lightning Damage`, working: other ? `the dummy is already Numbed: its own Numbed Effect +${round(own)}% (+${round(50 * effect)}% per +1 Parabolic Projectile Split Quantity × ${splits.total}, up to +${round(150 * effect)}%) makes its Numbed the stronger: ${held} stacks × ${round(per(build + own))}% vs × ${round(per(build))}% (game recipes 2998709 / 3602981; provisional)` : `guaranteed Numbed on hit, held at ${held} stacks × 5% × (1 + ${round(build)}% build Numbed Effect + ${round(own)}% own: +${round(50 * effect)}% per +1 Parabolic Projectile Split Quantity × ${splits.total}) = +${round(value)}% Lightning Damage taken, on this skill's Lightning hits (game recipes 2998709 / 3602981; provisional)` } : null;
     } }], reason: "the dummy is already Numbed at the cap and the skill has no Parabolic Projectile Split Quantity bonus to make its Numbed stronger" };

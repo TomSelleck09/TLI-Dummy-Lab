@@ -161,9 +161,23 @@ export function scanGameLog(text, { accountGroups = new Map(), characterGroups =
   const tail = partialTail ? lines.pop() : "";
   const dumps = [], changes = [], attributeSnapshots = [];
   let incompleteDumps = tail?.includes(DUMP_HEADER) ? 1 : 0, skippedDumps = 0;
+  // The client can turn its log off at startup ("Log@ SetAllLogsOff!"; the user turns it on again in the game settings:
+  // "Log@ SetAllLogsOn!"). The dump is only written at login, so a login while the log is off leaves none. A login is
+  // its "SelectRoleNetMgr:_UserLoginStep" / "_GetRoleStep" lines (still printed while the log is off), one login until
+  // the next "LevelMgr@ EnterLevel" or dump header. Counts only; no log text is kept.
+  let logsOn = true, logsOffSeen = false, loginOpen = false, loginsWhileOff = 0;
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
+    if (line.includes("Log@ SetAllLogsOff!")) { logsOn = false; logsOffSeen = true; continue; }
+    if (line.includes("Log@ SetAllLogsOn!")) { logsOn = true; continue; }
+    if (line.includes("SelectRoleNetMgr:_GetRoleStep") || line.includes("SelectRoleNetMgr:_UserLoginStep")) {
+      if (!loginOpen && !logsOn) loginsWhileOff += 1;
+      loginOpen = true;
+      continue;
+    }
+    if (line.includes("LevelMgr@ EnterLevel")) { loginOpen = false; continue; }
     if (line.includes(DUMP_HEADER)) {
+      loginOpen = false;
       const stamp = stampIso(line);
       let start = index + 1;
       while (start < lines.length && start <= index + 4 && !/^[+|]/.test(lines[start])) start += 1;
@@ -201,7 +215,7 @@ export function scanGameLog(text, { accountGroups = new Map(), characterGroups =
     dump.changesAfter = changes.filter((change) => change.stamp > dump.stamp && (!later || change.stamp < later)).length;
     dump.attributeSnapshotAfter = attributeSnapshots.some((stamp) => stamp > dump.stamp && (!later || stamp < later));
   }
-  return { dumps: result, changeEvents: changes.length, incompleteDumps, skippedDumps };
+  return { dumps: result, changeEvents: changes.length, incompleteDumps, skippedDumps, loggingOff: { seen: logsOffSeen, loginsWhileOff } };
 }
 
 /**
@@ -239,6 +253,9 @@ export function linkCharactersByGear(dumps) {
 }
 
 // ---------------------------------------------------------------- reading a chosen file (browser) and decoding
+
+/** Shown when the only logins in the log(s) happened while the game's logging was off (no dump was written). */
+export const GAME_LOG_LOGGING_OFF_MESSAGE = "The game's logging was off when you logged in, so the log has no character data. Turn on Log in the game settings, then log in to your character again (or restart the game) and reopen this dialog.";
 
 /** Above this size only the end of a chosen log is read (a JavaScript string cannot hold much more). */
 export const GAME_LOG_READ_LIMIT_BYTES = 256 * 1024 * 1024;
@@ -304,6 +321,8 @@ const errorName = (error) => (error && typeof error.name === "string" && error.n
  *   SecurityError, AbortError). Only the read itself gives this status; decoding and scanning problems never do.
  * - "ok": at least one complete player-data dump (an incomplete newest one is left out and counted in incompleteDumps).
  * - "writing": no complete dump, and one is still being written at the end of the log.
+ * - "logging-off": no complete dump, and a login happened while the game's logging was off (SetAllLogsOff), so the
+ *   log holds no character data for it (GAME_LOG_LOGGING_OFF_MESSAGE).
  * - "no-login": a game log (UE log markers) with no player-data dump.
  * - "unknown-format": no game-log markers (details.kind: "empty", "binary" or "text").
  * A file past `maxBytes` is read from its end (`partial`). The live log's trailing partial line and a dump with nothing
@@ -335,8 +354,8 @@ export async function readGameLogFile(file, { maxBytes = GAME_LOG_READ_LIMIT_BYT
   try { scan = scanGameLog(text, { ...scanOptions, partialTail: true }); } catch (error) { scanError = errorName(error); }
   text = null;
   const gameLog = markers || Boolean(scan?.dumps.length || scan?.incompleteDumps);
-  const counts = { gameLog, kind, logins: scan?.dumps.length || 0, incompleteDumps: scan?.incompleteDumps || 0, skippedDumps: scan?.skippedDumps || 0, ...(scanError ? { scanError } : {}) };
-  const status = scan?.dumps.length ? "ok" : scan?.incompleteDumps ? "writing" : gameLog ? "no-login" : "unknown-format";
+  const counts = { gameLog, kind, logins: scan?.dumps.length || 0, incompleteDumps: scan?.incompleteDumps || 0, skippedDumps: scan?.skippedDumps || 0, loginsWhileLoggingOff: scan?.loggingOff?.loginsWhileOff || 0, ...(scanError ? { scanError } : {}) };
+  const status = scan?.dumps.length ? "ok" : scan?.incompleteDumps ? "writing" : scan?.loggingOff?.loginsWhileOff ? "logging-off" : gameLog ? "no-login" : "unknown-format";
   return result(status, scan, counts);
 }
 
@@ -449,7 +468,7 @@ const RANGE = /\((-?\d+(?:\.\d+)?)\s*[–-]\s*(-?\d+(?:\.\d+)?)\)/g;
 const NUMBER = /-?\d+(?:\.\d+)?/g;
 /** Comparison key for two affix texts: ranges normalised, spacing and line separators ignored. */
 export const affixSignature = (text) => String(text || "").replace(RANGE, "($1–$2)").replace(/[\s·;|]+/g, "").toLowerCase();
-const statSignature = (text) => String(text || "").replace(RANGE, "#").replace(NUMBER, "#").replace(/[\s·;|]+/g, "").replace(/[+-]#/g, "#").toLowerCase();
+export const statSignature = (text) => String(text || "").replace(RANGE, "#").replace(NUMBER, "#").replace(/[\s·;|]+/g, "").replace(/[+-]#/g, "#").toLowerCase();
 const formatNumber = (value) => String(Math.round(Number(value) * 10000) / 10000);
 const argsOf = (affix) => entries(affix?.DynArgs).map(Number).filter(Number.isFinite);
 
@@ -1152,7 +1171,7 @@ function resolveSkills(tree, others, idMap, report, state) {
 
 // The crafter's art for a god's planner shape (src/app.js craftedSlateIcon / the crafter's shape buttons).
 const GOD_SLATE_CAPTURES = { hunting: "goddess-of-hunting", knowledge: "goddess-of-knowledge", machines: "god-of-machines", might: "god-of-might", war: "god-of-war" };
-const craftedSlateIconPath = (godKey, index) => `./src/assets/tli/slates/game-captures/${index ? `${godKey}-${["Z1", "L1", "O1", "T1"][index]}.png` : godKey === "deception" ? "goddess-of-deception-divinity.webp" : `${GOD_SLATE_CAPTURES[godKey]}.svg`}`;
+export const craftedSlateIconPath = (godKey, index) => `./src/assets/tli/slates/game-captures/${index ? `${godKey}-${["Z1", "L1", "O1", "T1"][index]}.png` : godKey === "deception" ? "goddess-of-deception-divinity.webp" : `${GOD_SLATE_CAPTURES[godKey]}.svg`}`;
 const CRAFTED_DIRECTION_RULE = `A crafted Divinity Slate with no logged Direction is read as direction ${DEFAULT_GAME_DIRECTION}, the game's default turn (the dump never prints Direction 0; this reading fits both 2026-10-19 boards)`;
 const LEGENDARY_DIRECTION_RULE = `A legendary Divinity Slate with no logged Direction is read as direction ${DEFAULT_GAME_DIRECTION} (its planner drawing turned half way round), as for crafted slates; not yet seen on a multi-cell legendary slate`;
 const UNCALIBRATED_ANCHOR_RULE = "Slates whose anchor cell is not calibrated (Residence of Stars, Nether King's Contamination) are placed only where a single position fits beside the other slates, otherwise parked";
@@ -1170,7 +1189,7 @@ export function netherKingNodeAffix(talentId) {
 }
 
 /** Talent text for a slate talent id ("Tree: Talent type: effect"), or null. Pedigree's core slots take "Lv.N Core Talent". */
-function slateTalentAffix(talentId, idMap, pedigreeSlot = null) {
+export function slateTalentAffix(talentId, idMap, pedigreeSlot = null) {
   const found = talentFromId(talentId, idMap);
   if (!found) return null;
   if (found.core) {
@@ -1559,7 +1578,7 @@ const WAX_AND_WANE_MIN_RATIO = 1.1;
 const INFERRED_MEMORY_RARITY = new Set(["1", "2"]);
 const MEMORY_RARITY_RULE = "Hero Memory quality 1 / 2 read as Normal / Magic (the game's 1–5 quality order; 3 Rare, 4 Epic and 5 Ultimate are confirmed)";
 
-function memoryAffixLabel(type, kind, text) {
+export function memoryAffixLabel(type, kind, text) {
   const pool = heroMemoryAffixesSs13.filter((entry) => entry.type === type && entry.kind === kind);
   const full = pool.filter((entry) => statSignature(entry.effect) === statSignature(text));
   if (full.length === 1) return full[0].effect;

@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="An auditable Torchlight: Infinite build calculator prototype." />
-    <title>Torchlight of Building</title>
+    <title>TLI Dummy Lab</title>
     <link rel="icon" href="./src/assets/favicon.ico" sizes="any">
     <link rel="icon" type="image/png" href="./src/assets/favicon-32.png">
     <link rel="apple-touch-icon" href="./src/assets/apple-touch-icon.png">
@@ -19,7 +19,7 @@
     <svg class="svg-filter-defs" width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute;width:0;height:0;overflow:hidden"><filter id="overview-emblem-alpha" color-interpolation-filters="sRGB"><feComponentTransfer><feFuncA type="linear" slope="8" intercept="0"/></feComponentTransfer></filter></svg>
     <header class="site-header">
       <div class="header-left">
-      <a class="brand" href="./" aria-label="Torchlight of Building home">
+      <a class="brand" href="./" aria-label="TLI Dummy Lab home">
         <img class="brand-image" src="./src/assets/torchlight-build-planner-logo.png" alt="Torchlight Infinite Build Planner" />
       </a>
       </div>
@@ -32,7 +32,7 @@
         <button class="button button-secondary command-button" type="button" data-view="builds" aria-label="Builds" title="Open the Builds library"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="8" height="7" rx="1"/><rect x="13" y="4" width="8" height="7" rx="1"/><rect x="3" y="13" width="8" height="7" rx="1"/><rect x="13" y="13" width="8" height="7" rx="1"/></svg><span>Builds</span></button>
         <button id="import-game-log" class="button button-secondary command-button" type="button" aria-label="Import from game" title="Import a build from the game log"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v6M14 3v4h4M6 3v18h6"/><path d="M18 15v6m-3-3 3 3 3-3"/></svg><span>Import from game</span></button>
         <div class="header-menu-wrap"><button class="button button-secondary command-button" type="button" data-header-menu="import-menu" aria-label="Import" aria-haspopup="true" aria-expanded="false" aria-controls="import-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/></svg><span>Import ▾</span></button><div id="import-menu" class="header-menu" role="menu" hidden><button id="import-build" type="button" role="menuitem" title="Import a build code"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/></svg>Import code</button><button id="import-build-file" type="button" role="menuitem" title="Import a build file saved with Backup"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M12 10v7m-3-3 3 3 3-3"/></svg>Import from file</button></div><input id="import-build-file-input" type="file" accept=".txt,text/plain" hidden></div>
-        <button id="export-build" class="button button-secondary command-button" type="button" aria-label="Export" title="Copy build code to clipboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M4 17v4h16v-4"/></svg><span>Export</span></button>
+        <div class="header-menu-wrap"><button class="button button-secondary command-button" type="button" data-header-menu="export-menu" aria-label="Export" aria-haspopup="true" aria-expanded="false" aria-controls="export-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M4 17v4h16v-4"/></svg><span>Export ▾</span></button><div id="export-menu" class="header-menu" role="menu" hidden><button id="export-build" type="button" role="menuitem" title="Copy build code to clipboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M4 17v4h16v-4"/></svg>Copy build code</button><button id="export-tob1" type="button" role="menuitem" title="Copy a Torch of Building share code to clipboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h10v14H9z"/><path d="M5 7v14h10"/></svg>Torch of Building code</button></div></div>
         <button id="backup-build" class="button button-secondary command-button" type="button" aria-label="Backup" title="Save this build as a file (Import ▾ › Import from file reads it back)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11l3 3v15H5z"/><path d="M8 3v5h7V3M8 21v-7h8v7"/></svg><span>Backup</span></button>
       </div>
     </header>
@@ -226,7 +226,7 @@
           </div>
         </section>
       </section>
-      <footer class="site-disclaimer"><p>Torchlight of Building is an unofficial fan-made planner. It is not affiliated with, endorsed by, or connected to XD Inc. or the Torchlight: Infinite developers. Torchlight: Infinite and its names, art and data are the property of their respective owners.</p></footer>
+      <footer class="site-disclaimer"><p>TLI Dummy Lab is an unofficial fan-made planner. It is not affiliated with, endorsed by, or connected to XD Inc. or the Torchlight: Infinite developers. Torchlight: Infinite and its names, art and data are the property of their respective owners.</p></footer>
     </main>
     </div>
 
@@ -252,7 +252,7 @@
       <footer><button type="button" data-open-prism-crafter>Craft Prism</button></footer>
     </dialog>
     <dialog id="prism-crafter-dialog" class="prism-crafter-dialog" aria-labelledby="prism-crafter-title">
-      <header><h2 id="prism-crafter-title">Craft Prism</h2><button type="button" data-close-prism-crafter aria-label="Close Prism crafter">×</button></header>
+      <header><h2><span id="prism-crafter-title">Craft Prism</span><button type="button" class="qol-help" data-qol-help="prismCraft" aria-label="Craft prism controls">?</button></h2><button type="button" data-close-prism-crafter aria-label="Close Prism crafter">×</button></header>
       <div class="prism-crafter-layout"><div id="prism-crafter-form"></div><aside><span>Preview</span><div id="prism-crafter-preview"></div></aside></div>
       <footer><button type="button" data-cancel-prism-crafter>Cancel</button><button type="button" data-confirm-prism-craft>Craft</button></footer>
     </dialog>
@@ -267,7 +267,7 @@
       <div id="follower-selector-grid" class="hero-selector-grid follower-selector-grid"></div>
     </dialog>
     <dialog id="hero-memory-selector" class="hero-memory-dialog" aria-labelledby="hero-memory-title">
-      <header><h2 id="hero-memory-title">Hero Memories</h2><button type="button" data-close-hero-memory aria-label="Close hero memories">×</button></header>
+      <header><h2><span id="hero-memory-title">Hero Memories</span><button type="button" class="qol-help" data-qol-help="memoryCraft" aria-label="Craft memory controls" hidden>?</button></h2><button type="button" data-close-hero-memory aria-label="Close hero memories">×</button></header>
       <div id="hero-memory-content"></div>
     </dialog>
     <dialog id="sage-scent-selector" class="sage-scent-dialog" aria-labelledby="sage-scent-title">
@@ -302,21 +302,21 @@
       <div id="slate-crafter-body"></div>
     </dialog>
     <dialog id="slate-editor" class="slate-inventory slate-editor" aria-labelledby="slate-editor-title">
-      <div class="slate-inventory-tabs"><strong id="slate-editor-title">Edit Divinity Slate</strong><button type="button" class="picker-close" data-close-slate-editor aria-label="Close slate editor">×</button></div>
+      <div class="slate-inventory-tabs"><strong id="slate-editor-title">Edit Divinity Slate</strong><button type="button" class="picker-close" data-close-slate-editor aria-label="Close slate editor" autofocus>×</button></div>
       <div id="slate-editor-content"></div>
     </dialog>
     <dialog id="equipment-crafter" class="equipment-crafter" aria-labelledby="equipment-crafter-title">
-      <header><div><p class="eyebrow">Inventory workshop</p><h2 id="equipment-crafter-title">Craft Rare Item</h2></div><button type="button" data-close-equipment-craft aria-label="Close">×</button></header>
+      <header><div><p class="eyebrow">Inventory workshop</p><h2><span id="equipment-crafter-title">Craft Rare Item</span><button type="button" class="qol-help" data-qol-help="craftGear" aria-label="Craft gear controls">?</button></h2></div><button type="button" data-close-equipment-craft aria-label="Close">×</button></header>
       <div id="equipment-crafter-body"></div>
       <footer><button class="button button-secondary" type="button" data-close-equipment-craft>Cancel</button><button class="button" type="button" data-add-crafted-equipment>Add to Inventory</button></footer>
     </dialog>
     <dialog id="inventory-item-dialog" class="equipment-crafter inventory-item-dialog" aria-labelledby="inventory-item-title">
-      <header><div><p class="eyebrow">Inventory item</p><h2 id="inventory-item-title">Item</h2></div><button type="button" data-close-inventory-item aria-label="Close">×</button></header>
+      <header><div><p class="eyebrow">Inventory item</p><h2><span id="inventory-item-title">Item</span><button type="button" class="qol-help" data-qol-help="inventoryItem" aria-label="Edit item controls" hidden>?</button></h2></div><button type="button" data-close-inventory-item aria-label="Close">×</button></header>
       <div id="inventory-item-body"></div>
       <footer><button class="button button-secondary" type="button" data-delete-inventory-item>Delete</button><button class="button button-secondary" type="button" data-edit-inventory-item>Edit</button><button class="button" type="button" data-equip-selected-item>Equip</button><button class="button button-secondary" type="button" data-close-inventory-item>Cancel</button></footer>
     </dialog>
     <dialog id="skill-selector" class="skill-selector-dialog" aria-labelledby="skill-selector-title">
-      <header><h2 id="skill-selector-title">Select Active Skill</h2><button type="button" data-close-skill-selector aria-label="Close selector">×</button></header>
+      <header><h2><span id="skill-selector-title">Select Active Skill</span><button type="button" class="qol-help" data-qol-help="supportCraft" aria-label="Craft support controls" hidden>?</button></h2><button type="button" data-close-skill-selector aria-label="Close selector">×</button></header>
       <div class="skill-selector-body">
         <section class="skill-selector-list"><label><span aria-hidden="true">⌕</span><input id="skill-selector-search" type="search" placeholder="Search skills…" autofocus><button type="button" data-clear-skill-search aria-label="Clear search">×</button></label><div id="skill-selector-results"></div></section>
         <section id="skill-selector-detail" class="skill-selector-detail"><p>Select a skill to configure</p></section>
@@ -326,8 +326,10 @@
 
     <dialog id="import-build-dialog" class="reset-build-confirm import-build-dialog" aria-labelledby="import-build-title">
       <h2 id="import-build-title">Import build</h2>
-      <label>Paste a build code<textarea id="import-build-code" rows="4" placeholder="Paste a Torchlight of Building build code"></textarea></label>
-      <div><button type="button" data-cancel-import-build>Cancel</button><button type="button" data-import-build-code>Import Code</button></div>
+      <label>Paste a build code<textarea id="import-build-code" rows="4" placeholder="Paste a TLI Dummy Lab build code"></textarea></label>
+      <p id="import-build-status" class="game-log-status" role="status" aria-live="polite"></p>
+      <div id="import-build-summary" hidden></div>
+      <div><button type="button" data-cancel-import-build>Cancel</button><button type="button" data-import-build-code>Import Code</button><button type="button" data-close-import-build hidden>Close</button></div>
     </dialog>
     <dialog id="feedback-dialog" class="reset-build-confirm import-build-dialog feedback-dialog" aria-labelledby="feedback-dialog-title"></dialog>
     <dialog id="import-game-log-dialog"class="reset-build-confirm import-build-dialog import-game-log-dialog" aria-labelledby="import-game-log-title">

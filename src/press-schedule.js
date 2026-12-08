@@ -4,8 +4,8 @@
 //
 // Every enabled, active skill on the skill bar other than the Main Skill is classified once, from the first planner pass's models:
 //   - triggered (an Activation Medium, Preparation, Clockwork Core, a Tangle, a hit model's own trigger): never takes your time;
-//   - held (one press before the fight keeps it: a curse with Terrain of Malice, a buff with no timer such as Mana Boil, a summon whose
-//     Minions stay out): no recurring time;
+//   - held (one press before the fight keeps it: a buff with no timer such as Mana Boil, a summon whose Minions stay out): no recurring
+//     time (a curse with Terrain of Malice is pressed when its area ends since 2026-12-07, src/terrain-curse.js);
 //   - pressed: a Demolisher-Charge proc skill once per Charge (2026-11-05 rule); a curse when it lapses, every max(cooldown, 5 s × its
 //     duration lines: the curses' Split duration, research/buff-skills-chunk9-2026-11-01.md); a buff skill (Empower, Warcry, Aim, Elixir)
 //     when its buff would lapse, every max(cooldown, buff duration); a damage skill with a cooldown on its cooldown; a Mobility skill
@@ -30,6 +30,7 @@
 // do not cast (Clockwork Core-, Tangle-, Wind Rhythm-, Activation Medium- or item-triggered) loses nothing (src/planner.js pressInputs.main).
 import { activationMediumUsesSkill } from "./activation-medium-use.js";
 import { buffTiming } from "./empower-buffs.js";
+import { TERRAIN_AREA_SECONDS, TERRAIN_COOLDOWN_SECONDS, terrainDurationFactor, terrainDurationLines } from "./terrain-curse.js";
 import { skillTimingSs13 } from "./data/skills/skill-timing-ss13.generated.js";
 import { setupBoardTab } from "./magus-active-slot.js";
 import { BASE_BLESSING_SECONDS } from "./blessing-layers.js";
@@ -155,6 +156,7 @@ export function skillUseText(name, choice) {
  *   - "periodic": Periodic Burst on this skill (src/periodic-burst.js): a stack every max(6 s, cooldown), its period;
  *   - "pureHeart": Pure Heart on an Attack Mobility skill (src/pure-heart.js holdIntervalSeconds): duration × stacks per use ÷ max stacks;
  *   - "itemTrigger": an item's active "Triggers … when using a Mobility Skill. Interval: N s": N s;
+ *   - "arena": Legendary Soldier Spectacles' Arena (src/soldier-arena.js, from `needs`): the longest press gap that keeps Renown at its cap;
  *   - "blessing" from `setupNeeds` (the damage-window rule): a Blessing held at max by an event gain, every gain a skill use this skill's
  *     press raises (by the gain line's trigger row: Kismet: Pale Fox's Focus "when using a Non-Main Skill"), as above less the other uses;
  *   - "counter": a line counting Mobility uses ("for every Mobility Skill cast recently … Stacks up to N", mobilityNeeds with `counters`):
@@ -239,6 +241,8 @@ export function mobilityWindowMovesDamage(window, setup, ctx = {}) {
       if (ctx.pureHeartDamage === false) return "its Attack Damage does not reach the dummy (not Nearby)";
       return !ctx.attackReaders || named(ctx.attackReaders(self)).length ? null : `no Attack hit but ${setup.name}'s own takes its Attack Damage`;
     case "itemTrigger": return window.damage === false ? (window.damageReason || "the triggered skill deals and boosts no damage") : null;
+    // Legendary Soldier Spectacles' Arena (src/soldier-arena.js): Renown's Attack Critical Strike Rating and Damage on your Attack hits.
+    case "arena": return !ctx.attackReaders || named(ctx.attackReaders(self)).length ? null : `no Attack hit but ${setup.name}'s own takes Renown's Attack Critical Strike Rating and Damage`;
     default: return null;
   }
 }
@@ -376,7 +380,15 @@ export function collectPressInputs(inputs = {}) {
     }
     if (hasTag(setup, "Summon") && !hasTag(setup, "Empower") && !hasTag(setup, "Curse")) { other("held", "summoned before the fight; its Minions stay out"); continue; }
     if (hasTag(setup, "Curse")) {
-      if (enabledSupports(setup).some((support) => support.name === "Terrain of Malice")) { other("held", "one cast holds the curse on the dummy in its area (Terrain of Malice)"); continue; }
+      // Terrain of Malice (src/terrain-curse.js, user decision 2026-12-07): the curse holds only while its area lives (5 s × its duration lines),
+      // on the area Split's 8 s cooldown, so it is pressed when the area ends and the cooldown is ready.
+      if (enabledSupports(setup).some((support) => support.name === "Terrain of Malice")) {
+        const area = TERRAIN_AREA_SECONDS * terrainDurationFactor(terrainDurationLines(clauses, modifierTexts));
+        const cooldown = buffTiming({ name, clauses: clauses.filter((clause) => clause.family !== "duration"), modifierTexts, durationSeconds: 0, cooldownSeconds: TERRAIN_COOLDOWN_SECONDS }).cooldownSeconds || TERRAIN_COOLDOWN_SECONDS;
+        // Terrain of Malice makes the curse an instant cast (its text): the press takes none of your time.
+        skills.push({ key, name, kind: "pressed", intervalSeconds: Math.max(cooldown, area), pressSeconds: 0, useNote: "instant cast (Terrain of Malice)", reason: `when its Terrain of Malice area ends (${round(area)} s) and the area's ${round(cooldown)} s cooldown is ready` });
+        continue;
+      }
       const timing = buffTiming({ name, clauses, modifierTexts, durationSeconds: CURSE_SECONDS, cooldownSeconds: baseCooldown });
       pressed(Math.max(timing.cooldownSeconds || 0, timing.durationSeconds || 0), `when the curse lapses (${round(timing.durationSeconds)} s)`);
       continue;

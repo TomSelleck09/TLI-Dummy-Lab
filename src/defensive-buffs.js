@@ -102,3 +102,21 @@ export function resolveDefensiveBuffs({ setups = [], activeNames = new Set(), mo
   }
   return out;
 }
+
+/**
+ * Badges (Rosa bug report check 2026-12-07): a support's Duration clause on a Defensive skill whose buff this module times (its duration read by
+ * buffTiming: Extended Duration, an Activation Medium's "+X% additional Duration") sets that buff's uptime, which Effective HP
+ * (src/effective-hp.js defensiveBuffDefence) and the Defensive buff counters read: In calc there. A buff held with no rate keeps its badge.
+ * Mutates the setups' clause statuses in place (after resolveDefensiveBuffs, from src/planner.js).
+ */
+export function settleDefensiveDurationBadges(entries = [], setups = []) {
+  for (const entry of entries || []) {
+    // Aegis of Fire keeps its badge: Effective HP holds it up best case (src/aegis-of-fire.js), not at this uptime.
+    if (entry.held !== false || !Number.isFinite(entry.durationSeconds) || entry.name === "Aegis of Fire") continue;
+    const setup = (setups || []).find((item) => item?.setupKey === entry.setupKey);
+    for (const clause of setup?.supportEffects?.clauses || []) {
+      if (clause.family !== "duration" || !Number.isFinite(clause.value) || clause.status === "In calc") continue;
+      Object.assign(clause, { status: "In calc", reason: `read by src/defensive-buffs.js: ${entry.name}'s buff lasts ${seconds(entry.durationSeconds)} (${entry.cadence}), uptime ${round(entry.uptime * 100)}%; Effective HP reads it`, consumers: [...new Set([...(clause.consumers || []), "defensive-buffs"])] });
+    }
+  }
+}

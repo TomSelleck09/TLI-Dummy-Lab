@@ -283,13 +283,13 @@ export function statSheetModel(planner, selectedKey, resources = {}) {
       ...["Fire", "Cold", "Lightning", "Erosion"].map(element => ({ label: element + " resistance · base", value: level85DummyDefenses[element.toLowerCase() + "ResistancePercent"], suffix: "%" })),
       { label: "Fire resistance · effective target setting", value: planner.effectiveTargetFireResistancePercent ?? planner.state.combat.targetFireResistancePercent, suffix: "%" }
     ] },
-    // Pools from the Effective HP model (base by assumed level + every recognized line) rather than the
+    // Pools from the Effective HP model (base by the build's stored level, else 100 assumed, + every recognized line) rather than the
     // Selena captured baseline, which read 0 Energy Shield for other builds.
     { title: "Life & resources", rows: [
-      { label: `Max Life · level ${ehp.characterLevel} assumed`, value: Math.round(ehp.pools.life.value) },
+      { label: `Max Life · level ${ehp.characterLevel}${ehp.characterLevelStored ? "" : " assumed"}`, value: Math.round(ehp.pools.life.value) },
       { label: "Life after sealing", value: Math.round(ehp.pools.usableLife) },
       { label: "Max Energy Shield", value: Math.round(ehp.pools.energyShield.value) },
-      { label: `Max Mana · level ${ehp.characterLevel} assumed`, value: Math.round(ehp.pools.mana.value) },
+      { label: `Max Mana · level ${ehp.characterLevel}${ehp.characterLevelStored ? "" : " assumed"}`, value: Math.round(ehp.pools.mana.value) },
       { label: "Energy allocated", value: `${planner.activation.allocation.knownAllocated}/${planner.activation.energy.available}` }
     ] },
     { title: "Resistances", rows: resistanceEntries.flatMap(entry => [
@@ -333,7 +333,7 @@ export function statSheetModel(planner, selectedKey, resources = {}) {
     { label: "Stealth Stab damage taken", value: "×" + planner.blurEffects.damageTakenFactor },
     ...planner.blurEffects.damageSources.map(line => ({ label: line.source, value: line.value, suffix: "%" })),
     ...planner.blurEffects.movementSources.map(line => ({ label: line.source + " · Movement Speed", value: line.value, suffix: "%" })),
-    { label: "Refresh on gaining Blur", value: planner.blurEffects.refresh ? "1s interval · upkeep not simulated" : "None" }
+    { label: "Refresh on gaining Blur", value: planner.blurEffects.refresh ? (planner.blurEffects.afterEndHeld ? `1s interval · Blur lost and held again: Stealth Stab up ${Math.round(planner.blurEffects.afterEndHeld.share * 10000) / 100}%` : "1s interval · upkeep not simulated") : "None" }
   ] });
   const blessingRecovery = blessingRecoverySources(planner.equipment, planner.blessings);
   if (blessingRecovery.length) defense.push({ title: "Blessing gear bonuses", tab: "dot", rows: blessingRecovery.flatMap(line => [
@@ -413,5 +413,5 @@ export function renderStatSheet(planner, selectedKey, resources, format, escapeH
   // Any modeled damage source (Scorching Beam, Wilting Beam, …) shows the build-wide recount panel.
   const modeledSource = (planner.damageSources || []).some((source) => source.status === "modeled" && source.name === model.skill?.name);
   const damage = (model.beam && planner.nativeHitCycle) || (recountTiles && modeledSource) ? dummyBlock : `<strong>${t("Damage not modeled")}</strong><span>${t("Known mechanics for this skill are shown below; its damage is not included in the planner total.")}</span>`;
-  return `<div class="stat-sheet-controls"><label for="stat-sheet-skill">${t("Active skill")}</label><select id="stat-sheet-skill">${model.options.map((skill) => `<option value="${escapeHtml(skill.setupKey || skill.name)}" ${skill === model.skill ? "selected" : ""}>${escapeHtml(displayGameText("skill", skill.name))}</option>`).join("")}</select>${reportCalculationButton()}<span>${escapeHtml(tParts(statSheetSkillStatus(model, planner)))}</span></div><section class="stat-sheet-banner stat-sheet-banner-wide"><h2>${escapeHtml(model.skill?.name ? displayGameText("skill", model.skill.name) : t("No active skill"))} <small>${t("Level {level}", { level: model.skill?.effectiveLevel ?? "—" })}</small></h2>${damage}</section>${effectiveHpMarkup(model.ehp)}<div class="stat-sheet-layout">${statSheetPanelMarkup(statSheetPanelModel(model, planner, format), escapeHtml)}</div><p class="stat-sheet-note">${t("The Character stats panel lists only what the build has: stat totals sum every recognized stat line from gear, talents, cores, prisms, slates, pacts, kismets, hero memories and traits, including lines with no dummy-damage effect, and each row opens to its lines by source (sums for flat and increased, products for additional). Life, Mana, Energy Shield, Armor and Evasion combine those lines with the reference data's per-level base values at the Effective HP banner's assumed character level. Resistances show the applied value with the uncapped total and maximum. Values with incomplete formulas are omitted.")}</p>`;
+  return `<div class="stat-sheet-controls"><label for="stat-sheet-skill">${t("Active skill")}</label><select id="stat-sheet-skill">${model.options.map((skill) => `<option value="${escapeHtml(skill.setupKey || skill.name)}" ${skill === model.skill ? "selected" : ""}>${escapeHtml(displayGameText("skill", skill.name))}</option>`).join("")}</select>${reportCalculationButton()}<span>${escapeHtml(tParts(statSheetSkillStatus(model, planner)))}</span></div><section class="stat-sheet-banner stat-sheet-banner-wide"><h2>${escapeHtml(model.skill?.name ? displayGameText("skill", model.skill.name) : t("No active skill"))} <small>${t("Level {level}", { level: model.skill?.effectiveLevel ?? "—" })}</small></h2>${damage}</section>${effectiveHpMarkup(model.ehp)}<div class="stat-sheet-layout">${statSheetPanelMarkup(statSheetPanelModel(model, planner, format), escapeHtml)}</div><p class="stat-sheet-note">${t("The Character stats panel lists only what the build has: stat totals sum every recognized stat line from gear, talents, cores, prisms, slates, pacts, kismets, hero memories and traits, including lines with no dummy-damage effect, and each row opens to its lines by source (sums for flat and increased, products for additional). Life, Mana, Energy Shield, Armor and Evasion combine those lines with the reference data's per-level base values at the Effective HP banner's character level (the build's stored level, else 100). Resistances show the applied value with the uncapped total and maximum. Values with incomplete formulas are omitted.")}</p>`;
 }

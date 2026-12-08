@@ -17,13 +17,17 @@ import { splitCondition, resolveLineCondition } from "./line-conditions.js";
 import { bodyReaders, handledElsewhere, scaleBody } from "./line-effects.js";
 import { parseCharacterStatClause } from "./character-stats.js";
 
-export const STATIC_HELD_KEYS = new Set(["perStat", "perAllStats", "highestStat", "lowestStat", "shield", "dualWielding"]);
+// perEquippedSkill (Keen Intellect's "For every Active Defensive Skill equipped, +13% additional Max Mana (multiplies)", record 17517624: node
+// 208 counts the equipped skills with the tag; Rosa bug report check 2026-12-07): the board alone holds it; its other clauses have damage
+// readers and stay with them (a body with a reader is skipped below).
+export const STATIC_HELD_KEYS = new Set(["perStat", "perAllStats", "highestStat", "lowestStat", "shield", "dualWielding", "perEquippedSkill"]);
 const LEFT_OUT = new Set(["movementSpeed", "strength", "dexterity", "intelligence"]);
 const BLOCK = { attackBlockChance: "attack", spellBlockChance: "spell" };
 
 /**
  * @param {object[]} modifierTexts planner modifier lines
- * @param {{ stats: { strength, dexterity, intelligence }, weapon: object }} state the condition inputs (the stat sheet's main stats, the weapons)
+ * @param {{ stats: { strength, dexterity, intelligence }, weapon: object, equippedSkillsByTag?: object }} state the condition inputs (the stat
+ *   sheet's main stats, the weapons, the equipped active skills by tag)
  * @returns {{ lines: object[], block: { attack: number, spell: number, sources: object[] } }} `lines`: stat lines with their contributions
  *   (characterStatTotals extraLines), `block`: the Block Chance bodies for the combat block
  */

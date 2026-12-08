@@ -3,7 +3,7 @@
 // and returns only the sanitised build dumps. The raw log text, tokens, account ids and names never leave here.
 import { open, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { decodeGameLogBytes, detectGameLogEncoding, linkCharactersByGear, listSnapshots, loadGameIdMap, scanGameLog } from "./game-log-import.js";
+import { GAME_LOG_LOGGING_OFF_MESSAGE, decodeGameLogBytes, detectGameLogEncoding, linkCharactersByGear, listSnapshots, loadGameIdMap, scanGameLog } from "./game-log-import.js";
 
 export const DEFAULT_GAME_LOG_DIR = "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Torchlight Infinite\\UE_game\\TorchLight\\Saved\\Logs";
 export const GAME_LOG_ENDPOINT = "/api/game-log/snapshots";
@@ -49,16 +49,19 @@ export async function readGameLogSnapshots({ dir = gameLogDir(), maxFiles = MAX_
   // One account map, one character map and one item-token map for every file, so `accountGroup`, `character` and item
   // tokens match across files and the client can merge dumps from different files (the ids themselves stay here).
   const accountGroups = new Map(), characterGroups = new Map(), tokens = new Map();
+  // A file with no dumps is left out, but whether it saw a login while the game's logging was off is kept for the reason.
+  let loginsWhileLoggingOff = 0;
   for (const { name, info } of candidates.slice(0, maxFiles)) {
     let text;
     try { text = await readTail(join(dir, name), info.size, maxBytes); } catch { continue; }
     // The live UE_game.log may be mid-write: skip its partial last line and a dump with nothing after it.
     let scan;
     try { scan = scanGameLog(text, { accountGroups, characterGroups, tokens, partialTail: /^UE_game\.log$/i.test(name) }); } catch { continue; } finally { text = null; }
-    if (!scan.dumps.length) continue;
+    if (!scan.dumps.length) { loginsWhileLoggingOff += scan.loggingOff?.loginsWhileOff || 0; continue; }
     files.push({ name, modified: info.mtime.toISOString(), truncated: info.size > maxBytes, scan });
   }
   accountGroups.clear(); characterGroups.clear(); tokens.clear();
+  if (!files.length && loginsWhileLoggingOff) return { found: false, reason: GAME_LOG_LOGGING_OFF_MESSAGE };
   if (!files.length) return { found: false, reason: "No character data in the game logs yet. Log in to a character in the game, then reopen this dialog." };
   // A login whose dump lost the player section (no account id) joins its character by worn gear across every file (one
   // token map), so a backup login with the hero and level can fill it; the rows are listed after that.

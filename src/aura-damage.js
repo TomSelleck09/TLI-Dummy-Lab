@@ -192,6 +192,8 @@ export function auraScopeCoverage(entry, planner) {
     if (modeledAilmentTypes.has(scope.type)) notModeled.push(label);
     else if (mainTags.has(scope.type)) notModeled.push(`${label} (${main?.name} ${scope.type} hits)`);
     else if (texts.some((text) => addedSpellDamageOfType(scope.type).test(text))) notModeled.push(`${label} (added ${scope.type} damage on the beam is modeled as Fire)`);
+    // A modeled hit that deals the type (a converted part: 10 T Hammer of Ash line sweep L2) is not "no damage of the type".
+    else if ((planner?.skillHits || []).some((hit) => hit.modeled && (hit.dealtTypes || []).includes(scope.type))) notModeled.push(`${label} (${scope.type} hit parts)`);
     else noEffect.push(`${label}: the build deals no ${scope.type} damage`);
   }
   if (notModeled.length) return { status: inCalc.length ? "Partly modeled" : "Not modeled", reason: `not applied: ${notModeled.join(", ")}` };

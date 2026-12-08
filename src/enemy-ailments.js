@@ -1,4 +1,5 @@
 import { buildWideAilmentBlock } from "./ailment-blocks.js";
+import { shadowNumbedChance } from "./numbed-stacks.js";
 import { normalizePercentageText } from "./percentage-text.js";
 import { supportProgressionSs13 } from "./data/skills/support-progression-ss13.generated.js";
 import { collectAilmentTypedSources, collectDamagingAilmentChance } from "./ailment-model.js";
@@ -45,6 +46,15 @@ function recipeAilmentParts(line) {
   } catch { out = null; }
   recipeCache.set(key, out);
   return out;
+}
+
+/**
+ * The build's Numbed chance lines by their records (field 2006530 on you: "+X% Numbed chance" 610248064 / 999267584, "Inflicts Numbed when dealing
+ * Hit Lightning Damage" 5729437), each with its scope ("all", "attack": Attack skills only, "crit": Critical Strikes only) and value: the chance
+ * a Lightning hit of yours rolls on a clean dummy (src/numbed-stacks.js).
+ */
+export function numbedChanceLines(modifierTexts = []) {
+  return modifierTexts.map(recipeAilmentParts).filter(Boolean).flatMap((item) => item.parts.filter((part) => part.part === "chance" && part.key === "numbed").map((part) => ({ source: item.source, text: item.text, scope: part.scope, value: part.value })));
 }
 
 // reference data Ailment page: Ailments are Ignite, Frostbite, Freeze, Shock, Numbed, Trauma, and Wilt.
@@ -167,6 +177,10 @@ export function collectEnemyAilments({ setups = [], activeNames = new Set(), mod
       // Thunder Focus: Tremor (chunk 8; recipe 867336064: node 347 Numbed on hit) and Voltaic Ripple: Jolt (recipe 676191232: Numbed when Reaping, while the skill lasts).
       if (/the supported skill inflicts \d+ additional stack\(s\) of Numbed on hit/i.test(supportText(support)) && setup.enabled !== false) add("Numbed", false, `${setup.name}: ${support.name}`, `${setup.name}'s hits inflict Numbed`);
       if (/While the supported skill lasts, inflicts \d+ stack\(s\) of Numbed when Reaping/i.test(supportText(support)) && setup.enabled !== false && modifierTexts.some((line) => /\bReaps? [\d.]+ ?s\b/i.test(String(line.text)))) add("Numbed", false, `${setup.name}: ${support.name}`, "the build Reaps while the Terra lasts");
+      // Thunder Spike: Numb (Magnificent) (record 705160704: node 347 on each hit of the supported skill's Shadows, a chance each; Rosa bug report
+      // check 2026-12-07): a Numbed source; its layers are rated by the Shadows' landings (src/planner.js resolveNumbedHeld, src/numbed-stacks.js).
+      const shadowNumb = shadowNumbedChance(supportText(support));
+      if (shadowNumb && setup.enabled !== false) add("Numbed", false, `${setup.name}: ${support.name}`, `${setup.name}'s Shadows hit the dummy: a ${shadowNumb.chancePercent}% chance each to inflict ${shadowNumb.stacks} stack of Numbed (game affix 705160704)`);
     }
   }
   // A skill's own text "Inflicts Frostbite when this skill deals damage" (Frost Terra: any of its damage, its DoT

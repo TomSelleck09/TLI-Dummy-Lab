@@ -21,7 +21,8 @@ import { classifySkillCoverage, supportClauseCoverage, supportLineCoverage } fro
 import { curseSlotSummary } from "./curse-limit.js";
 import { configurationPanelMarkup, clampCombatValue } from "./configuration-panel.js";
 import { SKILL_USE_MIN_SECONDS, SKILL_USE_MAX_SECONDS } from "./press-schedule.js";
-import { coverageBadge, gearCopyReason, gearJoinedLineParts, gearLineCoverage, gearLineCoverageReason, talentEffectCoverage, talentLineCoverage, slateLineCoverage, slateLineCoverageReason, prismAffixCoverage, prismAffixCoverageReason, heroTraitCoverage, heroTraitCoverageReason } from "./calculation-coverage.js";
+import { coverageBadge, gearCopyReason, gearJoinedLineParts, gearLineCoverage, gearLineCoverageReason, talentEffectCoverage, talentLineCoverage, slateLineCoverage, slateLineCoverageReason, prismAffixCoverage, prismAffixCoverageReason, hazeClauseReason, heroTraitCoverage, heroTraitCoverageReason } from "./calculation-coverage.js";
+import { hazeCoreSectionHtml } from "./prism-core-hover.js";
 import { scorchingBeamBaseHits, strippedBeamHitCoefficient } from "./scorching-beam-base-hit.js";
 import { damagePathControlsMarkup, renderStatSheet } from "./stat-sheet.js";
 import { selectStatTab } from "./stat-sheet-tabs.js";
@@ -136,6 +137,10 @@ import { clearPlannerState, createBuild, defaultPlannerState, deleteAllBuilds, d
 import { carinoSpecialAmmoOptions } from "./carino-special-ammo.js";
 import { importReportText, importSnapshot, listSnapshots, loadGameIdMap, readGameLogFile } from "./game-log-import.js";
 import { gameLogAutoSnapshots, gameLogBuildName, gameLogFileStatusMarkup, gameLogFoundMarkup, gameLogListFailedMarkup, gameLogSnapshotListMarkup, gameLogSummaryMarkup } from "./game-log-import-view.js";
+import { Tob1CodeError, decodeTob1Build, isTob1Code } from "./tob1-code.js";
+import { importTob1BuildAsync, tob1BuildName, tob1ReportText } from "./tob1-import.js";
+import { exportTob1Code } from "./tob1-export.js";
+import { tob1ImportSummaryMarkup } from "./tob1-import-view.js";
 import { heroTraitTree, heroTreeRules, heroTreeSelections, heroTreeCapacity, treeRowLevelKey, TREE_ROW_LEVELS, EXTRA_PICK_LEVEL, treeBoardLayout } from "./hero-trait-tree.js";
 import { treeExtraRowMarkup, treeExtraRowTooltipHtml, EXTRA_ROW_NOTE } from "./hero-trait-tree-markup.js";
 import { heroTraitLevelBonus } from "./character-stats.js";
@@ -1476,9 +1481,25 @@ async function copyBuildCode() {
     showToast("Build code copied to clipboard");
   } catch { showToast("Clipboard access was unavailable"); }
 }
-// Import accepts the original code and the compact "TLB4:", "TLB3:" and "TLB2:" codes (src/build-code-compact.js), which expand to the former.
+// Export ▾ › Copy Torch of Building code (user request 2026-12-06): a "TOB1:" share code (src/tob1-export.js) with the format's build
+// JSON, best effort, and this planner's own build under its "tli_builder" key, which Import code here restores exactly. The cached
+// planner result is read (no new calculation).
+$("#export-tob1").addEventListener("click", copyTob1Code);
+async function copyTob1Code() {
+  persistPlannerState();
+  let code;
+  try {
+    const idMap = await loadGameIdMap().catch(() => null);
+    ({ code } = await exportTob1Code(plannerState, currentPlanner(), { idMap }));
+  } catch { showToast("The Torch of Building code could not be made"); return; }
+  try { await navigator.clipboard.writeText(code); showToast("Torch of Building code copied to clipboard"); }
+  catch { showToast("Clipboard access was unavailable"); }
+}
+// Import accepts the original code and the compact "TLB4:", "TLB3:" and "TLB2:" codes (src/build-code-compact.js), which expand to the former,
+// and Torch of Building's "TOB1:" share codes (src/tob1-code.js, src/tob1-import.js).
 async function importBuildText(text) {
   const code = await expandBuildCode(text);
+  if (isTob1Code(code)) return importTob1Text(code);
   persistPlannerState();
   const imported=importBuildCode(code);
   applyPlannerState(loadPlannerState());
@@ -1487,6 +1508,46 @@ async function importBuildText(text) {
   activateWorkspaceView("builds",{scroll:false});
   showToast(t("{name} imported and active", { name: toastText(imported.name) }));
 }
+// A Torch of Building code (user request 2026-12-06): always a new library build (the open one and the storage are untouched), read by
+// its game ids where the planner's tables agree, else by name and line text; the dialog then shows what was read and what was not
+// (src/tob1-import-view.js), and the build's notes keep the same report.
+async function importTob1Text(text) {
+  const build = await decodeTob1Build(text);
+  const idMap = await loadGameIdMap();
+  // A code made by this planner's Copy Torch of Building code carries the build itself: restored exactly (src/tob1-embedded.js).
+  const { state, report } = await importTob1BuildAsync(build, idMap);
+  persistPlannerState();
+  const imported = createBuild({ name: tob1BuildName(report), notes: tob1ReportText(report), state, activate: true });
+  applyPlannerState(loadPlannerState()); selectedSkillIndex = 0;
+  renderCandidateViews();
+  activateWorkspaceView("builds", { scroll: false });
+  showImportBuildReport(tob1ImportSummaryMarkup(report, imported.name));
+  showToast(t("{name} imported and active", { name: toastText(imported.name) }));
+}
+function showImportBuildReport(markup) {
+  const dialog = $("#import-build-dialog");
+  $("#import-build-status").textContent = "";
+  $("#import-build-summary").innerHTML = markup;
+  $("#import-build-summary").hidden = false;
+  dialog.querySelector(":scope > label").hidden = true;
+  dialog.querySelector("[data-cancel-import-build]").hidden = true;
+  dialog.querySelector("[data-import-build-code]").hidden = true;
+  dialog.querySelector("[data-close-import-build]").hidden = false;
+  if (!dialog.open) dialog.showModal();
+  dialog.querySelector("[data-close-import-build]").focus();
+}
+function resetImportBuildDialog() {
+  const dialog = $("#import-build-dialog");
+  $("#import-build-status").textContent = "";
+  $("#import-build-summary").innerHTML = "";
+  $("#import-build-summary").hidden = true;
+  dialog.querySelector(":scope > label").hidden = false;
+  dialog.querySelector("[data-cancel-import-build]").hidden = false;
+  dialog.querySelector("[data-import-build-code]").hidden = false;
+  dialog.querySelector("[data-close-import-build]").hidden = true;
+}
+// A refused or failed TOB1 code says why (src/tob1-code.js Tob1CodeError); other codes keep the short toast.
+const tob1ImportProblem = (error) => (error instanceof Tob1CodeError ? error.reason : "That Torch of Building code could not be imported");
 // Backup (user request 2026-10-29; src/build-file.js): the current build's code, the one Export copies, saved as
 // "<build name>.tlb.txt". Import ▾ › Import from file reads such a file back (also any text file holding a build code).
 $("#backup-build").addEventListener("click", async () => {
@@ -1501,13 +1562,18 @@ $("#import-build-file-input").addEventListener("change", async (event) => {
   const file = event.target.files?.[0];
   event.target.value = "";
   if (!file) return;
-  try { await importBuildText(buildCodeFromFileText(await file.text())); }
-  catch { showToast("That file does not hold a build code"); }
+  let text = "";
+  try { text = buildCodeFromFileText(await file.text()); await importBuildText(text); }
+  catch (error) { showToast(isTob1Code(text) ? tob1ImportProblem(error) : "That file does not hold a build code"); }
 });
-$("#import-build").addEventListener("click", () => $("#import-build-dialog").showModal());
+$("#import-build").addEventListener("click", () => { resetImportBuildDialog(); $("#import-build-dialog").showModal(); });
 $("[data-cancel-import-build]").addEventListener("click", () => $("#import-build-dialog").close());
+$("[data-close-import-build]").addEventListener("click", () => $("#import-build-dialog").close());
+$("#import-build-dialog").addEventListener("close", resetImportBuildDialog);
 $("[data-import-build-code]").addEventListener("click", () => {
-  importBuildText($("#import-build-code").value).catch(() => showToast("That build code could not be read"));
+  const text = $("#import-build-code").value;
+  $("#import-build-status").textContent = "";
+  importBuildText(text).catch((error) => { if (isTob1Code(text)) $("#import-build-status").textContent = t(tob1ImportProblem(error)); else showToast("That build code could not be read"); });
 });
 // Import from game. On open the planner asks its local reader for UE_game.log (scripts/serve.js
 // /api/game-log/snapshots, or the desktop bridge); both return only sanitised build dumps (src/game-log-local.js).
@@ -2273,7 +2339,7 @@ let followerSelectorSlot=0;
 // slot's own skill, tier and affixes and resets to a newly highlighted skill's (the slot's values when it is the slot's skill).
 let followerSelectorDraft=null;
 function openFollowerSkillSelector(slot){ selectorKind="follower-skill"; followerSelectorSlot=slot; followerSelectorDraft=null; selectorTargetSetupName=null; selectorTargetSupportSlot=null; selectorQuery=""; selectorChoiceIndex=followerSelectorInitialIndex(plannerState,slot); $("#skill-selector-search").value=""; renderSkillSelector(); $("#skill-selector").showModal(); $("#skill-selector-search").focus(); }
-function renderFollowerSkillSelector(){ const highlighted=followerSelectorEntries(plannerState,followerSelectorSlot)[selectorChoiceIndex]||null; if(followerSelectorDraft?.name!==highlighted?.name) followerSelectorDraft=highlighted?followerSkillDraft(plannerState,followerSelectorSlot,highlighted.name):null; const view=followerSkillSelectorView({state:plannerState,slot:followerSelectorSlot,query:selectorQuery,choiceIndex:selectorChoiceIndex,draft:followerSelectorDraft,artwork}); $("#skill-selector-title").textContent=view.title; $("#skill-selector-search").placeholder="Search skills…"; $("#skill-selector-results").innerHTML=view.resultsHtml; $("#skill-selector-detail").innerHTML=view.detailHtml; const confirm=$("[data-confirm-skill-selector]"); confirm.disabled=view.confirmDisabled; confirm.textContent=view.confirmLabel; }
+function renderFollowerSkillSelector(){ const highlighted=followerSelectorEntries(plannerState,followerSelectorSlot)[selectorChoiceIndex]||null; if(followerSelectorDraft?.name!==highlighted?.name) followerSelectorDraft=highlighted?followerSkillDraft(plannerState,followerSelectorSlot,highlighted.name):null; const view=followerSkillSelectorView({state:plannerState,slot:followerSelectorSlot,query:selectorQuery,choiceIndex:selectorChoiceIndex,draft:followerSelectorDraft,artwork}); $("#skill-selector-title").textContent=view.title; setDialogHelp("#skill-selector",null); $("#skill-selector-search").placeholder="Search skills…"; $("#skill-selector-results").innerHTML=view.resultsHtml; $("#skill-selector-detail").innerHTML=view.detailHtml; const confirm=$("[data-confirm-skill-selector]"); confirm.disabled=view.confirmDisabled; confirm.textContent=view.confirmLabel; }
 function commitFollower(next,message){ plannerState.followers=next; persistPlannerState(); renderHeroPanel(); render(); renderConfiguration(); if(message)showToast(message); }
 
 const memoryTypesByTier={level45:"Memory of Origin",level60:"Memory of Discipline",level75:"Memory of Progress"};
@@ -2392,7 +2458,7 @@ function renderHeroMemoryInventory(){
   const inventory=plannerState.hero.memoryInventory||[];
   const equipped=plannerState.hero.equippedMemoryIds||{};
   const baseMode=activeHeroMemoryTier==="base",requiredType=equippedBaseTraitSlot(plannerState.hero)?.memoryType?.replace(/^Memory of /,"")||"";
-  $("#hero-memory-title").textContent=baseMode?t("Hero Memories · Base Trait Slot"):t("Hero Memories"); $("#hero-memory-selector")?.classList.remove("memory-crafting");
+  $("#hero-memory-title").textContent=baseMode?t("Hero Memories · Base Trait Slot"):t("Hero Memories"); $("#hero-memory-selector")?.classList.remove("memory-crafting"); setDialogHelp("#hero-memory-selector",null);
   $("#hero-memory-content").innerHTML=`<div class="hero-memory-inventory"><div class="hero-memory-list">${baseMode?`<p class="hero-memory-slot-hint">${escapeHtml(t("This slot accepts {type}. Right-click any memory to equip it in an open compatible slot.",{type:displayGameText("memory",`Memory of ${requiredType}`)}))}</p>`:""}${inventory.length?inventory.map((memory)=>{const tier=Object.keys(equipped).find((key)=>equipped[key]===memory.id),baseEquipped=plannerState.hero.baseTraitMemoryId===memory.id,compatible=canEquipBaseTraitMemory(memory),disabled=baseMode?!compatible&&!baseEquipped:!tier&&otherEquippedRevivedMemory(memory),available=tier||baseEquipped||openHeroMemorySlot(memory,baseMode),lunar=!tier&&!baseMode&&lunarPhaseMismatch(memory);return `<article class="hero-memory-item memory-rarity-${escapeHtml(memory.rarity)} ${available&&!lunar?"":"incompatible"}" data-memory-inventory-id="${escapeHtml(memory.id)}"><img src="${heroMemoryIcon(memory.type)}" alt=""><div><strong>${gameName("memory",memory.name)}</strong><small>${gameName("memory",memory.type)} · ${escapeHtml(memoryRarityLabel(memory.rarity))}${tier?` · ${t("Equipped at Lv.{level}",{level:tier.match(/level(\d+)$/)?.[1]})}`:""}${baseEquipped?` · ${t("Base trait slot")}`:""}</small></div><button type="button" ${baseMode?`data-equip-base-memory="${escapeHtml(memory.id)}" ${disabled?`disabled title="${escapeHtml(t("Only a matching, unequipped memory fits this base trait slot"))}"`:""}`:`data-equip-crafted-memory="${escapeHtml(memory.id)}" ${lunar?`title="${escapeHtml(lunarPhaseRefusal(lunar))}" `:""}${disabled?`disabled title="${escapeHtml(t("Only one revived memory can be equipped"))}"`:""}`}>${t(baseMode?baseEquipped?"Unequip":compatible?"Equip":"Unavailable":tier?"Unequip":"Equip")}</button><button type="button" data-copy-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Copy"))} ${gameName("memory",memory.name)}">${t("Copy")}</button><button type="button" data-edit-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Edit"))} ${gameName("memory",memory.name)}">✎</button><button type="button" data-delete-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Delete"))} ${gameName("memory",memory.name)}">×</button></article>`;}).join(""):`<div class="hero-memory-empty">${t("No memories crafted yet")}<br><button type="button" class="button" data-craft-hero-memory>${t("Craft your first Memory")}</button></div>`}</div><div class="hero-memory-inventory-footer">${baseMode?plannerState.hero.baseTraitMemoryId?`<button type="button" class="button button-secondary" data-clear-base-memory>${t("Unequip slot")}</button>`:"":plannerState.hero.memories?.[activeHeroMemoryTier]?`<button type="button" class="button button-secondary" data-clear-hero-memory>${t("Unequip slot")}</button>`:""}<button type="button" class="button" data-craft-hero-memory>${t("Craft Memory")}</button></div></div>`;
 }
 function startHeroMemoryCraft(memory=null){
@@ -2595,7 +2661,7 @@ function renderHeroMemoryCraftNow(){
   const baseContext=draftBaseTraitContext(),slots=memoryAffixSlots(draft.rarity),rows=memoryCraftRows(draft);
   memoryCraftRow=keptMemoryRow(rows,memoryCraftRow); const row=rows.find((entry)=>entry.key===memoryCraftRow)||null;
   $("#hero-memory-title").textContent=editingMemoryId?t("Edit Memory"):t("Craft Memory");
-  $("#hero-memory-selector")?.classList.add("memory-crafting");
+  $("#hero-memory-selector")?.classList.add("memory-crafting"); setDialogHelp("#hero-memory-selector","memoryCraft");
   // The strip (user request 2026-12-04): the memory types as picture tiles and the rarities as text boxes in their colours; the base stat
   // and the enhancement level sit on the card. The tiles and boxes are the form's own data-memory-type / data-memory-rarity controls.
   const strip=`<div class="craft-card-strip memory-craft-strip" data-rarity="${escapeHtml(draft.rarity||"")}"><div class="memory-type-tiles" role="group" aria-label="${escapeHtml(t("Memory Type"))}">${Object.values(memoryTypesByTier).map((type)=>`<button type="button" class="memory-type-tile${draft.type===type?" active":""}" data-memory-type="${escapeHtml(type)}" aria-pressed="${draft.type===type}"><img src="${heroMemoryIcon(type)}" alt=""><span>${escapeHtml(displayGameText("memory",type).replace(/^Memory of /,""))}</span></button>`).join("")}</div><div class="memory-rarity-boxes" role="group" aria-label="${escapeHtml(t("Crafting Rarity"))}">${MEMORY_RARITIES.map(({key,label})=>`<button type="button" class="memory-rarity-box memory-rarity-${key}${draft.rarity===key?" active":""}" data-memory-rarity="${key}" aria-pressed="${draft.rarity===key}">${escapeHtml(t(label))}</button>`).join("")}</div></div>`;
@@ -2868,9 +2934,11 @@ function legendaryEditorSource(item){ if(!item||!["legendary","captured"].includ
 function inventoryLegendaryModel(item,source=legendaryEditorSource(item)){ return source?legendaryEditorModel(item,source,{corrodedLines:corrodedLinesFor(source),specialTexts:[beltBlendById(item?.beltBlendId)?.modifier,towerSequenceById(item?.towerSequenceId)?.modifier,...(item?.beltBlendModifiers||[])].filter(Boolean)}):null; }
 function editingLegendaryLineText(source,index){ if(editingLegendaryTexts.has(index))return normalizePercentageText(editingLegendaryTexts.get(index)); const template=editingLegendaryModifierTemplate(source,index), ranges=modifierRollRanges(template); return ranges.length?resolveModifierRolls(template,ranges.map(preferredModifierRoll)):normalizePercentageText(template); }
 function inventoryEditingPreview(item){ const source=legendaryEditorSource(item); if(!source)return item; const model=inventoryLegendaryModel(item,source); return {...item,...applyLegendaryEditorEdits(item,model,{texts:new Map(editableLegendarySlots(model,source).map((slot)=>[slot.catalogIndex,editingLegendaryLineText(source,slot.catalogIndex)])),corrodedCatalog:editingCorrodedModifierIndices})}; }
+// A dialog header's section "?" (src/qol-help.js): which help it shows, or hidden (null) when the dialog's view has none.
+function setDialogHelp(dialogSelector,key){ const button=$(`${dialogSelector} > header [data-qol-help]`); if(!button)return; button.hidden=!key; if(key&&button.dataset.qolHelp!==key){ button.dataset.qolHelp=key; const label=/aria-label="([^"]*)"/.exec(qolHelpButton(key))?.[1]; if(label)button.setAttribute("aria-label",label); if(tooltipAnchorElement===button)hidePlannerTooltip(); } }
 function renderInventoryItemDialog(){
   const item=inventoryItems().find((entry)=>entry.id===selectedInventoryItemId); if(!item) return;
-  $("#inventory-item-title").textContent=item.name;
+  $("#inventory-item-title").textContent=item.name; setDialogHelp("#inventory-item-dialog",inventoryItemEditing?"inventoryItem":null);
   if(inventoryItemEditing){
     $("#inventory-item-dialog").classList.add("gear-editor-dialog");
     const weaponType=itemWeaponType(item), sequenceEntries=towerSequencesForType(weaponType);
@@ -3416,7 +3484,7 @@ function applyLegendaryChoice(body,choice){
   openCardPicker=setCardPicker(body,openCardPicker); focusPanelSearch(body)||body.querySelector(`[data-affix-panel-choice="${CSS.escape(String(choice))}"]`)?.focus({preventScroll:true});
 }
 function renderEquipmentCrafter(){
-  const body=$("#equipment-crafter-body"); $("#equipment-crafter-title").textContent=t(equipmentCraftMode==="legendary"?"Craft Legendary":equipmentCraftMode==="vorax"?"Craft Vorax Item":"Craft Rare Item");
+  const body=$("#equipment-crafter-body"); setDialogHelp("#equipment-crafter",equipmentCraftMode==="legendary"?"craftLegendary":"craftGear"); $("#equipment-crafter-title").textContent=t(equipmentCraftMode==="legendary"?"Craft Legendary":equipmentCraftMode==="vorax"?"Craft Vorax Item":"Craft Rare Item");
   // The footer names the action: an edit (populateCraftEditor) says Save Changes; every other render says Add to Inventory again.
   const save=$("#equipment-crafter [data-add-crafted-equipment]"); if(save)save.textContent=t(editingCraftItemId?"Save Changes":"Add to Inventory");
   if(equipmentCraftMode==="vorax"&&!selectedVoraxBaseName){ body.innerHTML=`<div class="vorax-select-layout"><section><small>${t("Select Limb")}</small><div class="vorax-base-grid">${voraxCraftingSs13.bases.map((base)=>`<button type="button" data-select-vorax-base="${escapeHtml(base.name)}"><img src="${escapeHtml(base.icon)}" alt=""><span>${gameName("item",base.label)}</span></button>`).join("")}</div></section></div>`; return; }
@@ -3721,7 +3789,7 @@ function renderSlateCrafter(){
   const body=$("#slate-crafter-body"), affixPool=divinitySlateAffixesSs13[selectedSlateGod]||[];
   $("#slate-inventory").classList.add("slate-crafting");
   slateCraftRow=null; slateCraftQuery=""; slateCraftPanelRow=undefined; slateCraftPanelSource=undefined; slatePedigreeNotice=""; slatePanelEntries=[];
-  $("#slate-inventory-header").innerHTML=`<button type="button" class="${activeSlateCrafterTab==="craft"?"active":""}" data-slate-inventory-tab="craft">${t("Craft Slate")}</button><button type="button" class="${activeSlateCrafterTab==="legendary"?"active":""}" data-slate-inventory-tab="legendary">${t("Craft Legendary Slate")}</button><button type="button" class="${activeSlateCrafterTab==="judgment"?"active":""}" data-slate-inventory-tab="judgment">${t("Nether King")}</button><button type="button" class="picker-close" data-close-slate-inventory aria-label="${t("Close slate inventory")}">×</button>`;
+  $("#slate-inventory-header").innerHTML=`<button type="button" class="${activeSlateCrafterTab==="craft"?"active":""}" data-slate-inventory-tab="craft">${t("Craft Slate")}</button><button type="button" class="${activeSlateCrafterTab==="legendary"?"active":""}" data-slate-inventory-tab="legendary">${t("Craft Legendary Slate")}</button><button type="button" class="${activeSlateCrafterTab==="judgment"?"active":""}" data-slate-inventory-tab="judgment">${t("Nether King")}</button>${qolHelpButton("slateCraft")}<button type="button" class="picker-close" data-close-slate-inventory aria-label="${t("Close slate inventory")}">×</button>`;
   const legendary=activeSlateCrafterTab==="legendary", nether=activeSlateCrafterTab==="judgment";
   const noTemplate=legendary&&!LEGENDARY_SLATE_TEMPLATES.some(([,name])=>name===selectedLegendarySlateName);
   const actions=`<div class="slate-inventory-actions"><button type="button" class="button button-secondary" data-back-slate-inventory>${editingCraftedSlateId?"Cancel":"Back to Inventory"}</button><button type="button" class="button" data-add-crafted-slate${noTemplate?" disabled":""}>${editingCraftedSlateId?"Save Changes":"Add to Inventory"}</button></div>`;
@@ -4333,7 +4401,7 @@ function renderSkillSelector() {
   const selectorLabel = selectorKind === "skill"
     ? t(activeSkillBoardTab === "auras" ? "Passive Skill / Aura" : "Active Skill")
     : t("Support for {skill}", { skill: selectorKind==="hero-support" ? (heroTraitSupportConfig[activeHeroTraitSupportId]?.skill||t("trait skill")) : (selectedSetup?.name || t("active skill")) });
-  $("#skill-selector-title").textContent = t("Select {label} · {count} available", { label: selectorLabel, count: entries.length });
+  $("#skill-selector-title").textContent = t("Select {label} · {count} available", { label: selectorLabel, count: entries.length }); setDialogHelp("#skill-selector",null);
   $("#skill-selector-search").placeholder = t(selectorKind === "skill" ? "Search skills…" : "Search supports…");
   $("#skill-selector-results").innerHTML = matches.map(({entry,index}) => `<button type="button" class="selector-result ${index === selectorChoiceIndex ? "selected" : ""}" data-selector-choice="${index}">${artwork(entry.icon,entry.name,"support-art")}<span><strong>${gameName((selectorKind==="support"?"support":"skill"),entry.name)}</strong><small>${(entry.tags || ["Support"]).map((tag) => `<em>${gameName("tag",tag)}</em>`).join("")}</small></span></button>`).join("") || `<p class="muted">${t("No matching entries.")}</p>`;
   const entry = entries[selectorChoiceIndex];
@@ -4380,6 +4448,7 @@ function renderSkillSelector() {
   const effectReference=skillDisplay?.effectEstimate?`<p class="skill-effect-reference">${escapeHtml(skillDisplay.effectEstimate)}</p>`:(skillDisplay&&!skillDisplay.hasLevelProgression||supportDisplay&&!supportDisplay.hasLevelProgression&&!specialTiers&&!progressionTier)&&selectorLevel!==20?"":"";
   const previewEffects=`${effectReference}<div class="selector-effect-list"><h4>${gameName((selectorKind==="support"?"support":"skill"),entry.name)}:</h4>${crafter?crafter.lines:(specialEffects?.length?specialEffects:[t("No further level-scaling details.")]).map((effect)=>`<p>${supportSelector?supportTierLineHtml(effect,(line)=>translatedHighlight("support",line,highlightedSupportEffect(line))):entry.role==="aura"?translatedHighlight("skill",effect,highlightedAuraEffect(effect)):translatedHighlight("skill",effect,highlightedSkillEffect(effect,entry.name))}</p>`).join("")}${selectorKind==="skill"?minionInherentSkillsHtml(entry.name):""}</div>`;
   const preview = `<article class="selector-preview ${supportSelector ? "support" : entry.role==="aura" ? "aura" : ""}${crafter ? " support-crafter-preview" : ""}"${crafter ? " data-support-crafter-card" : ""}><div class="selector-preview-head">${artwork(entry.icon,entry.name,"support-art")}<h3>${gameName((selectorKind==="support"?"support":"skill"),entry.name)}</h3><small>Lv. ${selectorLevel}</small><div class="selector-tags">${tags.map((tag) => `<span>${gameName("tag",tag)}</span>`).join("")}</div></div><div class="selector-facts"><div class="selector-stat-rows">${facts.map(([label,value]) => `<div class="${label==="Effectiveness of Added Damage"?"skill-added-damage-stat":""}"><span>${escapeHtml(t(String(label)))}:</span><strong>${label==="Main Stat"?gameName("tag",String(value)):escapeHtml(String(value))}</strong></div>`).join("")}</div>${previewEffects}${full ? `<p class="comparison-warning">${t("All five support slots are occupied. Remove a support before confirming another.")}</p>` : ""}</div></article>`;
+  setDialogHelp("#skill-selector",crafter?"supportCraft":null);
   $("#skill-selector-detail").innerHTML = `${levelEditor}${moduleAffixEditorHtml(entry)}${crafter ? `<section class="support-crafter" data-support-crafter><div class="support-crafter-stage">${preview}${crafter.panel}</div></section>` : preview}`;
   $("[data-confirm-skill-selector]").disabled = installed || full;
   $("[data-confirm-skill-selector]").textContent = installed ? "Installed" : "Confirm";
@@ -4844,7 +4913,11 @@ function plannerTooltipContent(element) {
     // A core's lines read as clauses: an Inactive line beside In calc lines is a clause not in force (coreLinesCoverage), its reason in the title.
     const coreLines=!isPrism&&core&&!modeledCoreTalents.includes(core.name)&&core.name!=="Daze"?coreLinesCoverage(lines):null;
     const coreStatus=core?.name==="Subtle Impact"&&!currentPlanner().conditions.blur?(currentPlanner().blurSources.some(source=>source.available)?"Inactive":"Missing Blur source"):!core&&!installed?"Not selected":isPrism?prismAffixCoverage(installed,"base"):core?.name==="Daze"?dazeStatus(currentPlanner()):modeledCoreTalents.includes(core?.name)?"In calc":coreLines.status;
-    return {talentType:isPrism?"prism-core":"core",basicTalentHtml:`<div class="basic-talent-head"><span class="basic-talent-icon">${icon?`<img src="${escapeHtml(icon)}" alt="">`:"✦"}</span><div><small>${escapeHtml(label)}</small><strong>${gameName("talent",title)}</strong></div><b>${escapeHtml(t(badge))}</b></div><div class="basic-talent-body core-talent-body">${lines.map((line)=>`<p>${isPrism?modifierTextMarkup(line,()=>coreStatus):gameLineHtml("talent",line)}</p>`).join("")}${coverageBadge(coreStatus,isPrism?prismAffixCoverageReason(installed,"base"):coreLines?.status===coreStatus?coreLines.reason:"")}${core?.name==="Subtle Impact"?`<p>Damage over time only · Requires a Blur grant in the build and Blur enabled in Configuration. Conditional uptime is assumed.</p>`:core?.name==="Fueling"?`<p>${t("Nearby target assumed · Fire Resistance fixed at 0%.")}</p>`:core?.name==="True Flame"?`<p>${t("Fire hits only · Requires a modeled Ignite source and uses configured average Affliction.")}</p>`:""}</div><footer>${escapeHtml(footer)}</footer>`};
+    // The panel's Ethereal Prism: Haze base affix adds lines to this core (src/prism-core-hover.js; user request 2026-12-05): shown under the
+    // core's own lines with their badges, on the panel's own core only.
+    const hazePrism=!isPrism&&core?(plannerState.talents.prismInventory||[]).find((item)=>item.id===plannerState.talents.installedPrisms?.[panel.name]):null;
+    const hazeSection=hazePrism?hazeCoreSectionHtml({prism:hazePrism,panelName:panel.name,modifierTexts:currentPlanner().modifierTexts,statusOf:(text)=>refineCoverage("Not modeled",text),reasonOf:(text)=>hazeClauseReason(text,currentPlanner()),renderLine:(text)=>modifierTextMarkup(text),badge:coverageBadge,prismName:prismDisplayName(hazePrism)}):"";
+    return {talentType:isPrism?"prism-core":"core",basicTalentHtml:`<div class="basic-talent-head"><span class="basic-talent-icon">${icon?`<img src="${escapeHtml(icon)}" alt="">`:"✦"}</span><div><small>${escapeHtml(label)}</small><strong>${gameName("talent",title)}</strong></div><b>${escapeHtml(t(badge))}</b></div><div class="basic-talent-body core-talent-body">${lines.map((line)=>`<p>${isPrism?modifierTextMarkup(line,()=>coreStatus):gameLineHtml("talent",line)}</p>`).join("")}${coverageBadge(coreStatus,isPrism?prismAffixCoverageReason(installed,"base"):coreLines?.status===coreStatus?coreLines.reason:"")}${core?.name==="Subtle Impact"?`<p>Damage over time only · Requires a Blur grant in the build and Blur enabled in Configuration. Conditional uptime is assumed.</p>`:core?.name==="Fueling"?`<p>${t("Nearby target assumed · Fire Resistance fixed at 0%.")}</p>`:core?.name==="True Flame"?`<p>${t("Fire hits only · Requires a modeled Ignite source and uses configured average Affliction.")}</p>`:""}</div>${hazeSection}<footer>${escapeHtml(footer)}</footer>`};
   }
   if(element.matches("[data-pact-node-tooltip]")){
     const {nodeName,nodeEffect,nodeRing,nodeIcon}=element.dataset;
@@ -4989,7 +5062,8 @@ function showPlannerTooltip(element, x, y) {
   }
   tooltipAnchorElement=element;
   const tooltip = $("#planner-tooltip");
-  const host=element.closest("#slate-inventory,#hero-memory-selector,#follower-selector")||document.body;
+  // A section "?" inside a modal dialog (the Craft dialogs and their cost boxes) puts its tooltip in that dialog, above the backdrop.
+  const host=(element.matches("[data-qol-help]")&&element.closest("dialog"))||element.closest("#slate-inventory,#hero-memory-selector,#follower-selector")||document.body;
   if(tooltip.parentElement!==host)host.appendChild(tooltip);
   if(content.rarity)tooltip.dataset.rarity=content.rarity;
   else delete tooltip.dataset.rarity;
@@ -5268,6 +5342,13 @@ document.addEventListener("click", (event) => {
   if (open) hidePlannerTooltip();
   else { const box = button.getBoundingClientRect(); showPlannerTooltip(button, box.right, box.top); }
 });
+
+// A "?" in a dialog or cost box that closes under the pointer (Esc while hovering it) gets no pointerout: its tooltip goes with it,
+// so it does not reappear when the dialog opens again.
+function hideOrphanedHelpTooltip(){ const anchor=tooltipAnchorElement; if(anchor?.matches?.("[data-qol-help]")&&(!anchor.isConnected||!anchor.getClientRects().length))hidePlannerTooltip(); }
+// A dialog opening or closing (its open attribute; the close event does not always reach a document listener).
+new MutationObserver(()=>setTimeout(hideOrphanedHelpTooltip,0)).observe(document.body,{attributes:true,attributeFilter:["open"],subtree:true});
+document.addEventListener("keydown",(event)=>{ if(event.key==="Escape")setTimeout(hideOrphanedHelpTooltip,0); },true);
 
 document.addEventListener("input", (event) => {
   if(event.target.matches("[data-pactspirit-search]")){renderPactspiritSelector();return;}

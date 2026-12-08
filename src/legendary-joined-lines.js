@@ -31,7 +31,10 @@ const JOINED = [
   // Arminius Guillotine: "[Sacrifice] Changes the base effect of Tenacity Blessing to: +8% additional damage Own 1 additional stacks …".
   [/(\+[\d.]+ ?% additional damage) (Own \d+ additional stacks of Tenacity Blessing)$/, "$1\n$2"],
   // Ruinous Star: "Every 0.5 s, your next non-Channeled Main Skill is enhanced by Obliterate Skills not enhanced by Obliterate …".
-  [/(is enhanced by Obliterate) (Skills not enhanced by Obliterate cannot inflict Deterioration)$/, "$1\n$2"]
+  [/(is enhanced by Obliterate) (Skills not enhanced by Obliterate cannot inflict Deterioration)$/, "$1\n$2"],
+  // Legendary Soldier Spectacles: "Enemies with Notoriety have Giantism -50% additional damage against Distant enemies" (records 41688284 and
+  // 608539, two lines in game; src/soldier-arena.js reads the first, the Distance group the second).
+  [/^(Enemies with Notoriety have Giantism) ([+-][\d.]+ ?% additional damage against Distant enemies)$/, "$1\n$2"]
 ];
 
 /** The text with the known joined legendary lines split at their line breaks (the same string when nothing matches). */

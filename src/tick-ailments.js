@@ -56,7 +56,9 @@ function channelFactorOf(channel, rate) {
   return (time) => supercharge(Math.min(channel.maxStacks, channel.minStacks + rate * time)) / full;
 }
 
-const timedFactorOf = (timed, key) => timedShareFactor(timed, timed?.shares?.[key]);
+// A share read under its map key carries that key (a part keyed to "beam" / "ignite" reaches those keyless shares; 2026-12-07).
+const keyedShare = (timed, key) => timed?.shares?.[key] ? { key, ...timed.shares[key] } : undefined;
+const timedFactorOf = (timed, key) => timedShareFactor(timed, keyedShare(timed, key));
 
 // The recount's timed series on a DoT, split by side (chunk 15 session 3, tick-ailment-snapshot): the dummy's debuffs (`target` "enemy") read
 // the tick, the attacker's own buffs ("self": Empower, hero and pact buffs on the player) are snapshotted at each application (`attacker`).
@@ -64,7 +66,7 @@ const timedFactorOf = (timed, key) => timedShareFactor(timed, timed?.shares?.[ke
 // the series' schedule on the dummy's side, read on the tick.
 function timeModifiers(inputs, key, { snapshot = false, bus = null } = {}) {
   const asModifier = (liveKey, source, factorAt, attacker = false) => ({ source, text: `${source} over time, as the recount reads it${attacker ? ", fixed at each application" : ""}`, liveKey, layer: "additional", steadyAmount: 0, ...(attacker ? { attacker: true } : {}), amount: (world) => (factorAt(world.frame * FRAME_SECONDS) - 1) * 100 });
-  const timed = inputs.timedEffects, share = timed?.shares?.[key];
+  const timed = inputs.timedEffects, share = keyedShare(timed, key);
   const sideOf = (side) => timed?.parts?.length && share ? timedShareFactor({ parts: timed.parts.filter((part) => (part.target === "self") === (side === "self")) }, share) : null;
   const channel = channelFactorOf(inputs.channel, inputs.rate);
   const parts = snapshot ? [["enemy", false], ["self", true]].flatMap(([side, attacker]) => { const factor = sideOf(side); return factor ? [asModifier("timed", side === "self" ? "Timed own buffs" : "Timed debuffs", factor, attacker)] : []; })
@@ -407,7 +409,7 @@ function beamAfflictionFireModifiers(beam) {
   });
 }
 
-function beamProgram(inputs, strikeEffects, timerFields, bus = null, afflictionFire = []) {
+function beamProgram(inputs, strikeEffects, timerFields, bus = null, afflictionFire = [], explosionRoll = true) {
   const { hits, rate } = inputs, paths = {};
   const useSeconds = 1 / rate, first = Number.isFinite(inputs.firstUseSeconds) ? { firstUseSeconds: inputs.firstUseSeconds } : {};
   const base = { key: "beam:use", label: "Scorching Beam uses", actor: "player", useSeconds, ...first, ...timerFields };
@@ -426,9 +428,14 @@ function beamProgram(inputs, strikeEffects, timerFields, bus = null, afflictionF
   const strike = { kind: "hit", path: "beam", onHit: strikeEffects };
   // Each beam use raises its use event on the trigger bus (W10 step 3b: a use of yours), before its hits; none on the layers.
   const use = bus?.beamUseEffect ? bus.beamUseEffect() : null, uses = use ? [use] : [];
+  // The explosion (every cycleUses-th use: the base Split's full channel, Immolate's Split 681194 every 3rd loop) is a hit of the beam: it
+  // carries the beam's strike effects, so it attempts the beam's ailments with its own roll on its use's frame (2026-12-07,
+  // research/immolate-explosions-2026-12-07.md; the first explosion on the cycle's last use, inferred). Reading `beamExplosionRoll: false` leaves the
+  // explosion's roll out, as the planner's continuous recount has it (one attempt per beam use, its streams pooled at the beam's uses only,
+  // src/dummy-recount-inputs.js beamUsesOnly): the parity checks.
   const explosion = hits.cycleUses > 0 && hits.explosion > 0;
   if (explosion) path("beam:explosion", "Beam explosion", hits.explosion, { source: "beam" });
-  const steps = explosion ? Array.from({ length: hits.cycleUses }, (_, index) => ({ useSeconds, label: "Scorching Beam use", effects: index === hits.cycleUses - 1 ? [...uses, strike, { kind: "hit", path: "beam:explosion" }] : [...uses, strike] })) : null;
+  const steps = explosion ? Array.from({ length: hits.cycleUses }, (_, index) => ({ useSeconds, label: "Scorching Beam use", effects: index === hits.cycleUses - 1 ? [...uses, strike, { kind: "hit", path: "beam:explosion", ...(explosionRoll ? { onHit: strikeEffects } : {}) }] : [...uses, strike] })) : null;
   const periodics = [];
   if (hits.residualDps > 0) {
     path("beam:residual", "Bard residual", hits.residualDps * FRAME_SECONDS, { source: "beam" });
@@ -480,7 +487,7 @@ export function compileAilmentProgram(planner, readings = {}, timerFields = {}, 
   const reapsOnDot = new Map();
   for (const item of reapSpecs) { const dot = usesOf(item); if (dot) reapsOnDot.set(dot, [...(reapsOnDot.get(dot) || []), item.spec.key]); }
   const beamEffects = [...compiled.values()].flatMap(({ ailment, streams }) => streams.map((stream, index) => stream.key === "beam" ? streamEffect(ailment, stream, index) : null).filter(Boolean));
-  const beam = (inputs.hits || beamEffects.length) ? beamProgram(inputs, beamEffects, timerFields, bus, simulated && inputs.afflictionPerSecond > 0 ? beamAfflictionFireModifiers(planner.afflictionFireHits?.beam) : []) : { paths: {}, actions: [], periodics: [] };
+  const beam = (inputs.hits || beamEffects.length) ? beamProgram(inputs, beamEffects, timerFields, bus, simulated && inputs.afflictionPerSecond > 0 ? beamAfflictionFireModifiers(planner.afflictionFireHits?.beam) : [], readings.beamExplosionRoll !== false) : { paths: {}, actions: [], periodics: [] };
   const placed = new Set(beamEffects.map((effect) => effect.ailment));
   const timedPeriodics = timedLayers.map((layer) => ({ key: layer.buff, actor: "player", label: "Timed DoT layer", startFrame: Math.max(1, Math.ceil(layer.startSeconds * 30 - EPS)), intervalSeconds: Infinity, effects: [{ kind: "buff", buff: layer.buff, seconds: layer.durationSeconds }] }));
 
@@ -490,10 +497,11 @@ export function compileAilmentProgram(planner, readings = {}, timerFields = {}, 
     if (!item) return null;
     placed.add(dot.key);
     const apply = { kind: "ailment", ailment: dot.key, key: `${dot.key}:use`, chance: 1, ...(reapsOnDot.has(dot.key) ? { reapUses: reapsOnDot.get(dot.key) } : {}) };
-    // A Terra's buff area (S1): the cast replaces the area, which adds a layer at its creation check and again at each check after its layer ends.
+    // A Terra's buff area (S1): the cast replaces the area, which adds a layer at its creation check and again at each check after its layer ends;
+    // the replaced area's live layer comes off `removalTicks` ticks after the recast frame (2026-12-07; src/area-dot-layers.js RECAST_REMOVAL_TICKS).
     const layers = item.ailment.areaLayers;
     if (!layers) return apply;
-    return { kind: "area", area: dot.key, checks: layers.checks, lifeFrames: layers.lifeFrames, layerFrames: layers.layerFrames, effects: [apply], readd: [{ kind: "ailment", ailment: dot.key, key: `${dot.key}:area`, chance: 1 }] };
+    return { kind: "area", area: dot.key, checks: layers.checks, lifeFrames: layers.lifeFrames, layerFrames: layers.layerFrames, removalTicks: layers.removalTicks ?? Infinity, effects: [apply], readd: [{ kind: "ailment", ailment: dot.key, key: `${dot.key}:area`, chance: 1 }] };
   };
 
   /** Each stream's effect on its skill's hits. Only what lands on the loop is kept: the rest stays averaged. */

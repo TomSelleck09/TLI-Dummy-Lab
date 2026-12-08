@@ -66,6 +66,9 @@ function overlayOpening(opening, totals) {
   return { ...opening, beamDps, igniteDps, reapingDps, reapingBySource, totalDpsApproximation: beamDps + igniteDps + reapingDps, engine: true };
 }
 
+/** The first bin of a total series with damage, or −1 when nothing lands. */
+const firstDamagedBin = (total) => { for (let bin = 0; bin < total.length; bin += 1) if (total[bin] > 0) return bin; return -1; };
+
 /**
  * The planner result with the engine's recount in place of the planner's (read-only on its input: every replaced field is a copy).
  * @param {object} planner calculatePlanner's final pass, with dummyRecount from calculateDummyRecount
@@ -76,15 +79,28 @@ function overlayOpening(opening, totals) {
 export function driveWithTickEngine(planner, { seconds = TICK_RECOUNT_SECONDS, force = false } = {}) {
   const recount = planner?.dummyRecount;
   if ((!TICK_ENGINE_DRIVES && !force) || !recount?.timeline || !recount.inputs) return planner;
+  // The meter starts at the first damage instance of any kind on the dummy: your hits, DoT ticks, other skills, Minions, triggered skills and the
+  // follower (user rule 2026-12-04), so the recount spans `seconds` from the first damaged bin of the total series. A run whose first damage lands
+  // after bin 0 is run again `startBin` frames longer, and only its damage series are kept (the timeline's total, bySource, seconds and frames), so
+  // the span is not cut short. The longer run's first `seconds` are the same frames (checked: the first damage may not move); every whole-run
+  // statistic (buff uptimes and windows, the bus's averages, uses, sources) stays the `seconds` run's.
   const spec = compileTickLedger(planner, { seconds, bus: tickTriggerBus(planner) });
   const run = runTickEngine(spec, { seconds });
+  const startBin = firstDamagedBin(run.total);
+  let series = run;
+  if (startBin > 0) {
+    const extended = seconds + startBin * run.stepSeconds;
+    series = runTickEngine(compileTickLedger(planner, { seconds: extended, bus: tickTriggerBus(planner) }), { seconds: extended });
+    if (firstDamagedBin(series.total) !== startBin) throw new Error(`tick recount: the first damage moved from bin ${startBin} when the run was extended`);
+  }
   const old = recount.timeline;
   // The metadata the recount card's click-to-exclude reads (src/dummy-recount.js excludeRecountSources): Ill Omen's and Turbulence's builders.
   // Tick n sits in bin n − 1 (the engine's convention: an event at exactly 5 s counts in the first 5 s), while the recount's firstDamageSeconds is
   // the start of the first bin with damage, which `recountStart: "firstDamage"` floors to a bin: so the timeline carries the bin's start, one frame
   // before the first hit's tick end (src/tick-engine.js firstHitTimeline); the tick's end stays in engine.firstHitSeconds.
-  const firstDamageSeconds = Number.isFinite(run.firstDamageSeconds) ? run.firstDamageSeconds - run.stepSeconds : run.firstDamageSeconds;
-  const timeline = { ...run, firstDamageSeconds, labels: { ...(old.labels || {}), ...run.labels }, ...(old.illOmen ? { illOmen: old.illOmen } : {}), ...(old.turbulence ? { turbulence: old.turbulence } : {}) };
+  // It is read from the total series (every source's damage), which is the bin the engine's own firstDamageFrame gives.
+  const firstDamageSeconds = startBin >= 0 ? startBin * run.stepSeconds : Infinity;
+  const timeline = { ...run, total: series.total, bySource: series.bySource, seconds: series.seconds, frames: series.frames, firstDamageSeconds, options: { ...run.options, recountStart: "firstDamage" }, labels: { ...(old.labels || {}), ...run.labels }, ...(old.illOmen ? { illOmen: old.illOmen } : {}), ...(old.turbulence ? { turbulence: old.turbulence } : {}) };
   const fiveSeconds = windowTotals(timeline, 5), twentySeconds = windowTotals(timeline, 20);
   const engine = {
     program: spec.program, seconds: run.seconds, frames: run.frames, firstHitSeconds: run.firstDamageSeconds,
@@ -99,7 +115,7 @@ export function driveWithTickEngine(planner, { seconds = TICK_RECOUNT_SECONDS, f
     assumptions: run.assumptions
   };
   // The recount's own options stay readable (afflictionModel, recountStart); the Reaps now run on whole ticks, the engine's rule.
-  const options = { ...(recount.options || {}), ...run.options, reapTiming: "tick" };
+  const options = { ...(recount.options || {}), ...run.options, reapTiming: "tick", recountStart: "firstDamage" };
   const dummyRecount = {
     ...recount, timeline: { ...timeline, options }, fiveSeconds, twentySeconds, recount20: summarizeRecount(timeline, { span: 20 }), options,
     assumptions: [

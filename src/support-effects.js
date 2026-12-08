@@ -542,8 +542,9 @@ export const SUPPORT_CLAUSE_RULES = [
   { family: "target", pattern: new RegExp(`^${N}% additional damage taken by the enemy selected by the supported skill`, "i"), build: (m) => ({ value: num(m[1]) }) },
   { family: "conditionalTyped", pattern: new RegExp(`more damage to enemies with more Life, up to ${N}% additional (Physical|Fire|Cold|Lightning|Erosion) Damage$`, "i"), build: (m) => ({ value: num(m[1]), typed: m[2] }) },
   { family: "affliction", pattern: /^When the supported skill deals Damage Over Time, it inflicts (\d+) Affliction|^Affliction grants an additional ([\d.]+)% effect to the supported skill$/i, build: (m) => ({ value: num(m[1] ?? m[2]), kind: m[1] ? "perSecond" : "effect" }) },
-  // Immolate: no max-stack explosion; explosions come from stacks gained, and the channel is held at full stacks
-  // (own buffs pre-built), so none occur in the steady state (provisional reading).
+  // Immolate: its stone affix 181890304 row 2 (node 436) switches Scorching Beam to Split 681194, whose loop explodes every 3rd channel loop
+  // with no stack requirement and keeps the stacks (2026-12-07, research/immolate-explosions-2026-12-07.md; src/scorching-beam-explosions.js);
+  // the Self-Destruct (row 1, node 104 types 1 / 3 on you) is a Life / Energy Shield cost, no DPS effect.
   { family: "channelTransform", pattern: /^No explosions will be generated at max channeled stacks/i, build: () => ({}) },
   // Activation Medium lines (chunk 3). Manual "Cast" / "Use" / "Trigger": using and triggering are both casting; a
   // triggered skill "generates skill effects directly without any action" (no use time).
@@ -604,6 +605,9 @@ export const SUPPORT_CLAUSE_RULES = [
   // Thunder Spike: Tremble (Noble; reference data tiers T2 58–65, T1 66–71, T0 72–83): a buff on Critical Strike for the supported
   // skill's Numbed. src/planner.js settles its uptime from the skill's crit hits per second (provisional).
   { family: "critBuff", pattern: new RegExp(`^The supported skill gains a buff on Critical Strike: ${N}% Numbed Effect for ${N}\\s*s$`, "i"), build: (m) => ({ value: num(m[1]), seconds: num(m[2]), kind: "numbedEffect" }) },
+  // Thunder Spike: Numb (Magnificent) (record 705160704: node 347 on each Shadow hit, a chance each; Rosa bug report check 2026-12-07): a
+  // Numbed source read by src/planner.js resolveNumbedHeld at the Shadows' landings a second (src/numbed-stacks.js kind "direct").
+  { family: "shadowNumbed", pattern: new RegExp(`^${N}% chance to inflict (\\d+) stack of Numbed on enemies within a [\\d.]+ ?m radius when the supported skill's Shadows hit an enemy$`, "i"), build: (m) => ({ value: num(m[1]), stacks: num(m[2]) }) },
   // Periodic Burst (reference data): "Gains a stack of buff when using the supported skill every 6s: +20.5% Attack and Cast Speed after
   // using a Mobility Skill" / "The buff lasts 2s". src/planner.js applies it to every skill at uptime duration ÷ max(6 s,
   // the Mobility skill's cooldown) (provisional).
@@ -1197,6 +1201,16 @@ function clauseStatus(clause, support, ctx) {
       if (!types.includes("Lightning")) return s("Inactive", "the supported skill deals no Lightning hits, so it inflicts no Numbed here");
       return s("Provisional", `+${clause.value}% Numbed Effect on the Numbed the supported skill inflicts, at uptime min(1, crit hits per second × ${clause.seconds} s); the dummy keeps the stronger Numbed (src/planner.js)`, ["combat-states"]);
     }
+    case "shadowNumbed": {
+      // Thunder Spike: Numb (record 705160704): its Numbed layers from the supported skill's Shadow landings (src/planner.js resolveNumbedHeld).
+      if (engine !== "skill-hit") return s("Not modeled", "read for skill hits only (the Shadows' landings drive it)");
+      const facts = ctx.conditions?.critHitsBySetup?.get?.(ctx.statusSetupKey);
+      if (facts?.inactive) return s("Inactive", `${ctx.skillName || "the supported skill"} never fires (${facts.inactive}), so its Shadows never hit`);
+      if (ctx.conditions?.critHitsBySetup && !facts) return s("Inactive", `${ctx.skillName || "the supported skill"} lands no hit on the dummy (no part of its hit deals damage), so its Shadows inflict nothing`);
+      const landings = Number(facts?.shadowLandingsPerSecond);
+      if (Number.isFinite(landings) && !(landings > 0)) return s("Inactive", `${ctx.skillName || "the supported skill"} has no Shadow hit on the dummy (Shadow Quantity 0, or its Shadows deal nothing)`);
+      return s("In calc", `${clause.value}% chance on each of its Shadow hits (${Number.isFinite(landings) ? `${Math.round(landings * 1e4) / 1e4} a second` : "measured on the hit pass"}; every landing rolls, no once-a-frame flag) to add ${clause.stacks} Numbed layer(s) + the "additional stack(s)" lines, Numbed or not (game affix 705160704, node 347; src/numbed-stacks.js)`, ["numbed"]);
+    }
     case "periodicBuff":
       return periodicBuffStatus(tags, ctx, s, clause);
     case "buffHeader":
@@ -1250,7 +1264,7 @@ function clauseStatus(clause, support, ctx) {
       if (engine === "skill-hit" && ctx.hitAilment) return s("Inactive", "the skill inflicts no damaging ailment (Ignite, Trauma, Wilt) and has no damage over time of its own");
       return engine === "skill-dot" || (beam && dedicated) ? s("In calc", "Affliction", [engine]) : s("Not modeled", "Cataclysm is read for skill DoTs, Scorching Beam and a hit skill's damaging ailments only");
     case "channelTransform":
-      return beam ? s("Provisional", "the channel is held at full stacks, so it gains no stacks and generates no explosions in the steady state", ["scorching-beam"]) : s("Not modeled", "read on the Scorching Beam path only");
+      return beam ? s("Provisional", "Split 681194 (game data): one explosion every 3rd channel loop at max stacks too, the stacks kept; each explosion a hit of the beam (crit events, ailment attempts); the first on the 3rd loop and one per exploding loop with extra Beams inferred (src/scorching-beam-explosions.js); its Self-Destruct is a Life / Energy Shield cost on you, no DPS effect", ["scorching-beam"]) : s("Not modeled", "read on the Scorching Beam path only");
     case "trigger": {
       const notHit = engine !== "skill-hit";
       switch (clause.kind) {
@@ -1465,6 +1479,9 @@ function resolveCondition(clause, support, conditions, setupKey = null) {
     ? Number(String(supportProgressionSs13[clause.grantedWillpower ? "Willpower" : support.name]?.baseEffect || "").match(/Stacks up to (\d+) time/i)?.[1]) || 1
     : undefined;
   const resolved = resolveLineCondition({ ...clause, key: clause.condition, stackCap }, conditions);
+  // The state during a Mobility press that moves you (src/standing-still-break.js; user statement 2026-12-05): Willpower's damage line
+  // (128208264) gates on 4000700, so the planner's "broken" pass reads it off.
+  if (resolved.active && clause.condition === "standingStill" && clause.multiplies && conditions?.standStillBroken === true) return { active: false, appliedValue: 0, conditionText: "a Mobility press moves you: not standing still for the press (the break, src/standing-still-break.js)" };
   return { active: resolved.active, appliedValue: resolved.appliedValue ?? 0, conditionText: resolved.conditionText, ...(resolved.provisional ? { provisional: true } : {}) };
 }
 
@@ -1699,7 +1716,7 @@ function resolveCensusCondition(clause, full, siblings, setupKey) {
       return explicitRadiusHolds(clause.meters, state.nearTarget, state.distantMeters) ? on(`the projectile flies to the dummy and the character stands within ${clause.meters} m of it (Distance group: Nearby, best case)`, { appliedValue: clause.value }) : off(`the character stands ${distantMetersOf(state)} m away (Distance group), outside ${clause.meters} m of the projectile`);
     case "beamExplosions":
       if (full.engine !== "scorching-beam") return off("the explosions are Scorching Beam's");
-      return on(`+${clause.value}% × the beam's explosions in the last ${clause.seconds} s (casts/s ÷ Max Channeled Stacks; none with Immolate), up to ${clause.cap}, on the Scorching Beam path (src/build-mechanics.js; provisional)`, { appliedValue: 0, provisional: true });
+      return on(`+${clause.value}% × the beam's explosions in the last ${clause.seconds} s (casts/s ÷ Max Channeled Stacks; with Immolate casts/s ÷ 3, its Split 681194), up to ${clause.cap}, on the Scorching Beam path (src/build-mechanics.js; provisional)`, { appliedValue: 0, provisional: true });
     // Cohesion / Winter's Bite: settled on the Terra's damage over time in src/planner.js (src/terra-supports.js), where the recast
     // interval and the Terra Charges consumed per cast are known; nothing applied here (no double count).
     case "terraAgeStacks":

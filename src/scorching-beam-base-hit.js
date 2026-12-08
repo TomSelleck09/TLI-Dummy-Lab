@@ -86,12 +86,14 @@ export const strippedBeamHitCoefficientEvidence = Object.freeze({
 // converted by src/planner.js), each its own hit part on both packets: raw × 41% effectiveness × the 49% packet coefficient × the Shotgun
 // sum × that part's own ledger factor (src/scorching-beam-hit.js `typed`) × `targetFactor`, the part's dummy mitigation relative to the
 // Fire packets' (the consumers apply the Fire resistance change to the whole cycle; src/planner.js). Its Min / Max factors are its own.
-// `explodes` false (Scorching Beam: Immolate (Noble), "No explosions will be generated at max channeled stacks"): the channel is held at full
-// stacks, so the cycle has no explosion packet and no explosion rate (bug B5, 2026-11-04; research/selena-trauma-gap-2026-11-04.md §7).
-export function scorchingBeamSustainedHits({ effectiveLevel = 20, levelFactor = 1, damageFactor = 1, maxDamageFactor = 1, minDamageFactor = 1, addedFireDamage = { min: 0, max: 0 }, typedParts = [], castsPerSecond = 3.003003, criticalChancePercent = 5, criticalDamagePercent = 150, beams = 1, explodes = true } = {}) {
+// `explosionCycleUses`: the uses per explosion of the Split the setup runs (src/scorching-beam-explosions.js beamExplosionCadence; 2026-12-07,
+// research/immolate-explosions-2026-12-07.md): the base Split 759831 explodes when the channel reaches max stacks (the skill text's
+// maxChannelStacks uses, the default), Immolate (Noble)'s Split 681194 every 3rd channel loop with the stacks kept. It replaces the
+// 2026-11-04 reading that Immolate never explodes (bug B5). `explodes` false keeps a cycle with no explosion (a direct call).
+export function scorchingBeamSustainedHits({ effectiveLevel = 20, levelFactor = 1, damageFactor = 1, maxDamageFactor = 1, minDamageFactor = 1, addedFireDamage = { min: 0, max: 0 }, typedParts = [], castsPerSecond = 3.003003, criticalChancePercent = 5, criticalDamagePercent = 150, beams = 1, explodes = true, explosionCycleUses = null } = {}) {
   const packets = scorchingBeamBaseHits({ effectiveLevel, levelFactor });
   if (!packets) return null;
-  const cycleUses = packets.maxChannelStacks;
+  const cycleUses = Number(explosionCycleUses) > 0 ? Math.round(Number(explosionCycleUses)) : packets.maxChannelStacks;
   // Every Beam hits the target: the beam tick and the explosion packets carry the Shotgun sum (1 with one Beam).
   const beamCount = Math.max(1, Math.trunc(Number(beams) || 1));
   const shotgunFactor = scorchingBeamShotgunFactor(beamCount);
@@ -130,7 +132,10 @@ export function scorchingBeamSustainedHits({ effectiveLevel = 20, levelFactor = 
     beam,
     explosion,
     cycleUses,
+    // One full channel (the skill text's Max Channeled Stacks), apart from the explosion cadence.
+    channelUses: packets.maxChannelStacks,
     explodes,
+    explosionsPerUse: explodes ? 1 / cycleUses : 0,
     explosionRate: explodes ? safeRate / cycleUses : 0,
     castsPerSecond: safeRate,
     criticalFactor,

@@ -184,7 +184,7 @@ function sentryEntry(hit) {
   const deployed = duration > 0 && uses > 0 ? clamp01(duration * uses) : 0;
   const triggered = rate.trigger ? `triggered by ${String(rate.trigger.source || "").replace(/^Support: /, "")}` : null;
   return { sustained: round(deployed), kind: "sentry", cadence: `${plural(count, "Sentry").replace(/Sentrys$/, "Sentries")} deployed${uses > 0 ? `, ${triggered ? "recast" : "cast"} every ${seconds(1 / uses)}` : ""}`,
-    reason: `a Sentry lasts ${seconds(duration)}; deployed min(1, ${seconds(duration)} × ${round(uses, 3)} uses/s)${triggered ? `; ${triggered}` : "; recast when it expires"} (Sentry use model, provisional)` };
+    reason: `a Sentry lasts ${seconds(duration)}; deployed min(1, ${seconds(duration)} × ${round(uses, 3)} uses/s)${triggered ? `; ${triggered}` : rate.autoRecast ? `; recast every ${seconds(rate.autoRecast.intervalSeconds)} by ${String(rate.autoRecast.source || "").replace(/^Support: /, "")} while standing still, each cast replacing the held Sentry (user-stated, provisional)` : "; recast when it expires"} (Sentry use model, provisional)` };
 }
 
 const hasTag = (setup, tag) => (setup?.tags || []).includes(tag);
@@ -269,7 +269,13 @@ export function skillUptime(planner) {
     }
     if (hasTag(setup, "Curse")) {
       const active = (curses.active || []).includes(setup.name), over = (curses.overLimit || []).includes(setup.name);
-      if (active || over) out[key] = { sustained: 1, kind: "debuff", cadence: "held on the dummy", reason: `a curse stays on the dummy once cast${over ? "; over the curse limit: counted anyway" : ""}` };
+      // A Terrain of Malice curse (src/terrain-curse.js, user decision 2026-12-07): on the dummy while its area lives, D of every P.
+      const terrain = (planner?.terrainCurses || []).find((entry) => entry.name === setup.name && entry.setupKey === key) || (planner?.terrainCurses || []).find((entry) => entry.name === setup.name);
+      // Its windows come from its own area schedule (from the cast's tick, D of every P), not the loop's union Cursed state, which another curse can hold.
+      const own = terrain && terrain.uptimeExact < 1 ? { ...scheduleWindows({ kind: "periodic", durationSeconds: terrain.durationSeconds, periodSeconds: terrain.periodSeconds, startSeconds: Math.max(1, Math.ceil((terrain.firstSeconds || 0) * 30 - 1e-9)) / 30 }), windowsFrom: "schedule" } : {};
+      if ((active || over) && terrain) out[key] = { sustained: round(terrain.uptimeExact ?? terrain.uptime), kind: "debuff", cadence: terrain.uptimeExact < 1 ? terrain.cadence : "held on the dummy",
+        reason: `${terrain.uptimeExact < 1 ? terrain.reason : `Terrain of Malice: its ${seconds(terrain.durationSeconds)} area outlasts its ${seconds(terrain.periodSeconds)} period, so the curse holds`}${over ? "; over the curse limit: counted anyway" : ""}`, ...own };
+      else if (active || over) out[key] = { sustained: 1, kind: "debuff", cadence: "held on the dummy", reason: `a curse stays on the dummy once cast${over ? "; over the curse limit: counted anyway" : ""}` };
       return;
     }
     // Defensive skills: Aegis of Fire from its Effective HP state, the others held while on the board (best case).
@@ -355,7 +361,7 @@ export function skillUptime(planner) {
   // schedule's windows (Aim, a curse, a summon's Minions out); an Aura's own stacks (Cruelty) are their own line.
   for (const [buffKey, item] of Object.entries(engine)) {
     const entry = item?.setupKey ? out[item.setupKey] : null;
-    if (!entry || buffKey === "periodicBurst") continue;
+    if (!entry || buffKey === "periodicBurst" || entry.windowsFrom === "schedule") continue;
     const windows = { window5: item.window5, window20: item.window20, window60: item.window60 };
     if (item.measure === "stacks" && entry.kind !== "summon") entry.stacks = { label: item.label, max: item.max, sustained: 1, ...windows, reason: "the sustained figure holds them at their cap; on the 60 s loop they start at 0 and build from your hits (tick engine)" };
     else if (entry.kind === "buff" || entry.kind === "debuff" || entry.kind === "summon") Object.assign(entry, windows, { windowsFrom: "tick engine" });

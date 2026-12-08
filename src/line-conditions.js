@@ -4,6 +4,7 @@ import { ailmentStateNames } from "./enemy-ailments.js";
 import { BY_YOU, atLeastShare, auraTagCount, empowerTagShares, enemyBuffSet, playerBuffSet, ownCombatHeld, ownBlurHeldShare } from "./unit-buff-set.js";
 import { CONSUMED_COMBO_POINTS, COMBO_POINTS_PER_STARTER } from "./combo-points.js";
 import { regainsIn } from "./regain-model.js";
+import { numbedShareAtLeast } from "./numbed-stacks.js";
 import { WORLD_WITHIN_LINE, worldWithinChances } from "./world-within.js";
 import { consumedStacks, consumedRecently, RESOURCE_RECENT_SECONDS } from "./resource-consumption.js";
 // The consume copies behind a "Life consumed recently" reading (src/resource-consumption.js): the Attack copies (record 200000005),
@@ -36,6 +37,12 @@ const round = (value) => Math.round(value * 10000) / 10000;
 // A "per N" line is a linear conversion in the game: nodes 114, 119 and 126 and the plain expressions (989867) divide with no floor. The panel proves node 114 (+2 per 5 Intelligence
 // at 549.92 reads +219.968; Sealed Mana Compensation in thirds). Only a line whose record says GetFloorInt takes whole steps (chunk 12, research/legendaries-chunk12-2026-11-01.md §6).
 const perSteps = (total, every) => Math.max(0, Number(total) || 0) / every;
+// Node 224 (an attribute comparison gate: Goddess of Knowledge's Dirge 1033360236, "when any two … are equal" 341014, the highest / lowest
+// stat rows): the client's check (0x141b253b0, SS14 copy, REA static; research/rosa-bug-report-check-2026-12-07.md §3) reads each
+// attribute's final value and converts it to a whole number with rounding mode 2 (toward −∞: floor) before comparing, so the gate is
+// decided on whole points: floor(234.104) = 234 ties 234. Proven but for one link (that the getter returns the final value). The amounts
+// behind the gate (node 114, no GetFloorInt) stay on the unfloored value.
+export const node224Attribute = (value) => Math.floor(Number(value) || 0);
 // The per-Armor readers take the combat Armor (attr 4001 in combat: the stat sheet + held buffs; src/combat-armor.js, wiring fix W6b),
 // else the stat sheet's pool (contexts without the planner's combat Armor).
 const combatArmorValue = (state) => { const own = playerBuffSet(state); return own?.staged("armor") ? Number(own.level("Armor")) || 0 : Number(state.combatArmor?.value ?? state.worldWithinInputs?.armor) || 0; };
@@ -292,7 +299,7 @@ const LINE_RULES = [
   [/^When (Focus) Skills are equipped in the Active Skill Slot: (.+)$/, (m) => ({ bodies: splitList(m[2]), key: "tagInActiveSlot", params: { tag: m[1] } })],
   // Circular Clearing (legendary audit batch 1): Meditate (reference data keyword 10131: "Multistrikes deal 10% increasing damage, -5%
   // additional damage taken. Stacks up to 5 times and lasts for 10s"), 1 stack per second while standing still: 5 stacks held.
-  [/^Gains 1 stacks? of Meditate per second while standing still$/, () => ({ bodies: ["Multistrikes deal 50% increasing damage"], key: "standingStill" })],
+  [/^Gains 1 stacks? of Meditate per second while standing still$/, () => ({ bodies: ["Multistrikes deal 50% increasing damage"], key: "standingStill", params: { outlastsBreak: true } })],
   // Clay Doll's Broken Finger (legendary audit batch 1): a buff for N s after each Terra Skill use, time-averaged over the Main Terra
   // Skill's use rate (provisional).
   [/^(.+?) for (\d+(?:\.\d+)?) ?s after using a Terra Skill\.?$/, (m) => ({ body: m[1], key: "afterTerraUse", params: { seconds: num(m[2]) } })],
@@ -349,11 +356,15 @@ const LINE_RULES = [
   [new RegExp(`^(\\+?${N}%) ((?:[A-Z][\\w ]*?, )+(?:and )?[A-Z][\\w ]*?) (?:while|when) (?:having|you have) (Fervor|Attack Aggression|Spell Aggression|Hasten|Profane)$`), (m) => ({ bodies: m[3].split(/, (?:and )?/).map((stat) => `${m[1]} ${stat.trim()}`), key: "buffActive", params: { buff: m[4] } })],
   [/^(?!.* and +)(.+?) (?:while|when) (?:having|you have) (Fervor|Attack Aggression|Spell Aggression|Hasten|Profane)$/, (m) => ({ body: m[1], key: "buffActive", params: { buff: m[2] } })],
   // ---- self state, events, timed ----
-  [new RegExp(`^\\+${N}% additional damage every [\\d.]+ ?s while standing still, up to \\+${N}% additional damage$`), (m) => ({ body: `+${m[2]}% additional damage`, key: "standingStill", params: { rampCap: true } })],
+  // The ramp restarts at 0 on each return to standing still (The Brave's Static, 834376064: buff 20360 on 1000090, removed on 1000100; a stack
+  // of 20361 every P s from P s): a Mobility press that moves you breaks it (src/standing-still-break.js).
+  [new RegExp(`^\\+${N}% additional damage every ([\\d.]+) ?s while standing still, up to \\+${N}% additional damage$`), (m) => ({ body: `+${m[3]}% additional damage`, key: "standingStill", params: { rampCap: true, ramp: { stepSeconds: num(m[2]), perStep: num(m[1]), cap: num(m[3]) } } })],
   [/^(.+?) while standing still$/, (m) => ({ body: m[1], key: "standingStill" })],
   // "+90% additional Attack Damage after standing still for 0.1s" (Two-Handed weapon T0+ craft affix; gear affix audit 2026-10-22):
   // held while standing still, the Movement group's standing-still alternative (best case by damage, listed in the assumptions).
-  [/^(.+?) after standing still for [\d.]+ ?s$/, (m) => ({ body: m[1], key: "standingStill" })],
+  // Back that long after standing still resumes (541428864 row 2: the 4000700 gate, then a Wait of [0, 10000000] = 0.1 s before row 3), so a
+  // Mobility press that moves you takes it off for the press and the wait (src/standing-still-break.js).
+  [/^(.+?) after standing still for ([\d.]+) ?s$/, (m) => ({ body: m[1], key: "standingStill", params: { afterSeconds: num(m[2]) } })],
   // "+36% additional Minion Damage when you have 8 Minion(s)" (chest / Vorax craft; gear affix batch A, 2026-10-22): the Minions the
   // build keeps out (src/minion-damage-model.js minionCountOut over its modeled Minions; best case, Synthetic Troops at their max).
   [/^(.+?) when you have (\d+) Minion\(s\)$/, (m) => ({ body: m[1], key: "minionCount", params: { min: num(m[2]) } })],
@@ -512,10 +523,12 @@ const LINE_RULES = [
   [new RegExp(`^For every stack of Max Spell Burst ?, \\+${N}% (.+?), up to \\+?${N}%(?: .+)?$`), (m) => ({ body: `+${m[1]}% ${m[2]}`, key: "maxSpellBurstPerStack", params: { per: num(m[1]), cap: num(m[3]) } })],
   [new RegExp(`^\\+${N}% additional damage for each type of Aura you are affected by$`), (m) => ({ body: `+${m[1]}% additional damage`, key: "auraCount", params: { per: num(m[1]) } })],
   // Keen Intellect (Ethereal Prism core; game affixes 921811584 / 733359744 / 818140224, core audit batch B2): node 208 counts the
-  // equipped active skills with the tag (Empower 6001230, Curse 6000150, Mobility 6000010); "(multiplies)" lines are one
-  // additional factor per skill ((1 + X)^n), the penetration lines add per skill. The Defensive clause (+13% additional Max Mana)
-  // is left to the stat sheet.
-  [/^For every Active (Empower|Curse|Mobility) Skill equipped, (.+?)\.?$/, (m) => ({ bodies: splitAnd(m[2].replace(/\s*\(multiplies\)$/i, "")), key: "perEquippedSkill", params: { type: m[1], multiplies: /\(multiplies\)$/i.test(m[2]) } })],
+  // equipped active skills with the tag (Empower 6001230, Curse 6000150, Mobility 6000010, Defensive 6000210); "(multiplies)" lines are
+  // one additional factor per skill ((1 + X)^n), the penetration lines add per skill. The Defensive clause ("+13% additional Max Mana
+  // (multiplies)", record 17517624: node 208 per skill slot on 6000210, attr 1301 mod 4) has no damage reader: a static held body, it
+  // joins the Max Mana pool the line state, the town sheet and Effective HP read (src/static-held-stats.js, src/character-stats.js
+  // TOWN_HELD_CONDITIONS; Rosa bug report check 2026-12-07: it was read nowhere).
+  [/^For every Active (Empower|Curse|Mobility|Defensive) Skill equipped, (.+?)\.?$/, (m) => ({ bodies: splitAnd(m[2].replace(/\s*\(multiplies\)$/i, "")), key: "perEquippedSkill", params: { type: m[1], multiplies: /\(multiplies\)$/i.test(m[2]) } })],
   // ---- per-stat ----
   [new RegExp(`^\\+${N}% (.+?) per (\\d+) (${STAT_WORDS})$`), (m) => ({ body: `+${m[1]}% ${m[2]}`, key: "perStat", params: { per: num(m[1]), every: num(m[3]), stat: m[4].toLowerCase(), template: m[2] } })],
   // Residual batch A-2: added flat per stat on a named skill type ("Adds 2 - 2 Fire Damage to Attacks per 10 Strength"; both
@@ -633,6 +646,15 @@ const LINE_RULES = [
   // list, no GetEffectScale, so Blur Effect does not scale it): increased Movement Speed at Blur's held share, a held conditional body the
   // combat Movement Speed takes (src/character-stats.js conditionalMovementSpeed; reach census gap 2026-11-25).
   [new RegExp(`^(${N}% Movement Speed) while Blur is active$`), (m) => ({ body: m[1], key: "blurActive" })],
+  // Eternal Sea Fog "Blur gains an additional effect: +0.3% Movement Speed for every point of Blur Rating" (game record 336558: node 629
+  // adds affix 384381 [0.3] to Blur's buff 220; 384381 is node 119 from Blur Rating (attr 46, fromValue 1) into Movement Speed (attr 41)
+  // mod 3, "p0 scale *", no GetFloorInt, no cap): increased Movement Speed = 0.3 × Rating × (1 + Blur Effect), linear, only while Blur is
+  // held, so at Blur's held share (2026-12-06; found unread by the Torch of Building comparison). Combat only: the town panel holds no Blur.
+  [new RegExp(`^Blur gains an additional effect: \+?${N}% Movement Speed for every point of Blur Rating$`), (m) => ({ body: `+${num(m[1])}% Movement Speed`, key: "blurRatingPoints", params: { heldShare: true } })],
+  // Abyssal King Soul "+10% Movement Speed if you have caused Reaping recently" (game record 118504: trigger 1000032, your Reaps; node 306
+  // mode 2, one buff refreshed, 4 s; attr 41 mod 3 = p0): increased Movement Speed held min(1, your Reaps/s × 4 s) of the time (the
+  // follower's Reaps fire no line of yours: CLAUDE.md, Reaping Agony). Combat only.
+  [new RegExp(`^(${N}% Movement Speed) if you have caused Reaping recently$`), (m) => ({ body: m[1], key: "reapedRecently", params: { seconds: RECENTLY_SECONDS } })],
   // The defence bodies gated on Blur's state the same way (reach census follow-up, 2026-11-25): "+N Evasion while Blur is active" (record
   // 101010221: attr 4002 mod 1 = p0 on [4000060]), "When Dexterity is greater than Strength, +N Evasion while Blur is active." (427747424: the
   // same write behind gate 300, GetRoundInt(attr 2 Dexterity) > GetRoundInt(attr 1 Strength), operator 1) and "While Blur is active, +X%
@@ -844,11 +866,14 @@ function resolveKey(condition, state) {
     // holds it), × that count as one write.
     case "cursesOnEnemy": {
       const names = buffs ? buffs.types("Cursed") : state.cursed ? [...new Set(state.curseSkillNames || [])] : [];
-      const count = names.length || (state.cursed && !buffs ? 1 : 0);
+      // A Terrain of Malice curse up part of the time counts at its area's uptime (its entry's share; src/terrain-curse.js, 2026-12-07).
+      const shareOf = (name) => buffs ? Math.max(0, ...buffs.entries("Cursed").filter((entry) => (entry.label ?? entry.name) === name).map((entry) => entry.share ?? 1)) : 1;
+      const count = names.length ? Math.round(names.reduce((sum, name) => sum + shareOf(name), 0) * 1e6) / 1e6 : (state.cursed && !buffs ? 1 : 0);
       if (state.activeDamageTags && !state.activeDamageTags.has("Terra")) return off("no Terra Skill deals damage on the dummy");
       return count > 0 ? on(`${count} curse record${count === 1 ? "" : "s"} on the dummy (${names.join(", ") || "a granted curse"}): × ${count} as one write (affix 276911968: P1 × GetBuffCfgIdCountByTag([Curse 5100301]) on the target; each curse held as the curse model holds it)`, { factor: count }) : off("the dummy carries no Curse (GetBuffCfgIdCountByTag([Curse 5100301]) = 0)");
     }
-    case "numbed": return has("Numbed") ? on(`the build inflicts Numbed; ${NUMBED_MAX_STACKS} stacks assumed (best case, stack count not modeled: provisional)`, { appliedValue: value + (condition.perStack || 0) * NUMBED_MAX_STACKS, provisional: true }) : off("the build inflicts no Numbed", { appliedValue: 0 });
+    // The held stacks from the build's own sources (src/numbed-stacks.js, 2026-12-07; the cap when not rated: a source with no rate, the first pass).
+    case "numbed": { const held = Number.isFinite(state.numbedHeld?.stacks) ? state.numbedHeld.stacks : NUMBED_MAX_STACKS; return has("Numbed") ? on(Number.isFinite(state.numbedHeld?.stacks) ? `the build inflicts Numbed; ${held} stacks held (src/numbed-stacks.js; provisional)` : `the build inflicts Numbed; ${NUMBED_MAX_STACKS} stacks assumed (best case, stack count not modeled: provisional)`, { appliedValue: value + (condition.perStack || 0) * held, provisional: true }) : off("the build inflicts no Numbed", { appliedValue: 0 }); }
     case "frozen": return has("Frozen") ? on("the dummy is Frozen", { appliedValue: value }) : off("the build does not Freeze the dummy (Freeze is not modeled)", { appliedValue: 0 });
     case "anyAilment": { const share = buffs ? buffs.share("Ailment") : groupShare([...ailments]); return (buffs ? buffs.count("Ailment") : state.enemyAilmentTypeCount || 0) > 0 && share > 0 ? groupOn(share, "an ailment on the dummy (enemy-ailment model)") : off("no ailment on the dummy"); }
     case "ailmentTypes": {
@@ -888,7 +913,13 @@ function resolveKey(condition, state) {
       return held.some((type) => allowed.includes(type)) ? on(`holding a ${condition.weapon} (${held.join(", ")})`, { appliedValue: value }) : off(`no ${condition.weapon} equipped (${allowed.join(" / ")}; provisional mapping)`, { appliedValue: 0 });
     }
     case "standingStill": {
-      if (value === undefined) return state.moving === false ? on(`standing still (movement group)${params.rampCap ? ": the ramp is held at its cap (own buffs pre-built; provisional)" : ""}`, { provisional: Boolean(params.rampCap) }) : off("moving (movement group); flip to standing still in the condition settings");
+      if (value === undefined) {
+        if (state.moving !== false) return off("moving (movement group); flip to standing still in the condition settings");
+        // The state during a Mobility press that moves you (src/standing-still-break.js; user statement 2026-12-05): the "broken" pass the
+        // planner mixes in for the press and each line's way back (its delay or ramp) reads every standing-still line off.
+        if (state.standStillBroken === "after" ? params.afterSeconds > 0 || params.ramp : state.standStillBroken) return off(state.standStillBroken === "after" ? "a Mobility press moved you: not back yet after it (the break, src/standing-still-break.js)" : "a Mobility press moves you: not standing still for the press (the break, src/standing-still-break.js)");
+        return on(`standing still (movement group)${params.rampCap ? ": the ramp is held at its cap (own buffs pre-built; provisional)" : ""}`, { provisional: Boolean(params.rampCap) });
+      }
       if (!condition.multiplies) return state.moving === false ? on("standing still (movement group): the skill is auto-used", { appliedValue: value }) : off("moving (movement group): no auto-use; flip to standing still in the condition settings", { appliedValue: 0 });
       const cap = condition.stackCap || 1;
       return state.moving === false ? on(`standing still (movement group), ${cap} stacks, multiplied`, { appliedValue: round(((1 + value / 100) ** cap - 1) * 100) }) : off("moving (movement group); flip to standing still in the condition settings", { appliedValue: 0 });
@@ -1405,7 +1436,15 @@ function resolveKey(condition, state) {
       return chance > params.value ? on(`${label} Block Chance ${round(chance)}% > ${params.value}% (block model)`) : off(`${label} Block Chance ${round(chance)}% is not above ${params.value}% (block model)`);
     }
     case "blockedRecently": return state.blockRecentlyActive ? on("blocked recently: best-case assumption with Block chance (user decision 2026-10-12; condition 'Hit or blocked recently')", { provisional: true }) : off(state.hitRecently === false ? "'Hit or blocked recently' is switched off" : "no Block chance: the build cannot block");
-    case "numbedStacksAtLeast": return has("Numbed") && params.stacks <= NUMBED_MAX_STACKS ? on(`the build inflicts Numbed: ${NUMBED_MAX_STACKS} stacks assumed (best case, stack count not modeled: provisional)`, { provisional: true }) : off(ailments.has("Numbed") ? `more than ${NUMBED_MAX_STACKS} Numbed stacks needed` : "the build inflicts no Numbed");
+    // With the held stacks rated (src/numbed-stacks.js, 2026-12-07): the share of time the dummy holds at least N (each source's counts read as
+    // independent; provisional). With Feline Figure's recasts beside them, their total against N (its schedule is not in the distribution).
+    case "numbedStacksAtLeast": if (has("Numbed") && Number.isFinite(state.numbedHeld?.stacks)) {
+      const feline = state.felineFigure?.active && Number.isFinite(state.felineFigure?.totalStacks) ? state.felineFigure.totalStacks : null;
+      const share = feline != null ? (feline >= params.stacks ? 1 : 0) : numbedShareAtLeast(state.numbedHeld, params.stacks);
+      const text = feline != null ? `${feline} Numbed stacks held with Feline Figure's recasts` : `the dummy holds at least ${params.stacks} Numbed stacks ${round(share * 100)}% of the time (src/numbed-stacks.js: ${state.numbedHeld.stacks} on average; provisional)`;
+      return share > 0 ? on(text, share < 1 ? { factor: share, timeShare: true, provisional: true } : { provisional: true }) : off(text);
+    }
+      return has("Numbed") && params.stacks <= NUMBED_MAX_STACKS ? on(`the build inflicts Numbed: ${NUMBED_MAX_STACKS} stacks assumed (best case, stack count not modeled: provisional)`, { provisional: true }) : off(ailments.has("Numbed") ? `more than ${NUMBED_MAX_STACKS} Numbed stacks needed` : "the build inflicts no Numbed");
     case "noRestorationRecently": return on("no Restoration Skill used on the dummy (best case; provisional)", { provisional: true });
     case "hitElite": return state.anyHit ? on("the build hits the dummy, an Elite (a Boss; src/dummy-target.js): every hit refreshes it") : off("the build deals no hits");
     case "noMainSkillRecently": return off("the Main Skill is used throughout the dummy run");
@@ -1462,13 +1501,21 @@ function resolveKey(condition, state) {
       return uptime > 0 ? on(`the Main Terra Skill used ${round(rate)} times/s: up ${round(uptime * 100)}% of the time (${params.seconds} s per use; time-averaged, provisional)`, { factor: uptime, timeShare: uptime < 1, provisional: true }) : off("no Main Terra Skill in use");
     }
     case "lowestAttributeTied": {
+      // Record 1033360236: one row per attribute, each behind two node 224 gates "no more than" (mode 4) against the other two, so a row runs
+      // when floor(own) ≤ floor(each other) (node224Attribute; 2026-12-07, the Rosa bug report check item 2): every attribute whose whole
+      // points equal the lowest passes. Each passing row's node 114 reads its own attribute's unfloored final value ÷ every × per (no
+      // GetFloorInt), capped, and is its own additional factor ("the bonuses from each tied attribute multiply").
       const names = ["strength", "dexterity", "intelligence"];
       const values = names.map((stat) => Math.max(0, state.stats?.[stat] ?? 0));
-      const low = Math.min(...values);
-      const steps = Math.min(params.cap / Math.max(1e-9, params.per), perSteps(low, params.every));
-      const tied = values.map((value) => Math.abs(value - low) < 1e-9);
+      const floors = values.map(node224Attribute);
+      const lowFloor = Math.min(...floors);
+      const tied = floors.map((value) => value === lowFloor);
       const count = tied.filter(Boolean).length;
-      return steps > 0 ? on(`lowest attribute ${round(low)} (${names.filter((_, index) => tied[index]).join(", ")}) ÷ ${params.every} = ${round(perSteps(low, params.every))}: +${round(steps * params.per)}% additional damage${count > 1 ? `, ×${count} tied attributes multiplying` : ""}`, { bodyFactors: tied.map((isTied) => (isTied ? steps : 0)) }) : off(`lowest attribute ${round(low)}: none`);
+      const cap = params.cap / Math.max(1e-9, params.per);
+      const factors = values.map((value, index) => (tied[index] ? Math.min(cap, perSteps(value, params.every)) : 0));
+      const rows = names.map((name, index) => (tied[index] ? `${name} ${round(values[index])} ÷ ${params.every} = ${round(perSteps(values[index], params.every))}${factors[index] < perSteps(values[index], params.every) ? ` (capped at ${params.cap}%)` : ""}: +${round(factors[index] * params.per)}%` : null)).filter(Boolean);
+      const floorsText = `whole points (node 224 floors both sides): ${names.map((name, index) => `${name} ${floors[index]}`).join(", ")}`;
+      return factors.some((value) => value > 0) ? on(`lowest attribute ${lowFloor} by ${floorsText}; ${rows.join("; ")} additional damage${count > 1 ? `, ×${count} tied attributes multiplying` : ""}`, { bodyFactors: factors }) : off(`lowest attribute ${round(Math.min(...values))}: none`);
     }
     case "perRemainingEnergy": {
       const remaining = Math.max(0, Number(state.remainingEnergy) || 0);
@@ -1555,9 +1602,13 @@ function resolveKey(condition, state) {
       return missing.length ? off(`needs a buff of each kind: no ${missing.join(", no ")}`) : on("an Aura, a Focus and an Origin of Spirit Magus buff are all held (game record 64638204)");
     }
     case "anyTwoStatsEqual": {
-      const [str, dex, int] = ["strength", "dexterity", "intelligence"].map((stat) => round(state.stats?.[stat] ?? 0));
+      // Record 341014: three node 224 gates "same" (mode 0) under Or, so two attributes are equal when their whole points are (node224Attribute,
+      // floor on both sides; 2026-12-07).
+      const raw = ["strength", "dexterity", "intelligence"].map((stat) => Number(state.stats?.[stat] ?? 0) || 0);
+      const [str, dex, int] = raw.map(node224Attribute);
       const pairs = [["Strength", str, "Dexterity", dex], ["Dexterity", dex, "Intelligence", int], ["Intelligence", int, "Strength", str]].filter(([, a, , b]) => a === b);
-      return pairs.length ? on(`${pairs.map(([a, value, b]) => `${a} = ${b} = ${value}`).join("; ")} (stat sheet totals)`) : off(`Strength ${str}, Dexterity ${dex}, Intelligence ${int}: no two equal (stat sheet totals)`);
+      const totals = `stat sheet totals ${raw.map(round).join(" / ")}; node 224 compares whole points`;
+      return pairs.length ? on(`${pairs.map(([a, value, b]) => `${a} = ${b} = ${value}`).join("; ")} (${totals})`) : off(`Strength ${str}, Dexterity ${dex}, Intelligence ${int}: no two equal (${totals})`);
     }
     case "doubleDamageRecently": {
       const rate = Number.isFinite(state.doubleDamageHitsPerSecond) ? state.doubleDamageHitsPerSecond : null;
@@ -1600,7 +1651,20 @@ function resolveKey(condition, state) {
       const rating = Math.max(0, Number(blurHeld?.rating) || 0);
       const scale = 1 + (Number(blurHeld?.effectPercent) || 0) / 100;
       if (params.held) return rating > 0 ? on("Blur is held") : off("Blur is not active");
-      return rating > 0 ? on(`Blur held at Rating ${round(rating)}${scale !== 1 ? ` × ${round(scale)} Blur Effect` : ""}`, { factor: rating * scale }) : off("Blur is not active");
+      // "heldShare" (Eternal Sea Fog's Movement Speed, record 336558): the added effect exists only while Blur is held, so it is
+      // time-averaged at Blur's held share (Stab In The Back's), as the Lich (4,3) Movement Speed line (key blurActive).
+      const share = params.heldShare ? Math.max(0, Math.min(1, ownBlurHeldShare(state))) : 1;
+      if (!(rating > 0) || !(share > 0)) return off("Blur is not active");
+      const held = `Blur held at Rating ${round(rating)}${scale !== 1 ? ` × ${round(scale)} Blur Effect` : ""}`;
+      return share < 1 ? on(`${held}, ${round(share * 100)}% of the time (Stab In The Back ends it at each Main Skill cast)`, { factor: rating * scale * share, timeShare: true }) : on(held, { factor: rating * scale });
+    }
+    case "reapedRecently": {
+      // Record 118504: a 4 s buff refreshed by each Reap of yours (trigger 1000032); periodic Reaps hold it min(1, Reaps/s × 4 s) of the time.
+      const rate = Number.isFinite(state.ownReapsPerSecond) ? state.ownReapsPerSecond : null;
+      if (rate == null) return state.hasReaping ? on(`a Reap of yours within the last ${params.seconds} s (your Reaps per second are measured on the planner's hit pass, not in this context: held; provisional)`, { provisional: true }) : off("no Reaping source of yours");
+      if (!(rate > 0)) return off("no Reap of yours (the follower's Reaps fire no line of yours)");
+      const share = Math.min(1, rate * params.seconds);
+      return share >= 1 - 1e-9 ? on(`${round(rate)} Reaps of yours per second: one within every ${params.seconds} s (game record 118504)`) : on(`${round(rate)} Reaps of yours per second × ${params.seconds} s: held ${round(share * 100)}% of the time (game record 118504)`, { factor: share, timeShare: true });
     }
     case "focusSkillInSlot": {
       const names = state.focusSkillsBySlot?.[params.slot] || [];

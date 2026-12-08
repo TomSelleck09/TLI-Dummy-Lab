@@ -10,15 +10,25 @@
 //   (dead layer ids pruned, then limit − alive added; no refresh without bContinueApplyWhenPersistentLayerFull): one layer per area at a time,
 //   re-added at the first check after it ends.
 // - The DoT buff (Thornfield's 11760) is subtype 3 with no cap (−1): the layers of several areas sit on one record and add; a Reap sums the record.
-// Inferred (user decision 2026-11-13 after a user-pasted AI answer): the max base Terra quantity is 1, so a recast deletes the previous area; its
-// last layer is not removed and ticks to its own end, while the new area adds its own layer. So up to two layers overlap.
+// Superseded 2026-12-07 (user decision "drop the Thornfield layer"; research/vulnerability-terrain-uptime-2026-12-07.md "Thornfield recast
+// 2026-12-07"). Was (2026-11-13, user decision after a user-pasted AI answer): a recast deletes the previous area and its last layer is not
+// removed, ticking to its own end beside the new area's (up to two layers). Now: the recast destroys the old area entity (SkillUtils
+// 0x14240a040: spawn limit struct 980883, numLimit 1, replaceOption 3; proven but for I-3, the spawn action), and its buff-area teardown
+// (0x141d4fc20, "remove when leaving") removes the old area's recorded live layer with reason 1 at the buff-area system update 1 or 2 frames
+// later, no remainder settled (subtype-3 remove 0x141d26d50 → 0x141d27710, no damage call). Inferred: I-2 (the component outlives the destroy
+// flush until the queue drains; the hinge), I-4 (the frame order of the flush and the buff-area update: the old layer's ticks after the recast
+// frame, d = 0 to 2; RECAST_REMOVAL_TICKS picks the middle, 1). An area ending on its own life keeps its last layer here (the note's patch did not
+// touch it; I-1). Open question thornfield-area-layers.
 // Frame order read here: a recast in the Skill stage replaces the area before that frame's checks; the checks run after the DoT pass and its
-// expiries (a layer added at frame a settles frames a + 1 … a + layerFrames and is dead from frame a + layerFrames on).
+// expiries (a layer added at frame a settles frames a + 1 … a + layerFrames and is dead from frame a + layerFrames on). A replaced area's live
+// layer settles the recast frame and RECAST_REMOVAL_TICKS more, then is gone.
 
 export const FRAMES_PER_SECOND = 30;
 const FRAME = 1 / FRAMES_PER_SECOND;
 const EPS = 1e-9;
 const framesAtOrAfter = (seconds) => Math.max(0, Math.ceil(seconds * FRAMES_PER_SECOND - EPS));
+/** The ticks a replaced area's live layer still settles after the recast frame (I-4: 0 to 2; the middle reading). */
+export const RECAST_REMOVAL_TICKS = 1;
 
 /**
  * The frame offsets (from the area's creation, 0 included) at which the area checks, below `untilFrame`.
@@ -65,14 +75,17 @@ export function areaLayerSchedule({ checkIntervalSeconds, layerSeconds, areaSeco
 
 /**
  * Long-run layers held for recasts every 1 / usesPerSecond s, each replacing the previous area. The recasts land on whole frames, so the gaps
- * are the two whole numbers around 30 ÷ usesPerSecond in their long-run shares (floor(k × R) placing). Each layer settles its whole
- * layerFrames ticks (a 2 s layer: 60), the one a deleted area left included.
- * @returns {{ meanLayers, coverage, addsPerUse, gapFrames, schedule }} meanLayers = the time-averaged layer count (the DoT's factor over one
- *   layer), coverage = the share of frames with at least one layer settling, addsPerUse = layers added per recast
+ * are the two whole numbers around 30 ÷ usesPerSecond in their long-run shares (floor(k × R) placing). Each layer settles up to layerFrames
+ * ticks (a 2 s layer: 60); a replaced area's live layer stops after the recast frame + removalTicks (2026-12-07), a layer of an area that ends
+ * on its own life settles all of them.
+ * @param {number} [removalTicks] the replaced layer's ticks after the recast frame (RECAST_REMOVAL_TICKS; Infinity: the 2026-11-13 reading)
+ * @returns {{ meanLayers, coverage, addsPerUse, settledPerUse, removalTicks, gapFrames, schedule }} meanLayers = the time-averaged layer count
+ *   (the DoT's factor over one layer), coverage = the share of frames with at least one layer settling, addsPerUse = layers added per recast,
+ *   settledPerUse = the layer ticks settled per recast ÷ layerFrames (whole layers' worth: what the recount places at each recast)
  */
-export function meanAreaLayers(area, usesPerSecond) {
+export function meanAreaLayers(area, usesPerSecond, removalTicks = RECAST_REMOVAL_TICKS) {
   const schedule = areaLayerSchedule(area);
-  if (!(usesPerSecond > 0)) return { meanLayers: 0, coverage: 0, addsPerUse: 0, gapFrames: Infinity, schedule };
+  if (!(usesPerSecond > 0)) return { meanLayers: 0, coverage: 0, addsPerUse: 0, settledPerUse: 0, removalTicks, gapFrames: Infinity, schedule };
   const gap = FRAMES_PER_SECOND / usesPerSecond;
   const cycles = 600;
   const recast = (k) => Math.floor(k * gap + EPS);
@@ -80,10 +93,14 @@ export function meanAreaLayers(area, usesPerSecond) {
   const settled = new Uint16Array(end + schedule.layerFrames + 2);
   let adds = 0;
   for (let k = 0; k < cycles; k += 1) {
-    const start = recast(k), alive = Math.min(recast(k + 1) - start, schedule.lifeFrames);
+    const start = recast(k), next = recast(k + 1), alive = Math.min(next - start, schedule.lifeFrames);
+    // Replaced by the next recast (not ended on its own life; a recast on its last frame still finds it, as on the loop): its live layer
+    // settles through the recast frame + removalTicks.
+    const cut = next - start <= schedule.lifeFrames ? next + removalTicks : Infinity;
     for (const offset of areaLayerAdds(schedule.checks, alive, schedule.layerFrames)) {
       adds += 1;
-      for (let frame = start + offset + 1; frame <= start + offset + schedule.layerFrames; frame += 1) settled[frame] += 1;
+      const last = Math.min(start + offset + schedule.layerFrames, cut);
+      for (let frame = start + offset + 1; frame <= last; frame += 1) settled[frame] += 1;
     }
   }
   // The steady part: skip the first cycle's opening (no layer left from a previous area) and read whole cycles.
@@ -91,5 +108,6 @@ export function meanAreaLayers(area, usesPerSecond) {
   let layers = 0, covered = 0;
   for (let frame = from; frame <= to; frame += 1) { layers += settled[frame]; if (settled[frame] > 0) covered += 1; }
   const frames = to - from + 1;
-  return { meanLayers: layers / frames, coverage: covered / frames, addsPerUse: adds / cycles, gapFrames: gap, schedule };
+  const meanLayers = layers / frames;
+  return { meanLayers, coverage: covered / frames, addsPerUse: adds / cycles, settledPerUse: meanLayers * gap / schedule.layerFrames, removalTicks, gapFrames: gap, schedule };
 }

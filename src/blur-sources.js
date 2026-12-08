@@ -5,6 +5,12 @@ import { slateTalentLines } from "./nether-king-authority.js";
 
 // The game's own record wording is "Has $P1$ point(s) of fixed Blur Rating" (473158944, node 639 on fight resource 2; Ethereal Prism:
 // Phantasmagoria's legendary), the catalog's Dirge copy "points of": both spellings, and the older "point (s)" (build-12t review F1, 2026-11-30).
+// A Blur gain the dummy drives (the triggers below): Reaping, inflicting an ailment or crowd control, dealing Damage Over Time (Phantom Trace), the
+// follower's Shadows hitting. Any other gain (Energy Shield starting to charge, evading, a Terra cast, a fixed Rating, "after losing Blur") needs no
+// target: it keeps the whole Blur pre-built (user decisions 2026-11-02, 2026-11-04). Read by the trigger bus (src/trigger-bus.js) and by the opening
+// of Stealth Stab's after-end damage (src/planner.js, Blur lost and held again).
+export const BLUR_TARGET_TRIGGER = /^(?:Reaping|Inflicting\b|Dealing Damage Over Time)|follower|Shadows/i;
+
 export const FIXED_BLUR_RATING = /^Has (\d+(?:\.\d+)?) point(?:s|\(s\)| \(s\))? of fixed Blur Rating$/i;
 
 export function parseBlurSource(text, source, { slot, hasReaping = false, inflictsWilt = true } = {}) {

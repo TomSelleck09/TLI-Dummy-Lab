@@ -11,6 +11,8 @@ import { townBlockAt } from "./block-model.js";
 import { aegisOfFireState } from "./aegis-of-fire.js";
 import { identicalResistancePairs } from "./line-conditions.js";
 import { DAMAGE_TAKEN_ATTRIBUTES, limitDamageTakenFactor, MAX_BLOCK_CHANCE_PERCENT } from "./game-attribute-defaults.js";
+import { buffRecordRows, buffRecordWrites } from "./unit-buff-writes.js";
+import { gameLevelValue } from "./game-skill-data.js";
 
 // Effective HP banner for the Stats page (src/stat-sheet.js): usable Life + Energy Shield (+ Guard
 // Barrier) divided by the expected fraction of a reference hit that reaches the pools, per damage
@@ -39,9 +41,16 @@ import { DAMAGE_TAKEN_ATTRIBUTES, limitDamageTakenFactor, MAX_BLOCK_CHANCE_PERCE
 //   share takes the new type's mitigation; sources stack, and past 100% the total is redistributed by each source's share;
 //   it applies to all forms of damage (hits and damage over time).
 // - "+2 Max Energy Shield per 5 Intelligence" (Magister): linear, no step (game affix 101140081, node 114 conversion).
-// Not sourced: character level (assumed), chance-to-avoid-damage cap.
+// Not sourced: character level when the build stores none (100 assumed), chance-to-avoid-damage cap.
 
 export const EHP_DEFAULTS = Object.freeze({ characterLevel: 100, enemyLevel: 85 });
+
+/** The character level a build stores (`hero.characterLevel`, a whole 1–100), else the default (100), flagged `stored: false`. One rule for
+ *  the damage side (src/planner.js buildCharacterLevel) and the stat sheet's pools here (2026-12-06: the stat sheet read 100 on a stored 95). */
+export function storedCharacterLevel(state) {
+  const stored = Number(state?.hero?.characterLevel);
+  return Number.isInteger(stored) && stored >= 1 && stored <= 100 ? { level: stored, stored: true } : { level: EHP_DEFAULTS.characterLevel, stored: false };
+}
 export const DAMAGE_TYPES = ["Physical", "Fire", "Cold", "Lightning", "Erosion"];
 const ELEMENTAL = ["Fire", "Cold", "Lightning"];
 
@@ -529,12 +538,81 @@ function mitigationByKind(items) {
   return out;
 }
 
+// "X% of damage is taken from Mana before Life" (attr 1306 mod 1: records 4355669 / 101010112, a flat sum) and Cleanse Filth's "While Realm of
+// Mercury is in effect, X% …" (356700320: node 184 on the Realm of Mercury buff 81931), the latter at the Realm's share of the fight (Rosa's
+// Mercury cycle, src/rosa-traits.js). An Aura's or a skill's gained base effect with the same words is not read here.
+const MANA_BEFORE_LIFE = /^(?:\[[^\]]+\]\s*)?([+-]?\d+(?:\.\d+)?)% of damage is taken from Mana before Life$/i;
+const REALM_MANA_BEFORE_LIFE = /^While Realm of Mercury is in effect, ([+-]?\d+(?:\.\d+)?)% of damage is taken from Mana before Life$/i;
+// The Defensive Skills' own buffs and their supports' "while the supported skill lasts" defences (Rosa bug report check 2026-12-07, item 5).
+// Each Defensive buff on planner.defensiveBuffs (src/defensive-buffs.js: its uptime from its trigger or press, its Split duration and cooldown)
+// is read from its config_char_buff record at the skill's level (src/unit-buff-writes.js buffRecordWrites: Frost Shield 10140's 200000287 /
+// 888882, Defensive Buffer 10300's: attr 5003 / 5120 / 5123 mod 4, untagged), each additional damage-taken write a layer at its time average
+// (1 + uptime × value); Delayed Pain 10430's Injury Buffer (101080130: node 108 on field 2006660, p0 × GetEffectScale) at its uptime into the
+// reported Injury Buffer. A support clause "X% additional damage taken while the supported skill lasts[ if there are Elites within N m]" (Mighty
+// Bulwark) rides the same entry's uptime (the dummy is a Boss within 10 m). Aegis of Fire keeps its own best-case reading (src/aegis-of-fire.js).
+// Not read: Defensive Skill Effect lines (GetEffectScale read as 1), other "while the supported skill lasts" defences (Dulled Edge's Critical
+// Strike Damage Mitigation: no enemy crit model). Provisional: open question defensive-buff-uptime.
+const TAKEN_SCOPE_BY_ATTRIBUTE = Object.fromEntries(Object.entries(DAMAGE_TAKEN_ATTRIBUTES).map(([scope, attr]) => [attr, scope]));
+const INJURY_BUFFER_FIELD = 2006660;
+const SUPPORT_TAKEN_WHILE_LASTS = /^([+-]\d+(?:\.\d+)?)% additional damage taken while the supported skill lasts(?: if there are Elites within [\d.]+ ?m)?$/i;
+function defensiveBuffDefence(planner) {
+  const layers = [], injury = [], notRead = [];
+  const setups = planner?.activation?.setups || [];
+  for (const entry of planner?.defensiveBuffs || []) {
+    if (entry.name === "Aegis of Fire" || !(entry.uptime > 0)) continue;
+    const setup = setups.find((item) => item.setupKey === entry.setupKey) || setups.find((item) => item.name === entry.name);
+    const level = Number(setup?.effectiveLevel) || 20, uptime = clamp(Number(entry.uptimeExact ?? entry.uptime) || 0, 0, 1);
+    const read = entry.buff != null ? buffRecordWrites(entry.buff, { level }) : { writes: [], other: [] };
+    const label = `${entry.name} (Defensive, Lv${level})`;
+    const when = `${round(uptime * 100, 2)}% uptime (${entry.cadence || entry.reason || "src/defensive-buffs.js"})`;
+    for (const write of read.writes || []) {
+      const scope = TAKEN_SCOPE_BY_ATTRIBUTE[write.attr];
+      if (!scope || write.mod !== 4 || (write.tags && write.tags.length) || !Number.isFinite(write.value) || !write.value) { notRead.push(`${label}: ${write.template || `attr ${write.attr}`}`); continue; }
+      layers.push({ source: label, text: `${write.value > 0 ? "+" : ""}${round(write.value, 4)}% additional ${scope === "All" ? "" : `${scope} `}Damage taken while the skill lasts (buff ${entry.buff}, affix ${write.affix})`, percent: round(write.value * uptime, 4), scope, condition: when, active: true, assumption: `buff ${entry.buff} at ${when}: ×(1 + ${round(uptime, 4)} × ${round(write.value, 4)}%) time-averaged`, unmodeled: false });
+    }
+    for (const item of read.other || []) {
+      if (item.node !== 108 || item.params?.field !== INJURY_BUFFER_FIELD) { notRead.push(`${label}: ${item.template || `affix ${item.affix}`}`); continue; }
+      const args = (buffRecordRows(entry.buff)?.rows?.[read.row ?? "0"] || []).find(([affix]) => affix === item.affix)?.[1] || [];
+      const value = Number(gameLevelValue(args[0], level));
+      if (Number.isFinite(value) && value) injury.push({ source: label, value: round(value * uptime, 4), text: `+${round(value, 4)}% Injury Buffer while the skill lasts at ${when}` });
+    }
+    for (const clause of setup?.supportEffects?.clauses || []) {
+      const match = normalizePercentageText(String(clause.text || "")).replace(/\s+/g, " ").trim().match(SUPPORT_TAKEN_WHILE_LASTS);
+      if (match) layers.push({ source: `${clause.support || "support"} on ${entry.name}`, text: `${clause.text} (the dummy is a Boss within 10 m)`, percent: round(Number(match[1]) * uptime, 4), scope: "All", condition: when, active: true, assumption: `${entry.name}'s ${when}: ×(1 + ${round(uptime, 4)} × ${match[1]}%) time-averaged`, unmodeled: false });
+      else if (/while the supported skill lasts/i.test(String(clause.text || "")) && clause.family !== "duration") notRead.push(`${clause.support || "support"} on ${entry.name}: ${clause.text}`);
+    }
+  }
+  return { layers, injury, notRead };
+}
+
+/** The share of damage taken from Mana before Life: { percent (capped at 100), uncapped, sources: [{ source, text, value, note? }] }. */
+export function manaBeforeLifeShare(modifierTexts = [], planner = null) {
+  const realmShare = clamp(Number(planner?.lineEffects?.state?.rosa?.mercury?.cycle?.realmShare) || 0, 0, 1);
+  const sources = [];
+  for (const line of modifierTexts) {
+    if (!line || line.origin === "derived" || line.lineEffect) continue;
+    const multiplier = Number.isFinite(line.multiplier) ? line.multiplier : 1;
+    for (const part of String(line.text ?? "").split(/\r?\n/)) {
+      const text = normalizePercentageText(part).replace(/\s+/g, " ").trim();
+      const plain = text.match(MANA_BEFORE_LIFE);
+      if (plain) { sources.push({ source: line.source, text, value: Number(plain[1]) * multiplier }); continue; }
+      const realm = text.match(REALM_MANA_BEFORE_LIFE);
+      if (realm && realmShare > 0) sources.push({ source: line.source, text, value: Number(realm[1]) * multiplier * realmShare, note: realmShare < 1 ? `× the Realm of Mercury's ${round(realmShare * 100, 2)}% share` : "(the Realm of Mercury held)" });
+    }
+  }
+  const uncapped = sources.reduce((total, item) => total + item.value, 0);
+  return { percent: clamp(uncapped, 0, 100), uncapped, sources };
+}
+
 /**
  * The full model: pools, mitigation layers, per-type EHP and the checklist. `options` override the assumed
  * character level and the reference enemy level (the level-85 dummy by default).
  */
 export function effectiveHpModel(planner, options = {}) {
-  const characterLevel = options.characterLevel ?? EHP_DEFAULTS.characterLevel;
+  // The build's stored level (the damage side's, src/planner.js buildCharacterLevel), else 100; an explicit option wins.
+  const levelOfBuild = storedCharacterLevel(planner?.state);
+  const characterLevel = options.characterLevel ?? levelOfBuild.level;
+  const characterLevelStored = options.characterLevel != null || levelOfBuild.stored;
   const enemyLevel = options.enemyLevel ?? EHP_DEFAULTS.enemyLevel;
   // Slice 2.4 (src/stat-pool.js): the town sheet and the town Max Life / Max Mana through the town views' pool under TLI_POOL_STATS=pool
   // (townStatReader), compared under oracle.
@@ -543,7 +621,7 @@ export function effectiveHpModel(planner, options = {}) {
   const modifierTexts = planner.modifierTexts || [];
   const assumptions = [];
   const provisional = [];
-  assumptions.push(`Character level ${characterLevel} (not stored in the build; sets base Life ${baseLife(characterLevel)}, base Evasion ${baseEvasion(characterLevel)})`);
+  assumptions.push(`Character level ${characterLevel} (${characterLevelStored ? "stored in the build" : "not stored in the build"}; sets base Life ${baseLife(characterLevel)}, base Mana ${baseMana(characterLevel)}, base Evasion ${baseEvasion(characterLevel)})`);
   assumptions.push(`Reference hit from a level ${enemyLevel} enemy (Armor and Evasion formulas use the enemy level, not the hit size)`);
 
   // Aegis of Fire up when a hit lands (best case, condition "aegisOfFire"; src/aegis-of-fire.js).
@@ -591,7 +669,20 @@ export function effectiveHpModel(planner, options = {}) {
   if (totals.byKey.defense?.increased) provisional.push("+% Defense is applied as increased Armor, Evasion and Energy Shield (the reference data defines Defense as their sum; the game panel shows the same Defense % in Armor Bonus, Evasion Bonus and Max Energy Shield Bonus)");
   const lifeReservedPercent = planner.aura?.lifeReservedPercent || 0;
   const usableLife = round(life.value * Math.max(0, 1 - lifeReservedPercent / 100));
-  const basePool = usableLife + energyShield.value;
+  // "X% of damage is taken from Mana before Life" (Rosa bug report check 2026-12-07, item 3): attr 1306 mod 1, a flat sum (records 4355669 /
+  // 101010112 on gear, talents, slates and cores; Cleanse Filth's 356700320 behind node 184 on the Realm of Mercury buff 81931, at the Realm's
+  // share), capped at 100 (inferred: how the damage step clamps it is not traced). Damage past Energy Shield goes s to the unsealed Mana and
+  // 1 − s to Life until the Mana runs out, then all to Life: the Life part of the pool is min(Life ÷ (1 − s), Life + Mana), Life + Mana at
+  // s = 100% (the pool form inferred; open question mana-before-life-pool).
+  const manaBeforeLife = manaBeforeLifeShare(modifierTexts, planner);
+  const unsealedMana = round(mana.value * Math.max(0, Math.min(100, Number(planner.aura?.manaRemainingPercent ?? 100))) / 100);
+  const share = manaBeforeLife.percent / 100;
+  const lifePart = share > 0 && unsealedMana > 0 ? round(share >= 1 ? usableLife + unsealedMana : Math.min(usableLife / (1 - share), usableLife + unsealedMana)) : usableLife;
+  if (share > 0) {
+    assumptions.push(`${round(manaBeforeLife.percent, 2)}% of damage is taken from Mana before Life (${manaBeforeLife.sources.map((item) => `${item.source} ${round(item.value, 2)}%${item.note ? ` ${item.note}` : ""}`).join(", ")}${manaBeforeLife.uncapped > 100 ? `; ${round(manaBeforeLife.uncapped, 2)}% capped at 100%` : ""}): Life ${formatRecountInteger(usableLife)} with ${formatRecountInteger(unsealedMana)} unsealed Mana counts as ${formatRecountInteger(lifePart)}`);
+    provisional.push("Mana before Life: the share is capped at 100% and the Life part of the pool is min(Life ÷ (1 − share), Life + unsealed Mana) (damage past Energy Shield split between Mana and Life until the Mana runs out; not traced in the client)");
+  }
+  const basePool = lifePart + energyShield.value;
   // Barrier: Guard, or a movement Barrier while moving (the planner's movement condition). One Barrier at a time (reference data).
   const barrierSource = [...(planner.barrierSources || []), ...movementBarrierSources(modifierTexts, planner.conditions?.moving !== false)].find((source) => source.available);
   const shieldBonus = barrierShieldBonus(modifierTexts);
@@ -608,6 +699,19 @@ export function effectiveHpModel(planner, options = {}) {
   const resistanceTotals = Object.fromEntries((planner.resistances?.entries || []).map((entry) => [entry.element, entry.total]));
   const context = { resistanceTotals, blur: planner.conditions?.blur, lowLife: planner.lowResources?.lowLife, lowMana: planner.lowResources?.lowMana, channeling, cursing, aegisOfFire: aegis.active, pureHeart: Boolean(planner.pureHeart?.active) };
   const takenLayers = [...collectDamageTakenLayers(modifierTexts, context), ...aura.taken];
+  // The follower's Amplification: Charging Armor on you (buff 12141: attr 5720 mod 4, −3% per instance, each its own; src/follower-model.js
+  // followerChargingArmor, Rosa bug report check 2026-12-07 item 4): its time-averaged factor at the instances the ring's casts hold, on all damage.
+  const chargingArmor = planner.followerChargingArmor;
+  if (chargingArmor?.percent) {
+    takenLayers.push({ source: chargingArmor.source, text: chargingArmor.text, percent: chargingArmor.percent, scope: "All", condition: `${chargingArmor.meanInstances} instances held`, active: true, assumption: `${chargingArmor.meanInstances} of up to ${chargingArmor.cap} instances held on average (one per ${chargingArmor.skill} cast, ${chargingArmor.castsPerSecond} a second, each ${chargingArmor.seconds} s): ×${chargingArmor.factor} time-averaged`, unmodeled: false });
+    provisional.push("Charging Armor (follower): one buff 12141 instance per cast for the line's 4 s, read flat (the Split's add and the record's default duration; not traced further)");
+  }
+  // The Defensive Skills' own buffs and their supports' defences at the skills' uptimes (defensiveBuffDefence above).
+  const defensive = defensiveBuffDefence(planner);
+  takenLayers.push(...defensive.layers);
+  if (defensive.layers.length || defensive.injury.length) provisional.push("Defensive Skill buffs: each damage-taken write at its time average (1 + uptime × value), read at the skill's level with GetEffectScale 1 (Defensive Skill Effect lines not read)");
+  if (defensive.notRead.length) provisional.push(`Defensive Skill buff lines not read here: ${defensive.notRead.join("; ")}`);
+  for (const item of defensive.injury) assumptions.push(`${item.source}: ${item.text} → +${item.value}% Injury Buffer time-averaged`);
   const blessings = planner.blessings;
   const divineGrace = modifierTexts.find((line) => /Changes the base effect of all Blessings to: \+[\d.]+% additional damage and -[\d.]+% additional damage taken/i.test(line.text));
   if (divineGrace && blessings) {
@@ -712,13 +816,13 @@ export function effectiveHpModel(planner, options = {}) {
   if (likely.length) provisional.push("\"Elemental Ailments\" has no reference data definition; Ignite, Frostbite, Freeze, Shock and Numbed are assumed (rows marked \"likely\")");
   if (checklist.some((row) => row.immuneBySum && (mitigationByKind(row.reduced)["chance to avoid"] || 0) >= 100)) provisional.push("Chance to avoid an ailment at 100% or more is read as immunity (user rule 2026-10-13); no cap on ailment avoidance is sourced");
   return {
-    characterLevel, enemyLevel, totals,
-    pools: { life, usableLife, lifeReservedPercent: round(lifeReservedPercent, 2), energyShield, mana, armor, evasion, nonPhysicalArmorRate: round(nonPhysicalArmorRate, 4), barrier: barrierSource ? { source: barrierSource.source, trigger: barrierSource.trigger, movement: Boolean(barrierSource.movement), shieldBonusPercent: round(shieldBonus.increased, 2), shieldBonusSources: shieldBonus.sources, shield: barrierShield, absorb: barrierAbsorb } : null, basePool: round(basePool), total: poolTotal },
+    characterLevel, characterLevelStored, enemyLevel, totals,
+    pools: { life, usableLife, lifeReservedPercent: round(lifeReservedPercent, 2), energyShield, mana, ...(share > 0 ? { manaBeforeLife: { percent: round(manaBeforeLife.percent, 4), uncapped: round(manaBeforeLife.uncapped, 4), sources: manaBeforeLife.sources, unsealedMana, lifePart } } : {}), armor, evasion, nonPhysicalArmorRate: round(nonPhysicalArmorRate, 4), barrier: barrierSource ? { source: barrierSource.source, trigger: barrierSource.trigger, movement: Boolean(barrierSource.movement), shieldBonusPercent: round(shieldBonus.increased, 2), shieldBonusSources: shieldBonus.sources, shield: barrierShield, absorb: barrierAbsorb } : null, basePool: round(basePool), total: poolTotal },
     avoidance: { percent: avoidPercent, sources: avoidSources },
     aegisOfFire: aegis.onBoard ? { active: aegis.active, requested: aegis.requested, summary: aegis.summary, uptimePercent: aegis.uptimePercent } : null,
     evade, block: { attackChance: block.attackChance, spellChance: block.spellChance, ratio: block.ratio, ratioCap: block.ratioCap, uncappedRatio: block.uncappedRatio ?? block.ratio, panel: block.aegisOfFire?.panel || null, blockedHitTakenFactor: block.blockedHitTakenFactor, attackFactor: round(blockFactor(false), 4), spellFactor: round(blockFactor(true), 4), sources: block.sources || [] },
     takenLayers, dotLayers, conversions, dotPool, types, weakest, weakestExpected, weakestDot, checklist, assumptions, provisional,
-    injuryBufferPercent: totals.byKey.injuryBuffer?.increased || 0
+    injuryBufferPercent: round((totals.byKey.injuryBuffer?.increased || 0) + defensive.injury.reduce((sum, item) => sum + item.value, 0), 4)
   };
 }
 
@@ -733,7 +837,7 @@ export function effectiveHpMarkup(model) {
   // The recount classes carry the styling; the "ehp-" classes keep these rows apart from the damage panel's.
   const row = (key, label, value, note = "", extraClass = "") => `<div class="dummy-recount-row ehp-row${extraClass ? ` ${extraClass}` : ""}" data-ehp-field="${key}"${note ? ` title="${escapeHtml(note)}"` : ""}><span class="dummy-recount-label ehp-label">${escapeHtml(tParts(label))}</span>${Number.isFinite(value) ? toggleNumberMarkup(`ehp:${key}`, value, { className: "dummy-recount-value ehp-value" }) : `<strong class="dummy-recount-value ehp-value">${escapeHtml(integer(value))}</strong>`}</div>`;
   const hero = row("weakest", `Effective HP · weakest: ${model.weakest.type}`, model.weakest.guaranteed, `Usable pool ÷ ${model.weakest.type} mitigation (Armor, resistance, additional damage taken). Evasion, block and avoidance are not counted here.`, "dummy-recount-hero");
-  const pair = `<div class="dummy-recount-pair">${row("pool", "Usable pool", pools.total, `Life after sealing ${formatRecountInteger(pools.usableLife)} + Energy Shield ${formatRecountInteger(pools.energyShield.value)}${pools.barrier ? ` + ${pools.barrier.movement ? "Barrier" : "Guard Barrier"} ${formatRecountInteger(pools.barrier.absorb)}` : ""}`)}${row("expected", `Expected vs hits · weakest: ${model.weakestExpected.type}`, Math.min(model.weakestExpected.expectedAttack, model.weakestExpected.expectedSpell), "Lowest of the attack and spell expected values: evasion, block and chance to avoid damage as averages. A single unlucky hit still sees only the guaranteed figure.")}${row("dot", `Weakest vs damage over time: ${model.weakestDot.type}`, model.weakestDot.dot.guaranteed, `Life after sealing + Energy Shield (${formatRecountInteger(model.dotPool)}, no Barrier) ÷ ${model.weakestDot.type} resistance and damage-taken lines that are not hit-only. Armor, evasion, block and avoidance do not apply.`)}</div>`;
+  const pair = `<div class="dummy-recount-pair">${row("pool", "Usable pool", pools.total, `Life after sealing ${formatRecountInteger(pools.usableLife)}${pools.manaBeforeLife ? ` (${formatRecountInteger(pools.manaBeforeLife.lifePart)} with ${percentText(pools.manaBeforeLife.percent, 2)} of damage taken from ${formatRecountInteger(pools.manaBeforeLife.unsealedMana)} Mana before Life)` : ""} + Energy Shield ${formatRecountInteger(pools.energyShield.value)}${pools.barrier ? ` + ${pools.barrier.movement ? "Barrier" : "Guard Barrier"} ${formatRecountInteger(pools.barrier.absorb)}` : ""}`)}${row("expected", `Expected vs hits · weakest: ${model.weakestExpected.type}`, Math.min(model.weakestExpected.expectedAttack, model.weakestExpected.expectedSpell), "Lowest of the attack and spell expected values: evasion, block and chance to avoid damage as averages. A single unlucky hit still sees only the guaranteed figure.")}${row("dot", `Weakest vs damage over time: ${model.weakestDot.type}`, model.weakestDot.dot.guaranteed, `Life after sealing + Energy Shield (${formatRecountInteger(model.dotPool)}, no Barrier) ÷ ${model.weakestDot.type} resistance and damage-taken lines that are not hit-only. Armor, evasion, block and avoidance do not apply.`)}</div>`;
   const layerLine = (layer) => `${layer.source}: ${layer.text}`;
   const dotTitle = (item) => {
     const { dot } = item;
@@ -776,5 +880,5 @@ export function effectiveHpMarkup(model) {
     chip("Damage taken", model.takenLayers.filter((layer) => layer.active).length ? model.takenLayers.filter((layer) => layer.active).map((layer) => `${layer.scope === "All" ? "" : `${layer.scope} `}${layer.percent > 0 ? "+" : ""}${round(layer.percent, 2)}%`).join(" · ") : t("none"), [...model.takenLayers.map((layer) => `${layer.active ? "Active" : layer.unmodeled ? "Not applied (condition not modeled)" : "Inactive"} · ${layer.source}: ${layer.text}`), ...(model.conversions || []).map((line) => `${line.active ? "Active" : line.unmodeled ? "Not applied (condition not modeled)" : "Inactive"} · taken as · ${line.source}: ${line.text}`)].join("\n") || "No additional damage taken or taken-conversion lines")
   ].join("");
   const details = `<details class="dummy-recount-details"><summary>${t("How this is calculated")}</summary><ul class="dummy-recount-assumptions"><li>Pool = Life × (1 − sealed %) + Energy Shield${pools.barrier ? ` + ${pools.barrier.movement ? "Barrier" : "Guard Barrier"} absorb` : ""}. Life = (${baseLife(model.characterLevel)} base + flat) × (1 + increased %) × additional; Energy Shield = (gear + flat) × (1 + increased %) × additional. Reference data: 50 Life +13 per level, no base Energy Shield, Energy Shield is deducted before Life.</li><li>Guaranteed EHP = pool ÷ [(1 − Armor reduction) × (1 − resistance) × Π(1 + additional damage taken)]. With damage taken conversion ("Converts X% of Erosion Damage taken to Cold Damage") each share takes its new type's mitigation and the shares are summed (reference data Damage Type Conversion: the type changes before Damage Mitigation; past 100% the sources are scaled to 100%; it applies to hits and damage over time). Expected = guaranteed ÷ [(1 − evade) × (1 − avoid) × (1 − block chance × block ratio)].</li><li>vs damage over time = (Life × (1 − sealed %) + Energy Shield) ÷ [(1 − resistance) × Π(1 + additional damage taken that is not hit-only) × Π(1 + additional Damage Over Time taken)]. No Barrier (it absorbs Hit Damage), no Armor, evasion or block (reference data: defensive mechanics against Hit Damage), no chance to avoid damage. The ailment of each type (Trauma · Physical, Ignite · Fire, Wilt · Erosion) also takes its own lines: "additional Ignite Damage taken" multiplies (game mod 4); "Wilt / Trauma Damage taken" lines add together (game mod 3). Immune ailments show Immune; a summed reduction of 100% or more (damage taken, effect received, chance to avoid) counts as immunity (user rule 2026-10-13).</li><li>Injury Buffer (${percentText(model.injuryBufferPercent)}) delays part of each hit; the total is unchanged, so it does not change EHP. Energy Shield charge and Life regeneration are not counted.</li>${model.assumptions.map((text) => `<li>Assumed: ${escapeHtml(text)}</li>`).join("")}${model.provisional.map((text) => `<li>Provisional: ${escapeHtml(text)}</li>`).join("")}<li>Checklist mapping: reference data Ailment page (Ignite, Frostbite, Freeze, Shock, Numbed, Trauma, Wilt) and Crowd Control Effects page (Frostbite, Freeze, Paralysis, Knockback, Weaken, Slow, Taunt, Blinding). The reference data has no Stun entry.</li></ul><p class="damage-bucket-footnote">Not an in-game figure: the Armor and Evasion formulas are the reference data's beta-data text and no hit test has calibrated them.</p></details>`;
-  return `<section class="stat-sheet-banner stat-sheet-banner-wide stat-sheet-ehp-banner" aria-label="${t("Effective HP")}"><h2>${t("Effective HP")} <small>${t("Level {level} hits", { level: model.enemyLevel })}</small></h2><section class="dummy-recount-panel ehp-panel"><header class="dummy-recount-head"><span class="dummy-recount-tab">${t("Defense (Level {level})", { level: model.enemyLevel })}</span><span class="dummy-recount-duration" title="${t("Character level is not stored in the build; it sets base Life and Evasion")}">${t("Character")} <strong>Lv.${model.characterLevel}</strong> ${t("assumed")}</span></header><div class="ehp-body"><div class="ehp-main"><div class="dummy-recount-body">${hero}${pair}</div>${table}</div>${checklist}</div></section><footer class="dummy-recount-foot"><details class="dummy-recount-details ehp-layers-details" data-persist-open="ehpLayers"><summary>${t("Defence layers")}</summary><div class="ehp-layers">${layers}</div></details>${details}</footer></section>`;
+  return `<section class="stat-sheet-banner stat-sheet-banner-wide stat-sheet-ehp-banner" aria-label="${t("Effective HP")}"><h2>${t("Effective HP")} <small>${t("Level {level} hits", { level: model.enemyLevel })}</small></h2><section class="dummy-recount-panel ehp-panel"><header class="dummy-recount-head"><span class="dummy-recount-tab">${t("Defense (Level {level})", { level: model.enemyLevel })}</span><span class="dummy-recount-duration" title="${model.characterLevelStored ? t("Character level stored in the build; it sets base Life, Mana and Evasion") : t("Character level is not stored in the build; it sets base Life and Evasion")}">${t("Character")} <strong>Lv.${model.characterLevel}</strong>${model.characterLevelStored ? "" : ` ${t("assumed")}`}</span></header><div class="ehp-body"><div class="ehp-main"><div class="dummy-recount-body">${hero}${pair}</div>${table}</div>${checklist}</div></section><footer class="dummy-recount-foot"><details class="dummy-recount-details ehp-layers-details" data-persist-open="ehpLayers"><summary>${t("Defence layers")}</summary><div class="ehp-layers">${layers}</div></details>${details}</footer></section>`;
 }

@@ -185,8 +185,9 @@ export function skillLevelCandidates(sources) {
   for (const slate of sources.slates || []) {
     for (const affix of slateTalentLines(slate)) add(affix, slate.name, 1, "slate");
   }
-  // Pact spirit lines (G6, 2026-11-12; src/planner.js levelSources.pacts): "+N Spirit Magus Skill Level" (record 557054), read like a talent's.
-  for (const line of sources.pacts || []) add(line.text, line.source, line.multiplier ?? 1, "pact");
+  // Pact spirit lines (G6, 2026-11-12; src/planner.js levelSources.pacts): "+N Spirit Magus Skill Level" (record 557054), read like a talent's;
+  // the kismet lines in the same list (God's Fall's "+2 to all skills' level"; Rosa bug report check 2026-12-07) keep their own origin.
+  for (const line of sources.pacts || []) add(line.text, line.source, line.multiplier ?? 1, line.origin === "kismet" ? "kismet" : "pact");
   return { lines, gated: [...(sources.gatedLevels || [])] };
 }
 

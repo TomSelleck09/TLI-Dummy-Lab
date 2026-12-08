@@ -243,7 +243,9 @@ export function panelInputs(planner) {
     }
   } else if (context.hit?.primary) {
     const primary = context.hit.primary;
-    const lines = [...valueLines(townMaxSpellBurstLines(planner, primary.increased), "increased"), ...valueLines(primary.additional, "additional")];
+    // A line with its own town reading (`townValue`: the charge-consumed joint factor of a Demolisher skill, whose own bonus the town panel
+    // leaves out; 10 T Hammer of Ash audit G5) enters at it, as the planner's town additional factor takes it.
+    const lines = [...valueLines(townMaxSpellBurstLines(planner, primary.increased), "increased"), ...valueLines((primary.additional || []).map((line) => Number.isFinite(line?.townValue) ? { ...line, value: line.townValue } : line), "additional")];
     setDamageContext(store, aggregateDamage(lines, excluded, "hit"), "", `skillHits[${context.hit.name}].primary (town lines)`);
     // The skill hit's combat-only layer (Aim) is already outside the planner value these rows read (townAdditionalFactor), so it is
     // listed under its own context and not divided out of the "hit" split again (2026-10-18: the Youga / Homing Frost Bolt fixture,

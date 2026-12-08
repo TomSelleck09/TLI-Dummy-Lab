@@ -131,7 +131,9 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
   additionalSources.push(...blessings.damageSources.filter(line => !line.skillTags).map(line => entry(line.source, line.value, "Additional damage", "Maximum stacks with verified gain condition", line.text ? { text: line.text } : undefined)));
   increasedSources.push(...(blessings.increasedSources || []).map(line => entry(line.source, line.value, "Increased damage", "Maximum stacks with verified gain condition", { text: line.text })));
   increasedSources.push(...block.damageSources.map(line => entry(line.source + ": Blocked recently", line.value, "Increased damage", "conditional")));
-  for (const line of blurEffects?.damageSources || []) (line.additional ? additionalSources : increasedSources).push(entry(line.source, line.value, line.additional ? "Additional damage" : "Increased damage", "Configured Blur state"));
+  // Stealth Stab's after-end damage beside Blur active (src/blur-effects.js `blurLoss`, user decision 2026-12-07) is not a Blur-held line: the
+  // loop's Blur readers (src/trigger-bus.js) leave it alone.
+  for (const line of blurEffects?.damageSources || []) (line.additional ? additionalSources : increasedSources).push(entry(line.source, line.value, line.additional ? "Additional damage" : "Increased damage", line.blurLoss ? "Blur lost and held again" : "Configured Blur state"));
   // reference data Skill Level: past Lv.20 Base Damage stops growing and the skill gains +10% (21–30) /
   // +8% (31+) additional damage per level (multiplies). That bonus covers everything the skill
   // deals, including its ailments. (Levels 1–20 raise Base Damage, which ailments do not use.)

@@ -584,6 +584,36 @@ const warcryEffectFactor = (selection) => 1 + (selection?.follower?.traitLines |
 const affixSum = (entry, pattern) => (entry?.skill?.affixLines || []).reduce((sum, text) => sum + (Number(clean(text).match(pattern)?.[1]) || 0), 0);
 const durationLine = (skill) => Number(skill?.lines.join("\n").match(/^Lasts (\d+(?:\.\d+)?) ?s$/im)?.[1]) || null;
 
+// ---- Amplification: Charging Armor (a defence on you; Rosa bug report check 2026-12-07, item 4) ------------------------------------------
+// config_modifier 776000040 (record 458717): label 3100681 on the follower's skill; its Split (143981 on Shadow Dash) adds buff 12141 to you at
+// each cast after that label. config_char_buff 12141: subtype 1 (each instance its own timer), cap 5, stack mode 1 (the oldest goes), tag 5100310,
+// affix 101010118 = attr 5720 mod 4, −3 (each instance its own additional factor). Held instances on the ring's real cast times (followerRingTimeline),
+// one per cast at its fire point for the line's 4 s (the Split's one add per cast and the record's default duration read flat: inferred), time
+// averaged as (1 − 3%)^n over the steady window. A defence only: Effective HP reads it (src/effective-hp.js), no damage figure.
+export const CHARGING_ARMOR_LINE = /^Applies (\d+) stack of buff to you when casting this skill, ([+-]?\d+(?:\.\d+)?)% additional damage taken\. Lasts (\d+(?:\.\d+)?) ?s\. Stacks up to (\d+) time\(s\) \(multiplies\)$/i;
+/** The follower's Charging Armor on you: null, or { source, text, perInstancePercent, seconds, cap, castsPerSecond, meanInstances, factor, percent }. */
+export function followerChargingArmor(selection) {
+  if (!selection) return null;
+  const entries = [...(followerCadence(selection)?.values?.() || [])];
+  const index = entries.findIndex((entry) => (entry.skill?.affixLines || []).some((text) => CHARGING_ARMOR_LINE.test(clean(text))));
+  if (index < 0 || !(entries[index].castsPerSecond > 0)) return null;
+  const [, perCast, percent, seconds, cap] = clean(entries[index].skill.affixLines.find((text) => CHARGING_ARMOR_LINE.test(clean(text)))).match(CHARGING_ARMOR_LINE).map(Number);
+  const fires = followerRingTimeline(entries, TIMELINE_SECONDS).filter((event) => event.index === index).map((event) => event.fire).sort((a, b) => a - b);
+  // A piecewise-constant count of instances alive: each fire adds `perCast` for `seconds`, capped (the oldest replaced).
+  const edges = [...new Set([STEADY_FROM, STEADY_TO, ...fires, ...fires.map((at) => at + seconds)].filter((at) => at >= STEADY_FROM && at <= STEADY_TO).map((at) => Math.round(at * 1e9) / 1e9))].sort((a, b) => a - b);
+  let factorSum = 0, instanceSum = 0;
+  for (let i = 1; i < edges.length; i += 1) {
+    const mid = (edges[i - 1] + edges[i]) / 2, width = edges[i] - edges[i - 1];
+    const alive = Math.min(cap, perCast * (upperBound(fires, mid) - upperBound(fires, mid - seconds)));
+    factorSum += width * (1 + percent / 100) ** alive;
+    instanceSum += width * alive;
+  }
+  const span = STEADY_TO - STEADY_FROM, factor = factorSum / span, meanInstances = instanceSum / span;
+  const name = entries[index].name;
+  return { source: `Follower: ${name} (Amplification: Charging Armor)`, skill: name, perInstancePercent: percent, seconds, cap, castsPerSecond: round(entries[index].castsPerSecond), meanInstances: round(meanInstances), factor: round(factor), percent: round((factor - 1) * 100),
+    text: `${percent}% additional damage taken per instance of buff 12141 (each its own ${seconds} s, up to ${cap}): one per ${name} cast on the follower's ring (${round(entries[index].castsPerSecond)} a second), ${round(meanInstances)} held on average, ×${round(factor)} time-averaged` };
+}
+
 // ---- Origin Ice Shot's Projectile Amplification (game records, 2026-11-11; the followerIceShot buff below) --------------------
 // Buff 12180 (config_char_buff "s_yongbing_toushewuzengxiao", tags 5100310 / 5200102): default duration 4 s, subtype 1, cap 40, stack
 // mode 1, affix 200000401 [1.4]; the gain row is affix 1033360312 (trigger 1001160 on "this skill"), the cap row 1033360310, the Cold

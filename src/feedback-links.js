@@ -10,7 +10,7 @@
 // from the shared form schema (src/feedback-forms.js); the three builders below remain the direct pre-fills.
 import { FEEDBACK_FORMS } from "./feedback-forms.js";
 
-export const ANSWER_REPO = "TomSelleck09/Torchlight-of-Building-Releases";
+export const ANSWER_REPO = "TomSelleck09/TLI-Dummy-Lab";
 export const ANSWER_TEMPLATE = "open-question-answer.yml";
 export const CALCULATION_TEMPLATE = "calculation-report.yml";
 export const BUG_TEMPLATE = "planner-bug.yml";

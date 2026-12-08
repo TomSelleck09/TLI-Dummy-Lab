@@ -54,8 +54,9 @@ export function handledElsewhere(text) {
   // (Haze's standing-still row ends on your own damage taken: its condition rule reads the damage part, src/line-conditions.js.)
   if (/damage taken/i.test(text) && !/^Every [\d.]+ s, .+ for enemies within \d+ m\.|^When Ignite is inflicted, Ignite spreads|Attack Horizontal Projectile Damage taken by nearby enemies$|^While standing still, .+ dealt by attacks\. [+-]?[\d.]+% additional damage taken$/i.test(text)) return true;
   // Blur lines belong to src/blur-effects.js, except Stab In The Back's Blur consumption (resolved here as not modeled), Chain behind
-  // the Curtain's Affliction Effect (chunk 12, key blurRatingPoints) and a Movement Speed body gated on Blur (record 101010157, key blurActive).
-  if (/\bBlur\b/i.test(text) && !BLUR_MOVEMENT_SPEED.test(text) && !/^While Blur is active, loses Blur after casting a Main Skill|Affliction Effect for every 1 Blur Rating$|^Adds [\d.]+ - [\d.]+ \w+ Damage to Attacks and Spells while Blur is active$/i.test(text)) return true;
+  // the Curtain's Affliction Effect (chunk 12, key blurRatingPoints), Eternal Sea Fog's Movement Speed per Blur Rating (record 336558, key
+  // blurRatingPoints) and a Movement Speed body gated on Blur (record 101010157, key blurActive).
+  if (/\bBlur\b/i.test(text) && !BLUR_MOVEMENT_SPEED.test(text) && !/^While Blur is active, loses Blur after casting a Main Skill|Affliction Effect for every 1 Blur Rating$|Movement Speed for every point of Blur Rating$|^Adds [\d.]+ - [\d.]+ \w+ Damage to Attacks and Spells while Blur is active$/i.test(text)) return true;
   // (Only the pact "Affliction … at Full Life" lines belong to the planner's Full Life model; other "at Full Life" lines
   // resolve here with the fullLife key: gear-pact batch chunk 2.)
   // The crit model reads "For every 1% Fire Resistance, +X% Critical Strike Damage, up to +Y%" (src/scorching-beam-critical.js
@@ -168,7 +169,10 @@ function entryStatus(resolved, bodies) {
   const unread = bodies.filter((item) => !item.readers.length && !neutralBody(item));
   return resolved.notOnDummy ? "Not on dummy" : resolved.unmodeled ? "Not modeled" : resolved.active === null ? "Not modeled" : !resolved.active ? "Inactive" : !bodies.length ? "In calc" : bodies.every((item) => !item.readers.length && neutralBody(item)) ? "No DPS effect" : bodies.every((item) => !item.readers.length) ? "Not modeled" : unread.length || resolved.partial ? "Partly modeled" : "In calc";
 }
-const derivedLineOf = (line, item, split, resolved, timeShare = null) => ({ text: item.derivedText, source: line.source, origin: line.origin, multiplier: 1, derivedFrom: line.text, lineEffect: { conditional: true, key: split.condition.key, conditionText: resolved.conditionText, provisional: Boolean(resolved.provisional), ...(timeShare ? { timeShare } : {}) } });
+// `nextMainSkill` (a "+X% … for the next Main Skill every P s" line, node 624 on the first Main cast instance after each interval): its interval and
+// full-value body, so a skill whose casts land in bursts can put the whole value on the cast that finds it ready (src/skill-hit-model.js
+// sameCastEffects; 10 T Hammer of Ash audit G14).
+const derivedLineOf = (line, item, split, resolved, timeShare = null, nextMainSkill = null) => ({ text: item.derivedText, source: line.source, origin: line.origin, multiplier: 1, derivedFrom: line.text, lineEffect: { conditional: true, key: split.condition.key, conditionText: resolved.conditionText, provisional: Boolean(resolved.provisional), ...(timeShare ? { timeShare } : {}), ...(nextMainSkill ? { nextMainSkill } : {}) } });
 
 /**
  * Settle the lines of one condition `key` again on a later state, in place: the entries in `lineEffects.lines`, and their derived lines in
@@ -284,7 +288,8 @@ export function resolveLineEffects(modifierTexts = [], state = null, { statPool 
       // `timeShare` (2026-10-27, research/lucky-crit-mechanics-2026-10-27.md): the body holds this share of the time / uses (its value is
       // the time average); the crit models split such crit terms into on / off states (src/crit-time-states.js).
       const timeShare = resolved.timeShare && resolved.factor > 0 && resolved.factor < 1 ? resolved.factor : null;
-      const derivedLine = derivedLineOf(line, item, split, resolved, timeShare);
+      const nextMainSkill = split.condition.key === "nextMainSkill" && Number(split.condition.params?.interval) > 0 ? { interval: Number(split.condition.params.interval), fullText: scaleBody(item.body, 1, resolved.power, multiplier) } : null;
+      const derivedLine = derivedLineOf(line, item, split, resolved, timeShare, nextMainSkill);
       derived.push(derivedLine);
       const speed = item.derivedText.match(SPEED);
       if (speed && /Cast Speed/i.test(speed[3])) {

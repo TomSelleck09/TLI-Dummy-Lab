@@ -99,6 +99,71 @@ export const SECTION_HELP = {
       { action: "Hover", text: "a source row in the Damage path view for its breakdown." },
     ],
   },
+  // The crafting menus list only their right-click and Tab controls, with no general footer (user request 2026-12-06).
+  // Craft Rare Item / Craft Vorax Item (#equipment-crafter; src/app.js the equipment crafter's keydown handler, numberBoxTab, revertCardValue
+  // and the card contextmenu handler). The dialog's "?" swaps to craftLegendary there.
+  craftGear: {
+    title: "Craft gear",
+    noFooter: true,
+    items: [
+      { action: "Tab", text: "in a row's number box sets the value and moves to the next one, wrapping; Esc puts back the last value." },
+      { action: "Right-click", text: "a filled row to remove it (as its Remove button)." },
+    ],
+  },
+  craftLegendary: {
+    title: "Craft Legendary",
+    noFooter: true,
+    items: [
+      { action: "Tab", text: "in a line's number box sets its roll and moves to the next one, wrapping; Esc puts back the last value." },
+      { action: "Right-click", text: "a filled Corrosion, Belt Blend or TOWER row to remove it." },
+    ],
+  },
+  // The inventory item editor (#inventory-item-dialog in edit mode; src/app.js numberBoxTab / numberTabList: Tab moves between the
+  // number boxes of #inventory-item-body, each box committed by its own change event on blur).
+  inventoryItem: {
+    title: "Edit item",
+    noFooter: true,
+    items: [
+      { action: "Tab", text: "in a number box (item level, Energy, a line's roll) keeps what you typed and moves to the next one, wrapping." },
+    ],
+  },
+  // The Hero Memory crafter (Craft Memory / Edit Memory in #hero-memory-selector; src/app.js memoryCardKeydown and the memory
+  // contextmenu handler).
+  memoryCraft: {
+    title: "Craft memory",
+    noFooter: true,
+    items: [
+      { action: "Tab", text: "in a value box sets it and moves to the next one, wrapping; Esc puts back the last value." },
+      { action: "Right-click", text: "a filled row to remove it." },
+    ],
+  },
+  // The prism crafter (#prism-crafter-dialog; src/app.js the prism keydown handler (Tab through the Mod Value boxes, setPrismCardRoll)
+  // and its contextmenu handler).
+  prismCraft: {
+    title: "Craft prism",
+    noFooter: true,
+    items: [
+      { action: "Tab", text: "in an Inverse Image Mod Value box sets it and moves to the next one, wrapping." },
+      { action: "Right-click", text: "a filled row to remove it." },
+    ],
+  },
+  // The Divinity Slate crafter (#slate-inventory while crafting; src/app.js renderSlateCrafter's contextmenu handler). No number boxes.
+  slateCraft: {
+    title: "Craft slate",
+    noFooter: true,
+    items: [
+      { action: "Right-click", text: "a filled row to remove it (a copy direction always keeps one)." },
+    ],
+  },
+  // The support crafter in the skill selector (src/app.js the #skill-selector keydown handler and the support crafter's contextmenu handler).
+  supportCraft: {
+    title: "Craft support",
+    noFooter: true,
+    items: [
+      { action: "Tab", text: "in a line's number box sets it and moves to the next one, wrapping; Esc puts back the last value." },
+      { action: "Right-click", text: "an optional Activation Medium line to remove its affix." },
+    ],
+  },
   builds: {
     title: "Builds",
     items: [
@@ -126,5 +191,5 @@ const listHtml = (items) => `<ul class="qol-help-list">${items.map((item) => `<l
 export function qolHelpTooltipHtml(key) {
   const section = SECTION_HELP[key];
   if (!section) return "";
-  return `<strong>Controls · ${escapeHtml(section.title)}</strong>${listHtml(section.items)}${section.note ? `<small class="qol-help-note">${escapeHtml(section.note)}</small>` : ""}<small class="qol-help-footer">${escapeHtml(FOOTER)}</small>`;
+  return `<strong>Controls · ${escapeHtml(section.title)}</strong>${listHtml(section.items)}${section.note ? `<small class="qol-help-note">${escapeHtml(section.note)}</small>` : ""}${section.noFooter ? "" : `<small class="qol-help-footer">${escapeHtml(FOOTER)}</small>`}`;
 }

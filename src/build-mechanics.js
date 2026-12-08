@@ -24,6 +24,7 @@ import { focusBuffRecordLines, focusBuffId, readsFocusBuffRecord } from "./focus
 import { intakeMode, createLineIntake, reportLateShadow, noteLateFallback } from "./line-intake.js";
 import { beamMaxChanneledStacksReadings } from "./channeled-stack-lines.js";
 import { statAt } from "./stat-pool.js";
+import { beamExplosionCadence } from "./scorching-beam-explosions.js";
 
 // Build-wide mechanics that every damage path shares: support bonuses for the
 // main skill, channeled-stack scaling, curses triggered by gear, Torment, Focus
@@ -296,18 +297,19 @@ export function collectBuildMechanics({ main, setups = [], activeNames = new Set
         continue;
       }
       // Scorching Beam: Shockwave (Magnificent; skill-mechanics census batch 2, 2026-10-27): "+X% additional damage per explosion within
-      // 4s, up to 20 times" (the rolled tier T2 1–1.1 / T1 1.2–1.3 / T0 1.4–1.6). The beam explodes when the channel reaches its Max
-      // Channeled Stacks and loses them (reference data), so explosions/s = beam casts/s ÷ Max Channeled Stacks; Immolate (Noble) keeps the beam
-      // from ever exploding (reference data), so 0. Stacks = min(20, explosions in the last 4 s), one additional term on the supported skill's
+      // 4s, up to 20 times" (the rolled tier T2 1–1.1 / T1 1.2–1.3 / T0 1.4–1.6). The cadence is the Split's (src/scorching-beam-explosions.js,
+      // 2026-12-07): the base Split explodes when the channel reaches its Max Channeled Stacks and loses them, so explosions/s = beam casts/s ÷
+      // Max Channeled Stacks; Immolate (Noble)'s Split 681194 explodes every 3rd channel loop with the stacks kept, so casts/s ÷ 3 (it read 0,
+      // "never explodes"; its buff add 10371 sits in both Splits' explosion reactions, one stack per explosion inferred). Stacks = min(20, explosions in the last 4 s), one additional term on the supported skill's
       // damage (its hits and Ignite, as the other rolled Magnificent lines on this path; provisional: one Beam's explosion counted, and
       // the stacks read as a count, not separate timers; open question scorching-beam-shockwave).
       if (/^Scorching Beam: Shockwave \(Magnificent\)$/.test(support.name)) {
         const roll = clauses.map((clause) => String(clause.text || "").match(/([\d.]+)% additional damage per explosion within ([\d.]+)\s*s, up to (\d+) times/i)).find(Boolean);
-        const immolate = mainSupports.some((item) => item.name === "Scorching Beam: Immolate (Noble)");
-        const explosionsPerSecond = immolate ? 0 : Math.max(0, castsPerSecond) / Math.max(1, maxStacks);
+        const cadence = beamExplosionCadence({ supports: mainSupports, maxChannelStacks: maxStacks });
+        const explosionsPerSecond = Math.max(0, castsPerSecond) * cadence.explosionsPerUse;
         const stacks = roll ? Math.min(Number(roll[3]), explosionsPerSecond * Number(roll[2])) : 0;
         const explosionValue = Math.round((roll ? Number(roll[1]) * stacks : 0) * 10000) / 10000;
-        notes.push(`${support.name}: +${stars}% star bonus${roll ? `; +${roll[1]}% per explosion within ${roll[2]} s × ${Math.round(stacks * 1000) / 1000} (${immolate ? "Immolate: the beam never explodes" : `${Math.round(castsPerSecond * 1000) / 1000} casts/s ÷ ${maxStacks} Max Channeled Stacks = ${Math.round(explosionsPerSecond * 1000) / 1000} explosions/s`}, up to ${roll[3]}; provisional)` : ""}.`);
+        notes.push(`${support.name}: +${stars}% star bonus${roll ? `; +${roll[1]}% per explosion within ${roll[2]} s × ${Math.round(stacks * 1000) / 1000} (${Math.round(castsPerSecond * 1000) / 1000} casts/s ÷ ${cadence.cycleUses}${cadence.levelCheck ? " Max Channeled Stacks" : " channel loops (Immolate's Split 681194)"} = ${Math.round(explosionsPerSecond * 1000) / 1000} explosions/s, up to ${roll[3]}; provisional)` : ""}.`);
         // The star bonus and the per-explosion roll are separate additional factors (they multiply; 2026-11-30, see below).
         if (stars) pushAll({ source: `Support: ${support.name}`, text: `+${stars}% additional damage for the supported skill`, value: stars, category: "Additional damage" }, { hitBucket: "additional", igniteBucket: "additional" });
         if (explosionValue) pushAll({ source: `Support: ${support.name}`, text: `+${explosionValue}% additional damage for the supported skill (Shockwave: ${roll[1]}% × ${Math.round(stacks * 1000) / 1000} explosions within ${roll[2]} s)`, value: explosionValue, category: "Additional damage" }, { hitBucket: "additional", igniteBucket: "additional" });

@@ -1,8 +1,8 @@
-# Torchlight of Building
+# TLI Dummy Lab
 
 An unofficial, fan-made build planner and damage calculator for **Torchlight: Infinite** (SS14 Tartarus).
 
-**▶ Use it in your browser: [tomselleck09.github.io/Torchlight-of-Building-Releases](https://tomselleck09.github.io/Torchlight-of-Building-Releases/)**
+**▶ Use it in your browser: [tomselleck09.github.io/TLI-Dummy-Lab](https://tomselleck09.github.io/TLI-Dummy-Lab/)**
 
 > **Calculations are a work in progress.** Many mechanics are modeled, but some are only partly modeled or not modeled yet. Every tooltip line has a badge (*In calc*, *Not modeled*, and so on), so you can see what is counted. Treat the figures as estimates, not exact in-game numbers.
 
@@ -33,12 +33,12 @@ Import the last character you logged into: gear, talents, skills, hero, pacts an
 
 ## Use it
 
-The planner runs in your browser: https://tomselleck09.github.io/Torchlight-of-Building-Releases/
+The planner runs in your browser: https://tomselleck09.github.io/TLI-Dummy-Lab/
 
 It always opens the latest version, so there is nothing to install or update. Your builds are saved in your browser.
 
 ## Disclaimer
 
-Torchlight of Building is an unofficial fan-made planner. It is not affiliated with, endorsed by, or connected to XD Inc. or the Torchlight: Infinite developers. Torchlight: Infinite and its names, art and data are the property of their respective owners.
+TLI Dummy Lab is an unofficial fan-made planner. It is not affiliated with, endorsed by, or connected to XD Inc. or the Torchlight: Infinite developers. Torchlight: Infinite and its names, art and data are the property of their respective owners.
 
 Source code is in this repository. Code is MIT-licensed; game assets and data belong to their respective owners.

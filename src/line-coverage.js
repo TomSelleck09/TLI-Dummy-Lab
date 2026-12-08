@@ -1,4 +1,5 @@
 import { enemyBuffSet } from "./unit-buff-set.js";
+import { arenaLineKey } from "./soldier-arena.js";
 import { normalizePercentageText } from "./percentage-text.js";
 import { MOVEMENT_ATTACK_SPEED_SKILLS, MOBILITY_MOVEMENT_SHARE_LINE, BUILD_SPLIT_QUANTITY_LINE } from "./skill-hit-model.js";
 import { collectAilmentTypedSources, collectDamagingAilmentChance, collectAilmentDuration, CHANCE_TO_DAMAGE } from "./ailment-model.js";
@@ -58,6 +59,7 @@ import { nightfallLineStatus } from "./approaching-nightfall.js";
 import { mobilityPressInterval } from "./press-schedule.js";
 import { BASE_BLESSING_SECONDS } from "./blessing-layers.js";
 import { RECENTLY_SUMMONED_LINE } from "./recently-summoned.js";
+import { DEMOLISHER_USE_GAIN_LINE } from "./demolisher-charge-gains.js";
 
 // Second opinion for tooltip coverage badges. The older per-panel checks know the
 // Ignite ledger; this one knows the generic ailment, Reaping, crit, support, curse,
@@ -502,6 +504,14 @@ export const armorSourceLineStatus = (text, planner = context) => {
  */
 // A held conditional line whose bodies are all Movement Speed that a Movement Speed reader takes (heldStatLineStatus below; src/planner.js
 // conditionalMovementSpeed adds held conditional Movement Speed to the combat figure the readers after the line resolver take).
+// A reader of the Max Mana pool that moves damage (Rosa bug report check 2026-12-07, Keen Intellect's Defensive clause): a line in force that reads
+// Max Mana ("for every N Max Mana owned / you have": the per-Max-Mana damage lines, Rosa's Max Mercury Pts; "equal to X% of Max Mana").
+const MAX_MANA_READER = /\b(?:for every|per) [\d,.]+ Max Mana(?: owned| you have)?\b|\bequal to [\d.]+% of (?:your )?Max Mana\b/i;
+const MAX_MANA_BODY = /^[+-][\d.]+% (?:additional )?Max Mana$|^[+-][\d.]+ Max Mana$/i;
+export function maxManaReaderInBuild(planner = context) {
+  return (planner?.lineEffects?.lines || []).some((line) => line.active && line.status === "In calc" && MAX_MANA_READER.test(String(line.text || "")))
+    || (planner?.modifierTexts || []).some((line) => line.origin !== "derived" && !line.lineEffect && /\bequal to [\d.]+% of (?:your )?Max Mana\b/i.test(String(line.text || "")));
+}
 function heldMovementSpeedRead(text, planner, lineEffect = lineEffectFor(planner, text)) {
   return Boolean(lineEffect?.active) && lineEffect.status !== "Inactive" && Boolean(lineEffect.bodies?.length) && lineEffect.bodies.every((body) => /^[+-][\d.]+% Movement Speed$/i.test(normalizePercentageText(String(body.body || "")).trim()) && heldStatLineStatus(body.body, planner) === "In calc");
 }
@@ -718,6 +728,9 @@ function originEffectMinionReader(planner) {
 
 function clauseStatus(text, planner, { allowGeneric = true } = {}) {
   if (!text) return null;
+  // "Have Fervor" beside a fixed Fervor Rating line ("Has 70 point(s) of fixed Fervor Rating"): the fixed line already holds Fervor at its
+  // Rating, so the grant adds nothing (10 T Hammer of Ash line sweep L11, 2026-12-05: ×1 exactly on leave-one-out).
+  if (planner?.activation && FERVOR_GRANT_LINE.test(String(text).trim()) && (planner.modifierTexts || []).some((line) => FIXED_FERVOR_LINE.test(String(line.text || "").trim()))) return "No DPS effect";
   // Increased Skill Area where a support reads the hit's Skill Area (src/support-conditional-batch4.js skillAreaState: the stat sheet and the
   // combat-only writes, Baptism: Impassive among them; Berserking Blade: Rampage's node-114 rows, skillAreaToSteep; a threshold,
   // skillAreaAtLeast): In calc where such a clause is active, else the No DPS effect rule below (2026-11-18: Mercury Purged's Impassive moved
@@ -739,6 +752,15 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
     // In calc where the dummy carries that ailment (an inflicting skill deals Cold / Lightning hits), Inactive otherwise.
     const chance = line.match(/^\+[\d.]+% (?:chance to inflict (Frostbite)|(Numbed) chance(?:, and \+[\d.]+% Numbed Effect)?)$/i);
     if (chance && planner?.activation) return (enemyBuffSet(planner.mechanics?.enemyAilments)?.types() ?? (planner.mechanics?.enemyAilments?.types || []).map((type) => type.name)).includes(chance[1] ? "Frostbite" : "Numbed") ? "In calc" : "Inactive";
+  }
+  // Legendary Soldier Spectacles' Arena, Renown and Notoriety lines (src/soldier-arena.js, 2026-12-05): the planner's combat entry decides
+  // (Provisional where the Arena is pressed for, Inactive with the reason otherwise; the "at least 4 stack(s) of Renown" lines Inactive at the cap).
+  {
+    const key = arenaLineKey(text);
+    if (key && planner?.activation) {
+      const own = (planner.lineEffects?.combat?.entries || []).find((item) => item.arenaKey === key);
+      return own ? own.status : "Inactive";
+    }
   }
   // Legendary audit 2026-10-22 (src/legendary-line-status.js): the lines that audit brought into the calculation or settled.
   const legendary = legendaryLineStatus(text, planner, plannerEngines(planner));
@@ -1170,8 +1192,9 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
       : passive.family === "steepStrike" ? hits.some((hit) => hit.steepStrike && (hit.steepStrike.fromChance || (hit.steepStrike.perChance && hit.rate?.multistrike)))
       // Carino – Zealot of War's magazine rule ("For every +1 Projectile Quantity or +1 Split Quantity, +N Magazine Capacity", src/carino-traits.js)
       // reads every plain Projectile Quantity line too (batch 7, 2026-10-28: the trait's own "Projectile Quantity +2" read Inactive and moved).
-      // Frost Spike's "+8% additional Damage for every +1 Projectile Quantity of this skill" reads it too (user decision 2026-11-23).
-      : passive.family === "projectileQuantity" ? hits.some((hit) => hit.rate?.extraProjectiles || hit.perProjectileQuantity) || (planner.modifierTexts || []).some((line) => /^For every \+1 Projectile Quantity or \+1 Split Quantity, \+\d+ Magazine Capacity/i.test(normalizePercentageText(String(line?.text ?? "")).replace(/\s+/g, " ").trim()))
+      // Frost Spike's "+8% additional Damage for every +1 Projectile Quantity of this skill" reads it too (user decision 2026-11-23), and a
+      // part counted per extra Projectile Quantity (Hammer of Ash's Explosions on a consuming attack, 2026-12-05 audit G7).
+      : passive.family === "projectileQuantity" ? hits.some((hit) => hit.rate?.extraProjectiles || hit.perProjectileQuantity || (hit.components || []).some((component) => component.projectileQuantityCount)) || (planner.modifierTexts || []).some((line) => /^For every \+1 Projectile Quantity or \+1 Split Quantity, \+\d+ Magazine Capacity/i.test(normalizePercentageText(String(line?.text ?? "")).replace(/\s+/g, " ").trim()))
       : carried ? hits.some(labelled)
       : hits.some((hit) => (hit.components || []).some((component) => sourceTypes.includes(component.type)));
     return used ? "In calc" : "Inactive";
@@ -1433,8 +1456,8 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
   if (planner?.activation && /^For every [\d.]+ Growth, \+?[\d.]+% additional damage for Spirit Magi/i.test(text)) return magi.some((minion) => minion.magus?.circle?.applied?.length) ? "In calc" : magi.some((minion) => minion.magus?.circle) ? "No DPS effect" : "Inactive";
   // "+X% additional Attack Speed when performing Multistrikes" (src/skill-hit-model.js, per skill that can Multistrike).
   if (MULTISTRIKE_SPEED_LINE.test(text) && planner?.activation) return (planner.skillHits || []).some((hit) => hit.modeled && hit.rate?.multistrike) ? "In calc" : "Inactive";
-  // "Adds X% of <A> Damage as <B> Damage during Multistrike" (src/skill-hit-model.js: the repeat share of a multistriking skill's attacks;
-  // condition-unread batch 3).
+  // "Adds X% of <A> Damage as <B> Damage during Multistrike" (src/skill-hit-model.js: the share of a multistriking skill's attacks made while
+  // the Multistriking state is held, the first strike of a sequence with an extra attack included since 2026-12-07; condition-unread batch 3).
   if (/^Adds [\d.]+% of \w+ Damage as \w+ Damage during Multistrike$/i.test(text) && planner?.activation) return (planner.skillHits || []).some((hit) => hit.modeled && hit.rate?.multistrike?.expectedExtraAttacks > 0) ? "In calc" : "Inactive";
   // Mark on the dummy (src/mark-effect.js; best case, the targetMarked switch): sources and Mark Effect lines.
   const markKind = markLineKind(text);
@@ -1479,6 +1502,10 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
     // A held increased Skill Area body joins the combat Skill Area pool (src/planner.js heldSkillArea → combatSkillArea; 3 T Berserking G4,
     // 2026-11-24): In calc where a Skill Area reader (Rampage, Ignition Point) is active, the No DPS effect rule below otherwise.
     if (lineEffect.active && lineEffect.status !== "Inactive" && lineEffect.bodies?.length && lineEffect.bodies.every((body) => /^\+[\d.]+% Skill Area$/i.test(normalizePercentageText(String(body.derivedText || body.body || "")).trim())) && skillAreaClauseRead(planner)) return "In calc";
+    // A held Max Mana body (Keen Intellect's "For every Active Defensive Skill equipped, +13% additional Max Mana (multiplies)": a static fold
+    // into the one Max Mana pool, src/static-held-stats.js; Rosa bug report check 2026-12-07): In calc where a Max Mana reader moves damage,
+    // the stat rule below otherwise.
+    if (lineEffect.active && lineEffect.status !== "Inactive" && lineEffect.bodies?.length && lineEffect.bodies.every((body) => MAX_MANA_BODY.test(normalizePercentageText(String(body.derivedText || body.body || "")).trim())) && maxManaReaderInBuild(planner)) return "In calc";
     if (["Inactive", "Not modeled", "No DPS effect"].includes(lineEffect.status) && !lineEffect.enemyDebuff && lineEffect.bodies?.length && lineEffect.bodies.every((body) => isNonDamageBody(body.body))) return lineEffect.status !== "Inactive" && lineEffect.active && lineEffect.bodies.every((body) => isCharacterStatLine(body.body)) ? "Counted in stats" : "No DPS effect";
     // A Minion body in a build without a modeled Minion (P9: "+2% Minion Fire Penetration against Ignited enemies").
     // The Minion copies of player lines (core audit B7: Focused Strike, Dirty Tricks, Reflection; bodies "… for Minions") read like the
@@ -1837,6 +1864,7 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
   // Severed Wrist pistol moved Erika's main-hand attacks while it read Inactive (the contribution match missed its weapon-model entry).
   if (weaponLine && ["critMainHand", "mainHandSpeed", "addedMainHand", "weaponCritFixed", "weaponSpeedFixed", "mainHandDamage"].includes(weaponLine.kind) && planner?.activation) {
     const attack = weaponHitModeled(planner);
+    if (attack && planner.weaponAttack?.mainHand?.weapon && ["mainHandSpeed", "weaponSpeedFixed"].includes(weaponLine.kind) && weaponSpeedOnlyBombs(planner)) return "No DPS effect";
     return attack && planner.weaponAttack?.mainHand?.weapon ? "In calc" : "Inactive";
   }
   // "+X% additional Base Damage for Two-Handed Weapons" (src/weapon-damage-model.js scales a held two-handed weapon's base damage, one
@@ -1852,7 +1880,8 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
   if (weaponLine?.kind === "offHandBase" && planner?.activation) return weaponHitModeled(planner) && planner.weaponAttack?.dualWielding ? "In calc" : "Inactive";
   if (weaponLine && ["heldDamage", "dualDamage", "attackSpeedDual", "critTwoHanded", "twoHandedBase", "offHandBase", "mainHandDamage", "offHandShare"].includes(weaponLine.kind)) return "Inactive";
   // Stealth Stab "for 3 s after Blur ends" (src/blur-effects.js; the Blur group compares it with Blur active).
-  if (/after Blur ends$/i.test(text) && planner?.blurEffects) return planner.blurEffects.afterEnd ? "In calc" : "Inactive";
+  // With a remover ending Blur while it is held (afterEndHeld, user decision 2026-12-07) it holds beside Blur active.
+  if (/after Blur ends$/i.test(text) && planner?.blurEffects) return planner.blurEffects.afterEnd || planner.blurEffects.afterEndHeld ? "In calc" : "Inactive";
   // Daze (slate, Warlock core, gear): one Blur state on every ailment (src/blur-effects.js, src/ailment-shared.js).
   if (/additional Ailment Damage while Blur is active$/i.test(text) && planner?.blurEffects) return dazeStatus(planner);
   // Keys of the shared talent / slate table (src/talent-text-effects.js): In calc only when the build has the engine
@@ -1959,7 +1988,8 @@ export function skillLevelLineStatus(text, planner = context) {
     return enabled.some((setup) => active.has(setup.name) && (setup.name === "Scorching Beam" || modeledKeys.has(setup.setupKey) || auraNames.has(setup.name)) && !pinned(setup) && emptySlotLevelApplies(empty, setup)) ? "In calc" : "Inactive";
   }
   // Negative levels ("-2 Main Skill Level", Enamor; "-1 Focus Skill Level") move damage the same way (survey §4.1).
-  if (/^[+-]\d+ (?:[\w' ]+ )?Skill Levels?$|^[+-]\d+ to All Skills' Levels$/i.test(text)) {
+  // "+2 to all skills' level" (Dual Kismet: God's Fall, a level source since 2026-12-07) is the singular wording.
+  if (/^[+-]\d+ (?:[\w' ]+ )?Skill Levels?$|^[+-]\d+ to All Skills' Levels?$/i.test(text)) {
     if (!planner?.activation) return "In calc";
     const active = planner.activation.activeNames || new Set();
     const modeledKeys = new Set([...(planner.damageSources || []).filter((source) => source.status === "modeled").map((source) => source.setupKey)]);
@@ -1996,8 +2026,30 @@ function isomorphicTwoHandedRead(planner) {
   return (planner?.minions || []).some((minion) => minion.modeled && (minion.lines?.added || []).some((line) => line.twoHandedBase) && (minion.skills || []).some((skill) => (skill.tags || []).includes("Attack") && skill.steadyDps > 0));
 }
 
+// A Repentance stack source ("Gains 1 stack of Repentance when gaining any Blessing", "+3 Max Repentance Stacks"; no Repentance model): No DPS
+// effect where every "per stack of Repentance" line of the build has a body with no damage reader (Portrait of a Fallen Saintess grants only
+// Erosion Resistance: 10 T Hammer of Ash line sweep L13, 2026-12-05, ×1); Not modeled while any such body would move damage.
+const REPENTANCE_PER_STACK = /^(.+?) (?:per|for each|for every) stack of Repentance$/i;
+function repentanceSourceStatus(text, planner) {
+  const clean = normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim();
+  if (!/Repentance/i.test(clean) || REPENTANCE_PER_STACK.test(clean) || !planner?.activation) return null;
+  if (!/^(?:Gains? \d+ stacks? of Repentance\b|\+\d+ Max Repentance Stacks?$)/i.test(clean)) return null;
+  const bodies = (planner.modifierTexts || []).map((line) => normalizePercentageText(String(line.text || "")).replace(/\s+/g, " ").trim().match(REPENTANCE_PER_STACK)?.[1]).filter(Boolean);
+  if (!bodies.length) return "No DPS effect";
+  return bodies.every((body) => neutralStatuses.has(refineCoverage("Not modeled", body, planner))) ? "No DPS effect" : null;
+}
+const FERVOR_GRANT_LINE =/^(?:Have|Has|Gains) Fervor(?: when there are enemies Nearby)?$/i;
+const FIXED_FERVOR_LINE = /^(?:\[[^\]]+\] ?)?Has \d+ point\(s\) of fixed Fervor Rating$/i;
 function weaponHitModeled(planner) {
   return (planner?.skillHits || []).some((hit) => hit.modeled && (hit.rate?.speedType === "attack-speed" || hit.profile?.weaponScaling));
+}
+// Every modeled attack-speed hit is cast only by Blast Nova's bombs (src/skill-hit-model.js rate.bombs): the throw rate is the base throw
+// speed × (the character's Attack Speed ÷ the weapon's own rate), so the held weapon's base speed and its local Attack Speed lines cancel
+// out (10 T Hammer of Ash line sweep L8, 2026-12-05: "1.5 Attack Speed", "+30% gear Attack Speed" and "Weapon Attack Speed is fixed at 1.35"
+// each ×1 exactly).
+export function weaponSpeedOnlyBombs(planner) {
+  const users = (planner?.skillHits || []).filter((hit) => hit.modeled && hit.rate?.speedType === "attack-speed");
+  return users.length > 0 && users.every((hit) => hit.rate?.bombs);
 }
 
 // An active support clause that reads the hit's Skill Area (src/support-conditional-batch4.js) on an enabled setup.
@@ -2047,9 +2099,19 @@ export function refineCoverage(status, text, planner = context, baseForClause = 
   if (settled.includes(status)) return status;
   const armorSource = armorSourceLineStatus(text, planner);
   if (armorSource) return armorSource;
+  const repentance = repentanceSourceStatus(text, planner);
+  if (repentance) return repentance;
   // Dual Kismet: Sun Slash's "Gains Blazing Sun" (buff 35090, affix 882869952; src/skill-hit-model.js, 2026-11-09): In calc where a modeled
   // hit has Steep Strike chance, else Inactive.
   if (/^Gains Blazing Sun$/i.test(String(text || "").trim()) && planner?.skillHits) return planner.skillHits.some((hit) => hit.modeled && hit.steepStrike?.chancePercent > 0) ? "In calc" : "Inactive";
+  // "Gains Demolisher Charge when using Sentry Skills. Interval: 0.25s" (record 168890; src/demolisher-charge-gains.js, 10 T Hammer of Ash audit G2):
+  // In calc where a modeled Demolisher hit consumes the gained charges (its own restoration alone leaves some uses without one), No DPS effect where
+  // every use already finds a charge, Inactive with no use of yours of a tagged skill or no Demolisher skill.
+  if (DEMOLISHER_USE_GAIN_LINE.test(normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim()) && planner?.skillHits) {
+    const gaining = planner.skillHits.filter((hit) => hit.modeled && hit.rate?.demolisherChargeGains?.length);
+    if (!gaining.length) return "Inactive";
+    return gaining.some((hit) => hit.rate.demolisherEverySeconds > 0 && hit.rate.usesPerSecond > 0 && 1 / (hit.rate.demolisherEverySeconds * hit.rate.usesPerSecond) < 1 - 1e-9) ? "In calc" : "No DPS effect";
+  }
   // Nether King's Divinity: Banishment's Steep Strike Bonus Effect (affix 802178624; src/main-skill-retriggers.js, 3 T Berserking audit G1): In calc
   // where a modeled Main Skill hit takes its triggered casts (a Slash-Strike Main Skill above 100% Steep Strike chance), else Inactive (the hit's
   // rate.steepRetrigger.reason names why).
@@ -2141,7 +2203,11 @@ export function combineStatuses(statuses) {
  */
 export function inForceStatus(statuses) {
   const list = statuses.filter(Boolean);
-  return list.includes("In calc") && list.every((value) => value === "In calc" || value === "Inactive" || neutralStatuses.has(value)) ? "In calc" : combineStatuses(list);
+  if (list.includes("In calc") && list.every((value) => value === "In calc" || value === "Inactive" || neutralStatuses.has(value))) return "In calc";
+  // A Provisional part beside parts not in force reads Provisional (2026-12-05: Legendary Soldier Spectacles' "Enemies with Notoriety have
+  // Giantism" beside its Inactive "-50% … against Distant enemies" read Not modeled).
+  if (list.includes("Provisional") && list.every((value) => value === "In calc" || value === "Provisional" || value === "Inactive" || neutralStatuses.has(value))) return "Provisional";
+  return combineStatuses(list);
 }
 
 // Why a line is Inactive in this build: the condition layer's reason for the carried line (planner.lineEffects), else "".

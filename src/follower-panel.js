@@ -93,9 +93,34 @@ export function followerLineCoverage(text, { skill = null, kind = "skill", plann
 }
 
 /** One support affix line's badge: the planner's reading when equipped, else the same rules on the skill alone. */
+// A cadence affix ("+X% additional Cooldown Recovery Speed for this skill") on a follower skill none of whose other lines moves a dummy figure
+// (10 T Hammer of Ash line sweep L12, 2026-12-05: Raging Warcry's only damage-facing line, "+80% Attack Skill Area for allies", has no Skill Area
+// reader; the affix and the skill each ×1 on leave-one-out): No DPS effect, but only while the ring leaves the other skills on their own
+// cooldowns (each casts every cooldown and the ring's cast times fit inside the shortest of them), so this skill's casts time no other skill's.
+const MOVES = new Set(["In calc", "Provisional", "Partly modeled"]);
+function idleCadenceReason(skill, planner) {
+  const lines = (planner?.follower?.lines || []).filter((line) => line.skill === skill?.name);
+  if (!lines.length || lines.some((line) => MOVES.has(line.status) && !/^the follower's cadence for this skill/.test(String(line.reason || "")))) return "";
+  const cadence = planner?.follower?.cadence || [];
+  const others = cadence.filter((entry) => entry.skill !== skill.name);
+  const castSum = cadence.reduce((sum, entry) => sum + (Number(entry.castSeconds) || 0), 0);
+  const cooldownBound = others.every((entry) => Number(entry.cooldownSeconds) > 0 && Math.abs(Number(entry.periodSeconds) - Number(entry.cooldownSeconds)) < 1e-6);
+  const minCooldown = Math.min(...others.map((entry) => Number(entry.cooldownSeconds) || 0));
+  if (!cooldownBound || !(castSum <= minCooldown + 1e-9)) return "";
+  // A follower line that counts the follower's casts of a kind (Origin Fearless Warcry and Hasty Howl count every follower Warcry, counter 11991:
+  // the 25 T build's Raging Warcry moved ×0.90 off) reads this skill's casts too.
+  const kinds = (skill?.tags || []).concat(String(skill?.name || "").match(/\b(Warcry|Terra|Sentry|Curse)\b/g) || []);
+  if ((planner?.follower?.lines || []).some((line) => line.skill !== skill.name && MOVES.has(line.status) && kinds.some((kind) => new RegExp(`\\b${kind}\\b`, "i").test(String(line.text || ""))))) return "";
+  return `${skill.name}'s own lines move no dummy figure here, and the follower's other skills keep their own cooldowns (the ring's ${castSum.toFixed(2)} s of casts fit in ${minCooldown.toFixed(4)} s), so its cadence changes no figure`;
+}
+
 export function followerAffixLineCoverage(text, { skill, affix, planner = null } = {}) {
   const entry = (planner?.follower?.lines || []).find((line) => line.text === text && line.affix === affix?.id && line.skill === skill?.name);
   if (entry?.toggle && entry.active) return { status: entry.status || "In calc", reason: `${entry.derivedText}: ${entry.reason}` };
+  if (entry?.status === "In calc" && /^the follower's cadence for this skill/.test(String(entry.reason || ""))) {
+    const idle = idleCadenceReason(skill, planner);
+    if (idle) return { status: "No DPS effect", reason: idle };
+  }
   if (entry?.status) return { status: entry.status, reason: entry.reason };
   return staticFollowerAffixReading(text, skill, affix) || { status: "Not modeled", reason: "no reader for this support affix on the follower yet" };
 }

@@ -1,5 +1,6 @@
 import { enemyBuffSet } from "./unit-buff-set.js";
 import { maxChargeCount } from "./max-charges.js";
+import { activationMediumUsesSkill } from "./activation-medium-use.js";
 import { barrierBurstCastRate } from "./barrier-sources.js";
 import { normalizePercentageText } from "./percentage-text.js";
 import { passiveSupportLines, physicalConversionBlocked } from "./passive-support-lines.js";
@@ -155,6 +156,9 @@ const round = (value) => Math.round(value * 10000) / 10000;
 // The header's onceFixedTime does not enter it: it only rescales the montage (0x1423dc810). Skipped when field 2501040 (a fixed attack rate)
 // is above 0; no record of the planner's writes it. Inferred: the player acts again when the scaled timeline ends, so a use lasts this time.
 export const USE_TIME_FLOOR_SECONDS = 0.03;
+// The recast interval of an Activation Medium that uses a held-entity skill continuously (Motionless on a Sentry): the user's observed 0.8 s
+// (user statement 2026-12-04, Flame Core; 10 T Hammer of Ash audit G3; provisional, open question auto-use-recast-interval).
+export const AUTO_USE_RECAST_SECONDS = 0.8;
 /** The Split speed shape a setup uses: a support-selected Split's (timing.speedVariants by support name), else the skill's own; null when plain. */
 export function splitSpeedShape(timing, supportNames = []) {
   if (!timing) return null;
@@ -431,9 +435,19 @@ const falloffVolley = (falloff, nearTarget, fanLandsAll = false, landed = null) 
 // user-accepted 2026-10-14 reading that "+N initial Multistrike Count" shifts every count of the sequence: the shift holds only up to the
 // sequence's attack count. A sequence that rolls no extra attack is read as unstamped (count 0: no increment, no at-max tag; inferred, open
 // question multistrike-count-cap-links). With the chance's whole part w and remainder r, a sequence has w + 1 attacks (1 − r) or w + 2 (r).
+// The Multistriking state 4000810 (user decision 2026-12-07, research/multistrike-first-strike-2026-12-07.md, reading B; superseding the
+// 2026-12-02 reading A and the user-accepted 2026-10-14 "during Multistrike covers the repeats only"): SS14 client, static, the state is set
+// at the first strike's creation of a sequence that rolled at least one extra attack (0x141df07b0 → 0x141e1e770 → the state add) and
+// removed when its last strike ends; while it is held every write whose tag lists are only `mine` [4000810] is registered as untagged
+// (0x141d80740 state 2), so every read on the player takes it, the first strike's included. So every strike of a sequence with at least two
+// attacks takes the "during Multistrike" writes (this sequence's speed, Stalker's damage `repeatAdditionalPercent`, Cat Dive's roll,
+// 424512480's added Fire); a sequence that rolls no extra attack never sets the state and takes none. In expected value a sequence holds the
+// state with P(at least one extra attack) (the short / long weighting below). Inferred links: 7 (no timer elapses at a pre-state speed), 8
+// (which init list `mine` lands in), 10 (the player's comp 0x8e branch), 11 (config_c 512 on the player), 12 (frame order); open question
+// multistrike-repeat-speed-first-strike.
 // Provisional readings kept over the capped count (Erika batch 2026-10-14, questions to the user):
-// - "+X% additional damage during Multistrike" (repeatAdditionalPercent) reaches the repeated attacks (j ≥ 1), not the
-//   initial attack (the planner's reading of "+20% Attack Speed during Multistrikes" too).
+// - "+X% additional damage during Multistrike" (repeatAdditionalPercent) reaches every strike of a sequence that rolls an extra attack
+//   (user decision 2026-12-07, above; was the repeated attacks j ≥ 1 only).
 // - One Max Multistrike Count event per sequence that multistrikes (which flag raises the event, 1000071 on tag 6010061, is not read: if
 //   every strike at the max raised it, a sequence with an initial-count bonus raises several; open question multistrike-count-cap-links).
 // - "attacks that reach max Multistrike Count" (maxCountAdditionalPercent): every strike at the max count (tag 6010061).
@@ -441,31 +455,36 @@ const falloffVolley = (falloff, nearTarget, fanLandsAll = false, landed = null) 
 //   increment for every +1% Steep Strike chance" = skillIncrementAdditionalPercent): game affixes 889828224 and 570299392 are two
 //   writes of attr 63501 mod 4, so each is its own factor on the increment (2026-10-31; research/hero-erika-chunk1-2026-10-31.md).
 //   This overrides the 2026-10-14 pasted AI answer that they shared one additive pool.
-// - Cat Dive (Erika, catDiveChancePercent; user-supplied reading, confirmed 2026-10-14, provisional): each repeated attack
-//   (j ≥ 1) has that chance to take the damage increment of its sequence's Max Multistrike Count instead of its own; expected
-//   value chance × max-count strike + (1 − chance) × own strike. A Cat Dive trigger is not a Max Multistrike Count event
-//   (user-confirmed 2026-10-14), so maxCountAdditionalPercent and the event count do not change; each repeat's other multipliers
-//   (Stalker's repeat bonus) are kept.
+// - Cat Dive (Erika, catDiveChancePercent; user-supplied reading, confirmed 2026-10-14, provisional): each strike of a sequence that
+//   rolls an extra attack (the first included since 2026-12-07: 0x141df07b0 falls to the dive block after the first strike's stamp, link 14
+//   of research/multistrike-first-strike-2026-12-07.md) has that chance to take the damage increment of its sequence's Max Multistrike
+//   Count instead of its own; expected value chance × max-count strike + (1 − chance) × own strike. A Cat Dive trigger is not a Max
+//   Multistrike Count event (user-confirmed 2026-10-14), so maxCountAdditionalPercent and the event count do not change; each strike's
+//   other multipliers (Stalker's bonus) are kept.
 // Thunder Slash: Flurry (Noble; game affix 711264384: field 2006255 = 100 "deemed to have the Max Multistrike Count", field 2006256 = P1
 //   the Max Multistrike Count; skill-mechanics census batch 2, 2026-10-27; provisional, open question thunder-slash-flurry-keen-edge):
 //   `maxCountCap` caps the repeat attacks at P1 and `allAtMax` makes every repeat attack take the count-(1 + P1) increment (no initial-count
 //   bonus past it) and the "+X% on the attack that reaches the Max Multistrike Count" bonus, and count as a Max Multistrike Count event.
 // Thunder Slash: Keen Edge (Magnificent; game affix 491653184: attr 6001 Attack Speed mod 4 additional, this skill, gated on the
-//   Multistriking state 4000810): `repeatSpeedAdditionalPercent` speeds the repeat attacks (provisional: the state is read as the
-//   repeats only; the first attack keeps the skill's own speed).
+//   Multistriking state 4000810): `repeatSpeedAdditionalPercent` speeds the repeat attacks (provisional: a node 10 live gate, which the
+//   client's state would pass on the first strike too since 2026-12-07, kept on the repeats: its own open question
+//   thunder-slash-flurry-keen-edge; the first attack keeps the skill's own speed for it).
 // `castBuff` ({ percent, cap, share }): a skill's own Multistrike buff (Corrosive Throw's record 103010108: on each use raising 1000074
 //   while Multistriking, gate 4000810, buff 10690 at GetSkillCastRepeatIndex − 1 stacks; node 624 bOnceToSkill writes on that strike's own
 //   instance, so no lag): strike j takes min(cap, c_j − 1) stacks × +percent% additional damage and its own time ÷ (1 + speedPercent% ×
 //   those stacks), on the `share` of the uses that raise it.
 // `speedPool` ({ poolPercent, multistrikeIncreasedPercent, multistrikeAdditionalFactor }) and `perCountSpeedPercent` (user decision
-//   2026-12-02, research/multistrike-repeat-speed-2026-12-02.md reading A; replaces the flat ×1.2 on the repeats): strike speed =
+//   2026-12-02, research/multistrike-repeat-speed-2026-12-02.md; replaces the flat ×1.2 on the repeats): strike speed =
 //   (1 + I + M + (c − 1) × K) × A × A_ms. The innate +20 (affix 101010509 [20], attr 6001 mod 3 behind the Multistriking state 4000810,
 //   config_c 512 on the player) and the build's "when performing Multistrikes" lines (M increased, A_ms additional, `mine` [4000810])
-//   reach the repeats only: the first strike's query is built before the state is set (reading A, the user-accepted 2026-10-14 "repeats
-//   only"). K is attr 6351 on the skill (Thunder Slash's "+6% Attack Speed for this skill for every attack made during Multistrike",
-//   record 979949), × the strike's count − 1, on every strike counted above 1 (the first included when its count starts above 1).
-//   Times are relative to the hit-level interval, whose speed holds I + M and A_ms on every strike. I is `poolPercent`. Without a pool
-//   and K the repeats keep the old 1 ÷ 1.2 (Minion and direct callers).
+//   reach every strike of a sequence that rolls an extra attack, the first included (user decision 2026-12-07, reading B, above; was
+//   reading A of 2026-12-02: the repeats only); a sequence with no extra attack takes none. K is attr 6351 on the skill (Thunder Slash's
+//   "+6% Attack Speed for this skill for every attack made during Multistrike", record 979949), × the strike's count − 1, on every
+//   strike counted above 1 (the first included when its count starts above 1). Times are relative to the hit-level interval, whose speed
+//   holds I + M and A_ms on every strike. I is `poolPercent`. Without a pool and K every strike of a multistriking sequence keeps the old
+//   1 ÷ 1.2 (direct callers).
+// `multistrikingAttackShare`: the share of the attacks made while the state is held (the attacks of sequences with at least two),
+//   1 when E ≥ 1, else 2E ÷ (1 + E) (read by 424512480's added Fire).
 export function multistrikeSequence({ chancePercent = 0, incrementPercent = 0, initialCountBonus = 0, maxCountBonus = 0, repeatAdditionalPercent = 0, maxCountAdditionalPercent = 0, incrementAdditionalPercent = 0, skillIncrementAdditionalPercent = 0, catDiveChancePercent = 0, firstAtMax = false, maxCountCap = null, allAtMax = false, repeatSpeedAdditionalPercent = 0, castBuff = null, speedPool = null, perCountSpeedPercent = 0 } = {}) {
   const expected = Math.min(Number.isFinite(maxCountCap) ? Math.max(0, maxCountCap) : Infinity, Math.max(0, chancePercent) / 100), whole = Math.floor(expected), remainder = expected - whole;
   const increment = incrementPercent * (1 + incrementAdditionalPercent / 100) * (1 + skillIncrementAdditionalPercent / 100) / 100;
@@ -476,18 +495,21 @@ export function multistrikeSequence({ chancePercent = 0, incrementPercent = 0, i
   const maxOf = (attacks) => attacks + extraMax;
   const countAt = (index, attacks) => attacks < 2 ? 0 : Math.min(maxOf(attacks), start + index);
   const incrementAt = (count) => count > 1 ? 1 + (count - 1) * increment : 1;
-  const repeatAt = (index) => index >= 1 ? 1 + repeatAdditionalPercent / 100 : 1;
+  // The Multistriking state 4000810 is held on every strike of a sequence with at least two attacks (user decision 2026-12-07, reading B).
+  const stateHeld = (attacks) => attacks >= 2;
+  const repeatAt = (index, attacks) => stateHeld(attacks) ? 1 + repeatAdditionalPercent / 100 : 1;
   const buffAt = (count) => castBuff && count >= 1 ? 1 + (castBuff.share ?? 1) * castBuff.percent / 100 * Math.min(castBuff.cap, Math.max(0, count - 1)) : 1;
   const flurryIndex = allAtMax && Number.isFinite(maxCountCap) ? Math.max(0, maxCountCap) : null;
   const flurryCount = flurryIndex != null ? Math.min(start + flurryIndex, 1 + flurryIndex + extraMax) : null;
   const strike = (index, attacks) => {
     const count = countAt(index, attacks);
-    if (flurryIndex != null && index >= 1) return incrementAt(flurryCount) * repeatAt(index) * buffAt(count);
-    // Cat Dive: a repeat takes its sequence's max-count increment; `firstAtMax` (Unstoppable Force, user-supplied 2026-10-19) the first attack
-    // too (without the repeat-only bonus).
-    const diving = dive > 0 && attacks >= 2 && (index >= 1 || firstAtMax) && count < maxOf(attacks);
+    if (flurryIndex != null && index >= 1) return incrementAt(flurryCount) * repeatAt(index, attacks) * buffAt(count);
+    // Cat Dive: every strike of a sequence that rolls an extra attack, the first included (link 14, user decision 2026-12-07), takes its
+    // sequence's max-count increment at the dive chance. `firstAtMax` (Unstoppable Force, user-supplied 2026-10-19: the first attack too) is
+    // now within that rule (kept as an option; it adds nothing).
+    const diving = dive > 0 && stateHeld(attacks) && count < maxOf(attacks);
     const own = incrementAt(count);
-    return (diving ? dive * incrementAt(maxOf(attacks)) + (1 - dive) * own : own) * repeatAt(index) * buffAt(count);
+    return (diving ? dive * incrementAt(maxOf(attacks)) + (1 - dive) * own : own) * repeatAt(index, attacks) * buffAt(count);
   };
   const short = whole + 1, long = whole + 2;
   let damage = 0;
@@ -507,10 +529,12 @@ export function multistrikeSequence({ chancePercent = 0, incrementPercent = 0, i
   const poolI = (Number(speedPool?.poolPercent) || 0) / 100, poolM = (Number(speedPool?.multistrikeIncreasedPercent) || 0) / 100, poolMadd = Number.isFinite(speedPool?.multistrikeAdditionalFactor) ? speedPool.multistrikeAdditionalFactor : 1, perCount = (Number(perCountSpeedPercent) || 0) / 100;
   const keen = 1 + Math.max(-99, repeatSpeedAdditionalPercent) / 100;
   const ownTime = (index, attacks) => {
-    if (!pooled) return index >= 1 ? repeatTime : 1;
+    // The first strike of a sequence that rolls an extra attack holds the state (user decision 2026-12-07): the +20 and M / A_ms, not Keen Edge.
+    if (!pooled) return index >= 1 ? repeatTime : stateHeld(attacks) ? 1 / 1.2 : 1;
     const countTerm = perCount * Math.max(0, countAt(index, attacks) - 1);
     // Keen Edge (repeatSpeedAdditionalPercent) stays on the repeats (provisional, open question thunder-slash-flurry-keen-edge).
     if (index >= 1) return Math.max(1e-9, 1 + poolI + poolM) / Math.max(1e-9, 1 + poolI + 0.2 + poolM + countTerm) / keen;
+    if (stateHeld(attacks)) return Math.max(1e-9, 1 + poolI + poolM) / Math.max(1e-9, 1 + poolI + 0.2 + poolM + countTerm);
     return Math.max(1e-9, 1 + poolI + poolM) * poolMadd / Math.max(1e-9, 1 + poolI + countTerm);
   };
   const timeOf = (index, attacks) => {
@@ -519,14 +543,15 @@ export function multistrikeSequence({ chancePercent = 0, incrementPercent = 0, i
     const stacks = Math.min(castBuff.cap, Math.max(0, countAt(index, attacks) - 1)), share = castBuff.share ?? 1;
     return share * own / (1 + buffSpeed * stacks) + (1 - share) * own;
   };
-  let cycleIntervals = 1 + expected / (1.2 * (1 + Math.max(-99, repeatSpeedAdditionalPercent) / 100));
-  if (buffSpeed > 0 || pooled) {
-    cycleIntervals = 0;
-    for (let index = 0; index <= whole; index++) cycleIntervals += (1 - remainder) * timeOf(index, short) + (remainder > 0 ? remainder * timeOf(index, long) : 0);
-    cycleIntervals += remainder * timeOf(whole + 1, long);
-  }
+  // Each strike's own time over the short (whole + 1 attacks, 1 − remainder) and long (whole + 2, remainder) sequences; since 2026-12-07 the
+  // first strike of a multistriking sequence is no longer a plain interval, so the flat 1 + E ÷ (1.2 × Keen) form is gone.
+  let cycleIntervals = 0;
+  for (let index = 0; index <= whole; index++) cycleIntervals += (1 - remainder) * timeOf(index, short) + (remainder > 0 ? remainder * timeOf(index, long) : 0);
+  cycleIntervals += remainder * timeOf(whole + 1, long);
+  // The share of the attacks made while the state is held: the attacks of the sequences with at least two (1 when E ≥ 1, else 2E ÷ (1 + E)).
+  const multistrikingAttackShare = (1 + expected) > 0 ? ((stateHeld(short) ? (1 - remainder) * short : 0) + (remainder > 0 ? remainder * long : 0)) / (1 + expected) : 0;
   const maxCount = flurryIndex != null ? flurryCount : maxOf(remainder > 0 ? long : short);
-  return { chancePercent, incrementPercent, skillIncrementAdditionalPercent, catDiveChancePercent: dive * 100, effectiveIncrementPercent: increment * 100, initialCountBonus, ...(extraMax ? { maxCountBonus: extraMax } : {}), expectedExtraAttacks: expected, damagePerCycle: damage, cycleIntervals, rateFactor: (1 + expected) / cycleIntervals, averageDamageFactor: damage / (1 + expected), maxCountEventsPerCycle: flurryIndex != null ? expected : whole >= 1 ? 1 : remainder, maxCount, ...(flurryIndex != null ? { allAtMax: true, maxCountCap } : {}), ...(repeatSpeedAdditionalPercent ? { repeatSpeedAdditionalPercent } : {}), ...(castBuff ? { castBuff: { ...castBuff } } : {}), ...(pooled ? { speed: { poolPercent: poolI * 100, multistrikeIncreasedPercent: poolM * 100, multistrikeAdditionalFactor: poolMadd, perCountSpeedPercent: perCount * 100 } } : {}) };
+  return { chancePercent, incrementPercent, skillIncrementAdditionalPercent, catDiveChancePercent: dive * 100, effectiveIncrementPercent: increment * 100, initialCountBonus, ...(extraMax ? { maxCountBonus: extraMax } : {}), expectedExtraAttacks: expected, damagePerCycle: damage, cycleIntervals, rateFactor: (1 + expected) / cycleIntervals, averageDamageFactor: damage / (1 + expected), multistrikingAttackShare, maxCountEventsPerCycle: flurryIndex != null ? expected : whole >= 1 ? 1 : remainder, maxCount, ...(flurryIndex != null ? { allAtMax: true, maxCountCap } : {}), ...(repeatSpeedAdditionalPercent ? { repeatSpeedAdditionalPercent } : {}), ...(castBuff ? { castBuff: { ...castBuff } } : {}), ...(pooled ? { speed: { poolPercent: poolI * 100, multistrikeIncreasedPercent: poolM * 100, multistrikeAdditionalFactor: poolMadd, perCountSpeedPercent: perCount * 100 } } : {}) };
 }
 // Steep Strike chance per Slash-Strike skill (2026-10-14): the skill's own chance (profile.steepStrike, reference data "This skill +20%
 // Steep Strike chance") + "The supported skill +X% Steep Strike chance" on its supports (Raging Slash) + the build's plain
@@ -630,10 +655,10 @@ export function multistrikeStatesDamage(base, states = []) {
  * so Thunder Slash with a Physical→Lightning and a Lightning weapon part read 6.4 hits per use instead of 3.2.
  * `hitsOf(component)` gives a part's hits per use (default its hitsPerUse); parts of one strike share it, the max is taken.
  */
-export function strikeHitsPerUse(components = [], hitsOf = (component) => component.hitsPerUse) {
+export function strikeHitsPerUse(components = [], hitsOf = (component) => component.hitsPerUse, { splitPieces = false } = {}) {
   const strikes = new Map();
   for (const component of components) {
-    if (!component || component.addedOnly || component.splitPart) continue;
+    if (!component || component.addedOnly || (component.splitPart && !splitPieces)) continue;
     const key = component.strikeKey ?? component.componentKey ?? component.key ?? component.label;
     strikes.set(key, Math.max(strikes.get(key) ?? 0, Number(hitsOf(component)) || 0));
   }
@@ -695,7 +720,7 @@ export function movementFocusProfile(profile, moveSpeed) {
   return { ...profile, focus: { ...profile.focus, pointsPerSecond }, useModel: { ...profile.useModel, usesPerSecond, firstUseSeconds: pointsPerSecond > 0 ? perUse / pointsPerSecond : Infinity, note } };
 }
 
-export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luckyDamageRolls = 1, luckyState = null, deterioration = null, setup, profile, modifierTexts = [], castSpeed = { factor: 1, sources: [] }, attackSpeed = null, weapon = null, crit = {}, auraEntries = [], aim = null, intelligenceAdditionalPercent = 0, intelligenceSource = null, mainStatPoints = null, target = {}, targetCursed = false, targetCurseCount = 0, enemyAilments = null, extraTaken = [], windows = [5, 20], nearTarget = true, multistrikeEffects = null, extraCritOnly = [], movedRecently = true, multistrikeEventsPerSecond = null, heroEffects = null, triggeredSkillAdditional = [], tangleSkill = false, extraTriggeredUses = null, takenConversion = null, frameSnap = false, damageToLife = null, burstChargeTrigger = null, recipeState = null, boardSkillNames = null, movementSpeedPercent = 0, moveSpeed = null, projectileQuantityFixed = false, tagSpeedLines = [], attributePool = null, measuredDealtTypes = null, spellTagOnAttack = false, rotation = null, projectileHits = null, isMainSkill = null, spellBurstUseStreams = null, deteriorationShared = null, attackSpeedToChargePool = null, steepStrikeTrigger = null, steepTriggerOtherCasts = null, comboShared = null, lineIntake = null, statPool = null, statReader = null, speedPool = null, blurHeldShare = null } = {}) {
+export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luckyDamageRolls = 1, luckyState = null, deterioration = null, setup, profile, modifierTexts = [], castSpeed = { factor: 1, sources: [] }, attackSpeed = null, weapon = null, crit = {}, auraEntries = [], aim = null, intelligenceAdditionalPercent = 0, intelligenceSource = null, mainStatPoints = null, target = {}, targetCursed = false, targetCurseCount = 0, enemyAilments = null, extraTaken = [], windows = [5, 20], nearTarget = true, multistrikeEffects = null, extraCritOnly = [], movedRecently = true, multistrikeEventsPerSecond = null, heroEffects = null, triggeredSkillAdditional = [], tangleSkill = false, extraTriggeredUses = null, takenConversion = null, frameSnap = false, damageToLife = null, burstChargeTrigger = null, recipeState = null, boardSkillNames = null, movementSpeedPercent = 0, moveSpeed = null, projectileQuantityFixed = false, tagSpeedLines = [], attributePool = null, measuredDealtTypes = null, spellTagOnAttack = false, rotation = null, projectileHits = null, isMainSkill = null, spellBurstUseStreams = null, deteriorationShared = null, attackSpeedToChargePool = null, steepStrikeTrigger = null, steepTriggerOtherCasts = null, comboShared = null, demolisherChargeGains = null, standingStill = null, lineIntake = null, statPool = null, statReader = null, speedPool = null, blurHeldShare = null } = {}) {
   // A Focus skill that gains its Focus Pts per metre moved (Thunder Focus) at the player's movement speed (user decision 2026-11-10).
   profile = movementFocusProfile(profile, moveSpeed);
   // The Main Skill is the planner's Main Skill (isMainSkill, from src/planner.js resolvedMain; 2026-11-15): every active-slot skill of a
@@ -1028,12 +1053,12 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
   const canMultistrike = speedType === "attack-speed" && !channel && !profile.sentry && !skillTags.has("Mobility") && multistrikeChance > 0;
   // "+X% [additional] Attack Speed when performing Multistrikes" (Bladerunner talent, rank multiplier applied; 2026-10-14): active
   // for an attacking skill that can Multistrike, on that skill's attack speed only. They write behind the Multistriking state 4000810
-  // (101010023 / 101010657 increased, 101010330 additional), which the first strike's query does not hold (user decision 2026-12-02,
-  // reading A): the hit-level speed keeps them, and multistrikeSequence takes them back off the first strike and off sequences that roll
-  // no extra attack (speedPool).
+  // (101010023 / 101010657 increased, 101010330 additional), which every strike of a sequence that rolls an extra attack holds, the first
+  // included (user decision 2026-12-07, reading B; was reading A of 2026-12-02: the repeats only): the hit-level speed keeps them, and
+  // multistrikeSequence takes them back off sequences that roll no extra attack (speedPool).
   const multistrikeSpeedLines = canMultistrike ? modifierTexts.flatMap((line) => {
     const match = normalizePercentageText(String(line.text || "")).replace(/\s+/g, " ").trim().match(MULTISTRIKE_SPEED_LINE);
-    return match ? [markHitLevelOne({ source: line.source, text: `${line.text} (${profile.name} can Multistrike; the repeat attacks only, user decision 2026-12-02)`, origin: line.origin, value: Number(match[1]) * (line.multiplier ?? 1), additional: Boolean(match[2]) }, "line")] : [];
+    return match ? [markHitLevelOne({ source: line.source, text: `${line.text} (${profile.name} can Multistrike; every strike of a sequence that rolls an extra attack, user decision 2026-12-07)`, origin: line.origin, value: Number(match[1]) * (line.multiplier ?? 1), additional: Boolean(match[2]) }, "line")] : [];
   }) : [];
   // Dual Onslaught (gear affix batch C, provisional; game affix 381754400): while Dual Wielding the supported skill's casts alternate,
   // the 1st taking "+X% Attack and Cast Speed", the 2nd "+Y% additional damage". The use interval averages the two casts' (an
@@ -1304,7 +1329,21 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
   const bardSpec = heroEffects?.bardSong && !triggered && !rateModel && !release && !channel && !profile.cycle && !sentry_ && !heroEffects?.bombs && !inactiveReason && useTime != null ? heroEffects.bardSong : null;
   const bardSongUseTime = bardSpec ? bardSpec.stacksPerBubble * bardSpec.intervalSeconds / Math.max(0.0001, speedFactor) : null;
   const manualUseTime = bardSongUseTime ?? useTime;
-  const intervalSeconds = triggered ? (cycleTriggerSteps ? cycleTriggerSteps * triggerStepSeconds : triggerStepSeconds) : rateModel ? (rateModel.usesPerSecond > 0 ? 1 / rateModel.usesPerSecond : null) : release && useTime != null ? useTime * (channelState?.fullStacks ?? 5) : manualUseTime != null ? Math.max(manualUseTime + heldProjectileSeconds, effectiveCooldown, terra?.durationSeconds || 0) : null;
+  // An Activation Medium that uses the supported skill continuously (Motionless: "Automatically and continuously cast the supported skill at the
+  // nearest enemy within 25m while standing still", record 140415664: gates an enemy within 25 m and the holder in state 4000700, node 2322
+  // auto-uses the skill with no interval; src/activation-medium-use.js, and its continuous standing-still clause, kind "autoUse" in
+  // src/support-effects.js: Motionless, Still Attack; Root Attack's interval trigger and Blink Attack's blink are not it) recasts a Sentry (recast on expiry otherwise) while standing still,
+  // each recast replacing the held one (max base quantity): one cast every AUTO_USE_RECAST_SECONDS, the
+  // user's observed interval (user statement 2026-12-04, Flame Core with Motionless: "every 0.8 s while standing still"; 10 T Hammer of Ash
+  // audit G3; provisional, open question auto-use-recast-interval), never faster than the skill's own use time or cooldown. Each cast's entity
+  // lives min(duration, the recast interval), so its damage, hits and crits per second stay the held entity's; its uses (your own, 1000074)
+  // are what change. Moving, or without such a medium, the recast on expiry stays. A Terra under such a medium (Nether Grasp with Motionless
+  // on the Selena Trauma reference builds) keeps its recast on expiry: the user's statement is about a Sentry (open question).
+  const autoUseMedium = terra?.label === "sentry" && sentry_ && !triggered && !rateModel && standingStill === true && manualUseTime != null ? (setup?.supports || []).find((support) => support && support.enabled !== false && activationMediumUsesSkill(support.name) && (setup?.supportEffects?.clauses || supports.effects?.clauses || []).some((clause) => clause.kind === "autoUse" && clause.support === support.name)) || null : null;
+  const autoRecastSeconds = autoUseMedium ? Math.max(AUTO_USE_RECAST_SECONDS, manualUseTime + heldProjectileSeconds, effectiveCooldown) : null;
+  const autoRecast = autoUseMedium && autoRecastSeconds < (terra.durationSeconds || 0) ? { source: `Support: ${autoUseMedium.name}`, intervalSeconds: autoRecastSeconds, lifeSeconds: autoRecastSeconds, durationSeconds: terra.durationSeconds } : null;
+  if (autoRecast) notes.push(`${profile.name}: ${autoUseMedium.name} recasts it every ${round(autoRecast.intervalSeconds)} s while standing still (the user's observed ${AUTO_USE_RECAST_SECONDS} s, no faster than its own use time ${round(manualUseTime)} s or cooldown; user-stated 2026-12-04, provisional): each cast replaces the held ${terra.label || "entity"}, which lives ${round(autoRecast.lifeSeconds)} s of its ${terra.durationSeconds} s, so its damage per second is unchanged and only its uses rise.`);
+  const intervalSeconds = triggered ? (cycleTriggerSteps ? cycleTriggerSteps * triggerStepSeconds : triggerStepSeconds) : rateModel ? (rateModel.usesPerSecond > 0 ? 1 / rateModel.usesPerSecond : null) : release && useTime != null ? useTime * (channelState?.fullStacks ?? 5) : manualUseTime != null ? (autoRecast ? autoRecast.intervalSeconds : Math.max(manualUseTime + heldProjectileSeconds, effectiveCooldown, terra?.durationSeconds || 0)) : null;
   const bardSong = bardSpec ? { prebuilt: Boolean(bardSpec.prebuilt), stacksPerBubble: bardSpec.stacksPerBubble, channelIntervalSeconds: round(bardSpec.intervalSeconds / Math.max(0.0001, speedFactor)), bubbleSeconds: round(bardSongUseTime), castUseTimeSeconds: round(useTime), bound: bardSongUseTime >= Math.max(effectiveCooldown, terra?.durationSeconds || 0) ? "bubble" : effectiveCooldown >= (terra?.durationSeconds || 0) ? "cooldown" : "terra", detail: bardSpec.detail } : null;
   if (bardSong) notes.push(`${profile.name}: Bard Song (Sing with the Tide, hero trait audit B13, provisional): channeled instead of cast; a bubble every ${bardSong.stacksPerBubble} stack(s) × ${bardSpec.intervalSeconds} s ÷ speed ×${round(speedFactor)} = ${bardSong.bubbleSeconds} s uses it once (its cast takes ${bardSong.castUseTimeSeconds} s)${bardSong.bound !== "bubble" ? `; its ${bardSong.bound === "cooldown" ? `cooldown (${round(effectiveCooldown)} s)` : `Terra duration (${terra.durationSeconds} s)`} still sets the use rate` : ""}.`);
   // The bubble's use (game affix 311410880, tag 6300041 "released by the bubble"): the skill does not carry the Channeled tag, but rows 2 and 3
@@ -1320,8 +1359,8 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
   // additional attack will be performed with every 100% of the chance. +20% Attack Speed during Multistrikes … Mobility,
   // Channeled Skills, and Sentry skills cannot Multistrike"). Expected extra attacks E = chance ÷ 100 (whole attacks plus the
   // remainder as a chance of one more); the k-th Multistrike deals +k × increment% (the Multistrike Count rises by one per
-  // attack; provisional reading of "increasing damage"); each repeat at +20% increased Attack Speed, the first strike at none (user decision
-  // 2026-12-02, multistrikeSequence speedPool). Provisional.
+  // attack; provisional reading of "increasing damage"); every strike of a sequence that rolls an extra attack at +20% increased Attack
+  // Speed, the first included (user decision 2026-12-07, reading B; multistrikeSequence speedPool). Provisional.
   // Thunder Slash: Steep Strike chance → additional Multistrike damage increment (steepStrikeState), its own ledger line.
   const skillIncrementAdditionalPercent = canMultistrike ? steepStrike?.incrementAdditionalPercent || 0 : 0;
   // "+N initial Multistrike Count" (Preemptive Strike, game affix 713584 field 2006252; src/passive-support-lines.js): the first count is
@@ -1356,13 +1395,16 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
   const plainMultistrike = canMultistrike ? multistrikeSequence({ chancePercent: multistrikeChance, incrementPercent: multistrikeIncrement, ...sequenceExtra }) : null;
   const initialMultistrike = canMultistrike ? multistrikeSequence({ chancePercent: multistrikeChance, incrementPercent: multistrikeIncrement, initialCountBonus, ...sequenceExtra }) : null;
   const multistrike = canMultistrike ? multistrikeSequence({ chancePercent: multistrikeChance, incrementPercent: multistrikeIncrement, skillIncrementAdditionalPercent, initialCountBonus, ...sequenceExtra }) : null;
-  // "Adds X% of <A> Damage as <B> Damage during Multistrike": the repeat attacks only (the user-accepted Stalker reading, 2026-10-14: "during
-  // Multistrike" covers the repeats, not the triggering first hit), so the added part × the repeat share E ÷ (1 + E) of the attacks (provisional).
+  // "Adds X% of <A> Damage as <B> Damage during Multistrike" (recipe 424512480, `mine` [4000810, Attack]): every Attack read while the
+  // Multistriking state is held, so every strike of a sequence that rolls an extra attack, the first included (user decision 2026-12-07,
+  // reading B; was the repeats only, E ÷ (1 + E)): the added part × the share of the attacks made while the state is held
+  // (multistrikeSequence multistrikingAttackShare: 1 when E ≥ 1, else 2E ÷ (1 + E); provisional). Other Attack reads while the state is held
+  // (another skill's hit in the same frames) are left out (open question multistrike-repeat-speed-first-strike).
   if (multistrike && multistrike.expectedExtraAttacks > 0) for (const line of modifierTexts) {
     const match = lineText(line).match(DURING_MULTISTRIKE_ADDED_AS);
     if (!match) continue;
-    const share = multistrike.expectedExtraAttacks / (1 + multistrike.expectedExtraAttacks);
-    supports.addedAs.push({ source: line.source, text: `${lineText(line)} × ${round(share)} repeat share (E ÷ (1 + E), E = ${round(multistrike.expectedExtraAttacks)}; provisional)`, from: capType(match[2]), to: capType(match[3]), percent: Number(match[1]) * (line.multiplier ?? 1) * share });
+    const share = multistrike.multistrikingAttackShare;
+    supports.addedAs.push({ source: line.source, text: `${lineText(line)} × ${round(share)} share of attacks while Multistriking (the attacks of sequences that roll an extra attack, E = ${round(multistrike.expectedExtraAttacks)}; user decision 2026-12-07; provisional)`, from: capType(match[2]), to: capType(match[3]), percent: Number(match[1]) * (line.multiplier ?? 1) * share });
   }
   if (flurryLine) notes.push(`${profile.name}: ${flurryLine.source.replace(/^Support: /, "")}: Max Multistrike Count ${flurryLine.value}; every repeat attack is deemed at it (its increment, its bonus and a Max Multistrike Count event each; game affix 711264384, provisional)`);
   if (repeatSpeedLines.length) notes.push(`${profile.name}: ${repeatSpeedLines.map((line) => line.source.replace(/^Support: /, "")).join(", ")}: +${round(sequenceExtra.repeatSpeedAdditionalPercent)}% additional Attack Speed on the repeat attacks (game affix 491653184; provisional)`);
@@ -1377,7 +1419,7 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
       if (!(castBuff.percent > 0)) supports.additional.pop();
     }
     if (skillIncrementAdditionalPercent) supports.additional.push({ source: `${profile.name}: Steep Strike chance → Multistrike damage increment`, text: `+${steepStrike.perChance}% additional Multistrike damage increment per +1% Steep Strike chance × ${round(steepStrike.chancePercent)}% = +${round(skillIncrementAdditionalPercent)}%: increment ${multistrikeIncrement}% → ${round(multistrike.effectiveIncrementPercent)}% (skill text; manual 1001020126; its own factor beside Cat's Scratch, game affixes 570299392 and 889828224; was: user-supplied answer 2026-10-14; provisional)`, value: (multistrike.damagePerCycle / initialMultistrike.damagePerCycle - 1) * 100, category: "Additional damage" });
-    notes.push(`${profile.name}: Multistrike ${multistrikeChance}% → ${round(multistrike.expectedExtraAttacks)} extra attacks per attack (reference data glossary), cycle ${round(multistrike.cycleIntervals)} attack intervals (the repeat attacks +20% increased Attack Speed, innate affix 101010509 behind the Multistriking state, the first strike none${profile.multistrikeSpeedPerCount ? `; +${profile.multistrikeSpeedPerCount.percent}% Attack Speed per count above 1, record ${profile.multistrikeSpeedPerCount.record}` : ""}; user decision 2026-12-02), strikes ×${round(multistrike.rateFactor)} per second; increasing damage read as +${multistrikeIncrement}% × count (provisional).`);
+    notes.push(`${profile.name}: Multistrike ${multistrikeChance}% → ${round(multistrike.expectedExtraAttacks)} extra attacks per attack (reference data glossary), cycle ${round(multistrike.cycleIntervals)} attack intervals (every strike of a sequence that rolls an extra attack +20% increased Attack Speed, the first included, innate affix 101010509 behind the Multistriking state${profile.multistrikeSpeedPerCount ? `; +${profile.multistrikeSpeedPerCount.percent}% Attack Speed per count above 1, record ${profile.multistrikeSpeedPerCount.record}` : ""}; user decision 2026-12-07), strikes ×${round(multistrike.rateFactor)} per second; increasing damage read as +${multistrikeIncrement}% × count (provisional).`);
     // Hero states on the sequence (Erika: Stalker, initial Multistrike Count, Hunting Instinct; src/erika-wind-stalker.js): each
     // step's expected damage per sequence over the previous step's, as its own additional-damage line (the working).
     const base = { chancePercent: multistrikeChance, incrementPercent: multistrikeIncrement, skillIncrementAdditionalPercent, initialCountBonus, ...sequenceExtra, ...(castBuff ? { castBuff } : {}) };
@@ -1576,6 +1618,18 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
     return { ...bombSpec, bonusFactor, throwFactor, additionalFactor, throwsPerSecond, bombsPerSecond, firstSeconds, onField, lines };
   })() : null;
   if (bombs) notes.push(`${profile.name}: Blast Nova bombs (Q-H14, provisional): ${bombs.baseSpeed} throw/s × ${round(bombs.throwFactor)} (${round((bombs.speedShare ?? 1) * 100)}% of the Attack Speed bonuses ×${round(bombs.bonusFactor)})${bombs.additionalFactor !== 1 ? ` × ${round(bombs.additionalFactor)} additional Bomb Throwing Speed` : ""} = ${round(bombs.throwsPerSecond)} throws/s × ${round(bombs.bombsPerThrow)} bombs = ${round(bombs.bombsPerSecond)} bombs/s in place of its own casts; ${bombs.mode === "single" ? "one projectile of each bomb's all-direction volley hits the dummy" : bombs.mode === "volley" ? "Radiation Effect: each bomb lands the skill's volley at its Shotgun share" : "the bombs fire no projectiles"}; first detonation at ${bombs.firstSeconds == null ? "—" : round(bombs.firstSeconds)} s.`);
+  // Casts of the skill that land together (10 T Hammer of Ash audit G14, user-approved 2026-12-04, after a Google AI Mode answer the user
+  // approved; provisional, open question same-cast-burst-effects): the bombs of one Blast Nova throw cast the Main Skill in one frame or in
+  // close order. A "next Main Skill" effect whose timer or charge is ready at the burst lands on the first of its casts, and every such effect
+  // lands on that same cast: Obliterate (buff 35100: gate 206 every 0.5 s while the buff is not held, consumed by 355845824 on 1000069),
+  // a "+X% … for the next Main Skill every P s" line (node 624 bOnlyNextLoopAction on 1000069; Momentum 15921: a flag set every P s, cleared
+  // by the write) and the Demolisher Charge (one held at most, consumed by the cast that finds it). The other casts of the burst take none.
+  // So per use: the lead share 1 ÷ size; an effect's share of bursts f = min(1, its rate ÷ bursts/s); its share of uses lead × f (not
+  // min(1, rate ÷ uses/s)); and the same-cast factors are taken jointly on the lead cast (src: sameCastCorrection below). The effects'
+  // readiness at a burst is read as independent of each other (exact when f = 1). A Spell Burst's automatic casts (0.15 s apart, field
+  // 2006270) and Multistrike strikes are not same-frame casts: they keep the averaged reading.
+  const castBurst = bombs && mainSkill && bombs.bombsPerThrow > 1 && bombs.throwsPerSecond > 0 ? { perSecond: bombs.throwsPerSecond, size: bombs.bombsPerThrow, source: "Blast Nova: one throw's bombs" } : null;
+  const burstLead = castBurst ? 1 / castBurst.size : 1;
   // Pressed skills share one action timeline (src/planner.js pressRotation, 2026-11-05; research/rosa-build-followups-2026-11-05.md §3): the
   // Main Skill keeps `rotation.share` of its action time; a proc skill is pressed once every `rotation.pressEverySeconds`. A Main Skill bound by
   // its cooldown or Terra (`rotation.timeBound` false; src/press-schedule.js) keeps its rate while its casts fit that share of the time.
@@ -1697,8 +1751,21 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
   if (demolisherRecovery) notes.push(`${profile.name}: +${round(demolisherRecovery)}% Demolisher Charge Restoration Speed: a Charge every ${round(demolisherEvery)} s.`);
   // Charged Pummel: Charge Reduction (recipe 404583872): at max channeled stacks 3 stacks of the buff, each consumption gives the Charge back, so every release consumes one.
   const demolisherInstant = profile.demolisher && (supports.effects.demolisherRecovery || []).some((line) => line.kind === "instant");
-  const useGapSeconds = rotation?.pressEverySeconds > 0 && intervalSeconds > 0 ? Math.max(intervalSeconds, rotation.pressEverySeconds) : intervalSeconds;
-  const demolisherShare = profile.demolisher && intervalSeconds > 0 ? (demolisherInstant ? 1 : Math.min(1, useGapSeconds / demolisherEvery)) : 0;
+  // The share of uses that consume a charge (10 T Hammer of Ash audit G4, 2026-12-04, user-approved): a charge is consumed per use of the skill,
+  // whatever casts it (the Split's fire event checks "skill energy rank compare" and takes the enhanced reaction on any cast that finds one:
+  // Split 758458, read; a ghost's cast reading the player's charge is inferred), so share = min(1, charges gained/s ÷ the skill's uses/s), its
+  // own uses (presses, triggers, bombs, Multistrike repeats, Spell Burst casts; Crimson Shades give the consumed rank back and stay out). Was
+  // min(1, use interval ÷ charge interval), which counted one use per interval: Blast Nova's 4.96 bomb casts/s read the 0.4038 s attack interval.
+  // Demolisher Charges gained on other events (10 T Hammer of Ash audit G2, user-approved 2026-12-04): "Gains Demolisher Charge when using
+  // Sentry Skills. Interval: 0.25s" (record 168890: trigger 1000074 on the Sentry tag 6000360, gate 206 0.25 s, node 2230 addRank 1 on every
+  // skill with the Demolisher tag 6010010), from the planner (src/demolisher-charge-gains.js): each line's gated gains per second join the
+  // skill's own restoration. A skill holds at most one charge (manual 1001010721: restoration runs only while it has none; inferred cap 1), so
+  // a gain while one is held is lost: share = min(1, gains/s ÷ uses/s) loses every gain past one per use.
+  const demolisherEventGains = profile.demolisher && Array.isArray(demolisherChargeGains) ? demolisherChargeGains.filter((gain) => gain && gain.chargesPerSecond > 0) : [];
+  const demolisherGainsPerSecond = profile.demolisher ? (demolisherEvery > 0 ? 1 / demolisherEvery : 0) + demolisherEventGains.reduce((total, gain) => total + gain.chargesPerSecond, 0) : 0;
+  if (demolisherEventGains.length) notes.push(`${profile.name}: + ${demolisherEventGains.map((gain) => `${round(gain.chargesPerSecond)} Demolisher Charges/s from ${gain.source} (${gain.note})`).join("; ")}: ${round(demolisherGainsPerSecond)} gained per second (one held at most: a gain while one is held is lost).`);
+  const demolisherShare = profile.demolisher && intervalSeconds > 0 ? (demolisherInstant ? 1 : ownUsesPerSecond > 0 ? Math.min(burstLead, demolisherEventGains.length ? demolisherGainsPerSecond / ownUsesPerSecond : 1 / (demolisherEvery * ownUsesPerSecond)) : 0) : 0;
+  const demolisherConsumedPerSecond = demolisherShare * ownUsesPerSecond;
   // First use: the opening cast completes after its use time (a cooldown- or Terra-bound skill does not wait a whole
   // interval first). Flame Jet Lv16 dummy run 2026-10-11: the 21 s average (121) sits near the steady figure, so damage
   // starts with the first cast, not one interval in. A rate-model skill waits for its first trigger; a release channel's
@@ -1716,7 +1783,7 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
   const firstUseSeconds = bombs ? bombs.firstSeconds : triggered ? (triggerLine?.startsReady ? 0 : triggerInterval) + (cycleTriggerSteps ? (cycleTriggerSteps - 1) * triggerStepSeconds : 0) : rateModel ? (rateModel.readyWhenPrebuilt && prebuiltSelfBuffs ? 0 : rateModel.firstUseSeconds ?? intervalSeconds) : release ? intervalSeconds : bardSong ? (bardSpec.prebuilt ? bardSong.channelIntervalSeconds : bardSongUseTime) : useTime != null ? useTime : null;
   if (terra) notes.push(`${profile.name}: ${terra.note}`);
   if (heldProjectileSeconds) notes.push(`${profile.name}: ${profile.heldProjectile.note}`);
-  if (profile.demolisher) notes.push(`${profile.name}: Demolisher Charge once every ${profile.demolisher.everySeconds} s; ${round(demolisherShare * 100)}% of ${release ? "release cycles" : "uses"} (${round(intervalSeconds || 0)} s each) consume one (expected-value reading, provisional).`);
+  if (profile.demolisher) notes.push(`${profile.name}: Demolisher Charge once every ${round(demolisherEvery)} s; ${round(demolisherShare * 100)}% of ${release ? "release cycles" : "uses"} (${round(ownUsesPerSecond)} per second, whatever casts them) consume one (expected-value reading, provisional).`);
   if (speedType === "attack-speed" && attackSpeed) notes.push(`${profile.name}: ${attackSpeed.note}`);
   if (channel) notes.push(`${profile.name}: ${channel.note}`);
   if (rateModel) notes.push(`${profile.name}: ${rateModel.note}`);
@@ -1818,9 +1885,15 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
     // held at a cast = their life × entities created per second (the gate's share of uses, one per use gap), each re-activated once by a
     // cast of the gate's share. The current cast's own entity is not counted (it joins after its spread).
     if (spec?.collapse) {
-      const created = useGapSeconds > 0 ? demolisherShare / useGapSeconds : 0;
+      const created = demolisherConsumedPerSecond;
       const held = spec.collapse.lingerSeconds * created;
       return { hits: held * gate, detail: `${round(held)} lingering fissures (${round(spec.collapse.lingerSeconds)} s × ${round(created)} created/s) × ${round(gate)} consuming share` };
+    }
+    // Explosions a consuming use's projectiles set off (Hammer of Ash, Split 758458; 10 T audit G7): the base count + 1 per extra Projectile
+    // Quantity, each keeping the group's share after the Pummel's first hit (one brother group); every Explosion is its own hit event.
+    if (spec?.consumingExplosions) {
+      const rule = spec.consumingExplosions, extra = Math.max(0, extraProjectiles) * (rule.perExtraProjectile ?? 1), count = (rule.base + extra) * (rule.multiplier ?? 1);
+      return { hits: count * rule.keep * gate, landings: count * gate, detail: `${round(count)} Explosions (${rule.base}${extra ? ` + ${round(extra)} extra Projectile Quantity` : ""})${(rule.multiplier ?? 1) !== 1 ? ` × ${round(rule.multiplier)}` : ""} × ${round(rule.keep * 100)}% each after the Pummel's hit (one brother group, table ${round(rule.keep * 100)}: Split 758458) on a use that consumes a Demolisher Charge × ${round(gate)} share` };
     }
     if (typeof spec === "number") return { hits: spec * gate, detail: `${spec} per use${gate !== 1 ? ` × ${round(gate)} Demolisher share` : ""}` };
     // Entities the skill leaves behind, each hitting on its own timer (Lightning Beam's Thunderbolts): held = min(cap, uses/s ÷ uses per entity × life).
@@ -1864,13 +1937,13 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
     const speedScaled = speedType === "attack-speed" ? spec?.attackSpeedScaled : spec?.castSpeedScaled;
     const interval = baseInterval ? baseInterval / (speedScaled ? speedFactor : 1) : null;
     // `durationSeconds` on the spec: a fixed span per use (Spiral Strike's dash) whose ticks follow the speed-scaled interval.
-    const span = spec?.durationAtStacks ? spec.durationAtStacks(channelState?.fullStacks ?? 5) : spec?.durationSeconds ?? terra?.durationSeconds ?? (channel && !release && useTime != null ? useTime : 1);
+    const span = spec?.durationAtStacks ? spec.durationAtStacks(channelState?.fullStacks ?? 5) : spec?.durationSeconds ?? (autoRecast ? Math.min(terra.durationSeconds, autoRecast.lifeSeconds) : terra?.durationSeconds) ?? (channel && !release && useTime != null ? useTime : 1);
     const ticks = interval ? span / interval : 1;
     const volley = projectileVolley(spec?.falloff);
     const falloff = volley?.total ?? 1;
     const everyUses = Math.max(1, spec?.everyUses || 1);
     const hits = ticks * (spec?.perTick ?? 1) * falloff / everyUses * gate;
-    return { hits, shotgun: volley, detail:`${interval ? `${round(ticks)} ticks (every ${round(interval)} s${terra ? ` over ${terra.durationSeconds} s` : spec?.durationAtStacks ? ` over ${round(span)} s at ${channelState?.fullStacks ?? 5} stacks` : spec?.durationSeconds ? ` over a ${round(span)} s use` : channel ? ` per ${round(span)} s channel use` : ""}${spec?.intervalAtStacks ? ` at ${channelState?.fullStacks ?? 5} stacks` : ""})` : "1 tick"} × ${spec?.perTick ?? 1} per tick${volley ? ` × ${shotgunVolleyText(volley)}` : ""}${everyUses > 1 ? ` ÷ every ${everyUses} uses` : ""}${gate !== 1 ? ` × ${round(gate)} Demolisher share` : ""}` };
+    return { hits, shotgun: volley, detail:`${interval ? `${round(ticks)} ticks (every ${round(interval)} s${terra ? ` over ${autoRecast ? round(span) : terra.durationSeconds} s` : spec?.durationAtStacks ? ` over ${round(span)} s at ${channelState?.fullStacks ?? 5} stacks` : spec?.durationSeconds ? ` over a ${round(span)} s use` : channel ? ` per ${round(span)} s channel use` : ""}${spec?.intervalAtStacks ? ` at ${channelState?.fullStacks ?? 5} stacks` : ""})` : "1 tick"} × ${spec?.perTick ?? 1} per tick${volley ? ` × ${shotgunVolleyText(volley)}` : ""}${everyUses > 1 ? ` ÷ every ${everyUses} uses` : ""}${gate !== 1 ? ` × ${round(gate)} Demolisher share` : ""}` };
   };
   const provisionalComponents = [];
 
@@ -2108,13 +2181,31 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
     // "+X% additional skill damage when Demolisher Charge is consumed" (DEMOLISHER_CONSUMED_LINE).
     // With fissure-tag lines on the charge-consuming share (fissureTag "demolisher": the Fission, dealt by the spreading fissure on those
     // uses), both act on the same uses: one expected factor 1 + share × (Π(1 + X) − 1) over the uses, not one linear term per line.
+    // The component's own Demolisher bonus (Hammer of Ash's +215% on the Pummel, Savage Charge's +90%) rides the same consuming cast as the
+    // item lines (records 175116 / 428480: trigger 1001300, node 624 bOnlyNextLoopAction / bOnceToSkill, one write on that cast instance;
+    // 10 T Hammer of Ash audit G5, 2026-12-04, user-approved): with it, or with two item lines, all of them are one factor 1 + share × (Π(1 + X) − 1). The town panel
+    // keeps its own reading (no charge: the own bonus left out, `townValue`). Whether Hammer of Ash's +215% also reaches its Explosions is
+    // open (hammer-of-ash-explosion-demolisher-bonus): the Pummel only, as read.
     const chargeFissure = fissureTag === "demolisher" && !component.demolisher?.gated ? fissureTagged(fissureTag) : [];
-    if (chargeFissure.length) {
+    const bonus = component.demolisher;
+    const ownCharge = bonus && (bonus.additionalPercent || bonus.perStackAdditionalPercent) && demolisherShare > 0 ? (() => {
+      const stacks = channelState?.fullStacks ?? 5;
+      const percent = (bonus.additionalPercent || 0) + (bonus.perStackAdditionalPercent || 0) * stacks;
+      return { source: `${profile.name}: Demolisher Charge`, text: `${bonus.text || `+${percent}% additional Hit Damage when consuming Demolisher Charge`}${bonus.perStackAdditionalPercent ? ` (${bonus.perStackAdditionalPercent}% × ${stacks} stacks)` : ""}`, value: percent };
+    })() : null;
+    const jointCharge = !component.demolisher?.gated && demolisherShare > 0 && (ownCharge ? demolisherConsumed.length + chargeFissure.length > 0 : !chargeFissure.length && demolisherConsumed.length > 1);
+    if (jointCharge) {
+      const lines = [...(ownCharge ? [ownCharge] : []), ...demolisherConsumed, ...chargeFissure], factorOf = (list) => list.reduce((factor, line) => factor * (1 + line.value / 100), 1);
+      const productAll = factorOf(lines);
+      // The town reading before the joint factor: the item lines at the share, the own bonus left out (a fissure joint stayed one term).
+      const townFactor = chargeFissure.length ? 1 + (factorOf([...demolisherConsumed, ...chargeFissure]) - 1) * demolisherShare : demolisherConsumed.reduce((factor, line) => factor * (1 + line.value * demolisherShare / 100), 1);
+      extraAdditional.push({ source: lines.map((line) => line.source).join(" + "), text: `${lines.map((line) => line.text).join("; ")}: ×${round(productAll)} together on a use that consumes a Demolisher Charge (one write each on that cast instance), ×1 on the rest, × ${round(demolisherShare)} share of uses that consume a charge (10 T Hammer of Ash audit G5)`, value: (productAll - 1) * demolisherShare * 100, townValue: (townFactor - 1) * 100, chargeFull: (productAll - 1) * 100 });
+    } else if (chargeFissure.length) {
       const lines = [...demolisherConsumed, ...chargeFissure], product = lines.reduce((factor, line) => factor * (1 + line.value / 100), 1);
-      extraAdditional.push({ source: lines.map((line) => line.source).join(" + "), text: `${lines.map((line) => line.text).join("; ")}: ×${round(product)} together on a use that consumes a Demolisher Charge (its Fission is the spreading fissure, tag 6101354: Split 177867), ×1 on the rest, × ${round(demolisherShare)} share of uses that consume a charge`, value: (product - 1) * demolisherShare * 100 });
+      extraAdditional.push({ source: lines.map((line) => line.source).join(" + "), text: `${lines.map((line) => line.text).join("; ")}: ×${round(product)} together on a use that consumes a Demolisher Charge (its Fission is the spreading fissure, tag 6101354: Split 177867), ×1 on the rest, × ${round(demolisherShare)} share of uses that consume a charge`, value: (product - 1) * demolisherShare * 100, chargeFull: (product - 1) * 100 });
     } else if (demolisherConsumed.length && demolisherShare > 0) {
       const share = component.demolisher?.gated ? 1 : demolisherShare;
-      for (const line of demolisherConsumed) extraAdditional.push({ source: line.source, text: `${line.text} × ${round(share)} ${component.demolisher?.gated ? "(this part lands only on uses that consume a charge)" : "share of uses that consume a charge"} (game affix 175116; provisional)`, value: line.value * share });
+      for (const line of demolisherConsumed) extraAdditional.push({ source: line.source, text: `${line.text} × ${round(share)} ${component.demolisher?.gated ? "(this part lands only on uses that consume a charge)" : "share of uses that consume a charge"} (game affix 175116; provisional)`, value: line.value * share, chargeFull: line.value });
     }
     // Focused Slash: "0.4% additional damage for this skill for every 1 Fervor Rating"; Focused Shot: "For every 10 Fervor Rating, ... up to +4% additional
     // damage to a distant enemy" (whole steps, at range only). Both "affected by Fervor Effect" (skill text; chunk 7).
@@ -2127,12 +2218,7 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
     // "+X% additional Damage for every +1 Projectile Quantity of this skill" (Hound's Fangs; reference data skill text).
     // A skill with its own on-hit Projectile Quantity (Frost Spike) reads the line with the Frostbite gate below.
     if (profile.additionalPerProjectileQuantityPercent && !profile.projectileQuantityOnFrostbite && projectileQuantity > 0) extraAdditional.push({ source: `${profile.name}: Projectile Quantity`, text: `+${profile.additionalPerProjectileQuantityPercent}% additional Damage for every +1 Projectile Quantity of this skill × ${projectileQuantity}`, value: profile.additionalPerProjectileQuantityPercent * projectileQuantity });
-    const bonus = component.demolisher;
-    if (bonus && (bonus.additionalPercent || bonus.perStackAdditionalPercent) && demolisherShare > 0) {
-      const stacks = channelState?.fullStacks ?? 5;
-      const percent = (bonus.additionalPercent || 0) + (bonus.perStackAdditionalPercent || 0) * stacks;
-      extraAdditional.push({ source: `${profile.name}: Demolisher Charge`, text: `${bonus.text || `+${percent}% additional Hit Damage when consuming Demolisher Charge`}${bonus.perStackAdditionalPercent ? ` (${bonus.perStackAdditionalPercent}% × ${stacks} stacks)` : ""} × ${round(demolisherShare)} share of cycles`, value: percent * demolisherShare });
-    }
+    if (ownCharge && !jointCharge) extraAdditional.push({ ...ownCharge, text: `${ownCharge.text} × ${round(demolisherShare)} share of cycles`, value: ownCharge.value * demolisherShare, chargeFull: ownCharge.value });
     // "+X% additional Hit Damage for every 1 Curse Effect on the enemy (multiplies)" (Shackles of Malice's Explosion): the
     // planner's count of curses on the dummy (skill curses + gear-triggered curses; all of them, past the curse limit too:
     // user decision 2026-10-21).
@@ -2170,7 +2256,7 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
     // profile's keys.
     const chargeSuffix = laterCharge ? `:charge${charge.index + 1}${charge.shared ? `:g${charge.gains}` : charge.outcome === "none" ? ":none" : ""}` : "";
     const chargeKeys = laterCharge ? { componentKey: `${component.componentKey}${chargeSuffix}`, strikeKey: `${component.strikeKey ?? component.componentKey}${chargeSuffix}`, label: `${component.label} (Finisher ${charge.index + 1}${charge.shared ? `, ${charge.gains} crit gain${charge.gains === 1 ? "" : "s"}` : charge.outcome === "none" ? ", fewer crit points" : ""})` } : {};
-    return { ...component, ...chargeKeys, ...(charge ? { finisherCharge: { index: charge.index, of: charge.of, points: pointsHere, weight: chargeWeight, ...(charge.outcome ? { outcome: charge.outcome } : {}), ...(charge.shared ? { shared: true, gains: charge.gains } : {}) } } : {}), ...(chargeWeight !== 1 ? { critShare: chargeWeight } : {}), extraAdditional, critEntities: sentryQuantity * finisherFactor * clusterFactor, hitsPerUse: perUse.hits * waveHitsFactor * sentryQuantity * finisherFactor * chargeWeight, hitsDetail: sentryQuantity > 1 ? `${chargedDetail} × ${sentryQuantity} Sentries` : chargedDetail, shotgun: perUse.shotgun ? { ...perUse.shotgun, extraProjectiles: projectileBoost ? extraProjectiles : 0 } : null, added: { min: 0, max: 0 }, addedSources: [] };
+    return { ...component, ...chargeKeys, ...(charge ? { finisherCharge: { index: charge.index, of: charge.of, points: pointsHere, weight: chargeWeight, ...(charge.outcome ? { outcome: charge.outcome } : {}), ...(charge.shared ? { shared: true, gains: charge.gains } : {}) } } : {}), ...(chargeWeight !== 1 ? { critShare: chargeWeight } : {}), extraAdditional, critEntities: sentryQuantity * finisherFactor * clusterFactor, hitsPerUse: perUse.hits * waveHitsFactor * sentryQuantity * finisherFactor * chargeWeight, ...(Number.isFinite(perUse.landings) ? { explosionLandings: true, landingsPerUse: perUse.landings * waveHitsFactor * sentryQuantity * finisherFactor * chargeWeight } : {}), hitsDetail: sentryQuantity > 1 ? `${chargedDetail} × ${sentryQuantity} Sentries` : chargedDetail, shotgun: perUse.shotgun ? { ...perUse.shotgun, extraProjectiles: projectileBoost ? extraProjectiles : 0 } : null, added: { min: 0, max: 0 }, addedSources: [] };
   };
   const isFinisherPart = (component) => String(component.componentKey ?? component.key ?? "").split(/[+>:]/)[0] === "finisher";
   const components = base.components.flatMap((component) => finisherInstances && isFinisherPart(component) ? finisherInstances.map((instance) => buildComponent(component, { ...instance, of: finisherCharges.length })) : [buildComponent(component)]);
@@ -2308,8 +2394,10 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
   // Bing – Blast Nova's bombs (Q-H14, provisional): each bomb fires the skill's projectiles in all directions and one of them hits the
   // one dummy (one projectile hit, no Shotgun falloff); with Radiation Effect the volley flies at the dummy (its Shotgun share, as
   // computed); without the detonation line the bombs fire nothing.
+  // A consuming use's Explosions (Hammer of Ash, consumingExplosions) are not the bomb's fired volley: the Ember Projectiles set them off where
+  // the skill is cast, on the dummy (10 T Hammer of Ash audit G7, user-approved count; a bomb's volley reaching it once is the alternative).
   if (bombs) for (const component of components) {
-    if (component.addedOnly) continue;
+    if (component.addedOnly || component.perUse?.consumingExplosions) continue;
     if (bombs.mode === "single") {
       const single = component.shotgun?.total > 0 ? component.hitsPerUse / component.shotgun.total : Math.min(1, component.hitsPerUse);
       component.hitsDetail = `${round(single)} per bomb: one projectile of the bomb's all-direction volley hits the dummy (Q-H14, provisional; the skill's own count was ${component.hitsDetail})`;
@@ -2443,23 +2531,57 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
   // trigger's notMine tags keep it off Channeled, Sentry, Terra and a Tangle's casts. In expectation the share s of uses is a conversion
   // of s × 100% (damage is linear in each part); the Deterioration below reads the enhanced use's own Erosion.
   const obliterateSpec = deterioration?.obliterate || null;
-  const obliterateUseShare = obliterateSpec && mainSkill && !channel && !terra && !profile.sentry && !tangleSkill && usesPerSecond > 0 ? Math.min(1, (1 / obliterateSpec.everySeconds) / usesPerSecond) : 0;
+  const obliterateUseShare = obliterateSpec && mainSkill && !channel && !terra && !profile.sentry && !tangleSkill && usesPerSecond > 0 ? Math.min(burstLead, (1 / obliterateSpec.everySeconds) / usesPerSecond) : 0;
   const obliterateLines = obliterateUseShare > 0 && !trinity?.noConversion ? ["Physical", "Lightning", "Cold", "Fire"].filter((from) => !(from === "Physical" && noPhysicalConversion)).map((from) => ({ source: `${obliterateSpec.source}: Obliterate`, text: `${from} Damage converted to Erosion on the enhanced use (${round(obliterateUseShare * 100)}% of uses; record 355845824)`, from, to: "Erosion", percent: obliterateSpec.conversionPercent * obliterateUseShare, obliterate: obliterateUseShare })) : [];
   if (obliterateLines.length) notes.push(`${profile.name}: Obliterate every ${obliterateSpec.everySeconds} s: ${round(obliterateUseShare * 100)}% of uses are enhanced, converting 100% of their Physical and Elemental Damage to Erosion (every part of the cast; record 355845824) and inflicting Deterioration at ${round(obliterateSpec.enhancedChancePercent ?? 100)}% (the build's Deterioration Chance${obliterateSpec.holderChancePercent ? ` − ${Math.abs(obliterateSpec.holderChancePercent)}` : ""} + ${obliterateSpec.chanceBonusPercent}, clamped at the roll).`);
   const conversionLines = [...supports.conversion, ...obliterateLines];
   if (trinity?.noConversion && supports.conversion.length) notes.push(`${profile.name}: ${trinity.source || "Trinity"}: "Damage types cannot be converted": the support conversions (${supports.conversion.map((line) => line.text).join("; ")}) are off (provisional).`);
+  // The skill's own conversion against Obliterate's (10 T Hammer of Ash audit G6, 2026-12-04, user-approved): a profile conversion (Hammer of Ash's
+  // record 101010438, attr 5113 mod 1 = 100 on this skill: Physical → Fire) is applied when the parts are built (src/skill-hit-profiles.js), so its
+  // parts reach this pass already of the target type. On the enhanced use Obliterate's 5403 = 100 (Physical → Erosion) sits in the same pass, and
+  // the client weights a type's conversions to sum 1 above 100% (0x141fc3a80, chunk 0 §1, proven; panel row 21830 sums the same attrs): Physical
+  // goes half to Fire (then 100% to Erosion at the Fire step, every type in its chain) and half straight to Erosion (Physical and Erosion only).
+  // That the skill's own write and Obliterate's are weighted in one pass is inferred (open question obliterate-own-conversion-pass). In expectation
+  // over the enhanced share s (weighted on the enhanced use itself, not against the expected-value line): an own-converted part splits into the
+  // plain uses' (1 − s), which stays of its type and takes no Obliterate line later; the enhanced use's own-conversion share, which takes
+  // Obliterate's lines at full; and the enhanced use's direct share. A support conversion from the same type still does not meet the skill's own
+  // conversion (unchanged reading). Added damage on the part splits with it (the "rides the converted parts" residual).
+  const ownConversionOf = (component) => component.converted && !component.supportConversion && !component.addedAs && !component.obliterateCase ? (profile.conversion || []).find((rule) => rule.from === component.originalType && rule.to === component.type && rule.percent >= 100) || null : null;
+  const scalePart = (component, share) => ({ min: component.min * share, max: component.max * share, hands: scaleHands(component.hands, share), ...scaleJoined(component, share), added: { min: component.added.min * share, max: component.added.max * share } });
   for (const from of trinity?.noConversion ? [] : noPhysicalConversion ? CONVERSION_ORDER.filter((type) => type !== "Physical") : CONVERSION_ORDER) {
     const lines = conversionLines.filter((line) => line.from === from && CONVERSION_ORDER.indexOf(line.to) > CONVERSION_ORDER.indexOf(from));
     for (const line of conversionLines.filter((item) => item.from === from && !lines.includes(item))) warnings.push(`${line.source}: "${line.text}" converts to a lower type, which the manual does not allow; not applied.`);
     if (!lines.length) continue;
-    const total = lines.reduce((sum, line) => sum + line.percent, 0);
-    const scale = total > 100 ? 100 / total : 1;
+    const obliterateHere = lines.filter((line) => line.obliterate);
+    if (obliterateHere.length && obliterateSpec) {
+      for (const component of components.filter((item) => item.type !== from && item.originalType === from && ownConversionOf(item))) {
+        const rule = ownConversionOf(component), sShare = obliterateHere[0].obliterate, index = components.indexOf(component);
+        const enhancedLines = [{ to: rule.to, percent: rule.percent, own: true }, ...obliterateHere.map((line) => ({ line, to: line.to, percent: obliterateSpec.conversionPercent }))];
+        const enhancedTotal = enhancedLines.reduce((total, line) => total + line.percent, 0), enhancedScale = enhancedTotal > 100 ? 100 / enhancedTotal : 1;
+        const plain = sShare < 1 ? [{ ...component, ...scalePart(component, 1 - sShare), obliterateCase: "plain" }] : [];
+        const enhanced = enhancedLines.map((item) => {
+          const share = sShare * item.percent * enhancedScale / 100;
+          if (item.own) return { ...component, ...scalePart(component, share), componentKey: `${component.componentKey}:obliterate`, label: `${component.label} (Obliterate, ${round(item.percent * enhancedScale)}% ${from} → ${item.to}, then Obliterate's)`, obliterateCase: "enhanced", obliterateShare: sShare };
+          return { ...component, ...scalePart(component, share), componentKey: `${component.componentKey}>${item.to}:obliterate`, label: `${component.label} (Obliterate, ${round(item.percent * enhancedScale)}% ${from} → ${item.to} directly)`, type: item.to, originalType: from, converted: true, obliterateCase: "enhanced", obliterateShare: sShare, supportConversion: item.line, addedSources: component.addedSources, scopeTypes: [from, item.to] };
+        });
+        // One piece of each split counts as the hit (as below): the plain share keeps the part's own flag.
+        enhanced.forEach((part, partIndex) => { part.splitPart = plain.length > 0 || partIndex > 0 || Boolean(component.splitPart); });
+        components.splice(index, 1, ...plain, ...enhanced);
+        notes.push(`${profile.name}: ${component.label}: on the ${round(sShare * 100)}% of uses Obliterate enhances, its own ${rule.percent}% ${from} → ${rule.to} and Obliterate's ${obliterateSpec.conversionPercent}% ${from} → ${obliterateHere[0].to} are weighted together (${round(100 * enhancedScale)}% each, then the ${rule.to} share converts on at the ${rule.to} step); the other uses keep the skill's own conversion (game code 0x141fc3a80; that both writes share the pass is inferred).`);
+      }
+    }
+    const linesOf = (component) => component.obliterateCase === "plain" ? lines.filter((line) => !line.obliterate) : component.obliterateCase === "enhanced" ? lines.map((line) => line.obliterate ? { ...line, percent: obliterateSpec.conversionPercent } : line) : lines;
+    const stepTotal = lines.reduce((sum, line) => sum + line.percent, 0);
     for (const component of components.filter((item) => item.type === from)) {
+      const own = linesOf(component);
+      if (!own.length) continue;
+      const total = component.obliterateCase ? own.reduce((sum, line) => sum + line.percent, 0) : stepTotal;
+      const scale = total > 100 ? 100 / total : 1;
       const index = components.indexOf(component);
-      const parts = lines.map((line) => {
+      const parts = own.map((line) => {
         const share = line.percent * scale / 100;
         const priorTypes = component.scopeTypes || (component.converted ? [component.originalType, component.type] : [component.type]);
-        const keySuffix = line.obliterate && lines.some((other) => other !== line && other.to === line.to) ? ":obliterate" : "";
+        const keySuffix = line.obliterate && own.some((other) => other !== line && other.to === line.to) ? ":obliterate" : "";
         return { ...component, ...(line.obliterate ? { obliterateShare: line.obliterate } : {}), componentKey: `${component.componentKey}>${line.to}${keySuffix}`, label: `${component.label} (${round(line.percent * scale)}% ${from} → ${line.to})`, type: line.to, originalType: component.originalType || from, converted: true, min: component.min * share, max: component.max * share, hands: scaleHands(component.hands, share), ...scaleJoined(component, share), added: { min: component.added.min * share, max: component.added.max * share }, addedSources: component.addedSources, supportConversion: line, scopeTypes: [...new Set([...priorTypes, line.to])] };
       });
       const kept = 1 - total * scale / 100;
@@ -2721,7 +2843,57 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
   // Pool: the supports' increased / additional damage lines (after the lines, as in the lists), and the skill's Armor penetration.
   if (hitPool) { hitPool.addSupportIncreased(supports.increased); hitPool.addSupportAdditional(supports.additional); }
   const armourPenetrationRead = hitPool ? hitPool.armourPenetration() : null;
-  // Per component.
+  // Same-cast effects in a burst (castBurst above; 10 T Hammer of Ash audit G14): one more combat factor per part, new ÷ old, that replaces the
+  // averaged "next Main Skill" lines (their entries hold value × the old share of uses) and the averaged charge-consumed factor (its entries
+  // carry `chargeFull`, the value on a consuming use) with their joint expectation. A part's case gives the chance its cast is a burst's lead
+  // cast: 1 for a part only Obliterate's enhanced use deals (`obliterateShare`), (lead − s) ÷ (1 − s) for the plain uses' share of a type
+  // Obliterate converts, the lead share 1 ÷ size for the rest. On the lead cast a timer effect of period P is ready at f = min(1, 1 ÷ (P ×
+  // bursts/s)); timers of the same period run in phase (Obliterate's gate 206 ready at engagement, Momentum's flag every P: both every P from
+  // the start), so they are ready at the same bursts (one event), timers of other periods independently; the charge is ready at f_D = the
+  // Demolisher share ÷ lead, independently of the timers (its gains come on their own clock). A part that lands only on a consuming use
+  // (`demolisher.gated`) keeps its hits (the share) and takes lead-chance × f_D ÷ the share on its value. Without a burst nothing changes.
+  const nextMainSkillLines = castBurst ? modifierTexts.filter((line) => line?.lineEffect?.key === "nextMainSkill" && line.lineEffect.nextMainSkill?.interval > 0).map((line) => ({ source: line.source, text: String(line.text ?? ""), interval: line.lineEffect.nextMainSkill.interval, full: Number(String(line.lineEffect.nextMainSkill.fullText ?? "").match(/[+-]?\d+(?:\.\d+)?/)?.[0]) })).filter((line) => Number.isFinite(line.full)) : [];
+  const obliteratedFrom = new Set(obliterateLines.map((line) => line.from));
+  const timerReady = (interval) => castBurst ? Math.min(1, 1 / (interval * castBurst.perSecond)) : 1;
+  const samePeriod = (a, b) => Math.abs(a - b) < 1e-9;
+  const sameCastCorrection = (component, additional) => {
+    if (!castBurst) return null;
+    const lead = burstLead, s = obliterateUseShare > 0 ? obliterateUseShare : 0, gated = Boolean(component.demolisher?.gated);
+    const enhanced = component.obliterateShare > 0, plain = !enhanced && s > 0 && obliteratedFrom.has(component.originalType || component.type);
+    const leadChance = enhanced ? 1 : plain ? Math.max(0, (lead - s) / (1 - s)) : lead;
+    const nextEntries = additional.map((entry) => ({ entry, line: nextMainSkillLines.find((line) => line.source === entry.source && line.text === entry.text) })).filter((item) => item.line);
+    const chargeEntries = additional.filter((entry) => Number.isFinite(entry.chargeFull));
+    const chargeLive = !demolisherInstant && demolisherShare > 0 && (chargeEntries.length > 0 || gated);
+    if (!nextEntries.length && !chargeLive) return null;
+    const fD = chargeLive ? Math.min(1, demolisherShare / lead) : 0;
+    // The "next Main Skill" lines by period: a group holds together; Obliterate's period ties its group to the part's case.
+    const obliteratePeriod = s > 0 ? obliterateSpec.everySeconds : null;
+    const groups = [];
+    for (const item of nextEntries) {
+      const group = groups.find((entry) => samePeriod(entry.interval, item.line.interval));
+      if (group) group.items.push(item); else groups.push({ interval: item.line.interval, items: [item] });
+    }
+    const newNext = groups.reduce((factor, group) => {
+      const full = group.items.reduce((product, item) => product * (1 + item.line.full / 100), 1);
+      const withObliterate = obliteratePeriod != null && samePeriod(group.interval, obliteratePeriod);
+      return factor * (withObliterate && enhanced ? full : withObliterate && plain ? 1 : 1 + timerReady(group.interval) * (full - 1));
+    }, 1);
+    const oldNext = nextEntries.reduce((factor, item) => factor * (1 + item.entry.value / 100), 1);
+    const oldCharge = chargeEntries.reduce((factor, entry) => factor * (1 + entry.value / 100), 1);
+    const fullCharge = chargeEntries.reduce((factor, entry) => factor * (1 + entry.chargeFull / 100), 1);
+    // A gated part keeps the strike's hits (the share of uses that consume a charge, as every piece of the strike holds them); its value
+    // takes the case's own consuming chance against that share.
+    let factor;
+    if (gated) factor = (newNext / oldNext) * (chargeLive ? leadChance * fD / demolisherShare : 1);
+    else if (!chargeLive) factor = (1 - leadChance + leadChance * newNext) / oldNext;
+    else factor = (1 - leadChance + leadChance * newNext * (1 + fD * (fullCharge - 1))) / (oldNext * oldCharge);
+    if (Math.abs(factor - 1) < 1e-15) return null;
+    const names = [...nextEntries.map((item) => item.entry.source), ...(chargeLive ? ["the Demolisher Charge"] : [])].join(", ");
+    const readiness = [...groups.map((group) => `${group.items.map((item) => item.entry.source).join(" + ")} ${round(timerReady(group.interval) * 100)}% of bursts${obliteratePeriod != null && samePeriod(group.interval, obliteratePeriod) ? " (in phase with Obliterate)" : ""}`), ...(chargeLive ? [`the charge ${round(fD * 100)}% of bursts`] : [])].join(", ");
+    return { line: { source: `${castBurst.source}: same-cast effects`, text: `${names} on the burst's first cast (${round(castBurst.size)} casts per burst, ${round(castBurst.perSecond)} bursts/s; this part is that cast ${round(leadChance * 100)}% of the time; ${readiness}${gated && chargeLive ? `; a part only a consuming cast deals lands on ${round(leadChance * fD * 100)}% of this case's uses` : ""}): ×${round(factor)} on the averaged lines (10 T Hammer of Ash audit G14; provisional, open question same-cast-burst-effects)`, value: (factor - 1) * 100, category: "Additional damage", origin: "skill" } };
+  };
+  // Per component. A part Obliterate converted keeps its `obliterateShare` (10 T Hammer of Ash audit G1, 2026-12-04): the Deterioration below
+  // tells the converted parts (each already holding s × the use's amount) from the skill's own, so the share is counted once.
   const perType = components.map((component) => {
     // A converted part counts as its original and its final type: the SS14 conversion pass (0x141fc3a80; SS13 0x141e14330) gives the new
     // record the target type's start masks OR the source record's, and the scale step reads every attribute in those masks (W9 step 4,
@@ -2770,6 +2942,8 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
       }
     }
     const combatAdditional = [...combatLines];
+    const sameCast = sameCastCorrection(component, additional);
+    if (sameCast) combatAdditional.push(sameCast.line);
     const takenRead = hitPool ? hitPool.taken(additionalTypes) : null, maxRead = hitPool ? hitPool.max(types) : null, minRead = hitPool ? hitPool.min(types) : null, penetrationRead = hitPool ? hitPool.penetration(component.type) : null;
     // A part's own damage-taken terms (a Combo skill's own Mark, ownMark above): additional, each its own factor, after the build's.
     const componentTaken = component.extraTaken || [];
@@ -2808,7 +2982,9 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
     // weapon × % hit after the dummy's Physical armour (0.5) or non-Physical armour × resistance (0.49), without the
     // Demolisher expectation, and "Attack DPS" is that hit × attack speed × crit (observed on the three panels; see
     // research/attack-weapon-tests-2026-10-12.md). Spell panels show the unmitigated hit (Ring of Blades, Flame Jet).
-    const townAdditionalFactor = product(attackProfile ? additional.filter((entry) => !/: Demolisher Charge$/.test(entry.source || "")) : additional);
+    // A joint Demolisher-consumed line (G5 above) carries its town reading in `townValue`.
+    const townAdditional = additional.map((entry) => entry.townValue !== undefined ? { ...entry, value: entry.townValue } : entry);
+    const townAdditionalFactor = product(attackProfile ? townAdditional.filter((entry) => !/: Demolisher Charge$/.test(entry.source || "")) : townAdditional);
     const additionalFactor = (additionalRead ? productValues(additional.slice(additionalRead.entries.length), additionalRead.additionalFactor) : product(additional)) * product(combatAdditional);
     // Lucky / Very Lucky Damage (manual "Lucky & Unlucky"): the best of N uniform rolls, min + (max − min) × N / (N + 1).
     // Census #11 (2026-10-27): with the build's whole Lucky state (src/lucky-damage.js luckyRollFraction) the scoped lines reach this
@@ -2849,7 +3025,7 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
     })() : null;
     const targetFactor = converted ? (1 - converted.share) * takenFactor * armourFactor * resistanceFactor + converted.share * converted.factor : takenFactor * armourFactor * resistanceFactor;
     const perHit = perHitBeforeTarget * targetFactor;
-    return { key: component.componentKey, strikeKey: component.strikeKey ?? component.componentKey, ...(component.ridesStrike ? { ridesStrike: component.ridesStrike } : {}), ...(profileComponentOf(component).lingerReactivation ? { lingerReactivation: profileComponentOf(component).lingerReactivation } : {}), label: component.label, ...(component.steepRetriggerRelative ? { steepRetriggerRelative: component.steepRetriggerRelative } : {}), ...(component.steepRetriggerTriggeredFactor ? { steepRetriggerTriggeredFactor: component.steepRetriggerTriggeredFactor } : {}), ...(component.recalled ? { recalled: true, landingsPerUse: component.landingsPerUse } : {}), ...(component.parabolicSplit ? { parabolicSplit: true } : {}), ...(component.shadow ? { shadow: true, landingsPerUse: component.landingsPerUse } : {}), ...(component.rebound ? { rebound: true, landingsPerUse: component.landingsPerUse } : {}), ...(profileComponentOf(component).afterLastLanding ? { afterLastLanding: profileComponentOf(component).afterLastLanding } : {}), type: component.type, originalType: component.originalType, converted: component.converted, ...(component.scopeTypes ? { scopeTypes: [...component.scopeTypes] } : {}), addedOnly: Boolean(component.addedOnly), splitPart: Boolean(component.splitPart), hitsPerUse: component.hitsPerUse, hitsDetail: component.hitsDetail, shotgun: component.shotgun || null, basis: component.basis, note: component.note, effectiveness: component.effectiveness, base: { min: component.min, max: component.max }, added: component.added, addedSources: component.addedSources, roll, increased, additional, combatAdditional, taken, maxOnly, minOnly, penetration, armourPenetration, armourPercent: armour.before, armourPenetrationPercent: armour.penetrationPercent, armourAfterPenetrationPercent: armour.after, ...(converted ? { takenConversion: converted } : {}), increasedFactor, additionalFactor, townAdditionalFactor, takenFactor, penetrationPercent, resistancePercent, resistanceFactor, armourFactor, maxFactor, minFactor, handRolls, mainHandOnly: mainHandOnlyLines, ...(joined ? { joinedShare: { ...joined }, joinedMainHandFactor } : {}), townPerHit, townPerHitNoCrit, perHitBeforeTarget, perHit, perUse: perHit * component.hitsPerUse, townPerUse: townPerHit * component.hitsPerUse };
+    return { key: component.componentKey, strikeKey: component.strikeKey ?? component.componentKey, ...(component.ridesStrike ? { ridesStrike: component.ridesStrike } : {}), ...(profileComponentOf(component).lingerReactivation ? { lingerReactivation: profileComponentOf(component).lingerReactivation } : {}), label: component.label, ...(component.steepRetriggerRelative ? { steepRetriggerRelative: component.steepRetriggerRelative } : {}), ...(component.steepRetriggerTriggeredFactor ? { steepRetriggerTriggeredFactor: component.steepRetriggerTriggeredFactor } : {}), ...(component.recalled ? { recalled: true, landingsPerUse: component.landingsPerUse } : {}), ...(component.parabolicSplit ? { parabolicSplit: true } : {}), ...(component.shadow ? { shadow: true, landingsPerUse: component.landingsPerUse } : {}), ...(component.rebound ? { rebound: true, landingsPerUse: component.landingsPerUse } : {}), ...(component.explosionLandings && Number.isFinite(component.landingsPerUse) ? { landingsPerUse: component.landingsPerUse, ...(profileComponentOf(component).perUse?.consumingExplosions?.perExtraProjectile ? { projectileQuantityCount: true } : {}) } : {}), ...(profileComponentOf(component).demolisher?.gated ? { demolisherGated: true } : {}), ...(profileComponentOf(component).afterLastLanding ? { afterLastLanding: profileComponentOf(component).afterLastLanding } : {}), type: component.type, originalType: component.originalType, converted: component.converted, ...(component.obliterateShare ? { obliterateShare: component.obliterateShare } : {}), ...(component.scopeTypes ? { scopeTypes: [...component.scopeTypes] } : {}), addedOnly: Boolean(component.addedOnly), splitPart: Boolean(component.splitPart), hitsPerUse: component.hitsPerUse, hitsDetail: component.hitsDetail, shotgun: component.shotgun || null, basis: component.basis, note: component.note, effectiveness: component.effectiveness, base: { min: component.min, max: component.max }, added: component.added, addedSources: component.addedSources, roll, increased, additional, combatAdditional, taken, maxOnly, minOnly, penetration, armourPenetration, armourPercent: armour.before, armourPenetrationPercent: armour.penetrationPercent, armourAfterPenetrationPercent: armour.after, ...(converted ? { takenConversion: converted } : {}), increasedFactor, additionalFactor, townAdditionalFactor, takenFactor, penetrationPercent, resistancePercent, resistanceFactor, armourFactor, maxFactor, minFactor, handRolls, mainHandOnly: mainHandOnlyLines, ...(joined ? { joinedShare: { ...joined }, joinedMainHandFactor } : {}), townPerHit, townPerHitNoCrit, perHitBeforeTarget, perHit, perUse: perHit * component.hitsPerUse, townPerUse: townPerHit * component.hitsPerUse };
   });
 
   if (typeRestriction) {
@@ -2878,13 +3054,18 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
   const erosionPerUse = perType.filter((component) => component.type === "Erosion").reduce((total, component) => total + component.perHit * component.hitsPerUse, 0);
   // Legendary audit batch 6 (src/combat-states.js deteriorationFrom): Ruinous Star's Obliterate share (only the enhanced uses of a
   // non-channeled Main Skill inflict it: min(1, (1 ÷ interval) ÷ uses per second)), its per-tick damage, and Blight's damage taken.
-  const obliterateShare = deterioration?.obliterateEverySeconds ? (mainSkill && !channel && usesPerSecond > 0 ? Math.min(1, (1 / deterioration.obliterateEverySeconds) / usesPerSecond) : 0) : 1;
-  const erosionHitsPerUse = strikeHitsPerUse(perType.filter((component) => component.type === "Erosion"));
+  const obliterateShare = deterioration?.obliterateEverySeconds ? (mainSkill && !channel && usesPerSecond > 0 ? Math.min(burstLead, (1 / deterioration.obliterateEverySeconds) / usesPerSecond) : 0) : 1;
+  // Erosion hit events per use: one per strike (hit group) that deals Erosion, its split pieces included (a converted share is part of the same
+  // hit: when every Erosion part of a strike is a split piece, as Obliterate's two enhanced halves beside the plain uses' Fire, the strike still
+  // deals Erosion; 10 T Hammer of Ash follow-up, 2026-12-04: it read 0 there, so Deterioration's applications per second, Blight's count and
+  // the 99-instance cap read none).
+  const erosionStrikeHits = (parts) => strikeHitsPerUse(parts, undefined, { splitPieces: true });
+  const erosionHitsPerUse = erosionStrikeHits(perType.filter((component) => component.type === "Erosion"));
   // + the skill's own additional Deterioration Damage from hero effects (Youga's Shackles of Malice Alternate Spacetime; src/youga-ultimate-one.js).
   const heroDeteriorationFactor = (heroEffects?.deteriorationAdditional || []).reduce((factor, line) => factor * (1 + (Number(line.value) || 0) / 100), 1);
   // Chunk 8 (src/support-chunk8.js): the supported skill's own Deterioration lines. A Finisher line takes the Finisher hits' share of this skill's Erosion hits (provisional averaging, as Rising's ailments).
   const deteriorationLines = (supports.effects.deterioration || []).filter((line) => line.status === "In calc" || line.status === "Provisional");
-  const finisherShareOfHits = (() => { const finisher = strikeHitsPerUse(perType.filter((component) => component.type === "Erosion" && String(component.componentKey ?? component.key ?? "").split(/[+>:]/)[0] === "finisher")); return erosionHitsPerUse > 0 ? finisher / erosionHitsPerUse : 0; })();
+  const finisherShareOfHits = (() => { const finisher = erosionStrikeHits(perType.filter((component) => component.type === "Erosion" && String(component.componentKey ?? component.key ?? "").split(/[+>:]/)[0] === "finisher")); return erosionHitsPerUse > 0 ? finisher / erosionHitsPerUse : 0; })();
   const supportDeteriorationFactor = deteriorationLines.reduce((factor, line) => line.kind === "additional" ? factor * (1 + line.value / 100) : line.kind === "ownBuff" ? factor * (1 + line.value * line.stacks / 100) : line.kind === "finisher" ? factor * (1 + line.value * finisherShareOfHits / 100) : factor, 1);
   // Rising Evil's extra stacks (967878336: trigger 1000030 on this skill with bTriggerOnceWithSameSourceEntity and a chance node; node 1011 adds
   // P2 stacks per success): at most one success a frame on the dummy (4 T Thea audit G2 catalog check, 2026-11-23), so its stacks take the walk's
@@ -2918,7 +3099,7 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
     const convertedDamage = erosionPerUse - ownDamage;
     const notEnhanced = (1 - sShare) * cOther;
     const damage = cEnhanced * (sShare * ownDamage + convertedDamage) + notEnhanced * ownDamage;
-    const hits = cEnhanced * sShare * erosionHitsPerUse + notEnhanced * strikeHitsPerUse(own);
+    const hits = cEnhanced * sShare * erosionHitsPerUse + notEnhanced * erosionStrikeHits(own);
     return { share: sShare, enhancedChance: cEnhanced, otherChance: cOther, damageShare: erosionPerUse > 0 ? damage / erosionPerUse : 0, hitsPerUse: hits };
   })() : null;
   const deteriorationApplicationsPerSecond = !deterioration ? 0 : obliterateDeterioration ? obliterateDeterioration.hitsPerUse * usesPerSecond * (1 + deterioration.extraStacks + supportDeteriorationStacks) : erosionHitsPerUse * usesPerSecond * (deterioration.chancePercent / 100) * (1 + deterioration.extraStacks + supportDeteriorationStacks) * obliterateShare;
@@ -3165,7 +3346,7 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
     level, baseLevel: base.level, effectiveness: primary?.effectiveness ?? base.effectiveness, components: perType, primary,
     // Double Damage chance of the hits (condition-unread batch 3: "when dealing Double Damage recently" reads the event rate).
     doubleDamageChancePercent: wholePercentRoll(doubleDamage.chancePercent),
-    rate: { useTimeSeconds: baseUseTime, ...(exposedCycleSteps ? { cycleSteps: exposedCycleSteps } : {}), speedType, speedFactor, supportSpeedFactor, spellBurstBlock: spellBurstBlock || null, overloadBurstBlock: overloadBurstBlock || null, castFrequency: sentry ? { factor: castFrequencyFactor, sources: castFrequencyLines, weaponAttacksPerSecond: sentry.weaponAttackSpeed ? weaponAttacksPerSecond || 0 : null } : null, furyLucky: furyLucky ? { active: furyActive, share: furyActive ? spellBurst.share : 0, source: furyLucky.line.source, minStacks: Number(furyLucky.match[1]) } : null, sentryTiming: sentry ? { idle: sentryIdleLines.map((line) => ({ source: line.source, text: line.text, value: line.value, share: line.sentryIdle.share })), startTimeFactor: sentryStartFactor, startTime: sentryStartLines } : null, sentryQuantity: sentry ? { count: sentryQuantity, base: sentry.baseQuantity ?? 1, sources: sentryQuantityLines, deployCap: Number.isFinite(sentryDeployCap) ? sentryDeployCap : null } : null, conversions: supports.conversion, addedAs: supports.addedAs, castSpeedSources: speedType === "attack-speed" ? [...(attackSpeed?.sources || []), ...supports.castSpeed, ...multistrikeSpeedLines, ...(ownSpeedLine ? [ownSpeedLine] : [])] : [...(castSpeed.sources || []), ...supports.castSpeed], attackSpeed: speedType === "attack-speed" ? attackSpeed : null, effectiveUseTimeSeconds: useTime, ...(clientSpeed ? { clientUseTime: { splitId: speedShape.splitId, support: speedShape.support, extraSpeed: speedShape.extraSpeed, speedMoreEffect: speedShape.speedMoreEffect, plainSeconds: plainUseTime, ratio: clientRatio } } : {}), ...(useTime !== shapedUseTime ? { useTimeFloored: { seconds: shapedUseTime, floor: USE_TIME_FLOOR_SECONDS } } : {}), cooldownSeconds: timing?.cooldownSeconds || 0, charges: timing?.charges || 0, ...(chargeCount?.total > 1 ? { maxCharges: chargeCount.total } : {}), cooldownFactor, cooldownSources: cooldownRecovery, effectiveCooldownSeconds: effectiveCooldown, useModel: triggered ? `triggered (every ${round(triggerInterval)} s; provisional)` : terra ? `${terra.label || "terra"} (${terra.durationSeconds} s ${terra.label === "sentry" ? "sentry" : "ground effect"})` : release ? `channel and release (${channelState.maxStacks} stacks × ${round(useTime || 0)} s, ${round(intervalSeconds || 0)} s per cycle)` : channel ? `channel (${round(baseUseTime)} s interval, ${channelState.maxStacks} stacks held)` : rateModel ? `trigger rate (${round(usesPerSecond)} per second)` : profile.cycle ? "combo cycle" : "cast", terraDurationSeconds: terra?.durationSeconds ?? null, intervalSeconds, usesPerSecond, playerUsesPerSecond, pressedUsesPerSecond, usesBySource, firstUseSeconds, hitsPerUse, hitsPerUseBasis: provisionalComponents.length ? "provisional" : "text", hitsPerUseNote: perType.filter((component) => !component.addedOnly).map((component) => `${component.label}: ${component.hitsDetail} — ${component.note}`).join(" · "), hitsPerSecond: usesPerSecond * hitsPerUse, critChecksPerUse, critChecksPerSecond: usesPerSecond * critChecksPerUse, critEventsPerUse, critEventsPerSecond: usesPerSecond * critEventsPerUse, critCache: { cached: critCache.cached, reason: critCache.reason }, source: timing?.source || null, refdataCastSeconds: timing?.refdataCastSeconds ?? null, demolisherShare, demolisherEverySeconds: profile.demolisher ? demolisherEvery : null, fullManualUsesPerSecond, rotation: rotation || null, multistrike, spellBurst, spellBurstBlock: skillTags.has("Spell") ? spellBurstBlock || (spellBurstStacks < 1 ? "no Max Spell Burst" : null) : "it is not a Spell Skill", bardSong, crimsonShade, bombs: bombs ? { mode: bombs.mode, bonusFactor: bombs.bonusFactor, throwFactor: bombs.throwFactor, additionalFactor: bombs.additionalFactor, throwsPerSecond: bombs.throwsPerSecond, bombsPerThrow: bombs.bombsPerThrow, bombsPerSecond: bombs.bombsPerSecond, firstSeconds: bombs.firstSeconds, onField: bombs.onField, lines: bombs.lines } : null, overload, machines, rateComponents, extraProjectiles: falloffFactor && projectileTargets.length ? { count: extraProjectiles, falloff: falloffFactor } : null, trigger: triggered ? { source: triggerLine.source, text: triggerLine.text, intervalSeconds: triggerInterval, kind: triggerLine.kind, provisional: true } : null,
+    rate: { useTimeSeconds: baseUseTime, ...(exposedCycleSteps ? { cycleSteps: exposedCycleSteps } : {}), speedType, speedFactor, supportSpeedFactor, spellBurstBlock: spellBurstBlock || null, overloadBurstBlock: overloadBurstBlock || null, castFrequency: sentry ? { factor: castFrequencyFactor, sources: castFrequencyLines, weaponAttacksPerSecond: sentry.weaponAttackSpeed ? weaponAttacksPerSecond || 0 : null } : null, furyLucky: furyLucky ? { active: furyActive, share: furyActive ? spellBurst.share : 0, source: furyLucky.line.source, minStacks: Number(furyLucky.match[1]) } : null, sentryTiming: sentry ? { idle: sentryIdleLines.map((line) => ({ source: line.source, text: line.text, value: line.value, share: line.sentryIdle.share })), startTimeFactor: sentryStartFactor, startTime: sentryStartLines } : null, sentryQuantity: sentry ? { count: sentryQuantity, base: sentry.baseQuantity ?? 1, sources: sentryQuantityLines, deployCap: Number.isFinite(sentryDeployCap) ? sentryDeployCap : null } : null, conversions: supports.conversion, addedAs: supports.addedAs, castSpeedSources: speedType === "attack-speed" ? [...(attackSpeed?.sources || []), ...supports.castSpeed, ...multistrikeSpeedLines, ...(ownSpeedLine ? [ownSpeedLine] : [])] : [...(castSpeed.sources || []), ...supports.castSpeed], attackSpeed: speedType === "attack-speed" ? attackSpeed : null, effectiveUseTimeSeconds: useTime, ...(clientSpeed ? { clientUseTime: { splitId: speedShape.splitId, support: speedShape.support, extraSpeed: speedShape.extraSpeed, speedMoreEffect: speedShape.speedMoreEffect, plainSeconds: plainUseTime, ratio: clientRatio } } : {}), ...(useTime !== shapedUseTime ? { useTimeFloored: { seconds: shapedUseTime, floor: USE_TIME_FLOOR_SECONDS } } : {}), cooldownSeconds: timing?.cooldownSeconds || 0, charges: timing?.charges || 0, ...(chargeCount?.total > 1 ? { maxCharges: chargeCount.total } : {}), cooldownFactor, cooldownSources: cooldownRecovery, effectiveCooldownSeconds: effectiveCooldown, useModel: triggered ? `triggered (every ${round(triggerInterval)} s; provisional)` : terra ? `${terra.label || "terra"} (${terra.durationSeconds} s ${terra.label === "sentry" ? "sentry" : "ground effect"}${autoRecast ? `, recast every ${round(autoRecast.intervalSeconds)} s by ${autoUseMedium.name}` : ""})` : release ? `channel and release (${channelState.maxStacks} stacks × ${round(useTime || 0)} s, ${round(intervalSeconds || 0)} s per cycle)` : channel ? `channel (${round(baseUseTime)} s interval, ${channelState.maxStacks} stacks held)` : rateModel ? `trigger rate (${round(usesPerSecond)} per second)` : profile.cycle ? "combo cycle" : "cast", terraDurationSeconds: terra?.durationSeconds ?? null, ...(autoRecast ? { autoRecast } : {}), intervalSeconds, usesPerSecond, playerUsesPerSecond, pressedUsesPerSecond, usesBySource, firstUseSeconds, hitsPerUse, hitsPerUseBasis: provisionalComponents.length ? "provisional" : "text", hitsPerUseNote: perType.filter((component) => !component.addedOnly).map((component) => `${component.label}: ${component.hitsDetail} — ${component.note}`).join(" · "), hitsPerSecond: usesPerSecond * hitsPerUse, critChecksPerUse, critChecksPerSecond: usesPerSecond * critChecksPerUse, critEventsPerUse, critEventsPerSecond: usesPerSecond * critEventsPerUse, critCache: { cached: critCache.cached, reason: critCache.reason }, source: timing?.source || null, refdataCastSeconds: timing?.refdataCastSeconds ?? null, demolisherShare, demolisherEverySeconds: profile.demolisher ? demolisherEvery : null, ...(profile.demolisher ? { demolisherConsumedPerSecond } : {}), ...(demolisherEventGains.length ? { demolisherChargeGains: demolisherEventGains, demolisherGainsPerSecond } : {}), fullManualUsesPerSecond, rotation: rotation || null, multistrike, spellBurst, spellBurstBlock: skillTags.has("Spell") ? spellBurstBlock || (spellBurstStacks < 1 ? "no Max Spell Burst" : null) : "it is not a Spell Skill", bardSong, crimsonShade, bombs: bombs ? { mode: bombs.mode, bonusFactor: bombs.bonusFactor, throwFactor: bombs.throwFactor, additionalFactor: bombs.additionalFactor, throwsPerSecond: bombs.throwsPerSecond, bombsPerThrow: bombs.bombsPerThrow, bombsPerSecond: bombs.bombsPerSecond, firstSeconds: bombs.firstSeconds, onField: bombs.onField, lines: bombs.lines } : null, overload, machines, rateComponents, extraProjectiles: falloffFactor && projectileTargets.length ? { count: extraProjectiles, falloff: falloffFactor } : null, trigger: triggered ? { source: triggerLine.source, text: triggerLine.text, intervalSeconds: triggerInterval, kind: triggerLine.kind, provisional: true } : null,
       // Banishment's Steep Strike trigger (only with the Bonus Effect active on the board): its triggered casts, their first one (one Wait after the
       // skill's first use) and one triggered cast's damage against another use's.
       ...(steepRetrigger ? { steepRetrigger: { source: steepRetrigger.source, text: steepRetrigger.text, recipe: steepRetrigger.recipe, active: Boolean(steepRetrigger.active), reason: steepRetrigger.reason || null, steepChancePercent: steepStrike?.chancePercent ?? null, chancePercent: steepRetrigger.chancePercent, castsPerSecond: steepRetrigger.castsPerSecond, ...(steepRetrigger.otherCasts ? { ownSteepCastsPerSecond: steepRetrigger.ownSteepCastsPerSecond, otherSteepCastsPerSecond: steepRetrigger.otherSteepCastsPerSecond, otherCasts: steepRetrigger.otherCasts } : {}), usesPerSecond: steepRetrigger.usesPerSecond, waitSeconds: steepRetrigger.waitSeconds, firstUseSeconds: steepRetrigger.usesPerSecond > 0 && Number.isFinite(firstUseSeconds) && firstUseSeconds >= 0 ? firstUseSeconds + steepRetrigger.waitSeconds : null, additionalPercent: steepRetrigger.additionalPercent, skillAreaPercent: steepRetrigger.skillAreaPercent, share: steepRetrigger.share ?? 0, autoUsedFactor: steepRetrigger.autoUsedFactor ?? 1, relatives: steepRetrigger.relatives || [], perUse: steepRetrigger.perUse ?? null, otherPerUse: steepRetrigger.otherPerUse ?? null } } : {}), ...(handsFree ? { handsFree } : {}) },

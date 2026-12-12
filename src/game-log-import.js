@@ -12,7 +12,7 @@ import { defaultFollowerState } from "./follower-model.js";
 import { equipmentSlots } from "./data/gear/crafting-catalog-ss13.js";
 import { rareBaseByGameId, rareBaseByName } from "./rare-base-lookup.js";
 import { baseAffixTiersSs13 } from "./data/gear/base-affixes-ss13.generated.js";
-import { craftAffixesSs13 } from "./data/gear/craft-affixes-ss13.generated.js";
+import { craftAffixCatalog, dropTierRowFamilies } from "./craft-affix-catalog.js";
 import { ss14BaseAffixTemplatesById, ss14CraftFamilyAliases, ss14CraftRowFamilies } from "./data/gear/gear-affix-game-ids-ss14.generated.js";
 import { legendaryGearSs13 } from "./data/gear/legendary-gear-ss13.generated.js";
 import { corrodedLinesFor } from "./legendary-corroded-lines.js";
@@ -589,15 +589,16 @@ const ss14BaseAffixEntry = (id) => (ss14BaseAffixTemplatesById[id] ? ["base", ss
 /**
  * A logged craft affix id (game family × 100 + tier; tier 80 is reference data's "0+") on `baseType`: { family, tier, entry, filled, offTable }.
  * The family is the planner's (or, for the SS14 families reference data lists without an id, its alias from scripts/build-gear-affix-game-ids.mjs).
- * A tier the craft table (reference data, craftable tiers only) does not list — the game's drop-only rows (T8–T12, and lower tiers some
- * families cannot craft) — is read with the family's tier whose ranges hold the logged values (else one with as many ranges), so
- * the line keeps its logged values (`offTable`; gear affix audit 2026-10-22).
+ * The catalog is src/craft-affix-catalog.js: the craft tables with the game's drop-only T8 and T9 rows after T7 (2026-12-08), so those
+ * resolve to their own text. A tier it still does not list (T10–T12, never rolled, and lower tiers some families cannot craft) is read
+ * with the family's tier whose ranges hold the logged values (else one with as many ranges), so the line keeps its logged values
+ * (`offTable`; gear affix audit 2026-10-22).
  */
 export function craftFamilyTier(baseType, group, id, args) {
   // Rows outside their family's id block (Energy Shield Regain beside Life Regain) are named by the game table.
-  const [rowFamily, rowTier] = ss14CraftRowFamilies[id] || [];
+  const [rowFamily, rowTier] = ss14CraftRowFamilies[id] || dropTierRowFamilies[id] || [];
   const familyId = rowFamily || `${group}-${String(id).slice(0, 7)}`, number = Number(String(id).slice(7)), tier = rowTier || (number === 80 ? "0+" : String(number));
-  const pool = craftAffixesSs13[baseType]?.[group] || [];
+  const pool = craftAffixCatalog[baseType]?.[group] || [];
   const alias = ss14CraftFamilyAliases[baseType]?.[familyId];
   const family = pool.find((entry) => entry.id === familyId) || (alias ? pool.find((entry) => entry.id === alias) : null);
   if (!family) return { family: null, tier };
@@ -612,7 +613,7 @@ function resolveRare(item, baseName, baseType, label, idMap, report, unresolved,
   // By the logged game base id first: two bases can share a name (Imperishable Black Robe #3209 Lv70 / #3214 Lv66).
   const byGameId = rareBaseByGameId(item.BaseId);
   const base = byGameId && byGameId.name === baseName && byGameId.type === baseType ? byGameId : rareBaseByName(baseName, baseType);
-  if (!base || !craftAffixesSs13[baseType]) return null;
+  if (!base || !craftAffixCatalog[baseType]) return null;
   const implicitModifiers = [];
   for (const affix of [...entries(item.BaseAttrAffix), ...entries(item.FixedBaseAffix)]) {
     const entry = lineText(affix);

@@ -261,19 +261,18 @@ export function defaultPanelSlot(slots = []) {
 
 /**
  * The Rare crafter's Item level choices (user request 2026-12-03, "Make it so item level is a drop down. 82 (T2), 86-99 (T1), 100
- * (Priceless)"): [{ value, label, selected }]. A level of 86-99 is the T1 choice and keeps its own number as the value (a saved level 90
- * stays 90); any other level but 82 and 100 (a saved 83-85 or below 82) is an extra first choice "Lv N (saved)", kept. `savedLabel`
- * writes that label (app.js translates it).
+ * (Priceless)"; the lower craft bands added by user request 2026-12-08, low-level gear with T3–T7 affixes): [{ value, label, selected }],
+ * one choice per craft band by the game's craft levels (src/affix-tier-eligibility.js: T7 1, T6 40, T5 58, T4 68, T3 76, T2 82, T1 86):
+ * 1–81 (T3–T7; one choice for every level below 82, user request 2026-12-08), 82–85 (T2), 86–99 (T1), 100 (Priceless). A stored level inside a band is
+ * that band's value (a saved 90 stays 90, a saved 30 stays 30); otherwise a band's value is its lowest level, but the low band reads 81 (its highest), so a new low-level item offers every craft tier T3–T7 and also the drop-only T8 / T9 tiers whose drop level is 10 or 20 (src/data/gear/craft-drop-tiers-ss14.generated.js). Every level 1–100 falls in
+ * a band, so only a level outside them (above 100) is an extra first choice "Lv N (saved)", kept. `savedLabel` writes that label
+ * (app.js translates it). Empty or not a number: 100.
  */
 export function itemLevelOptions(level = 100, savedLabel = (value) => `Lv ${value} (saved)`) {
   const number = Math.round(Number(level));
   const current = Number.isFinite(number) && number > 0 ? number : 100;
-  const t1 = current >= 86 && current <= 99;
-  const options = [
-    { value: 82, label: "82 (T2)", selected: current === 82 },
-    { value: t1 ? current : 86, label: "86–99 (T1)", selected: t1 },
-    { value: 100, label: "100 (Priceless)", selected: current === 100 },
-  ];
+  const bands = [[1, 81, "1–81 (T3–T7)", 81], [82, 85, "82–85 (T2)"], [86, 99, "86–99 (T1)"], [100, 100, "100 (Priceless)"]];
+  const options = bands.map(([low, high, label, fallback = low]) => { const inBand = current >= low && current <= high; return { value: inBand ? current : fallback, label, selected: inBand }; });
   return options.some((option) => option.selected) ? options : [{ value: current, label: savedLabel(current), selected: true }, ...options];
 }
 

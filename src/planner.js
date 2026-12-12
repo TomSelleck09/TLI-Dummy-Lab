@@ -13,7 +13,8 @@ import { resourceConsumption, resourceUseFacts, RESOURCE_CONSUMED_LINE, attackLi
 import { settleLifeBalance, lifeBalanceRegainFromBuild, lifeLossStreams, notFullRegenerationPercent } from "./life-balance.js";
 import { resolvePactLimits } from "./pact-limits.js";
 import { calculateLowResourceDefenses } from "./low-resource-model.js";
-import { collectResistanceSources, resistancesAt, combatResistancesAt } from "./resistance-model.js";
+import { collectResistanceSources, resistancesAt, combatResistancesAt, settleArmorGates } from "./resistance-model.js";
+import { armorGateClause, armorGatedPercent } from "./armor-gates.js";
 import { calculateCurseLimit, isCurseSkill, CURSE_TOGGLES, curseBarOrder, curseSlotSummary } from "./curse-limit.js";
 import { curseEffects } from "./curse-model.js";
 import { calculateBlessings, blessingBaseEffects } from "./blessing-model.js";
@@ -29,11 +30,12 @@ import { damageToLifeTerm } from "./damage-to-life.js";
 import { guardBarrierSources, barrierGainRate, barrierShieldValue, barrierBurstCastRate, selfDamageIntervalSeconds } from "./barrier-sources.js";
 import { aegisOfFireAssumption, aegisOfFireState } from "./aegis-of-fire.js";
 import { combatBlockAt } from "./block-model.js";
-import { combatArmor, combatArmorReadsLine } from "./combat-armor.js";
+import { auraArmorExtra, combatArmor, combatArmorReadsLine } from "./combat-armor.js";
 import { heldWeaponBuffLines } from "./held-weapon-buffs.js";
 import { collectBlockSources, blockAt } from "./block-model.js";
 import { collectBlurSources, BLUR_TARGET_TRIGGER } from "./blur-sources.js";
 import { resolveConsumption, blurHeldShare, blurGainRate } from "./consumption-procs.js";
+import { blessingGainRecord } from "./blessing-gain-records.js";
 import { calculateCoreTalents } from "./core-talent-model.js";
 import { calculateHeroMemories } from "./hero-memory-model.js";
 import { artificialMoonGate } from "./hero-memory-rules.js";
@@ -176,7 +178,7 @@ import { batch6BuildLines, batch6MinionContext, maniacalArmyCommandLines, troopH
 import { normalizePercentageText as normalizeLineText } from "./percentage-text.js";
 import { spellToAttackLines } from "./spell-to-attack.js";
 import { WORLD_WITHIN_LINE, worldWithinChances } from "./world-within.js";
-import { HIT_GAIN } from "./blessing-model.js";
+import { consumesCurrentLife, hitRecentlyReaders, markReaders, mobilityReaders, movedReaders, regainReaders, returningReaders } from "./best-case-readers.js";
 import { resolveEmpowerEffects, EMPOWER_MODELED_SKILLS } from "./empower-effects.js";
 import { resolveSkillHitDebuffs, settleSkillHitDebuffStarts } from "./skill-hit-debuffs.js";
 import { EMPOWER_BUFF_SPECS, buffTiming, empowerTimedParts, parseChanceTriggerPair } from "./empower-buffs.js";
@@ -916,7 +918,7 @@ function buildLineConditionState({ state, requestedConditions, conditions, lowRe
   // The Focus buffs (src/build-mechanics.js collectFocusBuffs: the board Focus skills' own buffs and the granted Precise ones, game records
   // 10440–10481) with their level and Focus Buff Effect.
   { const focus = collectFocusBuffs({ setups, activeNames, modifierTexts }); putFocusBuffs(playerBuffs, [...focus.buffs].map(([name, entry]) => ({ name, level: entry.level, effectPercent: focus.effectPercent, granted: !entry.board, source: entry.board ? `${name}: Focus buff` : `${name} Buff (${entry.source})` }))); }
-  const armorInCombat = combatArmor({ statTotals, auraEntries: aura?.entries || [], activeNames, setups, modifierTexts, state, requestedConditions, followerSelection: followerSelection(state), blessingStacks: Object.fromEntries((earlyBlessings?.entries || []).map((entry) => [entry.name, entry.stacks])), playerBuffs, statReader });
+  const armorInCombat = combatArmor({ statTotals, auraEntries: aura?.entries || [], activeNames, setups, modifierTexts, state, requestedConditions, followerSelection: followerSelection(state), blessingStacks: Object.fromEntries((earlyBlessings?.entries || []).map((entry) => [entry.name, entry.stacks])), playerBuffs, statReader, townAuraEntries: modifierTexts.some((line) => armorGateClause(line.text)) ? aura?.town?.entries || [] : null });
   putArmorBuffs(playerBuffs, armorInCombat);
   putBlock(playerBuffs, { attack: block.attackChance || 0, spell: block.spellChance || 0 });
   putBarrier(playerBuffs, Boolean(conditions.barrier));
@@ -1004,7 +1006,7 @@ function buildLineConditionState({ state, requestedConditions, conditions, lowRe
       stats: { lifeRegain: statsByKey.lifeRegain, energyShieldRegain: statsByKey.energyShieldRegain, lifeRegainInterval: statsByKey.lifeRegainInterval, energyShieldRegainInterval: statsByKey.energyShieldRegainInterval },
       // The Life balance (src/life-balance.js, 2026-11-11 build audit G4) also reads the Restoration Over Time share and Life Regeneration.
       balanceStats: { lifeRegain: statsByKey.lifeRegain, lifeRegainInterval: statsByKey.lifeRegainInterval, energyShieldRegainInterval: statsByKey.energyShieldRegainInterval, "game:regainToRestorationOverTime": statsByKey["game:regainToRestorationOverTime"],
-        regenerationPercent: stat("game:lifeRegenerationPercent"), regenerationFlat: stat("game:lifeRegeneration"), regenerationSpeedPercent: stat("lifeRegenerationSpeed"), regenerationSpeedAdditional: Number(statsByKey.lifeRegenerationSpeed?.additional) || 1 },
+        regenerationPercent: stat("game:lifeRegenerationPercent"), regenerationFlat: stat("game:lifeRegeneration"), regenerationSpeedPercent: stat("lifeRegenerationSpeed") + armorGatedPercent(modifierTexts, "Life Regeneration Speed", armorInCombat.value), regenerationSpeedAdditional: Number(statsByKey.lifeRegenerationSpeed?.additional) || 1 },
       supportDrains: setups.filter((setup) => setup.enabled !== false && activeNames.has(setup.name)).flatMap((setup) => (setup.supports || []).filter((support) => support.enabled !== false).flatMap((support) => (support.effects || []).filter((text) => /of current (?:Life|Energy Shield)(?: and (?:Life|Energy Shield))? will be consumed/i.test(String(text))).map((text) => ({ source: `${support.name} (${setup.name})`, skill: setup.name, text: String(text) }))))
     },
     // Recently moved (Rushed) and after using a Mobility Skill: best-case assumptions held in both movement choices (user rule
@@ -1094,7 +1096,7 @@ function buildLineConditionState({ state, requestedConditions, conditions, lowRe
     // buffs, Iron Fortification while Aegis of Fire is up, the follower's Fortify Line, Prophecy of Shelter. The town sheet is unchanged.
     combatArmor: armorInCombat,
     // Whether a per-Armor reader is on the build: the follower's Fortify Line badges In calc then (src/follower-model.js).
-    armorReaderLive: modifierTexts.some((line) => ["perArmor", "armorAtLeast"].includes(splitCondition(normalizeLineText(String(line.text ?? "")))?.condition.key)),
+    armorReaderLive: modifierTexts.some((line) => { const condition = splitCondition(normalizeLineText(String(line.text ?? "")))?.condition; return condition?.key === "perArmor" || (condition?.key === "armorAtLeast" && !condition.params?.exact); }),
     blockReaderLive: modifierTexts.some((line) => ["perBlockChance", "blockChanceAbove"].includes(splitCondition(normalizeLineText(String(line.text ?? "")))?.condition.key)),
     worldWithinInputs: { resistances: Object.fromEntries((resistances?.entries || []).map((entry) => [entry.element, entry.effective])), totals: Object.fromEntries((resistances?.entries || []).map((entry) => [entry.element, entry.total])), armor: layeredStatAt(statReader, "armor", "worldWithin", { legacy: () => resourcePool(sheetTotals, "armor", 0, { defense: true }), reduce: () => resourcePool(sheetTotals, "armor", 0, { defense: true }) }).value },
     // The static held Block Chance bodies (F1): the combat block below adds them.
@@ -1439,24 +1441,21 @@ function barrierAssumption(planner) {
 
 // Blocked / hit recently (user decision 2026-10-12): the training dummy never attacks, but blocking and being hit are common
 // while mapping and against bosses, so lines that need them are best-case assumptions, switched together by the Blocked
-// recently condition. Listed only when a modeled line depends on them.
+// recently condition. Listed whenever a modeled line or skill depends on them, switched on or off (src/best-case-readers.js).
 function hitOrBlockAssumption(planner) {
   // The resolved condition: the "Hit recently" group may have chosen Not hit recently (src/planner.js exclusiveConditionGroups).
   const on = planner.conditions?.blockedRecently ?? requestedCombatConditions(planner.state?.combat || {}).blockedRecently !== false;
-  const uses = [
-    ...[...(planner.block?.damageSources || []), ...(planner.block?.ratingSources || [])].map((line) => `${line.source}: ${line.text}`),
-    ...(planner.lineEffects?.lines || []).filter((line) => line.condition === "hitByEnemy").map((line) => `${line.source}: ${line.text}`),
-    ...(planner.blessings?.entries || []).flatMap((blessing) => (blessing.gainSources || []).filter((source) => HIT_GAIN.test(source.text || "")).map((source) => `${blessing.name} Blessing from ${source.source}`))
-  ];
+  const uses = hitRecentlyReaders(planner);
   if (!uses.length) return null;
-  return { id: "condition:blockedRecently", value: on, text: `Hit or blocked recently: ${on ? "active (best-case assumption, user decision 2026-10-12: blocking and being hit are common while mapping and against bosses; the training dummy itself never attacks)" : "inactive (condition off)"}; lines: ${[...new Set(uses)].join("; ")}.` };
+  return { id: "condition:blockedRecently", value: on, text: `Hit or blocked recently: ${on ? "active (best-case assumption, user decision 2026-10-12: blocking and being hit are common while mapping and against bosses; the training dummy itself never attacks)" : "inactive (condition off)"}; lines: ${uses.join("; ")}.` };
 }
 
 
 // Best-case assumptions the user can switch off (coordinator design 2026-10-13: one data-driven list with stable ids instead of
 // a Config row per effect). Each item carries `toggle` (its condition id; src/combat-condition-mode.js applies the stored
 // `combat.bestCaseOverrides`), `label`, `on` (the switch) and `value` (whether it applied). Only the ones that apply to the
-// build are listed; the dummy recount assumptions carry the same items.
+// build are listed; the dummy recount assumptions carry the same items. An item's presence never depends on its own switch (bug
+// report 2026-12-12): it is read from facts the switch does not change, so one turned off can be turned back on.
 export function bestCaseAssumptions(planner) {
   const requested = requestedCombatConditions(planner.state?.combat || {});
   const items = [];
@@ -1470,6 +1469,10 @@ export function bestCaseAssumptions(planner) {
     const on = requested.targetMarked !== false;
     items.push({ id: "condition:targetMarked", toggle: "targetMarked", label: "Dummy always Marked", on, value: Boolean(mark.active), note: !on ? off : mark.active ? `Best case: +${Math.round(mark.critDamageTakenPercent * 100) / 100}% additional Critical Strike Damage taken (Mark, ×(1 + ${Math.round(mark.effectPercent * 100) / 100}% Mark Effect))` : `Not applied: ${mark.reason}`,
       text: `Mark on the dummy: ${!on ? "inactive (condition off)" : mark.active ? `${mark.reason}; ${mark.critOnlyLine?.text || ""}` : `not applied: ${mark.reason}`}.` });
+  } else {
+    // No Mark source: a support whose own hits keep the dummy Marked (Target Projection) reads the same switch.
+    const marks = markReaders(planner), on = requested.targetMarked !== false;
+    if (marks.length) items.push({ id: "condition:targetMarked", toggle: "targetMarked", label: "Dummy always Marked", on, value: on, note: on ? "Best case: the supported skill's hits keep the dummy Marked" : off, text: `Mark on the dummy: ${on ? "held by the supported skill's own hits (best case)" : "inactive (condition off)"}; lines: ${marks.join("; ")}.` });
   }
   if (hit) items.push({ ...hit, toggle: "blockedRecently", label: "Hit or blocked recently", on: requested.blockedRecently !== false, note: requested.blockedRecently === false ? off : planner.block?.recentlyActive ? "Best case: hit and blocked recently (common in maps and against bosses)" : "Best case: hit recently · no Block chance, so Blocked recently lines stay off" });
   // Centralize (Ronin core) "Consumes half of current Fervor Rating when hit" (src/combat-states.js): best case not hit, its own
@@ -1494,22 +1497,28 @@ export function bestCaseAssumptions(planner) {
   }
   // Regain events (src/regain-model.js, 2026-10-14): listed when a line reads them ("if you have Regained …", "When Regaining …").
   const regain = planner.lineEffects?.combat?.regain;
-  const regainLines = (planner.lineEffects?.lines || []).filter((line) => line.condition === "regained" || /^When Regaining\b/i.test(line.text || "")).map((line) => `${line.source}: ${line.text}`);
+  const regainLines = regainReaders(planner);
   if (regain && regainLines.length) {
     const on = requested.regainEvents !== false;
     const because = regain.missingFrom === "self-drain" ? `missing Life / Energy Shield from self-drain (${regain.drains.filter((drain) => drain.active).map((drain) => drain.source).join(", ")})` : regain.missingFrom === "attack crits" ? `triggered on attack Critical Strike (${regain.drivenBy.join(", ")}; user-stated 2026-10-14)` : "missing Life / Energy Shield from hit recently (best case)";
     items.push({ id: "condition:regainEvents", toggle: "regainEvents", label: "Regain events", on, value: regain.active, note: !on ? off : regain.active ? `Best case: Regains every interval (${regain.ratePerSecond}/s) on hit; ${because}` : `Not applied: ${regain.reason}`,
-      text: `Regain events: ${!on ? "inactive (condition off)" : regain.active ? `active (best-case assumption: ${regain.reason})` : `not applied: ${regain.reason}`}; lines: ${[...new Set(regainLines)].join("; ")}.` });
+      text: `Regain events: ${!on ? "inactive (condition off)" : regain.active ? `active (best-case assumption: ${regain.reason})` : `not applied: ${regain.reason}`}; lines: ${regainLines.join("; ")}.` });
   }
   // The Life balance (src/life-balance.js, 2026-11-11 build audit G4): listed when the build consumes a share of current Life.
-  const consumption = planner.lineEffects?.state?.resourceConsumption;
   const balance = planner.lineEffects?.state?.lifeBalance;
-  if (balance?.settled || consumption?.attackConsume || consumption?.skillConsume || consumption?.spiritConsume || (consumption?.skills || []).some((skill) => skill.currentLifePercent > 0)) {
+  if (consumesCurrentLife(planner)) {
     const on = requested.lifeBalance !== false;
     const pinnedLow = planner.lineEffects?.state?.lowLifeAssumed;
     items.push({ id: "condition:lifeBalance", toggle: "lifeBalance", label: "Current Life from the Life balance (consumes against Regain)", on, value: Boolean(balance?.settled),
       note: !on ? "Off: the Life group's Full Life / Low Life choice (every consume reads Max Life or 35%)" : balance?.settled ? `Settled: ${balance.useWeightedLifePercent}% current Life at your uses (consumes read ${balance.consumeWeightedLifePercent}%), Low Life on ${Math.round(balance.lowLifeShare * 10000) / 100}% of uses` : pinnedLow ? "Not applied: Low Life is pinned (the Life group)" : `Not applied: ${planner.lineEffects?.state?.lifeBalanceSkipped || "the uses are measured by the hit pass"}`,
       text: `Life balance: ${!on ? "switched off; the Life group decides current Life" : balance?.settled ? `${balance.text} (frame model from the SS14 client; the Restoration Over Time duration and the Regain gate's denominator are inferred: open questions life-balance-restoration-duration, life-balance-regain-gate)` : pinnedLow ? "Low Life is pinned on the Config tab, so every consume reads 35% of Max Life" : `not settled: ${planner.lineEffects?.state?.lifeBalanceSkipped || "no measured uses"}; the Life group decides current Life`}.` });
+  }
+  // Stray Bird's Return: the switch of Carino's Evil Ouroboros (its own row below), on any build whose Projectile skills return.
+  const returning = returningReaders(planner);
+  if (returning.length) {
+    const on = requested[RETURNING_SWITCH] !== false, names = (planner.skillHits || []).filter((item) => item.strayBirdReturn?.active).map((item) => item.name);
+    items.push({ id: `condition:${RETURNING_SWITCH}`, toggle: RETURNING_SWITCH, label: "Returning projectiles hit the dummy", on, value: names.length > 0, note: !on ? off : names.length ? `Best case: each projectile of ${names.join(", ")} hits the dummy again on its way back` : "Not applied: no Projectile skill here passes through the dummy",
+      text: `Returning projectiles: ${!on ? "inactive (condition off)" : names.length ? `${names.join(", ")}: each projectile passes through the dummy and hits it once more on its way back (best case, provisional)` : "no Projectile skill here passes through the dummy (Penetration)"}; lines: ${returning.join("; ")}.` });
   }
   const ice = iceCageAssumption(planner);
   if (ice) items.push(ice);
@@ -1601,21 +1610,18 @@ export function bestCaseAssumptions(planner) {
 // modeled line depends on them; each is switched off through combat.bestCaseOverrides.
 function movementBestCase(planner, requested) {
   const off = "Off: left out of the dummy figures";
-  const lines = (key) => (planner.lineEffects?.lines || []).filter((line) => line.condition === key).map((line) => `${line.source}: ${line.text}`);
   const items = [];
-  const moved = lines("movedRecently");
+  const moved = movedReaders(planner);
   if (moved.length) {
     const on = requested.movedRecently !== false;
-    items.push({ id: "condition:movedRecently", toggle: "movedRecently", label: "Moved recently", on, value: on, note: on ? "Best case: you reposition between attacks, even when standing still is chosen" : off, text: `Moved recently: ${on ? "active (best-case assumption, user rule 2026-10-14: you are always moving in the real game; held even while standing still)" : "inactive (condition off)"}; lines: ${[...new Set(moved)].join("; ")}.` });
+    items.push({ id: "condition:movedRecently", toggle: "movedRecently", label: "Moved recently", on, value: on, note: on ? "Best case: you reposition between attacks, even when standing still is chosen" : off, text: `Moved recently: ${on ? "active (best-case assumption, user rule 2026-10-14: you are always moving in the real game; held even while standing still)" : "inactive (condition off)"}; lines: ${moved.join("; ")}.` });
   }
-  const mobility = [...lines("mobility"), ...(planner.blessings?.entries || []).flatMap((blessing) => (blessing.gainSources || []).filter((source) => /Mobility Skill/i.test(source.text || "")).map((source) => `${blessing.name} Blessing from ${source.source}`)),
-    // Pure Heart (src/pure-heart.js): gained on Attack Mobility Skill use, held at max stacks.
-    ...(planner.pureHeart?.gainSources || []).map((source) => `${source.source}: ${source.text} (${planner.pureHeart.active ? `Pure Heart held at ${planner.pureHeart.stacks} stacks${planner.pureHeart.damageApplies ? `, ×${Math.round(planner.pureHeart.factor * 1e6) / 1e6} additional Attack Damage on attack hits` : `; ${planner.pureHeart.damageReason}`}` : `Pure Heart inactive: ${planner.pureHeart.reason}`})`)];
+  const mobility = mobilityReaders(planner);
   if (mobility.length) {
     const on = requested.mobilitySkillUsed !== false;
     const names = planner.lineEffects?.state?.mobilitySkillNames || [];
     const value = on && names.length > 0;
-    items.push({ id: "condition:mobilitySkillUsed", toggle: "mobilitySkillUsed", label: "Mobility Skill used recently", on, value, note: !on ? off : names.length ? `Best case: ${names.join(", ")} used constantly` : "Not applied: no Mobility Skill on the skill board", text: `Mobility Skill used recently: ${!on ? "inactive (condition off)" : names.length ? `active (best-case assumption, user rule 2026-10-14: mobility skill use is constant; ${names.join(", ")} on the skill board)` : "not applied: no Mobility Skill on the skill board"}; lines: ${[...new Set(mobility)].join("; ")}.` });
+    items.push({ id: "condition:mobilitySkillUsed", toggle: "mobilitySkillUsed", label: "Mobility Skill used recently", on, value, note: !on ? off : names.length ? `Best case: ${names.join(", ")} used constantly` : "Not applied: no Mobility Skill on the skill board", text: `Mobility Skill used recently: ${!on ? "inactive (condition off)" : names.length ? `active (best-case assumption, user rule 2026-10-14: mobility skill use is constant; ${names.join(", ")} on the skill board)` : "not applied: no Mobility Skill on the skill board"}; lines: ${mobility.join("; ")}.` });
   }
   return items;
 }
@@ -1677,8 +1683,8 @@ export function calculatePlanner(input) {
   let planner = automatic ? calculatePlannerOnce(state, {}, { skipVariation: true, deferDisplayTail: true, tailLater: true }) : calculatePlannerOnce(state);
   const deferredFirst = automatic ? planner : null;
   const assumptions = [];
+  let chosenOverrides = {};
   if (state.combat.conditionMode !== "manual") {
-    let chosenOverrides = {};
     const pins = exclusiveChoicePins(state.combat);
     for (const group of exclusiveConditionGroups) {
       // A group whose lines the build does not carry is never compared (its pin, a stored switch, applies as before).
@@ -1709,6 +1715,8 @@ export function calculatePlanner(input) {
   }
   // The first pass stands: its display-only tail now (a pass with none, which no first pass is, is computed again in full).
   if (deferredFirst && planner === deferredFirst) planner = displayTails.has(planner) ? withDisplayTail(planner) : calculatePlannerOnce(state);
+  // The steady figures the safety net of the best-case list compares (hiddenOffSwitches), before the tick engine writes the windows.
+  const steadyFigures = switchFigures(planner);
   // Follower buffs the build cannot use (no damage over time / Spell damage / Steep Strike hit) are listed as not applied.
   try { settleFollowerBuffs(planner, plannerEngines(planner)); } catch (error) { planner.warnings.push(`Follower buffs could not be settled (${error?.message || error}).`); }
   // The tick engine drives the recount timeline and the 5 s / 20 s windows (chunk 15, 2026-11-01; src/tick-recount.js): once, on the
@@ -1725,7 +1733,33 @@ export function calculatePlanner(input) {
   if (assumptions.some((item) => item.group === "Hit recently")) bestCase = bestCase.filter((item) => item.toggle !== "blockedRecently");
   // Likewise the "Mobility presses while standing still" choice and the "Mobility Skill used recently" switch (src/standing-still-break.js).
   if (assumptions.some((item) => item.group === "Mobility presses while standing still")) bestCase = bestCase.filter((item) => item.toggle !== "mobilitySkillUsed");
+  try { bestCase = [...bestCase, ...hiddenOffSwitches(state, chosenOverrides, bestCase, assumptions, steadyFigures)]; } catch (error) { planner.warnings.push(`Switched-off assumptions could not be checked (${error?.message || error}).`); }
   return { ...planner, assumptions, dummyRecount, bestCaseAssumptions: bestCase, skillUptime: uptime };
+}
+
+// The safety net of the best-case list (2026-12-12): no switch the user turned off may become unreachable while it does something. A stored
+// "off" that no row and no choice shows is looked up on the same build with it switched on: it gets a row, switched off, when it is listed
+// there or a figure differs. One that nothing on the build reads (a saved build whose gear changed) changes nothing, so it stays hidden; its
+// row comes back with the gear. The switches known today keep their own rows (tests/best-case-rows.test.js), so the extra pass runs only for
+// such a leftover. Keys that are never a row: "Own buffs built before the fight" (always in the Scenario section) and the choices' keys but the
+// two that are also switches.
+const KEYS_WITHOUT_ROW = new Set(["prebuiltSelfBuffs", ...exclusiveConditionGroups.flatMap((group) => group.alternatives.flatMap((option) => Object.keys(option.overrides)))].filter((key) => key !== "blockedRecently" && key !== "mobilitySkillUsed"));
+const switchFigures = (planner) => [planner.damagePaths?.sustained?.totalDps ?? planner.dummyRecount?.steady?.dps ?? 0, dummyTwentySecondDps(planner) || 0];
+// A row's label where no list names the switch: its id in words ("followerAffixFortifyLine" → "Follower affix fortify line").
+const switchLabel = (id) => id.replace(/([A-Z])/g, (letter) => ` ${letter.toLowerCase()}`).replace(/^./, (letter) => letter.toUpperCase());
+function hiddenOffSwitches(state, chosenOverrides, rows, assumptions, figures) {
+  const shown = new Set([...rows.map((item) => item.toggle), ...assumptions.flatMap((item) => (item.compared || []).flatMap((option) => Object.keys(option.overrides || {})))]);
+  const hidden = Object.entries(state.combat.bestCaseOverrides || {}).filter(([id, on]) => on === false && !shown.has(id) && !KEYS_WITHOUT_ROW.has(id)).map(([id]) => id);
+  if (!hidden.length) return [];
+  const switchedOn = (ids) => calculatePlannerOnce({ ...state, combat: { ...state.combat, bestCaseOverrides: { ...state.combat.bestCaseOverrides, ...Object.fromEntries(ids.map((id) => [id, true])) } } }, chosenOverrides, { skipVariation: true, deferDisplayTail: true });
+  const moved = (planner) => switchFigures(planner).some((value, index) => Math.abs(value - figures[index]) > 1e-9 * Math.max(1, Math.abs(figures[index])));
+  const on = switchedOn(hidden), listed = new Map(bestCaseAssumptions(on).map((item) => [item.toggle, item.label]));
+  const rest = hidden.filter((id) => !listed.has(id));
+  const moving = !rest.length || !moved(on) ? [] : hidden.length === 1 ? rest : rest.filter((id) => moved(switchedOn([id])));
+  return hidden.filter((id) => listed.has(id) || moving.includes(id)).map((id) => {
+    const label = listed.get(id) ?? switchLabel(id);
+    return { id: `condition:${id}`, toggle: id, label, on: false, value: false, note: "Off: left out of the dummy figures", text: `${label}: inactive (condition off).` };
+  });
 }
 
 // One exclusive group compared on the 20 s dummy figure from `planner` (computed from `state` with `chosenOverrides`).
@@ -2649,7 +2683,10 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   const lowResources = calculateLowResourceDefenses({ aura, equipment, talents: levelSources.talents, slates: levelSources.slates, memories: heroMemories });
   // Slice 2.13 (src/resistance-model.js resistancesAt): the resistance walk once (its per-Armor closure, the switched Armor (a) site, inside it),
   // its lists registered in the stat pool; planner.resistances is their reduction.
-  const resistances = resistancesAt(statPool, collectResistanceSources({ traitLines: modifierTexts.filter((line) => line.origin === "trait"), armorPool: () => { const totals = sheetAt(statPool, "resistanceArmorPool", { list: modifierTexts, planner: { state, heroMemories, equipment }, legacy: () => characterStatTotals({ modifierTexts, state, heroMemories, equipment }, { intake: lineIntake }) }); const value = layeredStatAt(statPool, "armor", "resistanceArmorPool", { legacy: () => resourcePool(totals, "armor", 0, { defense: true }), reduce: () => resourcePool(totals, "armor", 0, { defense: true }) }).value; statOracle?.observe("armor", "resistanceArmorPool", value, { list: modifierTexts, sheet: totals, defense: true, note: "Armor (a): the sheet with no static held lines, before combat Armor exists" }); return value; }, equipment, talents: levelSources.talents, slates: levelSources.slates, memories: heroMemories, pact, pactState: state.pacts, talentState: state.talents, aura }));
+  // `gateArmorPool`: the "when Armor is no lower than N" lines (src/armor-gates.js) read that sheet with the Auras at their town Aura Effect; they
+  // are settled again at the final combat and town Armor (settleArmorGates, after the line resolver).
+  const resistanceArmorSheet = () => sheetAt(statPool, "resistanceArmorPool", { list: modifierTexts, planner: { state, heroMemories, equipment }, legacy: () => characterStatTotals({ modifierTexts, state, heroMemories, equipment }, { intake: lineIntake }) });
+  const resistances = resistancesAt(statPool, collectResistanceSources({ gateArmorPool: () => resourcePool(resistanceArmorSheet(), "armor", 0, { defense: true, extra: auraArmorExtra(aura.town?.entries || []) }).value, traitLines: modifierTexts.filter((line) => line.origin === "trait"), armorPool: () => { const totals = resistanceArmorSheet(); const value = layeredStatAt(statPool, "armor", "resistanceArmorPool", { legacy: () => resourcePool(totals, "armor", 0, { defense: true }), reduce: () => resourcePool(totals, "armor", 0, { defense: true }) }).value; statOracle?.observe("armor", "resistanceArmorPool", value, { list: modifierTexts, sheet: totals, defense: true, note: "Armor (a): the sheet with no static held lines, before combat Armor exists" }); return value; }, equipment, talents: levelSources.talents, slates: levelSources.slates, memories: heroMemories, pact, pactState: state.pacts, talentState: state.talents, aura }));
   // Oracle (§3.12): each element's resistance walk (gear, talents, prisms, cores, slates, memories, traits, the pact totals and nodes, the
   // Auras) against the record view's writes on it and on Elemental 5741 (mod 1; no held buffs yet), its Max apart.
   if (statOracle) for (const entry of resistances.entries || []) {
@@ -2919,11 +2956,25 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const earlyBlurSources = [...collectBlurSources({ equipment, talents: levelSources.talents, slates: levelSources.slates, setups, prismLines, activeNames, hasReaping: hasReapingEarly, inflictsWilt: enemyBuffSet(mechanics.enemyAilments)?.holds("Wilt", { by: BY_YOU_OR_FOLLOWER }) ?? mechanics.enemyAilments.types.filter((type) => !type.byMinions).some((type) => type.name === "Wilt") }), ...followerBlurSources(followerSelection(state)),
       // Phantom Trace's Blur grant (census item #2; src/support-buff-effects.js).
       ...phantomTraceBlurSources({ setups, activeNames, damageSources, enemyAilments: enemyBuffSet(mechanics.enemyAilments)?.types("Ailment", { by: BY_YOU_OR_FOLLOWER }) ?? mechanics.enemyAilments.types.filter((type) => !type.byMinions).map((type) => type.name), ailmentShare: (name) => enemyBuffSet(mechanics.enemyAilments)?.share(name, { by: BY_YOU_OR_FOLLOWER }) ?? 1 })];
+    // Each available Agility gain bound to its game record (2026-12-10, src/blessing-gain-records.js): the gain's rate is read from the record's
+    // trigger, chance, interval and once flag (src/consumption-procs.js agilitySourceRate); the line found by its source and text, else the text.
+    const agilityEarly = earlyBlessings.entries.find((entry) => entry.name === "Agility") || null;
+    const agilityLines = agilityEarly ? modifierTexts.filter((line) => line.origin !== "derived" && !line.lineEffect) : [];
+    const normText = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
+    const agilityWithRecords = agilityEarly ? { ...agilityEarly, gainSources: (agilityEarly.gainSources || []).map((gain) => {
+      if (!gain.available) return gain;
+      const text = normText(gain.text);
+      const line = agilityLines.find((item) => item.source === gain.source && normText(item.text) === text) || agilityLines.find((item) => normText(item.text) === text) || null;
+      const record = blessingGainRecord(line || text, "Agility");
+      return record ? { ...gain, record } : gain;
+    }) } : null;
     lineConditionState.consumption = resolveConsumption({ texts: modifierTexts.filter((line) => line.origin !== "derived" && !line.lineEffect).map((line) => String(line.text ?? "").replace(/\s+/g, " ").trim()),
-      agility: earlyBlessings.entries.find((entry) => entry.name === "Agility") || null, blurSources: earlyBlurSources, blurActive: requestedConditions.blur !== false && earlyBlurSources.some((source) => source.available),
+      agility: agilityWithRecords, blurSources: earlyBlurSources, blurActive: requestedConditions.blur !== false && earlyBlurSources.some((source) => source.available),
       castsPerSecond: hitRateFacts?.consumption?.mainUsesPerSecond ?? lineConditionState.mainUsesPerSecond,
       // A Mobility Skill's Agility gain: used on cooldown (chunk 4): uses/s from the skill records' cooldowns; a skill with none is left out.
-      facts: { ...(hitRateFacts?.consumption || {}), ...(hitRateFacts?.consumption ? {} : { pending: true }), mobilityUsesPerSecond: boardMobilityUses(setups, requestedConditions, hitRateFacts?.pressInputs?.skills ?? null, skillUse), ...(mobilityUsesNote(setups, requestedConditions, hitRateFacts?.pressInputs?.skills ?? null) ? { mobilityUsesNote: mobilityUsesNote(setups, requestedConditions, hitRateFacts.pressInputs.skills) } : {}) },
+      // A per-metre gain reads the player's movement speed (the stat sheet's at this point: the readers before the line resolver do so), a
+      // gain on a distant target the Distance group, a Max Multistrike Count gain the hit pass's event rate.
+      facts: { ...(hitRateFacts?.consumption || {}), ...(hitRateFacts?.consumption ? {} : { pending: true }), moveSpeed: lineConditionState.playerMoveSpeed?.metersPerSecond ?? null, nearTarget: conditions.nearTarget !== false, ...(Number.isFinite(hitRateFacts?.multistrikeEventsPerSecond) ? { multistrikeEventsPerSecond: hitRateFacts.multistrikeEventsPerSecond } : {}), mobilityUsesPerSecond: boardMobilityUses(setups, requestedConditions, hitRateFacts?.pressInputs?.skills ?? null, skillUse), ...(mobilityUsesNote(setups, requestedConditions, hitRateFacts?.pressInputs?.skills ?? null) ? { mobilityUsesNote: mobilityUsesNote(setups, requestedConditions, hitRateFacts.pressInputs.skills) } : {}) },
       // Node 623 on a Regain row (W10 step 4a, src/consumption-procs.js regainAgilitySpend): the Regains that spend an Agility stack.
       regainSpends: regainBlessingSpends(modifierTexts) });
     if (lineConditionState.consumption.agilityHeld && lineConditionState.blessingStacks) lineConditionState.blessingStacks.Agility = Math.min(lineConditionState.blessingStacks.Agility ?? 0, lineConditionState.consumption.agilityHeld.stacks);
@@ -3340,7 +3391,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Slice 2.13 (src/resistance-model.js combatResistancesAt): the held combat resistance sources as the stat pool's "held" layer.
   combatResistancesAt(statPool, resistances, [
     ...(lineEffects.derived || []).filter((line) => line?.lineEffect?.conditional).map((line) => ({ source: line.source, text: line.text })),
-    ...(lineEffects.lines || []).filter((entry) => entry.active && !entry.ownSkillOnly).flatMap((entry) => (entry.bodies || []).filter((body) => body.derivedText && !body.readers?.length).map((body) => ({ source: `${entry.source} (${entry.text})`, text: body.derivedText })))
+    ...(lineEffects.lines || []).filter((entry) => entry.active && !entry.ownSkillOnly && !(entry.condition === "armorAtLeast" && entry.params?.exact)).flatMap((entry) => (entry.bodies || []).filter((body) => body.derivedText && !body.readers?.length).map((body) => ({ source: `${entry.source} (${entry.text})`, text: body.derivedText })))
   ]);
   // Oracle (§3.12): the combat resistances (the walk with the held conditional sources) against the record view with your held buffs.
   if (statOracle) for (const entry of resistances.entries || []) {
@@ -3369,6 +3420,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       if (changed) mechanics = collectMechanics();
     }
   }
+  // "+X% … Resistance when Armor is no lower than N" at the final Armor (src/armor-gates.js): in combat the combat Armor, on the town panel its own.
+  if (lineConditionState.combatArmor) settleArmorGates(resistances, { combat: lineConditionState.combatArmor.value, town: lineConditionState.combatArmor.townPanel });
   // The Empower / Warcry buff lines settled again once the line effects' derived lines are in (2026-10-27): a trait-derived "+X%
   // Empower Skill Effect" (Sage's Pungent Stimulant Salt) joins only now, after the early pass resolved the buff lines. Changed
   // lines replace the early ones before any damage ledger reads them (tests/hero-traits-b8.test.js).
@@ -6719,7 +6772,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       dealtTypes: hitDealtTypes(hit),
       scopeTypes: hitDealtTypes(hit, { chain: true }),
       // What the press rotation reads (pressRotation): the use model, the player's presses, the use time, the cooldown and the Charge cadence.
-      press: { model: hit.rate?.useModel, triggered: Boolean(hit.rate?.trigger), manualUsesPerSecond: hit.rate?.fullManualUsesPerSecond ?? hit.rate?.usesBySource?.manual ?? 0, useTimeSeconds: hit.rate?.effectiveUseTimeSeconds ?? null, cooldownSeconds: hit.rate?.effectiveCooldownSeconds ?? 0, demolisherEverySeconds: hit.rate?.demolisherEverySeconds ?? null, dps: hit.combat?.dps ?? 0 },
+      press: { model: hit.rate?.useModel, triggered: Boolean(hit.rate?.trigger), manualUsesPerSecond: hit.rate?.fullManualUsesPerSecond ?? hit.rate?.usesBySource?.manual ?? 0, useTimeSeconds: hit.rate?.effectiveUseTimeSeconds ?? null, cooldownSeconds: hit.rate?.effectiveCooldownSeconds ?? 0, demolisherEverySeconds: hit.rate?.demolisherEverySeconds ?? null, ...(hit.rate?.demolisherReadySeconds ? { demolisherReadySeconds: hit.rate.demolisherReadySeconds } : {}), dps: hit.combat?.dps ?? 0 },
       // Rumbling Thunder (census batch 2): the setup's uses per second (one True Body hit per use).
       usesPerSecond: hit.rate?.usesPerSecond || 0,
       // Census batch 4 (src/support-conditional-batch4.js): the setup's hits per second (Icebound Beam: Frostbitten's debuff stacks).
@@ -7084,17 +7137,22 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       const modeledHits = skillHits.filter((hit) => hit.modeled);
       const beamHits = activeNames.has("Scorching Beam") ? beamHitEvents(beamCastRate) : 0;
       const reapSources = damagePaths?.sustained?.reaping?.sources || theoretical.combat.reaping?.sources || [];
+      const consumptionNeeds = new Set(lineConditionState.consumption.agilityNeeds || []);
       facts.consumption = {
         mainUsesPerSecond: mainUsesPerSecond || 0,
         hitsPerSecond: beamHits + modeledHits.reduce((sum, hit) => sum + (hit.rate.hitsPerSecond || 0), 0),
         critHitsPerSecond: beamHits * Math.max(0, Math.min(100, beamCritical?.criticalChancePercent || 0)) / 100 + [...bySetup.values()].reduce((sum, item) => sum + item.critHitsPerSecond, 0),
         reapsPerSecond: reapSources.reduce((sum, source) => sum + (source.reapsPerSecond || 0), 0),
         wiltSuccessesPerSecond: ailments.wilt?.modeled ? ailments.wilt.combat?.successesPerSecond || 0 : 0,
+        // What an Agility gain's record needs beside the totals (2026-12-10, src/consumption-procs.js recordRowRate), only for a build whose gains read it.
+        ...(consumptionNeeds.has("nonCrit") ? { critEventsPerSecond: beamHits + modeledHits.reduce((sum, hit) => sum + (Number(hit.rate.critEventsPerSecond ?? hit.rate.hitsPerSecond) || 0), 0) } : {}),
+        ...(consumptionNeeds.has("tags") ? { hitsByTag: (() => { const out = {}; for (const hit of modeledHits) for (const tag of new Set(setups.find((setup) => setup.setupKey === hit.setupKey)?.tags || hit.profile?.tags || [])) out[tag] = (out[tag] || 0) + (hit.rate.hitsPerSecond || 0); if (beamHits) for (const tag of new Set(setups.find((setup) => setup.name === "Scorching Beam")?.tags || [])) out[tag] = (out[tag] || 0) + beamHits; return out; })() } : {}),
+        ...(consumptionNeeds.has("dot") ? { dotTicksPerSecond: ownEventSources.dot ? 30 : 0 } : {}),
         // The Regain pools (src/regain-model.js) a Regain spend reads (W10 step 4a, src/consumption-procs.js regainAgilitySpend).
         // A Regain lands on a hit event: a cast's hits land together, a channel's one per step, an area's one per tick of each part ("N ticks
         // (every X s over Y s)", the parse of src/tick-plain-skills.js areaEffects), a Combo cycle's one per step (the tick engine's hit records);
         // the beam's casts included.
-        ...(lineConditionState.consumption.regainSpend ? { regainPools: Object.fromEntries(Object.values(lineEffects.combat?.regain?.pools || {}).map((pool) => [pool.key, { active: Boolean(pool.active), ratePerSecond: Number(pool.ratePerSecond) || 0 }])),
+        ...(lineConditionState.consumption.regainSpend || consumptionNeeds.has("regain") ? { regainPools: Object.fromEntries(Object.values(lineEffects.combat?.regain?.pools || {}).map((pool) => [pool.key, { active: Boolean(pool.active), ratePerSecond: Number(pool.ratePerSecond) || 0 }])),
           hitEventsPerSecond: beamHits + modeledHits.reduce((sum, hit) => {
             const uses = Number(hit.rate.usesPerSecond) || 0, model = String(hit.rate.useModel || "");
             const perUse = hit.rate.terraDurationSeconds > 0 ? (hit.components || []).reduce((total, component) => total + (Number(String(component.hitsDetail ?? "").match(/^([\d.]+) ticks \(every [\d.]+ s over [\d.]+ s\)/)?.[1]) || 1), 0)

@@ -399,7 +399,7 @@ export function batch5Status(clause, full) {
     case "fissureCollapse": {
       if (!has(full.setupSupportNames, "Groundshaker: Frequent Quake (Magnificent)")) return s("Inactive", "needs Groundshaker: Frequent Quake on the same setup: only its Splits (285839, 895434) read label 3100272; without it the fissure explodes and nothing lingers to re-activate");
       const { seconds } = frequentQuakePulses(FREQUENT_QUAKE.lingerSeconds, FREQUENT_QUAKE.intervalSeconds, clause.durationPercent ?? 0);
-      return done(`${reading}: fissures held at a consuming cast = ${round(seconds)} s × fissures created per second, each re-activation one row-501 hit at +${clause.value}% additional; open question groundshaker-collapse`);
+      return done(`${reading}: the earlier fissures whose ${round(seconds)} s area is up at a consuming cast, counted on the casts' own frames, each re-activation one row-501 hit at +${clause.value}% additional; open question groundshaker-collapse`);
     }
     case "steepPerChance": return s("Inactive", "with Icy Blade: Hidden Edge the skill obtains no Steep Strike from Steep Strike chance; its other Steep Strike attempts (on Frozen enemies, on inflicting Freeze) are not modeled, so no modeled Steep Strike takes the bonus");
     case "steepForced": return done(clause.value ? "every attack is a Steep Strike (the Steep Strike share is 1)" : clause.chanceOnly ? "Steep Strike chance grants no Steep Strike: the share is 0 (penalty); the skill's Freeze-granted attempts are not modeled" : "no attack is a Steep Strike (the share is 0; penalty)");
@@ -585,8 +585,8 @@ export function applyBatch5ProfileEdits(profile, effects, { weapon = null, chain
   // after a Google AI Mode answer, research/google-ai-mode-answers-2026-12-02.md §5; research/collapse-fissures-2026-12-02.md): each cast that
   // consumes a Demolisher Charge re-activates every Frequent Quake fissure of this stone whose area is alive (the caster's shared bb array
   // 'dilie', whoseBB 5), one row-501 hit each at 100% (hit rule 104998: brother group −1, empty table) with +P1% additional Hit Damage
-  // (extraDamagePercent 0 + field 2600234, the DamageOrScale key). Held fissures at a consuming cast = the area's life × fissures created per
-  // second (src/skill-hit-model.js hitsFor `collapse`); the current cast's own fissure joins only after its spread, so it never counts. The
+  // (extraDamagePercent 0 + field 2600234, the DamageOrScale key). Held fissures at a consuming cast: one per earlier consuming cast within the
+  // area's life, on the casts' own frames (src/demolisher-charge-walk.js; src/skill-hit-model.js hitsFor `collapse`); the current cast's own fissure joins only after its spread, so it never counts. The
   // re-activated hit reads its CREATING cast's chain (research/obliterate-pulses-2026-12-03.md §5): only a consuming cast spawns the spreading
   // fissure (reaction_enhance), so every fissure's creating cast held the +P1% (the share is 1 by the gate). It is a fissure hit (tag 6101354,
   // Obliterate's enhancement of its creating cast), so it can inflict Deterioration at its own amount. The 0.3 s Interval is text only.
@@ -600,7 +600,7 @@ export function applyBatch5ProfileEdits(profile, effects, { weapon = null, chain
         lingerReactivation: { lingerSeconds: seconds, source: clause.source },
         extraAdditional: [...(fissure.extraAdditional || []), { source: clause.source, text: `+${clause.value}% additional Hit Damage for fissures activated by Collapse (field 2600234; Split 285839 reaction_modify_extra_attack)`, value: clause.value }],
         note: `Groundshaker: Collapse: each cast that consumes a Demolisher Charge re-activates every lingering fissure (${round(seconds)} s area at max spread) once: one row-501 hit each at 100% with +${clause.value}% additional Hit Damage` });
-      note(clause, `each consuming cast re-activates the fissures whose ${round(seconds)} s area is up (the area's life × fissures created per second), one row-501 hit each at +${clause.value}% additional`);
+      note(clause, `each consuming cast re-activates the fissures whose ${round(seconds)} s area is up (counted on the casts' own frames), one row-501 hit each at +${clause.value}% additional`);
     }
   }
   if (first("stationary")) {

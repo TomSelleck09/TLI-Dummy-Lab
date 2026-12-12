@@ -342,6 +342,8 @@ export function readCraftTargets(item, catalog = craftAffixesSs13) {
     if (item?.craftAffixLegendary?.[index] || storedTier === "L") { notCraftable.push({ index, id, label, reason: "a Vorax legendary line is grafted, not crafted" }); return; }
     if (!family) { notCraftable.push({ index, id, label, reason: `not in the craft pool of ${item?.base}` }); return; }
     if (storedTier === "0+") { notCraftable.push({ index, id, label, reason: "T0+ is not reachable by Craft or Affix Upgrade (corrosion only, open Q10)" }); return; }
+    // T8 and T9 roll only on dropped gear (no craft weight; src/craft-affix-catalog.js): never a craft target.
+    if (/^(?:[89]|1\d)$/.test(storedTier)) { notCraftable.push({ index, id, label, reason: "drop only" }); return; }
     const tierNumber = storedTier === "0" ? 0 : Number(storedTier);
     const craftTier = storedTier === "0" ? 1 : Number.isFinite(tierNumber) && tierNumber >= 1 ? Math.min(7, tierNumber) : 7;
     targets.push({ index, id, side, library: family.library, label, storedTier: storedTier || null, craftTier, needsUpgrade: storedTier === "0", family });

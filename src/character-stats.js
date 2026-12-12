@@ -11,6 +11,7 @@ import { NO_ENERGY_SHIELD_COMPENSATION } from "./sealed-mana-compensation.js";
 import { townResistanceEntries } from "./resistance-model.js";
 import { statPoolMode } from "./line-intake.js";
 import { compareStatReading } from "./stat-pool.js";
+import { itemsOfPiece, parseItemDefenceLine } from "./item-defence-lines.js";
 
 // Character stat totals: every plain "+X stat" line the build carries, summed by stat and
 // bucket whether or not it changes dummy damage. Input is the planner's own flattened
@@ -152,6 +153,9 @@ const RULES = [
   // "Your Max Energy Shield is fixed at 0" (No Loose Ends; game affix 103360004: node 336 sets attribute 1601 Max Energy Shield to p0):
   // the pool reads the fixed value whatever its lines add (src/effective-hp.js pool; 2026-11-05).
   rule("^Your Max Energy Shield is fixed at NUM$", (m) => [c("maxEnergyShield", "fixed", +m[1])]),
+  // "Your Evasion and Max Energy Shield are fixed at 0" (The Brave core Unwavering Fortress; game affix 113804: node 336 on 1601 and on 4002): both
+  // pools (12 T Groundshaker audit D2, 2026-12-12; the build's own in-game panel shows Shield 0, a Hero Ranking panel omits the mutated core).
+  rule("^Your Evasion and Max Energy Shield are fixed at NUM$", (m) => [c("evasion", "fixed", +m[1]), c("maxEnergyShield", "fixed", +m[1])]),
   // "Your Max Life is set to 100" (Magister core Shell, the Unwavering Fortress prism; game affix 103360006: the same node 336, on
   // attribute 1001 Max Life): the fixed value (10 T claim audit G3a, 2026-11-09; the town panel reads Total Life 100).
   rule("^Your Max Life is set to NUM$", (m) => [c("maxLife", "fixed", +m[1])]),
@@ -396,6 +400,8 @@ const TOWN_HELD_CONDITIONS = {
   perStat: () => true,
   dualWielding: () => true,
   shield: () => true,
+  // "… when Armor is no lower than N" (records 222266304, 692404, 103214; src/armor-gates.js): at the town panel's own Armor.
+  armorAtLeast: (entry, modifierTexts, planner) => Boolean(entry.params?.exact) && Number(planner?.lineEffects?.state?.combatArmor?.townPanel) >= entry.params.value,
   // "For every Active <Type> Skill equipped" (Keen Intellect, record 17517624 / node 208): the equipped skills, met in town. Only an entry whose
   // bodies no damage reader takes (its Defensive "+13% additional Max Mana"; Rosa bug report check 2026-12-07), as the combat fold reads it
   // (src/static-held-stats.js): the clauses with readers stay with their combat readers.
@@ -413,7 +419,7 @@ export function heldConditionalStatLines(planner) {
   const lines = [];
   for (const entry of planner?.lineEffects?.lines || []) {
     const town = TOWN_HELD_CONDITIONS[entry?.condition];
-    if (!town || !entry.active || !town(entry, modifierTexts)) continue;
+    if (!town || !entry.active || !town(entry, modifierTexts, planner)) continue;
     for (const { item, contributions } of heldEntryBodies(entry)) {
       lines.push({ text: item.derivedText, source: `${entry.source} (${entry.text}: ${entry.conditionText})`, origin: entry.origin, multiplier: 1, contributions, heldCondition: entry.condition });
     }
@@ -475,13 +481,6 @@ export function heldConditionalPoolExtra(lineEffects, statKey, { skipTownHeld = 
   return out;
 }
 
-const CHEST_DEFENSE = /^\+?(\d+(?:\.\d+)?)% (additional )?Defense gained from Chest Armou?r$/i;
-// "+X% Chest Armor Defense" / "-X% Helmet Defense" (Dual Kismet: Headless, set 100350725; the set's rows are not in the extracted
-// tables): an increase on that item's own Armor, Evasion and Energy Shield, in the same pool as its local "+X% gear" lines and
-// "Defense gained from Chest Armor" (10 T claim audit G3c, 2026-11-09: the town panel's Energy Shield 40,093 needs the chest's
-// 501 × (1 + 48% + 100% + 100%); inferred from that fit).
-const SLOT_DEFENSE = /^([+-]\d+(?:\.\d+)?)% (Chest Armou?r|Helmet) Defense$/i;
-const SLOT_DEFENSE_SLOTS = { "chest armor": "chest", "chest armour": "chest", helmet: "helmet" };
 const emptyTotal = (key) => ({ ...describeStat(key), flat: 0, increased: 0, additional: 1, gearFlat: 0, gearIncreased: 0, base: 0, sources: [], gearItems: new Map() });
 
 const statUnitOf = (key) => describeStat(key).unit;
@@ -526,19 +525,14 @@ export function characterStatTotals(planner, options = {}) {
   const statIntake = options.intake ?? null;
   // A Dual Kismet's effects apply once even with both copies on the pact page.
   const dualSeen = new Set();
-  const chestDefense = [];
+  const itemDefence = [];
   for (const line of lines) {
-    // "+X% (additional) Defense gained from Chest Armor" (The Brave (3,4); game affixes 810999 / 200000244: node 321 on the item's
-    // attributes 4001 / 4002 / 1601, mod 3 / 4, condition 221 slot 4): the chest's own Armor, Evasion and Energy Shield, like that item's
-    // own "+X% gear Armor" lines (2026-11-09, 25 T gap 3: the town panel's Total Armor 223,851 needs the Rag's 5,328 × 1.4).
     const dual = line.origin === "kismet" && String(line.source).match(/Dual Kismet: (.+)$/)?.[1];
     if (dual) { const key = `${dual}|${line.text}`; if (dualSeen.has(key)) continue; dualSeen.add(key); }
-    const clean = String(line.text || "").replace(/\s+/g, " ").trim();
-    const lineMultiplier = Number.isFinite(line.multiplier) ? line.multiplier : 1;
-    const chest = clean.match(CHEST_DEFENSE);
-    if (chest) { chestDefense.push({ line, slot: "chest", value: Number(chest[1]) * lineMultiplier, additional: Boolean(chest[2]) }); continue; }
-    const slotDefense = clean.match(SLOT_DEFENSE);
-    if (slotDefense) { chestDefense.push({ line, slot: SLOT_DEFENSE_SLOTS[slotDefense[2].toLowerCase()], value: Number(slotDefense[1]) * lineMultiplier, additional: false }); continue; }
+    // A line that writes a defence on one equipped item ("+X% (additional) Defense gained from Chest Armor", "… from Shield", …; node 321,
+    // src/item-defence-lines.js): applied to that item's own defences after the loop.
+    const ownDefence = parseItemDefenceLine(line.text);
+    if (ownDefence) { itemDefence.push({ line, ...ownDefence, value: ownDefence.value * (Number.isFinite(line.multiplier) ? line.multiplier : 1) }); continue; }
     // A panel-state line states its own contribution (the conditional "+X% additional Elixir Skill Effect": src/elixir-model.js).
     // Dual Kismet: Hatch Out's "+30% Sealed Mana Compensation when you have no Energy Shield" (game affix 916287744): the planner's gate
     // (src/sealed-mana-compensation.js, planner.aura.pageSealedManaCompensation) settles it; its Aura levels are not a panel stat.
@@ -575,18 +569,16 @@ export function characterStatTotals(planner, options = {}) {
       total.sources.push({ source: line.source, origin: line.origin, text: line.text, bucket: item.bucket, value });
     }
   }
-  // The chest's own defences take the "Defense gained from Chest Armor" lines (above), as that item's local %; a slot-named Defense line
-  // ("+100% Chest Armor Defense", "-50% Helmet Defense") its item's.
-  const slotItem = (slot) => (planner?.equipment?.candidateItems || []).find((item) => item.slot === slot && !(planner?.state?.disabledEquipmentSlots || []).includes(slot));
-  for (const { line, slot, value, additional } of chestDefense) {
+  // The item-own defence lines (above): an increased one sums with that item's local % lines, an additional one is its own factor; on each
+  // item the line names that has the defence. A line no equipped item takes (no Shield held, no such defence on it) stays unmatched.
+  for (const { line, pieces, stats, value, additional } of itemDefence) {
     let applied = false;
-    const chestItem = slotItem(slot);
-    for (const key of ["armor", "evasion", "maxEnergyShield"]) {
+    for (const item of pieces.flatMap((piece) => itemsOfPiece(piece, planner))) for (const key of stats) {
       const total = totals.get(key);
-      const gear = chestItem && total?.gearItems.get(chestItem.name);
+      const gear = total?.gearItems.get(item.name);
       if (!gear?.flat) continue;
       if (additional) gear.additional = (gear.additional ?? 1) * (1 + value / 100); else gear.increased += value;
-      total.sources.push({ source: line.source, origin: line.origin, text: line.text, bucket: additional ? "gearAdditional" : "gearIncreased", value, item: chestItem.name });
+      total.sources.push({ source: line.source, origin: line.origin, text: line.text, bucket: additional ? "gearAdditional" : "gearIncreased", value, item: item.name });
       applied = true;
     }
     if (!applied) unmatched.push(line);

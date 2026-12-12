@@ -9,6 +9,7 @@ import { MAX_RESISTANCE_DEFAULT_PERCENT, MAX_RESISTANCE_HARD_CAP_PERCENT } from 
 import { withoutSlateCoreName } from "./granted-core-lines.js";
 import { slateTalentLines } from "./nether-king-authority.js";
 import { splitCondition } from "./line-conditions.js";
+import { armorGateClause } from "./armor-gates.js";
 import { statAt, townStatReader } from "./stat-pool.js";
 
 const elements = ["Fire", "Cold", "Lightning", "Erosion"];
@@ -49,7 +50,8 @@ export function joinedResistanceParts(text) {
 }
 const perResistanceClause = (text) => normalizePercentageText(String(text || "")).replace(/^.*:\s*/, "").replace(/^\[[^\]]+\]\s*/, "").trim().match(PER_RESISTANCE_LINE);
 
-/** @param {object} p `armorPool`: () => the character's total Armor; without it the per-Armor lines stay in `unsupported`. */
+/** @param {object} p `armorPool`: () => the character's total Armor; without it the per-Armor lines stay in `unsupported`. `gateArmorPool`: () => the
+ *   town Armor with the town Auras, for the "when Armor is no lower than N" lines (src/armor-gates.js; settled again by settleArmorGates). */
 // `traitLines`: the hero's trait lines (planner.modifierTexts origin "trait"), so a plain trait resistance line counts (Gemma –
 // Ice-Fire Embrace's "+10% Fire and Cold Resistance"; wiring fix W6b, 2026-11-03).
 // The walk (collectResistanceSources) and its reduction (resistancesFromSources) are apart (unification step 2, slice 2.13): the planner registers
@@ -59,7 +61,7 @@ export function calculateResistances(options = {}) {
 }
 
 /** The resistance walk: gear, talents with their prisms, cores, slates, memories, traits, the pact totals and nodes, the Auras: { sources, unsupported, conversions }. */
-export function collectResistanceSources({ equipment, talents = [], slates = [], memories, pact, pactState = {}, talentState = {}, aura, armorPool = null, traitLines = [] } = {}) {
+export function collectResistanceSources({ equipment, talents = [], slates = [], memories, pact, pactState = {}, talentState = {}, aura, armorPool = null, gateArmorPool = null, traitLines = [] } = {}) {
   const sources = [], unsupported = [], conversions = [];
   const add = (text, source, multiplier = 1, capsOnly = false) => {
     for (const clause of String(text || "").split(/\n|\||;|\s+·\s+/)) {
@@ -75,6 +77,14 @@ export function collectResistanceSources({ equipment, talents = [], slates = [],
         const armor = Math.max(0, Number(armorPool()) || 0);
         const total = Math.min(Number(cap), Number(value) * multiplier * armor / Number(every));
         sources.push({ source, text: normalizePercentageText(clause).replace(/^.*:s*/, "").trim(), ...parseResistanceModifier(`${value}% ${kind} Resistance`), value: total, armorRead: { armor, every: Number(every), cap: Number(cap), kind } });
+        continue;
+      }
+      // "+18% Elemental and Erosion Resistance when Armor is no lower than 80000" (record 222266304: 5741 and 5401 mod 1 behind gate 300 on Armor):
+      // held at the Armor known here; 0 while it is below, and settled again once the combat Armor is known.
+      const gate = !capsOnly && gateArmorPool ? armorGateClause(clause) : null, gated = gate ? parseResistanceModifier(gate.body) : null;
+      if (gated) {
+        const armor = Math.max(0, Number(gateArmorPool()) || 0), full = gated.value * multiplier;
+        sources.push({ source, text: normalizePercentageText(clause).trim(), ...gated, value: armor >= gate.required ? full : 0, armorGate: { armor, required: gate.required, full } });
         continue;
       }
       const parsed = parseResistanceModifier(clause);
@@ -214,10 +224,35 @@ export function applyCombatResistanceSources(resistances, items = []) {
   return added;
 }
 
+/**
+ * The "when Armor is no lower than N" sources at the final Armor (src/planner.js, after the combat Armor is rebuilt): each counts where its gate
+ * holds, in combat at `combat` Armor and on the town panel at `town` Armor; one that holds on one side only is marked `combat` (combat only) or
+ * `townOnly`. The entries are rebuilt when a source changed. Returns whether one did.
+ */
+export function settleArmorGates(resistances, { combat = 0, town = 0 } = {}) {
+  let changed = false;
+  for (const item of resistances?.sources || []) {
+    if (!item.armorGate) continue;
+    const { required, full } = item.armorGate, inCombat = combat >= required, inTown = town >= required;
+    const value = inCombat || inTown ? full : 0;
+    if (item.value === value && Boolean(item.combat) === (inCombat && !inTown) && Boolean(item.townOnly) === (inTown && !inCombat)) continue;
+    item.value = value;
+    delete item.combat; delete item.townOnly;
+    if (inCombat && !inTown) item.combat = true;
+    if (inTown && !inCombat) item.townOnly = true;
+    changed = true;
+  }
+  if (changed) {
+    resistances.sources = withConversions(resistances.sources, resistances.conversions || []);
+    resistances.entries = resistanceEntries(resistances.sources.filter((source) => !source.townOnly));
+  }
+  return changed;
+}
+
 /** The town panel's entries: the build's own resistance sources without the combat-held ones (the same entries when there are none). */
 export function townResistanceEntries(resistances) {
   const entries = resistances?.entries || [];
-  if (!(resistances?.sources || []).some((source) => source.combat)) return entries;
+  if (!(resistances?.sources || []).some((source) => source.combat || source.townOnly)) return entries;
   return resistanceEntries(withConversions(resistances.sources.filter((source) => !source.combat), resistances.conversions || []));
 }
 
@@ -280,7 +315,7 @@ export function townResistanceEntriesAt(planner, site) {
     legacy: () => townResistanceEntries(resistances),
     pooled: () => {
       const read = reader.read("resistance", { layers: ["townWalk"], context: "town" }).items;
-      return { value: read.length === (resistances.sources || []).length ? resistances.entries || [] : resistanceEntries(withConversions(read, resistances.conversions || [])), readings: read.map((item) => resistanceReading("townWalk", item)) };
+      return { value: read.length === (resistances.sources || []).length && !read.some((source) => source.townOnly) ? resistances.entries || [] : resistanceEntries(withConversions(read, resistances.conversions || [])), readings: read.map((item) => resistanceReading("townWalk", item)) };
     }
   });
 }

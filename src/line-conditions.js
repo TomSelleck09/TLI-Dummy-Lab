@@ -735,6 +735,10 @@ const LINE_RULES = [
   [new RegExp(`^(Adds \\d+(?:\\.\\d+)? - \\d+(?:\\.\\d+)? (?:Physical|Fire|Cold|Lightning|Erosion) Damage(?: to (?:Attacks and Spells|Attacks|Spells))?) per (\\d+) Armor$`), (m) => ({ body: m[1], key: "perArmor", params: { every: num(m[2]) } })],
   // Unbreakable Armor (game recipe 918454528: gate 300, the rounded Armor attr 4001 ≥ p0).
   [new RegExp(`^(.+?) when having at least ${N} Armor$`), (m) => ({ body: m[1], key: "armorAtLeast", params: { value: num(m[2]) } })],
+  // "… when Armor is no lower than N" / "When Armor is no lower than N, …" (records 222266304, 692404, 103214: gate 300 on Armor, not rounded;
+  // src/armor-gates.js): plain stat bodies no damage reader takes.
+  [new RegExp(`^(.+?) when Armor is no lower than ${N}$`), (m) => ({ body: m[1], key: "armorAtLeast", params: { value: num(m[2]), exact: true } })],
+  [new RegExp(`^When Armor is no lower than ${N} ?, (.+)$`), (m) => ({ body: m[2], key: "armorAtLeast", params: { value: num(m[1]), exact: true } })],
   // Passing of Time (236213264: a 4 s buff per ailment / crowd control type inflicted, trigger 1000160 per type): one factor per type
   // (multiplies), the dummy's ailment and crowd control types (src/enemy-ailments.js, src/combat-states.js; Frostbite and Freeze count
   // once each). Time of Vow's "… the enemy has" is not this: 785515904 writes on the enemy (2026-10-31, src/legendary-line-status.js).
@@ -1111,7 +1115,7 @@ function resolveKey(condition, state) {
       return steps > 0 ? on(`Armor ${round(armor)} (${armorLabel(state)}) ÷ ${params.every} = ${round(raw)}${steps < raw ? `, capped at +${params.cap}%` : ""}`, { factor: steps }) : off(`Armor ${round(armor)}: none`);
     }
     case "armorAtLeast": {
-      const armor = Math.round(combatArmorValue(state));
+      const armor = params.exact ? combatArmorValue(state) : Math.round(combatArmorValue(state));
       return armor >= params.value ? on(`Armor ${armor} (${armorLabel(state)}) ≥ ${params.value}`) : off(`Armor ${armor} (${armorLabel(state)}) < ${params.value}`);
     }
     case "ailmentOrCcTypes": {

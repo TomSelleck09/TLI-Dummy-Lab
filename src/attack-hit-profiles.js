@@ -18,6 +18,7 @@ const text = (note) => ({ basis: "text", note });
 const provisional = (note) => ({ basis: "provisional", note });
 const restriction = (text) => weaponRestriction(text);
 const ownSpeed = { additionalPercent: 100, source: "Skill text: +100% additional Attack Speed for this skill" };
+// Restored only while none is held, from the cast that spent the last one (src/demolisher-charge-walk.js).
 const DEMOLISHER = { everySeconds: 3, source: "Reference data: the skill gains Demolisher Charge once every 3 s" };
 const SHOTGUN_NOTE = (count, factor, reach = "all") => shotgunProfileNote(count, factor, reach);
 // Thunder Focus charges 5 Focus Pts per 2 m moved; standing still on the dummy it never triggers. The user's best-case policy

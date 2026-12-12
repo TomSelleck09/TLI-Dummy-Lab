@@ -17,7 +17,7 @@ import { normalizePlannerState } from "./planner-state.js";
 import { validatePlannerState } from "./state-validation.js";
 import { rareBaseByGameId, rareBaseByName } from "./rare-base-lookup.js";
 import { baseAffixTiersSs13 } from "./data/gear/base-affixes-ss13.generated.js";
-import { craftAffixesSs13 } from "./data/gear/craft-affixes-ss13.generated.js";
+import { craftAffixCatalog } from "./craft-affix-catalog.js";
 import { corrodedLinesFor } from "./legendary-corroded-lines.js";
 import { legendaryEntriesNamed, legendaryEntryForGameKey } from "./legendary-catalog.js";
 import { legendaryAffixIdsSs14 } from "./data/gear/legendary-affix-ids-ss14.generated.js";
@@ -699,7 +699,7 @@ function resolveRareItem(tob, idsItem, report, label) {
   let base = byGameId && sameName(byGameId.name, craft.base || tob.name) ? byGameId : null;
   const how = base ? "id" : "text";
   if (!base) base = rareBaseByName(craft.base || tob.name, craft.type || null) || rareBaseByName(craft.base || tob.name);
-  if (!base || !craftAffixesSs13[base.type]) return null;
+  if (!base || !craftAffixCatalog[base.type]) return null;
   tally(report, "items", how);
   const used = new Set();
   const take = (text) => {
@@ -742,7 +742,7 @@ function resolveRareItem(tob, idsItem, report, label) {
     const options = [
       ...towerSequencesSs13.filter((entry) => entry.weaponType === base.type).map((entry) => ({ group: "tower", key: `tower|${entry.id}`, template: entry.modifier, entry })),
       ...Object.keys(tierTable).map((template) => ({ group: "base", key: `base|${template}`, template, tier: String(tierTable[template]) })),
-      ...["prefix", "suffix"].flatMap((group) => (craftAffixesSs13[base.type]?.[group] || []).flatMap((family) => family.tiers.slice().sort((a, b) => tierRank(a.tier) - tierRank(b.tier)).map((tier) => ({ group, key: `${group}|${family.id}`, family, template: tier.template, tier: tier.tier }))))
+      ...["prefix", "suffix"].flatMap((group) => (craftAffixCatalog[base.type]?.[group] || []).flatMap((family) => family.tiers.slice().sort((a, b) => tierRank(a.tier) - tierRank(b.tier)).map((tier) => ({ group, key: `${group}|${family.id}`, family, template: tier.template, tier: tier.tier }))))
     ];
     lines.forEach((_, start) => {
       for (const length of [3, 2, 1]) {
@@ -992,7 +992,7 @@ function resolveVoraxItem(tob, report, label, idMap = null) {
 function craftTierLevelNote(item, label, report) {
   if (item.rarity !== "rare" && item.rarity !== "vorax") return;
   const mode = item.rarity === "vorax" ? "vorax" : "rare";
-  const groups = mode === "vorax" ? voraxCraftingSs13.affixes[item.base] : craftAffixesSs13[item.base];
+  const groups = mode === "vorax" ? voraxCraftingSs13.affixes[item.base] : craftAffixCatalog[item.base];
   const families = [...(groups?.prefix || []), ...(groups?.suffix || [])];
   const out = [];
   (item.craftAffixFamilyIds || []).forEach((familyId, index) => {

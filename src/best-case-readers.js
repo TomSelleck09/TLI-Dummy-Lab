@@ -1,0 +1,101 @@
+// What a best-case switch moves on a build, named for its Config row and the recount assumptions (src/planner.js bestCaseAssumptions): the
+// lines, supports and skills that read "Hit or blocked recently", Regain events, Moved recently, Mobility Skill used recently, the dummy's Mark
+// and returning projectiles. Read only from facts the switch itself does not change (the lines and supports, the Block and Evade chance, the
+// Regain amounts), so a row stays listed when it is switched off (bug report 2026-12-12: "Hit or blocked recently" was read from the block
+// model's applied lines, which the switch empties).
+import { BLOCKED_RECENTLY_LINE } from "./block-model.js";
+import { HIT_GAIN } from "./blessing-model.js";
+import { DEFLECTION_SOURCES } from "./carino-traits.js";
+import { LUCKY_DAMAGE_PATTERNS } from "./lucky-damage.js";
+import { PARALYSIS_ON_BLOCK_LINE } from "./combat-states.js";
+import { normalizePercentageText } from "./percentage-text.js";
+
+const clausesOf = (line) => String(line.text ?? "").split(/\s*\|\s*|\s+·\s+|\r?\n/).map((text) => normalizePercentageText(text).replace(/\s+/g, " ").trim()).filter(Boolean);
+const ownClauses = (planner) => (planner.modifierTexts || []).filter((line) => line && line.origin !== "derived" && !line.lineEffect).flatMap((line) => clausesOf(line).map((text) => ({ source: line.source, text })));
+const named = (items) => items.map((item) => `${item.source}: ${item.text}`);
+const unique = (items) => [...new Set(items)];
+// The enabled supports of the active setups, and their classified clauses (planner.supportEffects).
+const activeSetups = (planner) => (planner.activation?.setups || []).filter((setup) => setup.enabled !== false && (!planner.activation.activeNames || planner.activation.activeNames.has(setup.name)));
+const supportClauses = (planner) => activeSetups(planner).flatMap((setup) => (planner.supportEffects?.[setup.setupKey]?.clauses || []).map((clause) => ({ ...clause, skill: setup.name })));
+const namedClauses = (items) => items.map((clause) => `${clause.skill} / ${clause.support}: ${clause.text}`);
+const resolverLines = (planner, key) => named((planner.lineEffects?.lines || []).filter((line) => line.condition === key));
+const DEFLECTION_ON_HIT = new Set(["hitRecently", "notHitRecently"]);
+
+/** The lines that read Regain events: "if you have Regained …", "When Regaining …", and an Agility Blessing gain or spend on Regaining that a consumption core reads (the hit pass then keeps the Regain pools). */
+function regainReaderLines(planner) {
+  const lines = named((planner.lineEffects?.lines || []).filter((line) => line.condition === "regained" || /^When Regaining\b/i.test(line.text || "")));
+  if (planner.hitRateFacts?.consumption?.regainPools) lines.push(...named(ownClauses(planner).filter(({ text }) => /\bRegaining\b/i.test(text))));
+  return unique(lines);
+}
+
+/** Everything Regain events move: those lines, and the Life Regain that refills a current-Life drain (Life lost readers) or the Life balance's consumes. */
+export function regainReaders(planner) {
+  const state = planner.lineEffects?.state || {}, lines = regainReaderLines(planner);
+  if (Number(planner.lineEffects?.combat?.regain?.pools?.life?.uncappedPercent) > 0) {
+    if (state.lifeLostDrain && state.lifeLostReaders) lines.push(`${state.lifeLostDrain.sources.join(", ")}: the drain on current Life, refilled by Life Regain (Life lost)`);
+    if (consumesCurrentLife(planner)) lines.push("Life balance: the current Life consumed, refilled by Life Regain");
+  }
+  return lines;
+}
+
+/** The build consumes a share of current Life (the Life balance's subject, src/life-balance.js). */
+export function consumesCurrentLife(planner) {
+  const consumption = planner.lineEffects?.state?.resourceConsumption;
+  return Boolean(planner.lineEffects?.state?.lifeBalance?.settled || consumption?.attackConsume || consumption?.skillConsume || consumption?.spiritConsume || (consumption?.skills || []).some((skill) => skill.currentLifePercent > 0));
+}
+
+/** Moved recently: "if you have recently moved …" lines and Big Stride's window after moving. */
+export const movedReaders = (planner) => unique([...resolverLines(planner, "movedRecently"), ...namedClauses(supportClauses(planner).filter((clause) => clause.kind === "guaranteedAfterMoving"))]);
+
+const MOBILITY_USE_LINES = [/^Creates an Arena after using a Mobility Skill\b/i, /^Triggers Lv\. ?\d+ .+ when using an? (?:Attack )?Mobility Skill\b/i, /\bfor every Mobility Skill cast recently\b/i];
+/** Mobility Skill used recently: "after using Mobility Skills" lines, Blessings and Pure Heart gained on the use, the Arena and item triggers on it, Periodic Burst and Psychic Surge. */
+export function mobilityReaders(planner) {
+  const mobility = new Set(planner.lineEffects?.state?.mobilitySkillNames || []);
+  return unique([
+    ...resolverLines(planner, "mobility"),
+    ...(planner.blessings?.entries || []).flatMap((blessing) => (blessing.gainSources || []).filter((source) => /Mobility Skill/i.test(source.text || "")).map((source) => `${blessing.name} Blessing from ${source.source}`)),
+    // Pure Heart (src/pure-heart.js): gained on Attack Mobility Skill use, held at max stacks.
+    ...(planner.pureHeart?.gainSources || []).map((source) => `${source.source}: ${source.text} (${planner.pureHeart.active ? `Pure Heart held at ${planner.pureHeart.stacks} stacks${planner.pureHeart.damageApplies ? `, ×${Math.round(planner.pureHeart.factor * 1e6) / 1e6} additional Attack Damage on attack hits` : `; ${planner.pureHeart.damageReason}`}` : `Pure Heart inactive: ${planner.pureHeart.reason}`})`),
+    ...named(ownClauses(planner).filter(({ text }) => MOBILITY_USE_LINES.some((pattern) => pattern.test(text)))),
+    ...namedClauses(supportClauses(planner).filter((clause) => mobility.has(clause.skill) && ((clause.support === "Periodic Burst" && clause.kind === "speed") || clause.kind === "psychicSurge")))
+  ]);
+}
+
+/** The dummy's Mark held by a support's own hits: Target Projection's Enhanced Mark and its "to Marked enemies" line. */
+export const markReaders = (planner) => unique(namedClauses(supportClauses(planner).filter((clause) => clause.condition === "markedByOwnHits" || clause.kind === "enhancedMark")));
+
+/** Stray Bird's Return on a build with a modeled Projectile hit (Carino's Evil Ouroboros has its own row, src/hero-trait-modules.js). */
+export function returningReaders(planner) {
+  if (planner.lineEffects?.state?.carino?.returning) return [];
+  const projectile = new Set(activeSetups(planner).filter((setup) => (setup.tags || []).includes("Projectile")).map((setup) => setup.setupKey));
+  if (!(planner.skillHits || []).some((hit) => hit.modeled && projectile.has(hit.setupKey))) return [];
+  return unique(named(ownClauses(planner).filter(({ text }) => /^Normal Projectiles will return after reaching their max range\b/i.test(text))));
+}
+
+/** The modeled lines and skills that read "Hit or blocked recently", as "source: text", switched on or off alike. */
+export function hitRecentlyReaders(planner) {
+  const state = planner.lineEffects?.state || {}, block = planner.block || {};
+  const canBlock = [block.attackChance, block.spellChance, state.blockChance?.attack, state.blockChance?.spell].some((chance) => Number(chance) > 0);
+  const clauses = ownClauses(planner), uses = [];
+  // "… if you have Blocked recently" (the block model's damage and Critical Strike Rating lines, the line resolver's bodies) and Paralysis on
+  // Blocking: they need Block chance, switched on or off.
+  if (canBlock) uses.push(...named(clauses.filter(({ text }) => BLOCKED_RECENTLY_LINE.test(text) || PARALYSIS_ON_BLOCK_LINE.test(text))));
+  // The line resolver's conditions (src/line-conditions.js). A "not hit recently" line has the "Hit recently" choice in automatic mode.
+  const manual = planner.state?.combat?.conditionMode === "manual";
+  uses.push(...named((planner.lineEffects?.lines || []).filter(({ condition }) => condition === "hitByEnemy" || (condition === "notHitRecently" && manual) || (condition === "blockedRecently" && canBlock) || (condition === "evadedRecently" && Number(state.evadeChance) > 0))));
+  // Blessings gained when hit, and when Blocking.
+  for (const blessing of planner.blessings?.entries || []) for (const source of blessing.gainSources || []) {
+    if (HIT_GAIN.test(source.text || "") || (canBlock && /^(?:Blocked recently enabled|Requires blocking)/.test(source.condition || ""))) uses.push(`${blessing.name} Blessing from ${source.source}`);
+  }
+  // Regain events whose pool is missing Life / Energy Shield only because you are hit (no self-drain; src/regain-model.js).
+  const pools = Object.values(planner.lineEffects?.combat?.regain?.pools || {});
+  if (pools.some((pool) => pool.uncappedPercent > 0 && pool.intervalSeconds > 0 && !pool.drainedBy.length)) uses.push(...regainReaderLines(planner));
+  // Deflection gained while hit (or not hit) recently, where a line reads Deflection (Carino – Lethal Flash, Hanging Bird).
+  if (state.carino?.deflection || clauses.some(({ text }) => LUCKY_DAMAGE_PATTERNS.deflectionLucky.test(text))) {
+    uses.push(...named(clauses.filter(({ text }) => DEFLECTION_SOURCES.some((rule) => DEFLECTION_ON_HIT.has(rule.kind) && rule.pattern.test(text)))));
+  }
+  // Barrier Burst is cast upon taking damage; Rosa's Repent to the Light stacks its Block Ratio per Block.
+  for (const hit of planner.skillHits || []) if (hit.itemMainSkill?.kind === "barrierBurst") uses.push(`${hit.itemMainSkill.item || "Item"}: Barrier Burst, cast upon taking damage`);
+  if (state.rosa?.chariot?.repent?.on) uses.push(...named(clauses.filter(({ text }) => /^Gains Repent to the Light\b/i.test(text))));
+  return unique(uses);
+}

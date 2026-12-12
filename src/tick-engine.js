@@ -506,6 +506,7 @@ function createWorld(spec, frames, trace) {
     actions: byActor(spec.actions).map((item) => ({ spec: item, phase: null, carried: 0, endFrame: null, step: null, readySince: null, cooldown: item.cooldown ? newCooldown(item.cooldown) : null, presses: 0, uses: 0, timeline: item.timeline ? timelineByFrame(item.timeline) : null })),
     queues: new Set(), queueOrder: spec.queueOrder ?? "ready", queueEnds: new Map(), queueLast: new Map(),
     periodics: byActor(spec.periodics).map((item) => ({ spec: item, gate: newGate(), fires: 0 })),
+    gauges: byActor(spec.gauges).map((item) => ({ spec: item, progress: item.initial ?? 0, fires: 0 })),
     triggers: byActor(spec.triggers).map((item) => ({ spec: item, gate: newGate(), cooldown: item.cooldown ? newCooldown(item.cooldown) : null, fires: 0 })),
     accumulators: new Map(), buffTicks: new Map(), buffExpiries: new Map(), buffWindowTicks: new Map(),
     dotSpecs: new Map([...(spec.dots || []), ...(spec.ailments || [])].map((item) => [item.key, item])),
@@ -1112,6 +1113,10 @@ function fireEffects(world, effects = [], origin) {
         note(world, "buff", { buff: effect.buff, stacks, by: origin });
         break;
       }
+      case "whenBuff":
+        // Effects only while a buff is held (a cast that finds a charge, before it spends it).
+        if (buffStacks(world, effect.buff) > 0) fireEffects(world, effect.effects, origin);
+        break;
       case "consume": {
         // A charge spent: the stacks go down at once, the timers of the rest stay.
         const buff = world.buffs.get(effect.buff);
@@ -1315,6 +1320,17 @@ const STAGES = {
       periodic.fires += 1;
       note(world, "periodic", { periodic: periodic.spec.key });
       fireEffects(world, periodic.spec.effects, periodic.spec.label || periodic.spec.key);
+    }
+    // A resource that restores only while none of it is held (a Demolisher Charge; SS14 client 0x141f3edb0, one update a frame, clamped at one):
+    // held, or gained on another event meanwhile, its progress is void; spent in a frame's damage stage, it restores from the next frame on.
+    for (const gauge of world.gauges) {
+      if (buffStacks(world, gauge.spec.buff) > 0) { gauge.progress = 0; continue; }
+      gauge.progress += Math.max(0, resolve(gauge.spec.perFrame, world));
+      if (gauge.progress < 1 - 1e-9) continue;
+      gauge.progress = 0;
+      gauge.fires += 1;
+      note(world, "gauge", { gauge: gauge.spec.key });
+      fireEffects(world, [{ kind: "buff", buff: gauge.spec.buff, seconds: Infinity, stacks: 1, maxStacks: 1 }], gauge.spec.label || gauge.spec.key);
     }
   },
   // 5. Skill: advance phases, fire events.
@@ -1557,6 +1573,8 @@ export const firstHitTimeline = (run) => ({ ...run, firstDamageSeconds: Number.i
  * @param {object[]} [spec.triggers] a skill fired by a fixed node when it is ready: { key, label, actor, intervalSeconds, cooldown, effects }
  * @param {object[]} [spec.periodics] fixed-interval nodes: { key, label, actor, intervalSeconds (number or world => number), startFrame,
  *   requiresBuff, effects }
+ * @param {object[]} [spec.gauges] a held buff that restores only while it is not held: { key, label, actor, buff, perFrame (the part of one restored a
+ *   frame, number or world => number), initial (1: held at engagement) }
  * @param {object[]} [spec.dots] { key, path } (the path's value is its DPS)
  * @param {object[]} [spec.ailments] { key, path (null: no damage of its own, a chain another path reads), stacking ("shared" | "independent"),
  *   seconds; shared: retainedBase (n successes → the run's base), or retainedOf(counts per stream) with topCount, or store (a held store:
@@ -1582,7 +1600,7 @@ export const firstHitTimeline = (run) => ({ ...run, firstDamageSeconds: Number.i
  * Effects: { kind: "hit", path, count, weight (a use's share, for the trace), onHit, landings (a Minion hit's landings for the trigger bus, W10 step 3c) } | { kind: "event", effects } | { kind: "buff", buff, seconds, stacks, maxStacks, layered (each gain its own layers and timers, the oldest out at the cap: the Blessings) } |
  * { kind: "dot", dot, seconds } | { kind: "collect", collector, value, seconds (an entry's own life; default the collector's window) } | { kind: "delay", seconds, effects } |
  * { kind: "chance", key, probability, gate: { fixedSeconds }, requiresAny: [buff], unlessCollector, requiresCollector, effects } | { kind: "reduceCooldowns", seconds } |
- * { kind: "use", event, units } (a skill use for the trigger bus, W10 step 3b) | { kind: "consume", buff, stacks } | { kind: "ailment", ailment, key, chance, notActiveChance, attempts, stream, stacks, value, reapUses: [reap key] } |
+ * { kind: "use", event, units } (a skill use for the trigger bus, W10 step 3b) | { kind: "consume", buff, stacks } | { kind: "whenBuff", buff, effects } (only while the buff is held) | { kind: "ailment", ailment, key, chance, notActiveChance, attempts, stream, stacks, value, reapUses: [reap key] } |
  * { kind: "reapUse", reap } | { kind: "area", area, checks: [frame offsets], lifeFrames, layerFrames, effects, readd, removalTicks } (a buff area replacing the previous
  *   one of its key: `effects` at its creation, `readd` at each later check once its last layer has ended, the replaced area's live layer removed
  *   `removalTicks` ticks after the recast frame (Infinity or absent: it ticks to its end); src/area-dot-layers.js).
@@ -1626,7 +1644,7 @@ export function runTickEngine(spec, { seconds = spec?.seconds ?? 54, trace = fal
     assumptions: [...engineAssumptions(), ...(spec.assumptions || [])],
     sources: world.stats,
     uses: Object.fromEntries(world.actions.map((action) => [action.spec.key, action.uses])),
-    triggers: Object.fromEntries([...world.triggers.map((item) => [item.spec.key, item.fires]), ...world.periodics.map((item) => [item.spec.key, item.fires])]),
+    triggers: Object.fromEntries([...world.triggers.map((item) => [item.spec.key, item.fires]), ...world.periodics.map((item) => [item.spec.key, item.fires]), ...world.gauges.map((item) => [item.spec.key, item.fires])]),
     chances: Object.fromEntries([...world.accumulators].map(([key, state]) => [key, state.fires])),
     // Per buff: the share of ticks it was held, the average stacks over the run, how often it ran out and the most stacks it held (a buff built from 0
     // that never runs out reads an uptime below 1 from its opening alone).

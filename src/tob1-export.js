@@ -40,7 +40,7 @@ import { corrodedLinesFor } from "./legendary-corroded-lines.js";
 import { placeholderOptionForText, placeholderPool } from "./legendary-placeholder-pools.js";
 import { corrosionPoolForItem, matchCorrosionEntry } from "./corrosion-implicit-options.js";
 import { baseAffixTiersSs13 } from "./data/gear/base-affixes-ss13.generated.js";
-import { craftAffixesSs13 } from "./data/gear/craft-affixes-ss13.generated.js";
+import { craftAffixCatalog, dropTierRowFamilies } from "./craft-affix-catalog.js";
 import { ss14CraftRowFamilies } from "./data/gear/gear-affix-game-ids-ss14.generated.js";
 import { towerSequencesSs13 } from "./data/gear/tower-sequences-ss13.generated.js";
 import { beltBlendsSs13 } from "./data/gear/belt-blends-ss13.generated.js";
@@ -317,7 +317,7 @@ const valuesFor = (template, text) => {
 // The format's craft affix id: family × 100 + tier, T0+ as 80 (share-code notes), read back by the importer's craftFamilyTier. A
 // planner family named by the game's row table (ss14CraftRowFamilies) takes its row's family and number.
 function formatFamily(familyId, tier) {
-  const row = Object.entries(ss14CraftRowFamilies).find(([, [family, rowTier]]) => family === familyId && String(rowTier) === String(tier));
+  const row = [...Object.entries(ss14CraftRowFamilies), ...Object.entries(dropTierRowFamilies)].find(([, [family, rowTier]]) => family === familyId && String(rowTier) === String(tier));
   if (row) return { family: Number(row[0].slice(0, 7)), tier: String(Number(row[0].slice(7))) };
   const match = String(familyId).match(/^(?:prefix|suffix)-(\d{7})$/);
   return match ? { family: Number(match[1]), tier: tier === "0+" ? "80" : String(tier) } : null;
@@ -349,7 +349,7 @@ function craftedCraft(item, label, skipped) {
     const group = String(familyId).startsWith("suffix-") ? "suffix" : "prefix";
     const text = group === "prefix" ? item.prefixModifiers?.[prefixAt++] : item.suffixModifiers?.[suffixAt++];
     const tier = String(item.craftAffixTierIds?.[index] ?? "");
-    const family = (craftAffixesSs13[item.base]?.[group] || []).find((entry) => entry.id === familyId);
+    const family = (craftAffixCatalog[item.base]?.[group] || []).find((entry) => entry.id === familyId);
     const template = family?.tiers.find((entry) => entry.tier === tier)?.template;
     const id = formatFamily(familyId, tier);
     if (!id) { skipped.push({ part: "gear", item: `${label}: ${group} ${familyId}`, reason: "no game family id for it" }); return; }
@@ -514,7 +514,7 @@ function gearPart(state, planner, build, skipped, idMap = null) {
     try {
       if (stored.rarity === "legendary" || Array.isArray(stored.legendaryModifiers)) ({ craft, rewrite } = legendaryCraft(stored, label, skipped) || { craft: null, rewrite: new Map() });
       else if (stored.rarity === "vorax" || /^Vorax\b/.test(stored.name)) { const vorax = voraxCraft(stored, label, skipped, idMap); if (vorax) { craft = vorax.craft; voraxOrder = vorax.order; } }
-      else if (Array.isArray(stored.craftAffixFamilyIds) && craftAffixesSs13[stored.base]) craft = craftedCraft(stored, label, skipped);
+      else if (Array.isArray(stored.craftAffixFamilyIds) && craftAffixCatalog[stored.base]) craft = craftedCraft(stored, label, skipped);
       else skipped.push({ part: "gear", item: label, reason: "no craft data in the planner for it; written as lines only" });
     } catch (error) { craft = null; skipped.push({ part: "gear", item: label, reason: `its craft data could not be written (${error?.message || error}); written as lines only` }); }
     const id = inventory.length + 1;

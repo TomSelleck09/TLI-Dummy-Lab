@@ -1,6 +1,8 @@
 import { enemyBuffSet } from "./unit-buff-set.js";
 import { arenaLineKey } from "./soldier-arena.js";
 import { normalizePercentageText } from "./percentage-text.js";
+import { defencesRaised, parseItemDefenceLine } from "./item-defence-lines.js";
+import { armorGateClause } from "./armor-gates.js";
 import { MOVEMENT_ATTACK_SPEED_SKILLS, MOBILITY_MOVEMENT_SHARE_LINE, BUILD_SPLIT_QUANTITY_LINE } from "./skill-hit-model.js";
 import { collectAilmentTypedSources, collectDamagingAilmentChance, collectAilmentDuration, CHANCE_TO_DAMAGE } from "./ailment-model.js";
 import { collectReapingModifiers } from "./reaping-model.js";
@@ -266,10 +268,10 @@ function buffTimingLineStatus(text, planner) {
   // 100", node 336 on attribute 1001; 10 T claim audit G3a) sizes it.
   if (/^Your Max Life is set to [\d.]+$/i.test(line)) return (planner.skillHits || []).some((hit) => hit.modeled && hit.itemMainSkill?.kind === "barrierBurst") ? "In calc" : null;
   // The Shield's Max Energy Shield is the one pool of src/effective-hp.js energyShieldPoolExtra (G3b, 2026-11-09): with Barrier Burst
-  // modeled, a line the stat sheet reads into Max Energy Shield (or Defense), a per-attribute Energy Shield line and a chest Defense line
-  // are damage; a Max Life line too unless Max Life is fixed.
+  // modeled, a line the stat sheet reads into Max Energy Shield (or Defense), a per-attribute Energy Shield line (and an item-own
+  // defence line on a piece with Energy Shield: itemDefenceLineStatus) are damage; a Max Life line too unless Max Life is fixed.
   if ((planner.skillHits || []).some((hit) => hit.modeled && hit.itemMainSkill?.kind === "barrierBurst")) {
-    if (/^\+?[\d.]+ Max (?:Energy Shield|Life) per [\d.]+ (?:Strength|Dexterity|Intelligence)$/i.test(line) || /(?:Defense gained from Chest Armou?r|^[+-][\d.]+% Chest Armou?r Defense)$/i.test(line)) return "In calc";
+    if (/^\+?[\d.]+ Max (?:Energy Shield|Life) per [\d.]+ (?:Strength|Dexterity|Intelligence)$/i.test(line)) return "In calc";
     const stats = new Set(parseCharacterStatClause(line).map((item) => item.stat));
     if (stats.has("maxEnergyShield") || stats.has("defense")) return "In calc";
     // A held "while moving" Max Energy Shield line (G3d): In calc under the Movement group's moving, Inactive standing still.
@@ -291,9 +293,9 @@ function buffTimingLineStatus(text, planner) {
 }
 
 export function engineLineStatus(text, planner = context) {
-  // "X% Elemental / Erosion Resistance per N Armor. Stacks up to Y%" (src/resistance-model.js): read into planner.resistances. It moves a
+  // "X% Elemental / Erosion Resistance per N Armor. Stacks up to Y%" and "+X% … Resistance when Armor is no lower than N" (src/resistance-model.js): read into planner.resistances. It moves a
   // dummy figure only through the lines that read a resistance total (Double Rainbow, "for every 1% … Resistance", World Within).
-  const armorResistance = planner?.resistances ? (planner.resistances.sources || []).find((source) => source.armorRead && source.text === normalizePercentageText(String(text || "")).replace(/^.*:\s*/, "").trim()) : null;
+  const armorResistance = planner?.resistances ? (planner.resistances.sources || []).find((source) => (source.armorRead || source.armorGate) && source.text === normalizePercentageText(String(text || "")).replace(/^.*:\s*/, "").trim()) : null;
   if (armorResistance) return !(armorResistance.value > 0) ? "Inactive" : (planner.modifierTexts || []).some((line) => RESISTANCE_READER.test(String(line.text))) ? "In calc" : "Counted in stats";
   // "<Aura> gains an additional effect: <modifiers>" (src/aura-gained-effects.js): the Aura's state and the clauses' readers decide.
   const gainedAura = planner ? auraGainedLineStatus(text, planner) : null;
@@ -366,7 +368,10 @@ const LIFE_BALANCE_INPUTS = [
 export function lifeBalanceLineStatus(text, planner = context) {
   const balance = planner?.lineEffects?.state?.lifeBalance;
   if (!balance?.settled) return null;
-  const clean = normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim().replace(/^\[[^\]]+\]\s*/, "");
+  const own = normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim().replace(/^\[[^\]]+\]\s*/, "");
+  // "When Armor is no lower than N, +X% Life Regeneration Speed" (record 103214): its body while the combat Armor holds the gate.
+  const gate = armorGateClause(own), clean = gate && LIFE_BALANCE_INPUTS.some((pattern) => pattern.test(gate.body)) ? gate.body : own;
+  if (gate && clean === gate.body && !(Number(planner.lineEffects.state.combatArmor?.value) >= gate.required)) return "Inactive";
   if (!LIFE_BALANCE_INPUTS.some((pattern) => pattern.test(clean))) return null;
   // A Regeneration Speed line scales the build's Life Regeneration: with none (Regeneration 0 Life/s) it changes nothing.
   if (/^[+-][\d.]+% (?:additional )?Life Regeneration Speed$/i.test(clean) && !(Number(balance.regenerationPerSecond) > 0)) return "No DPS effect";
@@ -480,19 +485,30 @@ export function mainStatLineStatus(text, planner = context) {
   return intelligenceLineStatus(planner, stats);
 }
 
-// Armor sources read on every origin (2026-11-09, 25 T gaps 3 / 4): "+X% Defense gained from Chest Armor" (node 321 on the chest's own
-// defences, src/character-stats.js), In calc where a per-Armor reader is on the build, else Counted in stats; "+X% (additional) Armor per
-// stack of <Blessing> Blessing owned" (records 86093 / 60091; combat Armor, src/combat-armor.js), In calc with a per-Armor reader and the
-// Blessing held, Inactive without the Blessing, No DPS effect without a reader (combat only, not a panel stat).
-export const ARMOR_SOURCE_LINE = /^[+-][\d.]+% (?:additional )?Defense gained from Chest Armou?r$/i;
+// Armor sources read on every origin (2026-11-09, 25 T gaps 3 / 4): "+X% (additional) Armor per stack of <Blessing> Blessing owned" (records
+// 86093 / 60091; combat Armor, src/combat-armor.js), In calc with a per-Armor reader and the Blessing held, Inactive without the Blessing, No DPS
+// effect without a reader (combat only, not a panel stat); and the lines that write a defence on one equipped item ("+X% Defense gained from
+// Chest Armor", "… from Shield", …; node 321, src/item-defence-lines.js): Inactive where no equipped piece it names has the defence (no Shield
+// held), In calc where a defence it raises has a damage reader, else Counted in stats.
+const armorReader = (planner) => (planner?.lineEffects?.lines || []).some((line) => line.active && (line.condition === "perArmor" || (line.condition === "armorAtLeast" && line.status === "In calc")));
+const DEFENCE_READERS = {
+  armor: armorReader,
+  evasion: (planner) => (planner?.lineEffects?.lines || []).some((line) => line.active && line.status === "In calc" && ["perEvasion", "evadedRecently"].includes(line.condition)),
+  maxEnergyShield: (planner) => (planner?.skillHits || []).some((hit) => hit.modeled && hit.itemMainSkill?.kind === "barrierBurst")
+};
+const itemDefenceLineStatus = (text, planner) => {
+  const parsed = parseItemDefenceLine(text);
+  if (!parsed) return null;
+  if (!planner?.equipment) return "Counted in stats";
+  const raised = defencesRaised(parsed, planner);
+  return !raised.length ? "Inactive" : raised.some((stat) => DEFENCE_READERS[stat](planner)) ? "In calc" : "Counted in stats";
+};
 const PER_BLESSING_ARMOR_LINE = /^\+?[\d.]+% (?:additional )?Armor per stack of (Tenacity|Focus|Agility) Blessing owned$/i;
 export const armorSourceLineStatus = (text, planner = context) => {
   const clean = normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim();
   const perBlessing = clean.match(PER_BLESSING_ARMOR_LINE);
-  if (!ARMOR_SOURCE_LINE.test(clean) && !perBlessing) return null;
-  const reader = (planner?.lineEffects?.lines || []).some((line) => line.active && ["perArmor", "armorAtLeast"].includes(line.condition));
-  if (!perBlessing) return reader ? "In calc" : "Counted in stats";
-  if (!reader) return "No DPS effect";
+  if (!perBlessing) return itemDefenceLineStatus(clean, planner);
+  if (!armorReader(planner)) return "No DPS effect";
   const stacks = new RegExp(`\\d+ ${perBlessing[1]} Blessing stacks\\)$`, "i");
   return (planner?.lineEffects?.state?.combatArmor?.sources || []).some((item) => stacks.test(item.text)) ? "In calc" : "Inactive";
 };
@@ -535,7 +551,12 @@ export function heldStatLineStatus(text, planner = context) {
   // "+X% additional Movement Speed" is its own factor on the player's movement speed only (src/character-stats.js; the stat sheet's increased
   // row and the Mobility attacks' 75% share of increased Movement Speed leave it out).
   if (/^[+-][\d.]+% additional Movement Speed$/i.test(clean) && perMetre()) return "In calc";
-  if (/^[+-][\d.]+% (?:additional )?Armor(?: \(multiplies\))?$/i.test(clean) || ARMOR_SOURCE_LINE.test(clean)) return (planner?.lineEffects?.lines || []).some((line) => line.active && ["perArmor", "armorAtLeast"].includes(line.condition)) ? "In calc" : "Counted in stats";
+  if (/^[+-][\d.]+% (?:additional )?Armor(?: \(multiplies\))?$/i.test(clean)) return armorReader(planner) ? "In calc" : "Counted in stats";
+  const itemDefence = itemDefenceLineStatus(clean, planner);
+  if (itemDefence) return itemDefence;
+  // "Your Evasion and Max Energy Shield are fixed at 0" (record 113804): In calc where a line of the build reads Evasion (the fix is what
+  // leaves it at 0) or a modeled Barrier Burst the Energy Shield, else Counted in stats.
+  if (/^Your Evasion and Max Energy Shield are fixed at [\d.]+$/i.test(clean)) return (planner?.lineEffects?.lines || []).some((line) => ["perEvasion", "evadedRecently"].includes(line.condition)) || DEFENCE_READERS.maxEnergyShield(planner) ? "In calc" : "Counted in stats";
   if (/^[+-][\d.]+ (?:Strength|Dexterity|Intelligence)(?:,? and |, )(?:Strength|Dexterity|Intelligence)/i.test(clean) && planner?.activation) return mainStatLineStatus(clean, planner) === "In calc" || (planner.lineEffects?.lines || []).some((line) => line.active && ["perAllStats", "highestStat", "lowestStat", "lowestAttributeTied"].includes(line.condition)) ? "In calc" : null;
   return null;
 }
@@ -2105,12 +2126,12 @@ export function refineCoverage(status, text, planner = context, baseForClause = 
   // hit has Steep Strike chance, else Inactive.
   if (/^Gains Blazing Sun$/i.test(String(text || "").trim()) && planner?.skillHits) return planner.skillHits.some((hit) => hit.modeled && hit.steepStrike?.chancePercent > 0) ? "In calc" : "Inactive";
   // "Gains Demolisher Charge when using Sentry Skills. Interval: 0.25s" (record 168890; src/demolisher-charge-gains.js, 10 T Hammer of Ash audit G2):
-  // In calc where a modeled Demolisher hit consumes the gained charges (its own restoration alone leaves some uses without one), No DPS effect where
-  // every use already finds a charge, Inactive with no use of yours of a tagged skill or no Demolisher skill.
+  // In calc where a modeled Demolisher hit consumes the gained charges (the skill's own restoration alone serves fewer uses), No DPS effect where
+  // it already serves as many, Inactive with no use of yours of a tagged skill or no Demolisher skill.
   if (DEMOLISHER_USE_GAIN_LINE.test(normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim()) && planner?.skillHits) {
     const gaining = planner.skillHits.filter((hit) => hit.modeled && hit.rate?.demolisherChargeGains?.length);
     if (!gaining.length) return "Inactive";
-    return gaining.some((hit) => hit.rate.demolisherEverySeconds > 0 && hit.rate.usesPerSecond > 0 && 1 / (hit.rate.demolisherEverySeconds * hit.rate.usesPerSecond) < 1 - 1e-9) ? "In calc" : "No DPS effect";
+    return gaining.some((hit) => (hit.rate.demolisherShare ?? 0) > (hit.rate.demolisherRestorationOnlyShare ?? 0) * (1 + 1e-9)) ? "In calc" : "No DPS effect";
   }
   // Nether King's Divinity: Banishment's Steep Strike Bonus Effect (affix 802178624; src/main-skill-retriggers.js, 3 T Berserking audit G1): In calc
   // where a modeled Main Skill hit takes its triggered casts (a Slash-Strike Main Skill above 100% Steep Strike chance), else Inactive (the hit's

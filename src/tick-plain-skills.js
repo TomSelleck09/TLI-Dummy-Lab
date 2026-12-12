@@ -14,13 +14,15 @@
 // - combo cycle: one step per attack with its own attack time, each step dealing its own components (the planner's rate.cycleSteps: its
 //   later Finishers and step speed lines; the press share stretches the steps, Multistrike scales their hits). Rehan's Seething Spirit
 //   casts of it are their own action.
-// Demolisher Charge runs live on a cast skill: a charge every N s, held to the next hit, which reads the skill's bonus in full and spends
-// it. The ledger's average line is taken out, as a Youga layer does. The opening charge follows prebuiltSelfBuffs (provisional).
+// Demolisher Charge runs live on a cast skill and on a single-trigger static stream (an Activation Medium's Groundshaker): the charge restores
+// only while none is held, from the cast that spent the last one, and is held to the next hit, which reads the skill's bonus in full and spends it.
+// The ledger's average line is taken out, as a Youga layer does. The opening charge follows prebuiltSelfBuffs (provisional).
 //
 // Skill DoTs with one strongest application go on the loop too, through the ailment program (src/tick-ailments.js): the recount's own values,
 // Affliction live. A DoT's Reap is a series of its own there.
 
-import { usesPerPlacement, buffStacks } from "./tick-engine.js";
+import { usesPerPlacement, buffStacks, TICKS_PER_SECOND } from "./tick-engine.js";
+import { scheduleLevelAt } from "./timed-effects.js";
 
 const TICK_DETAIL = /^([\d.]+) ticks \(every ([\d.]+) s over ([\d.]+) s\)/;
 const ENDS_THE_AREA = /\bwhen the .* ends\b/i;
@@ -148,13 +150,16 @@ function cycleSteps(hit, path, paths) {
 }
 
 // Demolisher Charge: a line "… × 0.2222 share of cycles" comes out of the static product and goes back in full while a charge is held.
-// The charge comes every `rate.demolisherEverySeconds` (the skill's own interval after its Charge Restoration Speed lines; the profile's
-// base 3 s only without the rate field), and each Demolisher skill holds its own charge (buff key per skill: one skill's consume never
-// spends another's).
+// The charge restores on the frames no charge is held (12 T Rosa Groundshaker audit F3, 2026-12-12; game text, client: src/demolisher-charge-walk.js;
+// the engine's `gauges`), by rate.demolisherRestoration: (1 + Restoration Speed) ÷ (30 × base) a frame, a buff's share of the speed (Raging
+// Warcry) only while the buff's own schedule has it up. Each Demolisher skill holds its own charge (buff key per skill: one skill's consume never
+// spends another's). Was a charge every demolisherEverySeconds on a clock of its own.
 export const demolisherBuffKey = (hit) => `demolisher:${hit.setupKey ?? hit.key}`;
 function demolisherLayer(planner, hit, path, reading) {
-  const every = Number.isFinite(hit.rate?.demolisherEverySeconds) && hit.rate.demolisherEverySeconds > 0 ? hit.rate.demolisherEverySeconds : hit.profile?.demolisher?.everySeconds, share = hit.rate.demolisherShare;
-  if (!(every > 0) || !(share > 0)) return null;
+  const { demolisherRestoration: restoration, demolisherShare: share } = hit.rate;
+  if (!(restoration?.baseSeconds > 0) || !(share > 0)) return null;
+  // A proc pressed once per Charge waits for it (src/skill-hit-model.js demolisherOnPress): every press finds one, so nothing varies.
+  if (hit.rate.rotation?.onCharge && share === 1) return null;
   const buff = demolisherBuffKey(hit);
   const parts = path.parts.map((part) => ({ ...part })), modifiers = [], lines = [];
   for (const part of parts) {
@@ -169,18 +174,35 @@ function demolisherLayer(planner, hit, path, reading) {
     for (const line of [...(component?.additional || []), ...(component?.combatAdditional || [])]) {
       if (!SHARE_OF_USES.test(line.text)) continue;
       part.additionalFactor /= 1 + line.value / 100;
-      modifiers.push({ source: line.source, text: line.text, buff, layer: "additional", parts: [part.key], percent: line.value / share, steadyAmount: line.value });
+      modifiers.push({ source: line.source, text: line.text, buff, layer: "additional", parts: [part.key], percent: Number.isFinite(line.chargeFull) ? line.chargeFull : line.value / share, steadyAmount: line.value });
       lines.push({ layer: "additional", source: line.source, text: line.text, value: line.value });
     }
   }
   if (!modifiers.length) return null;
+  // Its Deterioration (one amount over every Erosion part of the use) splits the same way: hit.deterioration.charge, the amount of a use that
+  // consumes a charge and of one that does not against the average; the re-activated hits' own part is a consuming use's only.
+  const { charge } = hit.deterioration || {};
+  for (const part of parts) {
+    if (!/^deterioration(?::|$)/.test(part.key)) continue;
+    const reactivated = part.key.startsWith("deterioration:reactivated");
+    const held = reactivated ? 1 / share : charge?.held, none = reactivated ? 0 : charge?.none;
+    if (!Number.isFinite(held)) continue;
+    modifiers.push({ source: `${hit.name}: Demolisher Charge`, text: "Deterioration of a use that consumes a charge, or of one that does not", layer: "additional", parts: [part.key], steadyAmount: 0, amount: (world) => ((buffStacks(world, buff) > 0 ? held : none) - 1) * 100 });
+  }
+  // The buff's own schedule, from its first timed line (every line of a Warcry's entry carries the same one): 1 / 0 while up / not, or with Hasty
+  // Howl a steps schedule of each cast's value ÷ the mean (0.91 to 1.07 on the fixtures), so level × fullPercent is that cast's Restoration Speed.
+  const timed = (restoration.timed || []).map((line) => ({ ...line, schedule: (planner.empowerEffects?.entries || []).find((entry) => entry?.active && entry.skill === line.skill)?.timed?.[0]?.schedule ?? null }));
+  const perFrame = (world) => {
+    const percent = timed.reduce((total, line) => total + line.fullPercent * (line.schedule ? scheduleLevelAt(line.schedule, world.frame / TICKS_PER_SECOND) : line.uptime), restoration.staticPercent);
+    return Math.max(0, 1 + percent / 100) / (TICKS_PER_SECOND * restoration.baseSeconds);
+  };
   const opening = reading ?? (planner.conditions?.prebuiltSelfBuffs !== false ? "banked" : "empty");
   return {
     path: { ...path, parts, modifiers: [...(path.modifiers || []), ...modifiers] },
     buff,
-    periodic: { key: `demolisher:${hit.setupKey ?? hit.key}`, actor: "player", label: `${hit.name}: Demolisher Charge`, intervalSeconds: every, ...(opening === "banked" ? {} : { startFrame: Math.round(every * 30) + 1 }), effects: [{ kind: "buff", buff, seconds: Infinity, stacks: 1, maxStacks: 1 }] },
+    gauge: { key: `demolisher:${hit.setupKey ?? hit.key}`, actor: "player", label: `${hit.name}: Demolisher Charge`, buff, perFrame, initial: opening === "banked" ? 1 : 0 },
     onHit: [{ kind: "consume", buff }],
-    report: { key: "demolisher", label: "Demolisher Charge", lines, events: `one charge every ${every} s${opening === "banked" ? ", the first banked at engagement" : ", none banked"}, held to the next hit, which reads the bonus in full and spends it` }
+    report: { key: "demolisher", label: "Demolisher Charge", lines, events: `restores only while none is held (${restoration.baseSeconds} s ÷ (1 + ${Math.round(restoration.staticPercent * 1e4) / 1e4}%${timed.map((line) => ` + ${Math.round(line.fullPercent * 1e4) / 1e4}% while ${line.skill} is up`).join("")}), whole frames)${opening === "banked" ? ", the first banked at engagement" : ", none banked"}, held to the next hit, which reads the bonus in full and spends it` }
   };
 }
 
@@ -208,14 +230,17 @@ export function plainDot(planner, dot) {
  * @param {object} [ailmentProgram] src/tick-ailments.js: a skill DoT it holds lands through its dotEffect
  * @param {Map} [layered] the general layers' path and events of each hit (src/tick-layers.js finishTarget)
  * @param {object} [bus] the trigger bus (src/trigger-bus.js, W10 step 3b): a DoT-only skill's cast raises its use event (dotUseEffect); null on the layers
- * @returns {{ paths, actions, periodics, dots, layers, assumptions, handsSplit }} handsSplit: Map of a cast skill's action key to its hands split
+ * @param {object[]} [streams] the modeled hits the caller keeps as static streams: their Demolisher Charge is compiled here (demolisherLayers)
+ * @returns {{ paths, actions, periodics, gauges, dots, layers, assumptions, handsSplit, demolisherLayers }} gauges: the Demolisher Charges (engine
+ *   `spec.gauges`); demolisherLayers: hit key → { path, buff, onHit }; handsSplit: Map of a cast skill's action key to its hands split
  *   ({ hands, free, steep }; see the cast branch), read by src/tick-trigger-main.js
  */
 // Entities a cast leaves that a later cast re-activates (Groundshaker: Collapse's lingering Frequent Quake fissures, src/support-hit-count-batch5.js;
 // 2026-12-03): on the loop the dummy starts with none. Each use adds the gate's share of one entity a frame after its hit (the spread: it never
-// counts for its own cast) for the area's life, each its own layer; the re-activated part and its Deterioration read the entities held at the hit
+// counts for its own cast) for the area's life, each its own layer (with the charge live on the loop, `chargeBuff`: one whole entity on a use that
+// finds a charge, none on another; 12 T audit F3); the re-activated part and its Deterioration read the entities held at the hit
 // against the planner's steady count (the factor held ÷ steady). The hit-event count of the re-activations stays the steady one (provisional).
-export function lingerReactivationLayer(hit, path) {
+export function lingerReactivationLayer(hit, path, chargeBuff = null) {
   const flagged = hit.components.map((component, index) => component.lingerReactivation ? { component, key: `${component.key}#${index}` } : null).filter(Boolean);
   const share = hit.rate?.demolisherShare;
   if (!flagged.length || !(share > 0)) return null;
@@ -224,15 +249,17 @@ export function lingerReactivationLayer(hit, path) {
   if (!(steady > 0) || !(seconds > 0) || !keys.length) return null;
   const buff = `lingering:${hit.setupKey ?? hit.key}`;
   const modifier = { source: flagged[0].component.lingerReactivation.source || hit.name, text: `re-activated entities held at the hit ÷ the steady ${Math.round(steady * 1e4) / 1e4}`, layer: "additional", parts: keys, steadyAmount: 0, amount: (world) => (buffStacks(world, buff) / steady - 1) * 100 };
+  const join = (stacks) => ({ kind: "delay", seconds: 0, effects: [{ kind: "buff", buff, seconds, stacks, maxStacks: Infinity, layered: true }] });
   return {
     path: { ...path, modifiers: [...(path.modifiers || []), modifier] },
-    after: [{ kind: "delay", seconds: 0, effects: [{ kind: "buff", buff, seconds, stacks: share, maxStacks: Infinity, layered: true }] }],
-    report: { key: "lingerReactivation", label: `${hit.name}: re-activated entities`, lines: [{ source: modifier.source, text: modifier.text, value: 0 }], events: `each use adds ${Math.round(share * 1e4) / 1e4} entity a frame after its hit for ${Math.round(seconds * 1e4) / 1e4} s; the steady count ${Math.round(steady * 1e4) / 1e4}, none at engagement` }
+    after: chargeBuff ? [] : [join(share)],
+    onHit: chargeBuff ? [{ kind: "whenBuff", buff: chargeBuff, effects: [join(1)] }] : [],
+    report: { key: "lingerReactivation", label: `${hit.name}: re-activated entities`, lines: [{ source: modifier.source, text: modifier.text, value: 0 }], events: `${chargeBuff ? "each use that consumes a charge adds one entity" : `each use adds ${Math.round(share * 1e4) / 1e4} entity`} a frame after its hit for ${Math.round(seconds * 1e4) / 1e4} s; the steady count ${Math.round(steady * 1e4) / 1e4}, none at engagement` }
   };
 }
 
-export function compilePlainProgram(planner, hits, staticPaths, readings = {}, ailmentProgram = null, layered = new Map(), bus = null) {
-  const paths = {}, actions = [], periodics = [], dots = [], layers = [], assumptions = [], handsSplit = new Map();
+export function compilePlainProgram(planner, hits, staticPaths, readings = {}, ailmentProgram = null, layered = new Map(), bus = null, streams = []) {
+  const paths = {}, actions = [], periodics = [], gauges = [], dots = [], layers = [], assumptions = [], handsSplit = new Map();
   const skillDots = (planner.skillDots || []).filter((dot) => plainDot(planner, dot));
   const dotFor = (setupKey) => skillDots.filter((dot) => dot.setupKey === setupKey);
   const placedDots = new Set();
@@ -252,11 +279,13 @@ export function compilePlainProgram(planner, hits, staticPaths, readings = {}, a
   // One gate roll per stream use and gain line: a passing roll grants every live Demolisher skill its own charge (node 2230 addRank on
   // every skill with the Demolisher tag), so the effects of one line are one chance effect with a buff per skill.
   const demolisherLayers = new Map(), gainOnUse = new Map(), gainEffects = new Map();
-  for (const hit of hits) {
-    if (plainUseKind(hit) !== "cast") continue;
+  // The static streams (`streams`, placed by the caller: src/tick-ledger.js) with one rate of their own take it too; a throw's bombs keep the
+  // steady share (their same-cast factor already reads the charge per burst) and so do several rate components in lockstep.
+  for (const hit of [...hits.filter((item) => plainUseKind(item) === "cast"), ...streams.filter((item) => !item.rate?.bombs && !item.rate?.rateComponents?.length)]) {
     const layer = demolisherLayer(planner, hit, layered.get(hit.key)?.path || staticPaths[hit.key], readings.demolisherOpening);
     if (!layer) continue;
     demolisherLayers.set(hit.key, layer);
+    gauges.push(layer.gauge); layers.push(layer.report);
     const grant = { kind: "buff", buff: layer.buff, seconds: Infinity, stacks: 1, maxStacks: 1 };
     for (const gain of hit.rate.demolisherChargeGains || []) {
       const gainKey = `demolisherGain:${gain.source}:${gain.text}`;
@@ -278,11 +307,11 @@ export function compilePlainProgram(planner, hits, staticPaths, readings = {}, a
     const live = layered.get(hit.key) || null;
     let path = live?.path || staticPaths[hit.key];
     const demolisher = demolisherLayers.get(hit.key) || null;
-    if (demolisher) { path = demolisher.path; periodics.push(demolisher.periodic); layers.push(demolisher.report); }
-    const lingering = lingerReactivationLayer(hit, path);
+    if (demolisher) path = demolisher.path;
+    const lingering = lingerReactivationLayer(hit, path, demolisher?.buff);
     if (lingering) { path = lingering.path; layers.push(lingering.report); }
     paths[hit.key] = path;
-    const onHit = [...(demolisher?.onHit || []), ...(live?.onHit || [])], onUse = [...(live?.onUse || []), ...(gainOnUse.get(hit.setupKey) || [])], after = [...(live?.after || []), ...(lingering?.after || [])];
+    const onHit = [...(lingering?.onHit || []), ...(demolisher?.onHit || []), ...(live?.onHit || [])], onUse = [...(live?.onUse || []), ...(gainOnUse.get(hit.setupKey) || [])], after = [...(live?.after || []), ...(lingering?.after || [])];
     const strike = { kind: "hit", path: hit.key, ...(onHit.length ? { onHit } : {}) };
     const dotEffects = dotFor(hit.setupKey).filter((dot) => Math.abs(dot.applicationsPerSecond / rate.usesPerSecond - 1) < 1e-9).map(placeDot);
     const base = { key: `${hit.key}:use`, label: `${hit.name} uses`, actor: "player", ...timerField(readings) };
@@ -373,5 +402,5 @@ export function compilePlainProgram(planner, hits, staticPaths, readings = {}, a
     actions.push({ key: `${dot.key}:use`, label: `${dot.name} casts`, actor: "player", useSeconds: every * batch, ...first, ...timerField(readings), effects: repeatEffects(use ? [use, effect] : [effect], batch) });
   }
   for (const dot of placedDots) assumptions.push({ id: `tick:plain:${dot.key}`, value: dot.durationSeconds, text: `${dot.name}: ${Math.round(dot.combat.steadyDps / dot.combat.uptime * 100) / 100} DPS while active, ${dot.durationSeconds} s from each application, first settling on the next tick.` });
-  return { paths, actions, periodics, dots, layers, assumptions, handsSplit };
+  return { paths, actions, periodics, gauges, dots, layers, assumptions, handsSplit, demolisherLayers };
 }

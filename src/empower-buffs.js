@@ -317,7 +317,8 @@ export const WARCRY_BUFF_SPECS = Object.freeze({
     { value: skillBuffValue("Raging Warcry", 974303424, level), text: (v) => `+${v}% additional Demolisher Skill Damage`, reach: "hit", scope: "Demolisher skills' hits" },
     { value: skillBuffValue("Raging Warcry", 146702464, level), text: (v) => `+${v}% additional Ailment Damage dealt by Demolisher Skills`, reach: "dot", scope: "ailments a Demolisher skill inflicts" },
     // Row 975432 (field 2403020 on the Demolisher tag, per enemy affected × GetEffectScale; 3.5 T Groundshaker audit G4, 2026-12-02): read by a
-    // Demolisher skill's charge cadence (src/skill-hit-model.js demolisherRecoveryLines) at the buff's uptime.
+    // Demolisher skill's charge cadence (src/skill-hit-model.js demolisherRecoveryLines) at the buff's uptime; the charge reads the buff's on and off states
+    // apart (`restorationState`, src/demolisher-charge-walk.js demolisherChargeStates), never the averaged speed before its threshold.
     { value: skillBuffValue("Raging Warcry", 975432, level), text: (v) => `+${v}% Demolisher Charge Restoration Speed`, reach: "demolisher", scope: "a Demolisher skill's Charge restoration" }
   ] },
   // Charging Warcry (chunk 9): buff 10340, record 809656064, one write of additional damage and one of Ailment Damage on the Shadow Strike tag 6001210.
@@ -416,7 +417,7 @@ export function warcryBuffEntry({ name, level, levels = null, setupKey = null, c
   const lines = definition.lines(level).filter((line) => Number.isFinite(line.value)).map((line) => { const full = round(line.value * enemies * effect.factor); const average = round(full * timing.uptimeExact); return { ...line, full, average, text: line.text(average), fullText: line.text(full) }; });
   const unmodeled = definition.unmodeled ? definition.unmodeled(level) : [];
   const sourceOf = (line) => `${name}: Warcry buff (${round(line.value)}% × ${enemies} enemy affected × ${round(effect.factor)} Warcry Effect × ${timing.uptime} uptime${item ? `; ${item.source}` : ""})`;
-  const derived = lines.filter((line) => line.average !== 0).map((line) => ({ text: line.text, source: sourceOf(line), origin: "buff", multiplier: 1, warcryBuff: name, kind: line.minion ? "minion" : "damage", derivedFrom: sourceOf(line), lineEffect: { conditional: true, key: "empowerBuff", conditionText: `${name} up ${timing.uptime} of the time (time-averaged; provisional)`, provisional: true } }));
+  const derived = lines.filter((line) => line.average !== 0).map((line) => ({ text: line.text, source: sourceOf(line), origin: "buff", multiplier: 1, warcryBuff: name, kind: line.minion ? "minion" : "damage", derivedFrom: sourceOf(line), ...(line.reach === "demolisher" ? { restorationState: { fullPercent: line.full, uptime: timing.uptimeExact } } : {}), lineEffect: { conditional: true, key: "empowerBuff", conditionText: `${name} up ${timing.uptime} of the time (time-averaged; provisional)`, provisional: true } }));
   const periodic = { kind: "periodic", durationSeconds: timing.durationSeconds, periodSeconds: timing.periodSeconds, startSeconds: timing.firstUseSeconds };
   // Stored charges (src/max-charges.js; "+N Max Warcry Skill Charges", the untagged lines): the bank opens the windows (storedChargeSchedule).
   const bank = hasty ? null : storedChargeSchedule({ charges, timing, item, clauses });

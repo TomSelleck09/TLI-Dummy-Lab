@@ -25,6 +25,7 @@ import { coverageBadge, gearCopyReason, gearJoinedLineParts, gearLineCoverage, g
 import { hazeCoreSectionHtml } from "./prism-core-hover.js";
 import { scorchingBeamBaseHits, strippedBeamHitCoefficient } from "./scorching-beam-base-hit.js";
 import { damagePathControlsMarkup, renderStatSheet } from "./stat-sheet.js";
+import { describeMeter, energyBudgetView, sealedPoolView } from "./energy-seal-bars.js";
 import { selectStatTab } from "./stat-sheet-tabs.js";
 import { ALL_SKILLS, fitSidebarSpacing, sidebarDamageLimitHtml, sidebarKillTimeInputs, statsSidebarMarkup, statsSidebarModel } from "./stats-sidebar.js";
 import { readKillTimePrefs, writeKillTimePrefs } from "./kill-time.js";
@@ -78,7 +79,7 @@ import { slateBaseName } from "./slate-base-name.js";
 import { baseAffixesSs13, baseAffixTiersSs13 } from "./data/gear/base-affixes-ss13.generated.js";
 import { voraxBaseAffixSlotPool } from "./vorax-base-affixes.js";
 import { voraxLegendaryAffixPool } from "./vorax-legendary-pool.js";
-import { craftAffixesSs13 } from "./data/gear/craft-affixes-ss13.generated.js";
+import { craftAffixCatalog, craftableTiersOnly } from "./craft-affix-catalog.js";
 import { legendaryGearSs13 } from "./data/gear/legendary-gear-ss13.generated.js";
 import { corrodedLinesById, corrodedLinesFor } from "./legendary-corroded-lines.js";
 import { corrosionImplicitsForBase, defaultBaseForItem } from "./data/gear/corrosion-implicits-ss13.js";
@@ -127,7 +128,7 @@ import { lunarPhaseRevivedAffixDetailsSs13 } from "./data/heroes/memory-revival-
 import { baseTraitDescriptionForLevel, withoutArtificialMoonLines, baseTraitLevelForMemory, slotTraitLevel, nonBaseTraitLevelExtras, artificialMoonGate, clampMemoryEnhancement, closestMemoryTier, memoryBaseStatLabel, memoryScaledBaseStat, rolledMemoryAffixText, memoryMaxEnhancementForRarity, memoryTierNumericValue, traitLevelBonusForEnhancement, memoryTraitLevelContribution, waxAndWaneLabel } from "./hero-memory-rules.js";
 import { baseTraitReducedLine, baseTraitReductionLabel, baseTraitSlotFit, baseTraitSlotNoteHtml, baseTraitSlotReduction } from "./base-trait-memory-preview.js";
 import { MAX_TALENT_POINTS, TALENT_THRESHOLDS, allocateTalentToMaxWithPrerequisites, allocateTalentWithPrerequisites, canAllocateTalent, pruneInvalidTalentRanks, removeTalentWithDependents, talentEffectText, talentPointTotals } from "./talent-rules.js";
-import { godTalentTreesSs13, talentFamiliesSs13, talentOptionsForSlot } from "./talent-selection-rules.js";
+import { godTalentTreesSs13, talentFamiliesSs13, talentPickerGroups } from "./talent-selection-rules.js";
 import { SLATE_BOARD_ROWS, adjacentSlateIds, autoPlaceSlates, canPlaceSlate, isCopySlate, netherKingPreviewGrowth, repairSlatePlacements, slateArtTransform, slateGrownIndexes, slateOffsets, slateSize, slateTransformRules } from "./slate-board.js";
 import { downloadBackup, isSafeMode, setSafeMode } from "./recovery-core.js";
 import { buildCodeFromFileText, buildFileName, buildFileText, copyBuildCodeToClipboard, downloadTextFile, shareableBuildCode } from "./build-file.js";
@@ -150,10 +151,12 @@ import { applyLegendaryEditorEdits, editableLegendarySlots, legendaryEditorModel
 import { legendaryLineTiers, legendaryTierTemplate } from "./legendary-affix-tiers.js";
 import { MEMORY_RARITIES, craftTierChoices, memoryAffixSlotFlag, memoryAffixSlots, memoryRarityLabel, memoryRevivalFlag, memoryRevivalOptions, memoryTierEligibility, revivedAffixRevivalOption, trimMemoryDraftToRarity } from "./affix-tier-eligibility.js";
 import { allPlaceholderTemplates, keywordRollParts, placeholderOption, placeholderOptionForText, placeholderOptionTemplate, placeholderPool } from "./legendary-placeholder-pools.js";
-import { itemCardRarity } from "./graft-legendaries.js";
+import { itemCardRarity, usesVoraxCard } from "./graft-legendaries.js";
 import { upgradeLegacyCapturedCorrosion } from "./legacy-corrosion-migration.js";
-import { corrosionEditorChoice, corrosionEntryRanges, corrosionEntryValues, corrosionPoolForItem } from "./corrosion-implicit-options.js";
-import { AEMBER_MAX_LINES, AEMBER_SOURCE, FIRST_AEMBER_ID, aemberPool, aemberTransformTargets, canAddAemberLine, craftTransformedAember, isFirstAember, isTransformedAember, legendaryGameBase } from "./first-aember.js";
+import { corrosionEditorChoice, corrosionEntryRanges, corrosionEntryValues, corrosionPoolForItem, matchCorrosionEntry } from "./corrosion-implicit-options.js";
+import { legendaryCardEditState, legendaryCardLineEdit, legendaryItemFromCardEdit, resolveModifierRolls } from "./legendary-card-edit.js";
+import { legendaryMatchesSearch } from "./legendary-search.js";
+import { AEMBER_MAX_LINES, AEMBER_SOURCE, FIRST_AEMBER_ID, aemberPool, aemberTransformTargets, canAddAemberLine, craftTransformedAember, isAemberItem, isFirstAember, isTransformedAember, legendaryGameBase } from "./first-aember.js";
 import { installPageScale, pageZoom, toPagePx } from "./page-scale.js";
 import { currentLanguage, displayGameLine, displayGameTemplate, displayGameText, gameSearchText, searchableText, withEnglishGameText, initLanguage, onGameTextLoaded, onLanguageChange, setLanguage, t, tParts } from "./i18n.js";
 import { applyStaticText, captureStaticText, languageSelectorMarkup } from "./i18n-dom.js";
@@ -288,6 +291,8 @@ let selectedKismetName = "";
 let selectedKismetRolls = [];
 let inventoryItemEditing = false;
 let editingCraftItemId = null;
+// A stored legendary open in the Craft Legendary card (openLegendaryCardEditor; src/legendary-card-edit.js), else null.
+let legendaryCardEdit = null;
 // The Craft dialogs' item card: the row whose picker is open (one at a time; src/craft-item-card.js), kept across the dialog's re-renders.
 let openCardPicker = null;
 let selectedVoraxBaseName = "";
@@ -1039,7 +1044,7 @@ function overviewTraitColumns(hero) {
 function talentFamilyClass(name){ const family=godTalentTreesSs13.includes(name)?name:Object.entries(talentFamiliesSs13).find(([,trees])=>trees.includes(name))?.[0]; return family?`talent-family-${family.toLowerCase().replace(/[^a-z]+/g,"-").replace(/(^-|-$)/g,"")}`:""; }
 // The Talent block's small Divinity Slate board (user 2026-10-30): a copy of the board the Slates view just rendered (renderSlates runs
 // before renderOverview), scaled down in CSS; its pieces keep .slate-piece and data-slate-id, so they show the slate tooltip.
-// Read-only: cells are hidden from assistive technology, pieces lose their editing state; a click opens the Slates view (#slates).
+// Read-only: cells are hidden from assistive technology, pieces lose their editing state; view-only, a click does nothing (user request 2026-12-08).
 function overviewSlateBoard(host) {
   const source = document.querySelector("#slate-board .divinity-board");
   if (!host || !source) return;
@@ -1056,7 +1061,7 @@ function renderOverview() {
   if (!board) return;
   const planner = currentPlanner();
   // Gear fills the column's height on the left; to its right Skills, Pact beside Follower, Talent beside Hero Trait (user revision 2026-10-30).
-  board.innerHTML = `${overviewBlock("Gear", "gear", "Gear", overviewGearMarkup(), "overview-gear-block")}<div class="overview-middle">${overviewBlock("Skills", "skills", "Skills", overviewSkillsMarkup(planner))}<div class="overview-pair">${overviewBlock("Pact", "pacts", "Pacts", overviewPactsMarkup())}${overviewBlock("Follower", "hero", "Hero / Follower", followerOverviewMarkup({ state: plannerState, artwork }))}</div><div class="overview-pair">${overviewBlock("Talent", "talents", "Talents / Slates", `<div class="overview-talent-layout">${overviewTalentsMarkup()}<div class="overview-slates" role="link" tabindex="0" aria-label="${t("Divinity Slates (opens the Slates view)")}"><div class="overview-slates-scale"></div></div></div>`)}${overviewBlock("Hero Trait", "hero", "Hero / Follower", overviewHeroMarkup(), "overview-hero-block")}</div></div>`;
+  board.innerHTML = `${overviewBlock("Gear", "gear", "Gear", overviewGearMarkup(), "overview-gear-block")}<div class="overview-middle">${overviewBlock("Skills", "skills", "Skills", overviewSkillsMarkup(planner))}<div class="overview-pair">${overviewBlock("Pact", "pacts", "Pacts", overviewPactsMarkup())}${overviewBlock("Follower", "hero", "Hero / Follower", followerOverviewMarkup({ state: plannerState, artwork }))}</div><div class="overview-pair">${overviewBlock("Talent", "talents", "Talents / Slates", `<div class="overview-talent-layout">${overviewTalentsMarkup()}<div class="overview-slates" role="group" aria-label="${t("Divinity Slates")}"><div class="overview-slates-scale"></div></div></div>`)}${overviewBlock("Hero Trait", "hero", "Hero / Follower", overviewHeroMarkup(), "overview-hero-block")}</div></div>`;
   overviewSlateBoard(board.querySelector(".overview-slates-scale"));
   fitOverviewSlates();
 }
@@ -1071,15 +1076,21 @@ function fitOverviewSlates() {
 if (typeof ResizeObserver === "function" && $("#overview-board")) new ResizeObserver(fitOverviewSlates).observe($("#overview-board"));
 // The Overview is read-only: a tile's own click, drag or right-click (equip slot, skill picker, core choice, memory editor)
 // never runs from it; the magnifier buttons (data-section-tab-link) still open their tabs.
-$("#overview-board")?.addEventListener("keydown", (event) => { if ((event.key === "Enter" || event.key === " ") && event.target.matches(".overview-slates")) { event.preventDefault(); location.hash = "#slates"; } });
 for (const type of ["click", "dblclick", "pointerdown", "mousedown", "contextmenu", "dragstart"]) {
-  $("#overview-board")?.addEventListener(type, (event) => { if (type === "click" && event.target.closest(".overview-slates")) { event.stopPropagation(); event.preventDefault(); location.hash = "#slates"; return; } if (event.target.closest(".ov-item,.overview-slates")) { event.stopPropagation(); if (type !== "pointerdown" && type !== "mousedown") event.preventDefault(); } });
+  $("#overview-board")?.addEventListener(type, (event) => { if (event.target.closest(".ov-item,.overview-slates")) { event.stopPropagation(); if (type !== "pointerdown" && type !== "mousedown") event.preventDefault(); } });
 }
 // The Main skill the sidebar resolved (its picker's choice, or its fallback when the saved choice is not on the board); the
 // Overview's Main Skill block rings the same skill.
 let sidebarSkillName = "";
 // The last rendered sidebar view: the damage rows' damage-limit tooltip reads it (sidebarDamageLimitHtml).
 let sidebarDamageView = null;
+// Max Life and Max Mana before sealing as the sidebar shows them, kept per planner result: the Auras sub-tab's sealed cards read
+// them (renderSkills). The sidebar renders first; a view rendered without it builds the same model once, never a calculation.
+const poolMaximaByPlanner = new WeakMap();
+function buildPoolMaxima(planner) {
+  if (!poolMaximaByPlanner.has(planner)) poolMaximaByPlanner.set(planner, statsSidebarModel(planner, selectedStatSheetSkill, characterResources(planner), format).poolMaxima);
+  return poolMaximaByPlanner.get(planner);
+}
 // The Timemark kill-time indicator (src/kill-time.js): per-viewer tier / boss / map-modifier choices in localStorage (display only, never
 // the build), and its last rendered view for the two dropdowns' hovers.
 const killTimeStorage = (() => { try { return window.localStorage; } catch { return null; } })();
@@ -1092,6 +1103,7 @@ function renderStatsSidebar() {
   for (const details of sidebar.querySelectorAll("details[data-sidebar-section]")) { if (details.open) sidebarClosedSections.delete(details.dataset.sidebarSection); else sidebarClosedSections.add(details.dataset.sidebarSection); }
   const planner = currentPlanner();
   const sidebarModel = statsSidebarModel(planner, selectedStatSheetSkill, characterResources(planner), format);
+  poolMaximaByPlanner.set(planner, sidebarModel.poolMaxima);
   sidebarSkillName = sidebarModel.skillName || "";
   sidebarDamageView = sidebarModel;
   try { sidebarKillTimeView = sidebarModel.options.length ? sidebarKillTime(planner, { ...sidebarKillTimeInputs(planner, sidebarModel), prefs: killTimePrefs }) : null; } catch { sidebarKillTimeView = null; }
@@ -1794,9 +1806,12 @@ function renderTalents() {
   $(".talent-board-heading").className=`talent-board-heading ${noTreeSelected ? "" : talentFamilyClass(panel.name)}`;
   const slateGridIcon = `<span class="talent-slate-emblem" aria-hidden="true"><svg viewBox="0 0 64 64"><g>${[[24,4],[34,4],[14,14],[24,14],[34,14],[44,14],[4,24],[14,24],[24,24],[34,24],[44,24],[54,24],[4,34],[14,34],[24,34],[34,34],[44,34],[54,34],[14,44],[24,44],[34,44],[44,44],[24,54],[34,54]].map(([x,y])=>`<rect x="${x}" y="${y}" width="8" height="8" rx="1"/>`).join("")}</g></svg></span>`;
   $("#talent-board-tabs").innerHTML = `<p class="eyebrow"><span>${t("Talent trees")}</span></p>${[0,1,2,3].map((slot) => { const name=selectedTrees[slot]; const item=allProfessionTalentCatalogueSs13[name]; const disabled=slot>0 && !selectedTrees[slot-1]; return `<button type="button" class="talent-tree-slot ${talentFamilyClass(name)} ${!talentSlateMode&&name===panel.name ? "active" : ""} ${!name ? "empty" : ""}" data-talent-slot="${slot}" ${disabled ? "disabled" : ""}>${name ? artwork(tliArt.talentPanels[name] || item?.emblem,name,"talent-panel-art") : '<span class="empty-tree-art">+</span>'}<span><strong>${name ? gameName("talent",name) : t(disabled ? "Select previous" : "Click to select")}</strong>${name ? `<em>${t("{points} pts", { points: pointTotals.panels[name] })}</em>` : ""}</span></button>`; }).join("")}<button type="button" class="talent-divinity-link ${talentSlateMode ? "active" : ""}" data-talent-slates>${slateGridIcon}<strong>${t("Slates")}</strong></button><div class="talent-slot-total"><small>${t("Total points")}</small><strong>${totalPoints} / ${MAX_TALENT_POINTS}</strong></div>`;
-  const pickerOptions = talentOptionsForSlot(activeTalentSlot,selectedTrees);
+  const picker = talentPickerGroups(activeTalentSlot,selectedTrees);
   $("#talent-picker-title").textContent = activeTalentSlot===0 ? "Select a God tree" : activeTalentSlot===1 ? `Select a ${selectedTrees[0] || "God"} class tree` : `Select talent tree ${activeTalentSlot+1}`;
-  $("#talent-panel-picker-grid").innerHTML = pickerOptions.map((name) => { const item=allProfessionTalentCatalogueSs13[name]; return `<button type="button" class="talent-picker-card ${talentFamilyClass(name)} ${selectedTrees[activeTalentSlot]===name ? "selected" : ""} ${activeTalentSlot===0 ? "god-tree" : "class-tree"}" data-select-panel="${escapeHtml(name)}" aria-pressed="${selectedTrees[activeTalentSlot]===name}">${artwork(tliArt.talentPanels[name] || item.emblem,name,"talent-picker-art")}<span>${activeTalentSlot===0 ? "God tree" : "Class tree"}</span><strong>${gameName("talent",name)}</strong><small>${pointTotals.panels[name]} points</small></button>`; }).join("");
+  // Trees grouped by their god, in the hero selector's look (user request 2026-12-12); a tree another slot holds stays in place, disabled.
+  const pickerTile = ({ name, takenSlot }) => { const selected=selectedTrees[activeTalentSlot]===name; const note=takenSlot ? t("Tree {slot}", { slot: takenSlot }) : ""; return `<button type="button" class="talent-tree-tile ${picker.mode==="gods" ? talentFamilyClass(name) : ""}${selected ? " selected" : ""}" data-select-panel="${escapeHtml(name)}" aria-pressed="${selected}" aria-label="${gameName("talent",name)}${note ? ` (${escapeHtml(note)})` : ""}" ${takenSlot ? "disabled" : ""}>${artwork(tliArt.talentPanels[name] || allProfessionTalentCatalogueSs13[name].emblem,name,"talent-picker-art")}<strong>${gameName("talent",name)}</strong>${picker.mode==="gods" ? "" : `<small>${escapeHtml(note)}</small>`}</button>`; };
+  $("#talent-panel-picker").dataset.pickerMode = picker.mode;
+  $("#talent-panel-picker-grid").innerHTML = picker.groups.map((group) => { const tiles=group.trees.map(pickerTile).join(""); return group.name ? `<section class="talent-tree-group ${talentFamilyClass(group.name)}" role="group" aria-label="${gameName("talent",group.name)}"><h3>${gameName("talent",group.name)}</h3><div class="talent-tree-tiles">${tiles}</div></section>` : tiles; }).join("");
 
   const coreEntries=prismReplacesCore(installedPrism)?[{name:installedPrism.base,effects:{"Base affix":prismBaseEffect(installedPrism.type,installedPrism.base,installedPrism.legendaryAffix,installedPrism.baseAffix)},prism:true}]:panel.coreTalents;
   if (prismReplacesCore(installedPrism)) {
@@ -2983,7 +2998,6 @@ function modifierRollStep(range){ const decimals=Math.max(String(range.min).spli
 function preferredModifierRoll(range){ return range.max<=0?range.min:range.max; }
 function negativeRollFill(range,value){ return range.max===range.min?100:((range.max-Number(value))/(range.max-range.min))*100; }
 function updateNegativeRollVisual(range){ if(!range?.classList.contains("negative-roll-range"))return; const min=Number(range.min), max=Number(range.max); range.style.setProperty("--roll-fill",`${negativeRollFill({min,max},range.value)}%`); }
-function resolveModifierRolls(template,values){ let index=0; return template.replace(/\((-?\d+(?:\.\d+)?)\s*[–-]\s*(-?\d+(?:\.\d+)?)\)/g,(match,low,high,offset,whole)=>{ const value=String(values[index++]); /* a clause-leading range that spans zero ("(-1–1) Main Skill Level") carries no sign of its own: a positive roll is written "+N" so the signed readers see it */ return Number(low)<=0&&Number(value)>0&&!/^[+-]/.test(value)&&(offset===0||/\n\s*$/.test(whole.slice(0,offset)))?`+${value}`:value; }).replace(/(\d)\s+%/g,"$1%"); }
 function modifierSignature(text){ return legendaryModifierSignature(text); }
 function legendaryKnownModifierSignatures(source){ const options=source.id==="Folklore_of_Locking_Fingers"?[folkloreRingModifier("left"),folkloreRingModifier("right"),folkloreRingModifier("left",true),folkloreRingModifier("right",true)]:[]; return new Set([...source.modifiers,...corrodedLinesFor(source),...options,...allPlaceholderTemplates(source.id)].map(modifierSignature)); }
 function resolvedRollValues(template,resolved){
@@ -3030,8 +3044,18 @@ function editCorrosionRows(item){ const entry=editCorrosionEntry(item); return e
 // pool, no line twice; the Desecration row switches the dialog to one of the 18 other Matchless gloves (kept: Aember lines, item
 // level, Energy), "Revert to First Aember" switches back, and Add to Inventory creates the item shown.
 function aemberEditingTexts(){ return editingAemberLines.map((line)=>line.text).filter(Boolean); }
-function aemberLineRow(line,position){ const entry=aemberPool()[line.index], ranges=entry?corrosionEntryRanges(entry):[], values=entry?corrosionEntryValues(entry,line.text)||[]:[]; return `<div class="legendary-mod-control corrosion-affix" data-aember-row="${position}" title="${escapeHtml(t("Right-click to remove"))}"><span><button type="button" data-remove-aember="${position}">${t("Remove")}</button><span data-aember-text>${modifierTextMarkup(line.text)}</span></span>${ranges.map((range,rangeIndex)=>`<label>${affixRollInputs(range,`data-aember-roll="${position}" data-range-index="${rangeIndex}"`,values[rangeIndex])}</label>`).join("")}</div>`; }
-function aemberEditorHtml(item){ const lines=aemberEditingTexts(), pool=aemberPool(), available=pool.filter((_,index)=>canAddAemberLine(lines,index)).length, full=lines.length>=AEMBER_MAX_LINES; const base=isTransformedAember(item)?(item.implicitModifiers||[]).find(Boolean)||legendaryGameBase(item).line:""; const targets=aemberTransformTargets(legendaryGearSs13); return `${base?`<div class="fixed-mod aember-base-line"><b>${t("Base")}</b><span>${gameLineHtml("affix",base)}</span></div>`:""}<h3>Aember base affixes <small>${lines.length} / ${AEMBER_MAX_LINES}</small></h3><div class="gear-mod-editor aember-lines">${editingAemberLines.map(aemberLineRow).join("")}</div><label>Add Aember affix <small>${full?"maximum reached":`${available} of ${pool.length} available`}</small><select data-add-aember ${full?"disabled":""}><option value="">${t("Choose a line…")}</option>${pool.map((entry,index)=>`<option value="${index}" ${canAddAemberLine(lines,index)?"":"disabled"}>${gameLineHtml("affix",entry.label.replace(/\n/g," · "))}</option>`).join("")}</select></label>${isFirstAember(item)?`<div class="aember-transform-row"><label>${t("Desecration Corrosion")}<select data-aember-target>${targets.map((entry)=>`<option value="${escapeHtml(entry.id)}">${gameName("legendary",entry.name)} · ${escapeHtml(legendaryGameBase(entry).type.replace(/ Gloves$/,""))}</option>`).join("")}</select></label><button type="button" class="button" data-aember-transform>${t("Transform")}</button></div>`:""}`; }
+function aemberLineRow(line,position){ const entry=aemberPool()[line.index], ranges=entry?corrosionEntryRanges(entry):[], values=entry?corrosionEntryValues(entry,line.text)||[]:[]; return `<div class="legendary-mod-control corrosion-affix aember-line-row" data-aember-row="${position}" title="${escapeHtml(t("Right-click to remove"))}"><span><span data-aember-text>${modifierTextMarkup(line.text)}</span></span>${ranges.map((range,rangeIndex)=>`<label>${affixRollInputs(range,`data-aember-roll="${position}" data-range-index="${rangeIndex}"`,values[rangeIndex])}</label>`).join("")}<button type="button" class="craft-card-clear" data-remove-aember="${position}">${t("Remove")}</button></div>`; }
+// The card's First Aember rows (user request 2026-12-08, "update First Aember to use our new style"): the chosen lines as card lines with
+// their rolls and Remove, an "+ Add Aember affix" row and a Desecration Corrosion row (First Aember only) with its Transform action, both
+// opening the side panel (keys "aember" and "aembertarget"). Their selects stay as the hidden state the handlers read.
+let aemberDesecrationTargetId="";
+function aemberDesecrationTarget(){ const targets=aemberTransformTargets(legendaryGearSs13); return targets.find((entry)=>entry.id===aemberDesecrationTargetId)||targets[0]||null; }
+function aemberTargetLabel(entry){ return `${gameName("legendary",entry.name)} · ${escapeHtml(t(legendaryGameBase(entry).type.replace(/ Gloves$/,"")))}`; }
+function aemberPanelRow(key,summary,controls,actions=""){ return cardRowMarkup({key,controls}).replace(`data-card-summary="${key}"></span>`,`data-card-summary="${key}">${summary}</span>`).replace(`data-card-values="${key}"></span>`,`data-card-values="${key}">${actions}</span>`); }
+function aemberEditorHtml(item){ const lines=aemberEditingTexts(), pool=aemberPool(), full=lines.length>=AEMBER_MAX_LINES, target=isFirstAember(item)?aemberDesecrationTarget():null, targets=aemberTransformTargets(legendaryGearSs13);
+  const addRow=full?"":aemberPanelRow("aember",cardSummaryMarkup({empty:t("+ Add Aember affix")}),`<select data-add-aember hidden aria-label="${escapeHtml(t("Add Aember affix"))}"><option value="">${t("Choose a line…")}</option>${pool.map((entry,index)=>`<option value="${index}" ${canAddAemberLine(lines,index)?"":"disabled"}>${gameLineHtml("affix",entry.label.replace(/\n/g," · "))}</option>`).join("")}</select>`);
+  const targetRow=target?aemberPanelRow("aembertarget",cardSummaryMarkup({text:`<span class="aember-target-label">${t("Desecration Corrosion")}</span> ${aemberTargetLabel(target)}`}),`<select data-aember-target hidden aria-label="${escapeHtml(t("Desecration Corrosion"))}">${targets.map((entry)=>`<option value="${escapeHtml(entry.id)}" ${entry.id===target.id?"selected":""}>${aemberTargetLabel(entry)}</option>`).join("")}</select>`,`<button type="button" class="craft-strip-change" data-aember-transform>${t("Transform")}</button>`):"";
+  return `<h4><span>${t("Aember base affixes")}</span><small data-card-count="aember">${lines.length} / ${AEMBER_MAX_LINES}</small></h4><div class="craft-card-rows">${editingAemberLines.map(aemberLineRow).join("")}${addRow}${targetRow}</div>`; }
 // The dialog's First Aember state as an item: the catalog First Aember, or the glove it was turned into (with the provenance marker).
 function craftAemberItem(selected=legendaryGearSs13[selectedLegendaryIndex]){ if(!selected)return null; if(craftAemberTargetId&&selected.id===craftAemberTargetId)return {...selected,rarity:"legendary",aemberSource:AEMBER_SOURCE}; return selected.id===FIRST_AEMBER_ID?{...selected,rarity:"legendary"}:null; }
 // Craft Legendary opens (and Change returns) with the cursor in the legendary search (user request 2026-11-18).
@@ -3050,6 +3074,7 @@ function craftLegendaryEnergy(slot){ return equipmentEnergyAllowed(slot)?Number(
 // a transformed glove is built by craftTransformedAember (its own base and base defence, First Aember's level).
 function legendaryCraftItem(modifiers=configuredLegendaryModifiersWithSpecials()){
   const selected=legendaryGearSs13[selectedLegendaryIndex]; if(!selected)return null;
+  if(legendaryCardEditActive())return legendaryCardEditItem();
   const aember=craftAemberItem(selected), corrosion=aember?"":configuredCorrosionModifier();
   if(aember&&isTransformedAember(aember))return craftTransformedAember(legendaryGearSs13.find((entry)=>entry.id===FIRST_AEMBER_ID),selected,{lines:aemberEditingTexts(),energy:craftLegendaryEnergy(selected.slot),itemLevel:100,legendaryModifiers:modifiers,corrodedModifierIndices:[...selectedLegendaryCorrodedModifiers]});
   const implicitModifiers=legendaryGameBaseLines({...selected,modifiers})?.lines||[];
@@ -3061,7 +3086,7 @@ function refreshAemberSection(){ const section=$("#equipment-crafter-body [data-
 // The Normal/Corroded toggle, Tier and placeholder choices re-render only their own line (and the preview), so the other lines' rolls,
 // Energy and the scroll position stay as set; the changed line opens on its new template's default roll.
 function refocusReplaced(selector){ const next=document.querySelector(selector); if(next&&!next.disabled)next.focus({preventScroll:true}); }
-function refreshLegendaryModRow(index,focusSelector){ const selected=legendaryGearSs13[selectedLegendaryIndex], row=$(`#equipment-crafter-body [data-toggle-legendary-corrosion="${index}"]`)?.closest(".legendary-mod-control"); if(!selected||!row){ renderEquipmentCrafterKeepingInputs({keepEnergy:true}); return; } row.outerHTML=legendaryModifierControl(selected,index); if(focusSelector)refocusReplaced(focusSelector); refreshLegendaryCraftPreview(); }
+function refreshLegendaryModRow(index,focusSelector){ const selected=legendaryGearSs13[selectedLegendaryIndex], row=$(`#equipment-crafter-body [data-toggle-legendary-corrosion="${index}"]`)?.closest(".legendary-mod-control"); if(!selected||!row){ renderEquipmentCrafterKeepingInputs({keepEnergy:true}); return; } row.outerHTML=legendaryModifierControl(selected,index,legendaryCardKeptValues(selected,index)); if(focusSelector)refocusReplaced(focusSelector); refreshLegendaryCraftPreview(); }
 function refreshInventoryEditPreview(item=inventoryItems().find((entry)=>entry.id===selectedInventoryItemId)){ const preview=$("#inventory-item-body .gear-edit-layout aside"); if(preview&&item)preview.innerHTML=`<small>${t("Preview")}</small>${equipmentPreview(inventoryEditingPreview(item))}`; }
 function refreshInventoryModRow(index,focusSelector){ const item=inventoryItems().find((entry)=>entry.id===selectedInventoryItemId), row=$(`#inventory-item-body [data-toggle-edit-corrosion="${index}"]`)?.closest(".legendary-mod-control"); if(!item||!row){ renderInventoryItemDialog(); return; } row.outerHTML=modifierEditorControl(item,null,index); if(focusSelector)refocusReplaced(focusSelector); refreshInventoryEditPreview(item); }
 // Full Craft Legendary re-render (Base, Corrosion Implicit) that keeps every line's roll whose template is unchanged, the Energy (optional) and the scroll.
@@ -3071,7 +3096,7 @@ function renderEquipmentCrafterKeepingInputs({keepEnergy=false}={}){ const body=
 function craftAemberTransform(targetId){
   const index=legendaryGearSs13.findIndex((entry)=>entry.id===targetId); if(index<0)return;
   const energy=$("#equipment-crafter-body [data-legendary-energy]")?.value, entry=legendaryGearSs13[index];
-  selectedLegendaryIndex=index; craftAemberTargetId=targetId===FIRST_AEMBER_ID?"":targetId; selectedLegendaryBase=craftAemberTargetId?legendaryGameBase(entry).type:defaultBaseForItem(entry);
+  legendaryCardEdit=null; selectedLegendaryIndex=index; craftAemberTargetId=targetId===FIRST_AEMBER_ID?"":targetId; selectedLegendaryBase=craftAemberTargetId?legendaryGameBase(entry).type:defaultBaseForItem(entry);
   selectedLegendaryTowerSequenceId=""; selectedLegendaryBeltBlendId=""; selectedCorrosionIndex=-1; selectedLegendaryCorrodedModifiers=new Set(); selectedLegendaryPlaceholderChoices=new Map(); selectedLegendaryTierChoices=new Map();
   openCardPicker=null; renderEquipmentCrafter(); const input=$("#equipment-crafter-body [data-legendary-energy]"); if(input&&energy!=null){ input.value=energy; refreshLegendaryCraftPreview(); }
   showToast(craftAemberTargetId?`Transformed into ${toastText(entry.name)}`:"Reverted to First Aember");
@@ -3088,7 +3113,7 @@ function itemModifierSections(item){
   const blend=beltBlendById(item.beltBlendId), blendModifiers=blend?[blend.modifier]:(item.beltBlendModifiers||[]), sequence=towerSequenceById(item.towerSequenceId);
   const baseBadges=(item.baseAffixModifiers||[]).map((resolved,position)=>item.baseAffixTierIds?.[position]||Object.entries(baseAffixTiersSs13[item.base]||{}).find(([template])=>modifierSignature(template)===modifierSignature(resolved))?.[1]||"").map((tier)=>tier?`T${tier}`:"");
   const craftedEntries=(values,offset)=>{ let position=0; return [0,1,2].flatMap((slot)=>{ const index=offset+slot, familyId=item.craftAffixFamilyIds?.[index]; if(!familyId)return []; const text=values?.[position++]; if(!text)return []; const legendary=Boolean(item.craftAffixLegendary?.[index]), badge=legendary?"L":item.craftAffixTierIds?.[index]?`T${item.craftAffixTierIds[index]}`:""; return entries([text],legendary?"legendary":"",[badge]).map((entry)=>legendary?{...entry,donor:graftLineDonor(item,familyId,text)}:entry); }); };
-  const inferredBadges=(values,side)=>(values||[]).map((resolved)=>{ for(const family of (item.rarity==="vorax"?voraxCraftingSs13.affixes[item.base]:craftAffixesSs13[item.base])?.[side]||[]){ const tier=family.tiers.find((candidate)=>tierMatchesResolved(candidate,resolved)); if(tier)return `T${tier.tier}`; } return ""; });
+  const inferredBadges=(values,side)=>(values||[]).map((resolved)=>{ for(const family of (item.rarity==="vorax"?voraxCraftingSs13.affixes[item.base]:craftAffixCatalog[item.base])?.[side]||[]){ const tier=family.tiers.find((candidate)=>tierMatchesResolved(candidate,resolved)); if(tier)return `T${tier.tier}`; } return ""; });
   const prefixEntries=item.craftAffixFamilyIds?.length?craftedEntries(item.prefixModifiers,0):entries(item.prefixModifiers,"",inferredBadges(item.prefixModifiers,"prefix"));
   const suffixEntries=item.craftAffixFamilyIds?.length?craftedEntries(item.suffixModifiers,3):entries(item.suffixModifiers,"",inferredBadges(item.suffixModifiers,"suffix"));
   const sections=[
@@ -3128,7 +3153,7 @@ function aemberOriginBadge(item){ if(!isTransformedAember(item))return ""; const
 function equipmentPreview(item){ const rarity=itemDisplayRarity(item), rarityLabel=t(rarity==="vorax"?"VORAX GEAR":rarity.toUpperCase()); return `<article class="equipment-preview rarity-${itemCardRarity(rarity,item)}${sixAffixClass(item)}${pricelessClass(item)}${itemLevel100Class(item)}">${aemberOriginBadge(item)}<img src="${gearIcon(item)}" alt=""><p>${rarityLabel}</p><h3>${gameName("item",item.name)}</h3><small>${gameName("itemType",item.base||titleCase(item.slot))} · ${escapeHtml(t("Require Lv {level}",{level:item.level||1}))}</small><div class="item-mod-sections">${previewModifierSections(item)||`<p>${t("Configure affixes to preview this item.")}</p>`}</div></article>`; }
 // voraxLegendaryAffixPool (src/vorax-legendary-pool.js): the graftable Legendary lines of a Vorax base, every roll of a donor's rolled or placeholder slot included.
 function isVoraxLegendaryAffix(body,index){ return body?.querySelector(`[data-toggle-vorax-legendary="${index}"]`)?.dataset.legendaryActive==="true"; }
-function craftAffixPool(type,index,body=$("#equipment-crafter-body")){ if(equipmentCraftMode==="vorax"&&isVoraxLegendaryAffix(body,index))return voraxLegendaryAffixPool(type); return (equipmentCraftMode==="vorax"?voraxCraftingSs13.affixes[type]:craftAffixesSs13[type])?.[index<3?"prefix":"suffix"]||[]; }
+function craftAffixPool(type,index,body=$("#equipment-crafter-body")){ if(equipmentCraftMode==="vorax"&&isVoraxLegendaryAffix(body,index))return voraxLegendaryAffixPool(type); return (equipmentCraftMode==="vorax"?voraxCraftingSs13.affixes[type]:craftAffixCatalog[type])?.[index<3?"prefix":"suffix"]||[]; }
 // A craft family's label "[Basic Affix] +# Max Life": the library tag and the line translate apart (the tag blocks the line's lookup).
 function craftFamilyLabelText(label){ const match=/^\[([^\]]+)\]\s*([\s\S]*)$/.exec(String(label??"")); return match?`[${t(match[1])}] ${displayGameTemplate("affix",match[2])}`:displayGameTemplate("affix",label); }
 function craftAffixFamilyOptions(type,index){ return `<option value="">${t("None")}</option>${craftAffixPool(type,index).map((family)=>`<option value="${escapeHtml(family.id)}">${escapeHtml(craftFamilyLabelText(family.label))}</option>`).join("")}`; }
@@ -3151,7 +3176,7 @@ function updateCraftAffixConfig(index,preferredTier=""){
   // A family in a panel group offers every tier of the group (T0+, T0, T1, T2, …): a chip of another member switches the slot to that
   // catalog entry and tier (the chip click handler).
   const chipTitle=(choice)=>t("Needs item level {level}",{level:choice.requiredLevel}), group=panelGroupMap(body,index)?.[family.id], members=group?craftAffixPool(body.querySelector("[data-craft-type]")?.value,index,body).filter((entry)=>panelGroupMap(body,index)[entry.id]===group):[family];
-  const chips=members.length>1?members.flatMap((member)=>(member.id===family.id?choices:eligibleCraftAffixTiers(body,member)).map((choice)=>({tier:choice.tier.tier,allowed:choice.allowed,title:chipTitle(choice),family:member.id}))).sort((a,b)=>craftTierRank(a.tier)-craftTierRank(b.tier)):choices.map((choice)=>({tier:choice.tier.tier,allowed:choice.allowed,title:chipTitle(choice)}));
+  const chips=members.length>1?members.flatMap((member)=>(member.id===family.id?choices:eligibleCraftAffixTiers(body,member)).map((choice)=>({tier:choice.tier.tier,allowed:choice.allowed,title:chipTitle(choice),family:member.id,dropOnly:Boolean(choice.tier.dropOnly)}))).sort((a,b)=>craftTierRank(a.tier)-craftTierRank(b.tier)):choices.map((choice)=>({tier:choice.tier.tier,allowed:choice.allowed,title:chipTitle(choice),dropOnly:Boolean(choice.tier.dropOnly)}));
   config.innerHTML=`${isVoraxLegendaryAffix(body,index)?"":`${tierChipsMarkup(index,chips,selected.tier.tier)}<label class="craft-tier-select" hidden>${t("Tier")}<select data-craft-affix-tier="${index}">${choices.map((choice)=>`<option value="${escapeHtml(choice.tier.tier)}" ${choice===selected?"selected":""}>T${escapeHtml(choice.tier.tier)} · Requires Lv.${choice.requiredLevel}</option>`).join("")}</select></label>`}${selected.allowed?"":`<small class="affix-level-warning" data-craft-affix-flag="${index}">Kept as saved: ${escapeHtml(selected.flag)}</small>`}<div class="craft-tier-rolls" data-craft-affix-rolls="${index}">${craftAffixRollControls(index,selected.tier)}</div>`;
   Object.assign(config.dataset,{family:family.id,tier:selected.tier.tier});
   if(sameFamily&&renderedTier===selected.tier.tier&&rolls.length)setCraftRollValues(`[data-craft-affix-roll="${index}"]`,"data-craft-affix-roll",rolls);
@@ -3261,7 +3286,7 @@ function refreshLegendaryCard(body,card,item){
   const head=card.querySelector("[data-card-head]"); if(head)head.innerHTML=craftCardHeadHtml({...item,rarity:item.rarity||"legendary"},Number(body.querySelector("[data-legendary-item-level]")?.dataset.legendaryItemLevel)||100);
   const implicit=card.querySelector("[data-card-implicit]"); if(implicit)implicit.innerHTML=(item.implicitModifiers||[]).map((line)=>cardFixedLineMarkup(modifierTextMarkup(line))).join("");
   const corrosionShown=cardRowAvailable(card,"lcorrosion"), implicitSection=card.querySelector('[data-card-section="implicit"]'); if(implicitSection)implicitSection.hidden=!corrosionShown&&!(item.implicitModifiers||[]).length;
-  if(corrosionShown){ const corrosion=configuredCorrosionModifier(); setCardSummary(card,"lcorrosion",corrosion?{text:modifierTextMarkup(corrosion)}:{empty:t("+ Add corrosion implicit")}); card.querySelector('[data-card-row="lcorrosion"]')?.classList.toggle("craft-card-corroded",Boolean(corrosion)); setCardValues(card,"lcorrosion",corrosion&&body.querySelector("[data-corrosion-roll]")?corrosionValueSpecs(cardCorrosionEntry("lcorrosion"),corrosion):[],CARD_VALUE_RANKS.corrosion); }
+  if(corrosionShown){ const corrosion=legendaryCardEditActive()&&!legendaryCardEdit.corrosionTouched?(item.corrosionModifiers||[]).filter(Boolean).join("\n"):configuredCorrosionModifier(); setCardSummary(card,"lcorrosion",corrosion?{text:modifierTextMarkup(corrosion)}:{empty:t("+ Add corrosion implicit")}); card.querySelector('[data-card-row="lcorrosion"]')?.classList.toggle("craft-card-corroded",Boolean(corrosion)); setCardValues(card,"lcorrosion",corrosion&&body.querySelector("[data-corrosion-roll]")?corrosionValueSpecs(cardCorrosionEntry("lcorrosion"),corrosion):[],CARD_VALUE_RANKS.corrosion); }
   const blend=beltBlendById(selectedLegendaryBeltBlendId); setCardSummary(card,"lblend",blend?{text:modifierTextMarkup(blend.modifier)}:{empty:t("+ Add belt blend")}); setCardCount(card,"lblend",cardBlendDetail(blend));
   const sequence=towerSequenceById(selectedLegendaryTowerSequenceId); setCardSummary(card,"ltower",sequence?{text:modifierTextMarkup(sequence.modifier)}:{empty:t("+ Add TOWER sequence")}); setCardCount(card,"ltower",sequence?escapeHtml(`${sequence.grade} · ${sequence.sequence}`):"");
   openCardPicker=setCardPicker(body,openCardPicker);
@@ -3280,7 +3305,7 @@ const isRareAffixKey=(key)=>(equipmentCraftMode==="rare"||equipmentCraftMode==="
 // tower sequence too"): single slots.
 const RARE_PANEL_KEYS=["affix-0","affix-1","affix-2","affix-3","affix-4","affix-5","base-0","base-1","corrosion","blend","tower","lcorrosion","lblend","ltower"];
 // The Vorax crafter takes the same panel (user request 2026-12-03, "apply the panel to legendary and vorax too").
-function rarePanelKind(key){ const text=String(key??""); if(equipmentCraftMode==="legendary")return ["lcorrosion","lblend","ltower"].includes(text)?text:/^lmod-\d+$/.test(text)?"lmod":text==="aember"?"aember":null; if(equipmentCraftMode!=="rare"&&equipmentCraftMode!=="vorax")return null; return /^affix-[0-5]$/.test(text)?"affix":/^base-[01]$/.test(text)?"base":["corrosion","blend","tower"].includes(text)?text:null; }
+function rarePanelKind(key){ const text=String(key??""); if(equipmentCraftMode==="legendary")return ["lcorrosion","lblend","ltower"].includes(text)?text:/^lmod-\d+$/.test(text)?"lmod":text==="aember"||text==="aembertarget"?text:null; if(equipmentCraftMode!=="rare"&&equipmentCraftMode!=="vorax")return null; return /^affix-[0-5]$/.test(text)?"affix":/^base-[01]$/.test(text)?"base":["corrosion","blend","tower"].includes(text)?text:null; }
 const isRarePanelKey=(key)=>Boolean(rarePanelKind(key));
 function affixPanelMarkup(){ return `<aside class="craft-affix-panel" data-craft-affix-panel hidden aria-label="${escapeHtml(t("Possible Affixes"))}"><div class="craft-affix-panel-tabs" role="tablist" data-affix-panel-tabs></div><label class="craft-affix-panel-search"><span aria-hidden="true">⌕</span><input type="search" data-affix-panel-search tabindex="-1" placeholder="${escapeHtml(t("Search affixes…"))}" aria-label="${escapeHtml(t("Search affixes…"))}" autocomplete="off" spellcheck="false"></label><div class="craft-affix-panel-head"><span>${t("Possible Affixes")}</span><small>${t("Highest Tier")}</small></div><div class="craft-affix-panel-list" data-affix-panel-list></div><p class="craft-affix-panel-none" data-affix-panel-nomatch hidden>${t("No matching affixes")}</p><section class="craft-affix-panel-slot"><h4 data-affix-panel-slot-label></h4><p class="craft-affix-panel-empty">${t("Pick an affix above for this slot.")}</p><div data-affix-panel-host></div></section></aside>`; }
 // A Vorax slot's Legendary graft line is its own affix type (a donor's line, not a craft family): only the same line clashes.
@@ -3288,7 +3313,8 @@ function affixPanelMarkup(){ return `<aside class="craft-affix-panel" data-craft
 // slot or placeholder: the graft data's slotIndex, src/vorax-legendary-pool.js) are one type (user rule 2026-12-04, "block it"): once
 // one roll is on the item the others are greyed, the slot being replaced excepted.
 const graftLineKey=graftLineTypeKey;
-const panelFamily=(body,index,family)=>family&&isVoraxLegendaryAffix(body,index)?{...family,typeKey:graftLineKey(family)}:family;
+// The panel is craft-only: a family's drop-only tiers (T8, T9: src/craft-affix-catalog.js) never set its row summary.
+const panelFamily=(body,index,family)=>family&&isVoraxLegendaryAffix(body,index)?{...family,typeKey:graftLineKey(family)}:craftableTiersOnly(family);
 // A saved item holding two rolls of one donor line keeps both; the later one is flagged on its card row.
 function graftRollRepeatFlag(body,index){ if(!isVoraxLegendaryAffix(body,index))return ""; const family=craftAffixFamily(body,index); if(!family)return ""; const key=graftLineKey(family); return [0,1,2,3,4,5].slice(0,index).some((slot)=>isVoraxLegendaryAffix(body,slot)&&craftAffixFamily(body,slot)&&graftLineKey(craftAffixFamily(body,slot))===key)?t("Another roll of this line is already on the item"):""; }
 // Catalog entries that are tiers of one game family (config_modifier byte 4) are one panel row (user request 2026-12-03, "one affix class
@@ -3304,7 +3330,7 @@ function dockAffixPickers(body,key){ const panel=body?.querySelector("[data-craf
 // 2026-12-03, "make it so the affix selector side always shows"): with nothing selected it selects the first empty prefix, else the
 // first empty suffix, else Prefix 1 (src/craft-affix-panel.js defaultPanelSlot), on its slot's library tab.
 function setCardPicker(body,key){ const panel=body?.querySelector("[data-craft-affix-panel]"); if(!panel)return setOpenCardPicker(body,key);
-  const rowShown=(rowKey)=>{ const kind=rarePanelKind(rowKey); if(kind==="lmod")return legendaryLineHasChoice(body,String(rowKey).slice(5)); if(kind==="aember")return Boolean(body.querySelector(".craft-card-aember")); const row=body.querySelector(`[data-card-row="${rowKey}"]`); return Boolean(row&&!row.hidden&&!row.closest("[hidden]")); };
+  const rowShown=(rowKey)=>{ const kind=rarePanelKind(rowKey); if(kind==="lmod")return legendaryLineHasChoice(body,String(rowKey).slice(5)); if(kind==="aember")return Boolean(body.querySelector(".craft-card-aember")); if(kind==="aembertarget")return Boolean(body.querySelector('[data-card-row="aembertarget"]')); const row=body.querySelector(`[data-card-row="${rowKey}"]`); return Boolean(row&&!row.hidden&&!row.closest("[hidden]")); };
   if(equipmentCraftMode==="legendary"){ if(!isRarePanelKey(key)||!rowShown(key))key=null;
     const kind=rarePanelKind(key); panel.hidden=!kind; dockAffixPickers(body,LEGENDARY_PANEL_KEYS.includes(key)?key:null); dockLegendaryLine(body,key);
     let open=kind?String(key):null; if(LEGENDARY_PANEL_KEYS.includes(key)){ open=setOpenCardPicker(body,key); } else setOpenCardPicker(body,null);
@@ -3333,7 +3359,7 @@ function renderAffixPanel(body,key=openCardPicker){
 }
 function renderAffixPanelList(body,key=openCardPicker){
   const panel=body?.querySelector("[data-craft-affix-panel]"); if(!panel||panel.hidden||!isRarePanelKey(key))return;
-  if(rarePanelKind(key)==="lmod"||rarePanelKind(key)==="aember")return renderLegendaryPanel(body,panel,key);
+  if(["lmod","aember","aembertarget"].includes(rarePanelKind(key)))return renderLegendaryPanel(body,panel,key);
   panel.dataset.noList="false"; body.querySelector(".craft-card-aember")?.classList.remove("craft-card-selected");
   if(rarePanelKind(key)!=="affix")return renderOptionPanel(body,panel,key);
   const index=Number(String(key).slice(6)), side=slotSide(index), level=body.querySelector("[data-craft-level]")?.value, type=body.querySelector("[data-craft-type]")?.value, legendaryGraft=isVoraxLegendaryAffix(body,index), shownLibraries=panelLibraries(level,{mode:equipmentCraftMode}), libraries=legendaryGraft?[null]:shownLibraries, slots=affixPanelSlotEntries(body);
@@ -3439,6 +3465,9 @@ function legendaryLineChoices(item,index){
   const ring=row?.querySelector("[data-legendary-ring-option]"); if(ring)groups.push({key:"ring",label:t("Ring effect"),rows:[...ring.options].map((option)=>({value:option.value,text:option.textContent,checked:ring.value===option.value}))});
   return groups;
 }
+// The Craft Legendary list's search also reads the item type and slot (src/legendary-search.js; user request 2026-12-08), in both languages
+// as the name is: "sword", "glove", "wand", "two-handed", "Main Hand" find their legendaries.
+const legendarySearchDeps={name:(entry)=>gameSearchText("legendary",entry.name),variant:(text)=>t(text),type:(text)=>gameSearchText("itemType",text),slot:(entry)=>{ const label=titleCase(entry.slot); return `${label} ${t(label)}`; }};
 // A line opens the panel only when it has a former drop-down (a Random roll, a Tier, the ring option).
 function legendaryLineHasChoice(body,index){ return Boolean(legendaryLineRow(body,index)?.querySelector("[data-legendary-placeholder],[data-legendary-tier],[data-legendary-ring-option]")); }
 // Rare and Vorax keep the panel always shown; Craft Legendary opens it on demand.
@@ -3456,7 +3485,13 @@ function dockLegendaryLine(body,key){
 function renderLegendaryPanel(body,panel,key){
   const item=legendaryGearSs13[selectedLegendaryIndex]; if(!item)return;
   const tabs=panel.querySelector("[data-affix-panel-tabs]"), list=panel.querySelector("[data-affix-panel-list]"), label=panel.querySelector("[data-affix-panel-slot-label]");
-  body.querySelector(".craft-card-aember")?.classList.toggle("craft-card-selected",key==="aember");
+  body.querySelector('[data-card-row="aember"]')?.classList.toggle("open",key==="aember"); body.querySelector('[data-card-row="aembertarget"]')?.classList.toggle("open",key==="aembertarget");
+  if(key==="aembertarget"){
+    const targets=aemberTransformTargets(legendaryGearSs13), current=aemberDesecrationTarget();
+    tabs.innerHTML=`<button type="button" role="tab" class="craft-affix-panel-tab" aria-selected="true" tabindex="-1">${t("Desecration Corrosion")}</button>`;
+    list.innerHTML=targets.map((entry)=>{ const checked=entry.id===current?.id; return `<button type="button" class="craft-affix-option${checked?" checked":""}" data-affix-panel-choice="aembertarget:${escapeHtml(entry.id)}" data-search-text="${escapeHtml(`${entry.name} ${legendaryGameBase(entry).type}`)}" aria-pressed="${checked}"><span class="craft-affix-option-text">${aemberTargetLabel(entry)}</span><i class="craft-card-chip-space" aria-hidden="true"></i><i class="craft-affix-option-check" aria-hidden="true"></i></button>`; }).join("");
+    label.textContent=t("Selected slot: {slot}",{slot:t("Desecration Corrosion")}); panel.dataset.slotEmpty="false"; panel.dataset.noList="false"; return;
+  }
   if(key==="aember"){
     const texts=aemberEditingTexts(), full=texts.length>=AEMBER_MAX_LINES;
     tabs.innerHTML=`<button type="button" role="tab" class="craft-affix-panel-tab" aria-selected="true" tabindex="-1">${t("Aember base affixes")}</button>`;
@@ -3476,6 +3511,7 @@ function renderLegendaryPanel(body,panel,key){
 function applyLegendaryChoice(body,choice){
   const [group,...rest]=String(choice).split(":"), value=rest.join(":"), fire=(select,next)=>{ if(!select||select.value===next)return; select.value=next; select.dispatchEvent(new Event("input",{bubbles:true})); select.dispatchEvent(new Event("change",{bubbles:true})); };
   if(group==="aember"){ const index=Number(value), position=editingAemberLines.findIndex((line)=>line.index===index); if(position>=0)body.querySelector(`[data-remove-aember="${position}"]`)?.click(); else fire(body.querySelector("[data-add-aember]"),String(index)); }
+  else if(group==="aembertarget"){ aemberDesecrationTargetId=value; refreshAemberSection(); }
   else { const index=Number(String(openCardPicker).slice(5)), row=legendaryLineRow(body,index); if(!row)return;
     if(group==="form"){ if((value==="corroded")!==selectedLegendaryCorrodedModifiers.has(index))row.querySelector("[data-toggle-legendary-corrosion]")?.click(); }
     else if(group==="placeholder"){ const select=row.querySelector("[data-legendary-placeholder]"); fire(select,select?.value===value?"":value); }
@@ -3484,17 +3520,19 @@ function applyLegendaryChoice(body,choice){
   openCardPicker=setCardPicker(body,openCardPicker); focusPanelSearch(body)||body.querySelector(`[data-affix-panel-choice="${CSS.escape(String(choice))}"]`)?.focus({preventScroll:true});
 }
 function renderEquipmentCrafter(){
-  const body=$("#equipment-crafter-body"); setDialogHelp("#equipment-crafter",equipmentCraftMode==="legendary"?"craftLegendary":"craftGear"); $("#equipment-crafter-title").textContent=t(equipmentCraftMode==="legendary"?"Craft Legendary":equipmentCraftMode==="vorax"?"Craft Vorax Item":"Craft Rare Item");
+  const body=$("#equipment-crafter-body"); setDialogHelp("#equipment-crafter",equipmentCraftMode==="legendary"?"craftLegendary":"craftGear"); $("#equipment-crafter-title").textContent=t(equipmentCraftMode==="legendary"?(editingCraftItemId?"Edit Legendary":"Craft Legendary"):equipmentCraftMode==="vorax"?"Craft Vorax Item":"Craft Rare Item");
   // The footer names the action: an edit (populateCraftEditor) says Save Changes; every other render says Add to Inventory again.
   const save=$("#equipment-crafter [data-add-crafted-equipment]"); if(save)save.textContent=t(editingCraftItemId?"Save Changes":"Add to Inventory");
   if(equipmentCraftMode==="vorax"&&!selectedVoraxBaseName){ body.innerHTML=`<div class="vorax-select-layout"><section><small>${t("Select Limb")}</small><div class="vorax-base-grid">${voraxCraftingSs13.bases.map((base)=>`<button type="button" data-select-vorax-base="${escapeHtml(base.name)}"><img src="${escapeHtml(base.icon)}" alt=""><span>${gameName("item",base.label)}</span></button>`).join("")}</div></section></div>`; return; }
   if(equipmentCraftMode==="legendary"){
-    const entries=legendaryGearSs13.filter((entry)=>!equipmentSearch||`${gameSearchText("legendary",entry.name)} ${entry.variant?`${entry.variant} ${t(entry.variant)} `:""}${entry.modifiers.join(" ")}`.toLowerCase().includes(equipmentSearch.toLowerCase())); const selected=legendaryGearSs13[selectedLegendaryIndex];
-    const corrosionPool=selected?corrosionImplicitsForBase(selectedLegendaryBase):[], corrosion=corrosionPool[selectedCorrosionIndex], corrosionText=corrosion?interpolateCorrosionRoll(corrosion,100):"";
+    const entries=legendaryGearSs13.filter((entry)=>legendaryMatchesSearch(entry,equipmentSearch,legendarySearchDeps)); const selected=legendaryGearSs13[selectedLegendaryIndex];
+    const corrosionPool=selected?corrosionImplicitsForBase(selectedLegendaryBase):[], corrosion=corrosionPool[selectedCorrosionIndex], editKept=legendaryCardEditActive()&&!legendaryCardEdit.corrosionTouched, corrosionPercent=editKept?legendaryCardEdit.corrosion.percent:100, corrosionText=corrosion?(editKept&&legendaryCardEdit.corrosion.index===selectedCorrosionIndex?legendaryCardEdit.item.corrosionModifiers.find(Boolean):interpolateCorrosionRoll(corrosion,corrosionPercent)):"";
+    // An edited item's saved corrosion lines the pool does not hold stay as saved ("current") until another line is chosen.
+    const keptCorrosion=editKept&&legendaryCardEdit.corrosion.value==="current"?(legendaryCardEdit.item.corrosionModifiers||[]).filter(Boolean):null;
     const aember=craftAemberItem(selected), transformed=Boolean(aember&&isTransformedAember(aember));
-    const legendaryStrip=`<div class="craft-card-strip"><button type="button" class="craft-strip-change" data-change-legendary>${t("Change")}</button>${equipmentEnergyAllowed(selected?.slot)?`<label class="craft-strip-field craft-strip-number"><span>${t("Energy")}</span><input data-legendary-energy type="number" min="0" value="${maxEquipmentEnergy(100,selected?.slot,selectedLegendaryBase)}"></label>`:""}${transformed?`<button type="button" class="aember-revert" data-aember-revert>${t("Revert to First Aember")}</button>`:""}</div>`;
-    const legendaryCorrosionRow=aember?"":cardRowMarkup({key:"lcorrosion",clearLabel:t("Remove"),controls:`${craftCardRowControlLabel(t("Corrosion Implicit"),`<select data-legendary-corrosion><option value="-1">${t("None")}</option>${corrosionPool.map((entry,index)=>`<option value="${index}" ${index===selectedCorrosionIndex?"selected":""}>${gameLineHtml("affix",entry.label)}</option>`).join("")}</select>`)}${corrosion?`<div class="fixed-mod corrosion-affix"><b>${t("Corroded")}</b><span data-corrosion-text>${gameLineHtml("affix",corrosionText)}</span>${corrosion.min!==corrosion.max?`<input type="range" min="0" max="100" value="100" data-corrosion-roll>`:""}</div>`:""}`});
-    body.innerHTML=selected?`<div class="legendary-config-layout item-card-crafter" data-craft-mode="legendary" data-legendary-item-id="${escapeHtml(selected.id)}" data-legendary-item-base="${escapeHtml(selectedLegendaryBase||"")}" data-legendary-item-level="100"${aember?` data-legendary-aember="true"`:""}>${legendaryStrip}<div class="craft-card-stage"><div class="craft-card-wrap" id="legendary-config-preview"><article class="craft-item-card equipment-preview rarity-${itemCardRarity("legendary",selected)}" data-craft-item-card data-legendary-card><header class="craft-card-head" data-card-head></header><div class="craft-card-body item-mod-sections" data-card-scroll>${cardSectionMarkup({key:"implicit",label:t("Implicit"),rows:`<div class="craft-card-fixed-lines" data-card-implicit></div>${legendaryCorrosionRow}`})}${aember?`<section class="item-mod-section craft-card-section craft-card-aember"><div class="aember-section" data-aember-section>${aemberEditorHtml(aember)}</div></section>`:""}${selected.slot==="belt"?cardSectionMarkup({key:"lblend",label:t("Belt Blend"),rows:cardRowMarkup({key:"lblend",clearLabel:t("Remove"),controls:craftCardRowControlLabel(t("Belt Blend"),`<select data-legendary-belt-blend>${beltBlendOptions(selectedLegendaryBeltBlendId)}</select>`)})}):""}${towerSequenceAllowed(selectedLegendaryBase)?cardSectionMarkup({key:"ltower",label:t("TOWER Sequence"),rows:cardRowMarkup({key:"ltower",clearLabel:t("Remove"),controls:craftCardRowControlLabel(t("TOWER Sequence"),`<select data-legendary-tower-sequence>${towerSequenceOptions(selectedLegendaryBase,selectedLegendaryTowerSequenceId)}</select>`)})}):""}${cardSectionMarkup({key:"lmods",label:t("Legendary Mod"),count:String(selected.modifiers.length),rows:`<div class="gear-mod-editor craft-card-legendary-mods">${selected.modifiers.map((_,index)=>legendaryModifierControl(selected,index)).join("")}</div>`})}</div></article></div>${affixPanelMarkup()}</div></div>`:`<div class="legendary-craft-layout"><section><label class="gear-search">⌕<input type="search" data-legendary-search value="${escapeHtml(equipmentSearch)}" placeholder="${t("Search legendaries…")}"></label><div class="legendary-results">${entries.slice(0,120).map((entry)=>`<button type="button" class="legendary-choice" data-legendary-id="${entry.id}"><img src="${entry.icon}" alt=""><span><strong>${gameName("legendary",entry.name)}</strong><small>${t(titleCase(entry.slot))} · Lv.${entry.level}${entry.variant?` · ${escapeHtml(t(entry.variant))}`:""}</small></span></button>`).join("")}</div><small>${t("{count} legendary gear available", { count: entries.length })}${entries.length>120?` · ${t("refine the search to see more")}`:""}</small></section></div>`;
+    const legendaryStrip=`<div class="craft-card-strip"><button type="button" class="craft-strip-change" data-change-legendary>${t("Change")}</button>${equipmentEnergyAllowed(selected?.slot)?`<label class="craft-strip-field craft-strip-number"><span>${t("Energy")}</span><input data-legendary-energy type="number" min="0" value="${legendaryCardEditActive()?(legendaryCardEdit.item.energy||0):maxEquipmentEnergy(100,selected?.slot,selectedLegendaryBase)}"></label>`:""}${transformed?`<button type="button" class="aember-revert" data-aember-revert>${t("Revert to First Aember")}</button>`:""}</div>`;
+    const legendaryCorrosionRow=aember?"":cardRowMarkup({key:"lcorrosion",clearLabel:t("Remove"),controls:`${craftCardRowControlLabel(t("Corrosion Implicit"),`<select data-legendary-corrosion><option value="-1">${t("None")}</option>${corrosionPool.map((entry,index)=>`<option value="${index}" ${index===selectedCorrosionIndex&&!keptCorrosion?"selected":""}>${gameLineHtml("affix",entry.label)}</option>`).join("")}${keptCorrosion?`<option value="current" selected>${gameLineHtml("affix",keptCorrosion.join(" · "))}</option>`:""}</select>`)}${corrosion?`<div class="fixed-mod corrosion-affix"><b>${t("Corroded")}</b><span data-corrosion-text>${gameLineHtml("affix",corrosionText)}</span>${corrosion.min!==corrosion.max?`<input type="range" min="0" max="100" value="${corrosionPercent}" data-corrosion-roll>`:""}</div>`:keptCorrosion?`<div class="fixed-mod corrosion-affix"><b>${t("Corroded")}</b><span data-corrosion-kept>${gameLineHtml("affix",keptCorrosion.join(" · "))}</span></div>`:""}`});
+    body.innerHTML=selected?`<div class="legendary-config-layout item-card-crafter" data-craft-mode="legendary" data-legendary-item-id="${escapeHtml(selected.id)}" data-legendary-item-base="${escapeHtml(selectedLegendaryBase||"")}" data-legendary-item-level="${legendaryCardEditActive()?(legendaryCardEdit.item.itemLevel||100):100}"${aember?` data-legendary-aember="true"`:""}>${legendaryStrip}<div class="craft-card-stage"><div class="craft-card-wrap" id="legendary-config-preview"><article class="craft-item-card equipment-preview rarity-${itemCardRarity("legendary",selected)}" data-craft-item-card data-legendary-card><header class="craft-card-head" data-card-head></header><div class="craft-card-body item-mod-sections" data-card-scroll>${cardSectionMarkup({key:"implicit",label:t("Implicit"),rows:`<div class="craft-card-fixed-lines" data-card-implicit></div>${legendaryCorrosionRow}`})}${aember?`<section class="item-mod-section craft-card-section craft-card-aember" data-card-section="aember" data-aember-section>${aemberEditorHtml(aember)}</section>`:""}${selected.slot==="belt"?cardSectionMarkup({key:"lblend",label:t("Belt Blend"),rows:cardRowMarkup({key:"lblend",clearLabel:t("Remove"),controls:craftCardRowControlLabel(t("Belt Blend"),`<select data-legendary-belt-blend>${beltBlendOptions(selectedLegendaryBeltBlendId)}</select>`)})}):""}${towerSequenceAllowed(selectedLegendaryBase)?cardSectionMarkup({key:"ltower",label:t("TOWER Sequence"),rows:cardRowMarkup({key:"ltower",clearLabel:t("Remove"),controls:craftCardRowControlLabel(t("TOWER Sequence"),`<select data-legendary-tower-sequence>${towerSequenceOptions(selectedLegendaryBase,selectedLegendaryTowerSequenceId)}</select>`)})}):""}${cardSectionMarkup({key:"lmods",label:t("Legendary Mod"),count:String(legendaryCardLineIndexes(selected).length),rows:`<div class="gear-mod-editor craft-card-legendary-mods">${legendaryCardLineIndexes(selected).map((index)=>legendaryModifierControl(selected,index,legendaryCardKeptValues(selected,index))).join("")}</div>`})}</div></article></div>${affixPanelMarkup()}</div></div>`:`<div class="legendary-craft-layout"><section><label class="gear-search">⌕<input type="search" data-legendary-search value="${escapeHtml(equipmentSearch)}" placeholder="${t("Search legendaries…")}"></label><div class="legendary-results">${entries.map((entry)=>`<button type="button" class="legendary-choice${usesVoraxCard(entry)?" graft-legendary":""}" data-legendary-id="${entry.id}"><img src="${entry.icon}" alt=""><span><strong>${gameName("legendary",entry.name)}</strong><small>${t(titleCase(entry.slot))} · Lv.${entry.level}${entry.variant?` · ${escapeHtml(t(entry.variant))}`:""}</small></span></button>`).join("")}</div><small>${t("{count} legendary gear available", { count: entries.length })}</small></section></div>`;
     if(selected){ openCardPicker=setCardPicker(body,openCardPicker); refreshLegendaryCraftPreview(); }
   } else {
     const types=equipmentCraftMode==="vorax"?voraxItemTypes.filter(([name])=>name===selectedVoraxBaseName):craftItemTypes;
@@ -3533,11 +3571,73 @@ function populateCraftEditor(item){
   updateCraftPreview();
   $("#equipment-crafter-title").textContent=`Edit ${item.name}`; const save=$("#equipment-crafter [data-add-crafted-equipment]"); if(save)save.textContent=t("Save Changes");
 }
-function openCraftedItemEditor(item){ editingCraftItemId=item.id; equipmentCraftMode=item.rarity==="vorax"?"vorax":"rare"; selectedVoraxBaseName=equipmentCraftMode==="vorax"?(item.base||item.name):""; openCardPicker=null; renderEquipmentCrafter(); populateCraftEditor(item); openCardPicker=setCardPicker($("#equipment-crafter-body"),null); $("#inventory-item-dialog").close(); $("#equipment-crafter").showModal(); }
+// Editing a stored legendary opens the Craft Legendary card (user decision 2026-12-08; src/legendary-card-edit.js): the card is
+// pre-filled from the item (each line's form, roll, Random roll, tier and ring option; Belt Blend, TOWER Sequence, Corrosion Implicit or
+// Aember lines; Energy), and Save Changes writes back over the item through legendaryItemFromCardEdit, so only what the user touched
+// changes (an untouched line keeps its stored text; the item level and every field the card does not show are kept). The old
+// "Inventory item" editor stays for what the card cannot show (legendaryCardEditFallback names why). Change, Transform and Revert
+// drop the edit state: the save then crafts the new legendary over the same item id.
+function legendarySpecialTexts(item){ return [beltBlendById(item?.beltBlendId)?.modifier,towerSequenceById(item?.towerSequenceId)?.modifier,...(item?.beltBlendModifiers||[])].filter(Boolean); }
+function legendaryCardEditFallback(item){
+  if(!item||item.rarity!=="legendary")return "not a legendary item";
+  if(!plannerState.equipmentInventory.includes(item))return "not a stored inventory item (a captured item)";
+  const source=legendaryEditorSource(item); if(!source||legendaryGearSs13.indexOf(source)<0)return "no catalog legendary of that name";
+  const state=legendaryCardEditState(item,source,{specialTexts:legendarySpecialTexts(item)});
+  if(!state.representable)return `lines the card cannot show: ${state.unrepresentable.map((line)=>line.text).join(" | ")}`;
+  if(state.model.missing.some((index)=>!placeholderPool(source.id,index)))return "catalog lines the item lacks";
+  return {source,state};
+}
+function openLegendaryCardEditor(item){
+  const ready=legendaryCardEditFallback(item); if(typeof ready==="string"){ if(item?.rarity==="legendary")console.info(`Legendary edit: the old editor for ${item.name}: ${ready}`); return false; }
+  const {source,state}=ready, aember=isAemberItem(item);
+  editingCraftItemId=item.id; equipmentCraftMode="legendary"; equipmentSearch="";
+  selectedLegendaryIndex=legendaryGearSs13.indexOf(source); selectedLegendaryBase=defaultBaseForItem(item);
+  selectedLegendaryBeltBlendId=item.beltBlendId||""; selectedLegendaryTowerSequenceId=item.towerSequenceId||"";
+  selectedLegendaryCorrodedModifiers=new Set(state.corroded); selectedLegendaryPlaceholderChoices=new Map(state.placeholderChoices); selectedLegendaryTierChoices=new Map(state.tierChoices); selectedFolkloreRingOption=state.ring;
+  craftAemberTargetId=isTransformedAember(item)?source.id:"";
+  editingAemberLines=aember?(item.corrosionModifiers||[]).filter(Boolean).map((text)=>({index:matchCorrosionEntry(aemberPool(),text)?.index??-1,text})):[];
+  const corrosion=aember?{value:"",index:-1,percent:100}:corrosionEditorChoice(corrosionImplicitsForBase(selectedLegendaryBase),item.corrosionModifiers);
+  selectedCorrosionIndex=corrosion.index;
+  legendaryCardEdit={itemId:item.id,sourceId:source.id,aemberTargetId:craftAemberTargetId,item,state,corrosion,touched:new Set(),energyTouched:false,corrosionTouched:false,aemberTouched:false};
+  openCardPicker=null; renderEquipmentCrafter(); $("#inventory-item-dialog").close(); $("#equipment-crafter").showModal(); return true;
+}
+// The card still shows the item being edited (not after Change, Transform or Revert).
+function legendaryCardEditActive(){ const edit=legendaryCardEdit, selected=legendaryGearSs13[selectedLegendaryIndex]; return Boolean(edit&&selected&&editingCraftItemId===edit.itemId&&selected.id===edit.sourceId&&craftAemberTargetId===edit.aemberTargetId); }
+// The catalog lines the card shows: every line, or while editing the lines the item carries (and Random-roll lines it lacks).
+function legendaryCardLineIndexes(selected){ return legendaryCardEditActive()?legendaryCardEdit.state.editableIndexes:selected.modifiers.map((_,index)=>index); }
+// A line's stored roll while it shows its stored template (opening the card, a form toggled back); else the default roll.
+function legendaryCardKeptValues(selected,index){ if(!legendaryCardEditActive())return undefined; const line=legendaryCardEdit.state.lines.get(index); return line?.values&&line.template===legendaryModifierTemplate(selected,index)?line.values:undefined; }
+// The edited item as the card now shows it (the preview and Save Changes).
+function legendaryCardEditItem(){
+  const edit=legendaryCardEdit, selected=legendaryGearSs13[selectedLegendaryIndex], body=$("#equipment-crafter-body"), item=edit.item, lines=new Map();
+  for(const index of edit.touched){ const changed=legendaryCardLineEdit(edit.state.lines.get(index),{template:legendaryModifierTemplate(selected,index),corroded:selectedLegendaryCorrodedModifiers.has(index),values:[...(body?.querySelectorAll(`[data-legendary-roll="${index}"]`)||[])].map((slider)=>Number(slider.value))}); if(changed)lines.set(index,changed); }
+  const blendChanged=selectedLegendaryBeltBlendId!==(item.beltBlendId||""), towerChanged=selectedLegendaryTowerSequenceId!==(item.towerSequenceId||""), aember=craftAemberItem(selected);
+  return legendaryItemFromCardEdit(item,edit.state,{lines,
+    energy:edit.energyTouched&&equipmentEnergyAllowed(selected.slot)?craftLegendaryEnergy(selected.slot):undefined,
+    beltBlend:blendChanged?{id:selectedLegendaryBeltBlendId,from:beltBlendById(item.beltBlendId)?.modifier,to:beltBlendById(selectedLegendaryBeltBlendId)?.modifier}:undefined,
+    towerSequence:towerChanged?{id:selectedLegendaryTowerSequenceId,from:towerSequenceById(item.towerSequenceId)?.modifier,to:towerSequenceById(selectedLegendaryTowerSequenceId)?.modifier}:undefined,
+    corrosionModifiers:aember?(edit.aemberTouched?aemberEditingTexts():undefined):(edit.corrosionTouched?[configuredCorrosionModifier()].filter(Boolean):undefined)});
+}
+// Which part of the card a user input touched (capture phase, before the card's own handlers re-render a row).
+function markLegendaryCardTouched(event){
+  if(!legendaryCardEditActive()||!event.target?.closest?.("#equipment-crafter-body"))return;
+  const target=event.target, edit=legendaryCardEdit;
+  if(event.type==="click"&&!target.closest("[data-toggle-legendary-corrosion],[data-remove-aember]"))return;
+  const row=target.closest(".legendary-mod-control"), index=row?.querySelector("[data-toggle-legendary-corrosion]")?.dataset.toggleLegendaryCorrosion;
+  if(index!==undefined)edit.touched.add(Number(index));
+  if(target.matches("[data-legendary-ring-option]"))edit.touched.add(2);
+  if(target.matches("[data-legendary-energy]"))edit.energyTouched=true;
+  if(target.matches("[data-legendary-corrosion],[data-corrosion-roll]"))edit.corrosionTouched=true;
+  if(target.closest("[data-add-aember],[data-aember-roll],[data-remove-aember],[data-aember-row]"))edit.aemberTouched=true;
+}
+["input","change","click","contextmenu"].forEach((type)=>document.addEventListener(type,markLegendaryCardTouched,true));
+function sameItemJson(a,b){ const sorted=(value)=>Array.isArray(value)?value.map(sorted):value&&typeof value==="object"?Object.fromEntries(Object.keys(value).sort().map((key)=>[key,sorted(value[key])])):value; return JSON.stringify(sorted(a))===JSON.stringify(sorted(b)); }
+function openCraftedItemEditor(item){ editingCraftItemId=item.id; legendaryCardEdit=null; equipmentCraftMode=item.rarity==="vorax"?"vorax":"rare"; selectedVoraxBaseName=equipmentCraftMode==="vorax"?(item.base||item.name):""; openCardPicker=null; renderEquipmentCrafter(); populateCraftEditor(item); openCardPicker=setCardPicker($("#equipment-crafter-body"),null); $("#inventory-item-dialog").close(); $("#equipment-crafter").showModal(); }
 function openInventoryItemEditor(item){
   if(!item)return;
   normalizeSunsEmbraceItem(item);
   selectedInventoryItemId=item.id;
+  if(openLegendaryCardEditor(item))return;
   if(item.rarity!=="legendary"&&!legendaryEditorSource(item)&&plannerState.equipmentInventory.some((entry)=>entry.id===item.id)){ openCraftedItemEditor(item); return; }
   inventoryItemEditing=true;
   const legendaryModel=inventoryLegendaryModel(item);
@@ -4132,33 +4232,27 @@ function renderSkills() {
   const auraLedger = planner.aura;
   const observedReservation = selenaCompleteSkillLoadoutSs13.observedReservation;
   const displayedAuraLedger = auraLedger.planned || auraLedger;
-  const maximumMana = observedReservation.mana.maximum;
-  const maximumLife = observedReservation.life.maximum;
-  const sealedMana = maximumMana * displayedAuraLedger.manaReservedPercent / 100;
-  const sealedLife = maximumLife * displayedAuraLedger.lifeReservedPercent / 100;
-  const manaDemandPercent = displayedAuraLedger.manaDemandPercent ?? displayedAuraLedger.manaReservedPercent;
-  const lifeDemandPercent = displayedAuraLedger.lifeDemandPercent ?? displayedAuraLedger.lifeReservedPercent;
-  const manaOverCapacity = manaDemandPercent >= 100;
-  const lifeOverCapacity = lifeDemandPercent >= 100;
-  const reservationInvalid = manaOverCapacity || lifeOverCapacity;
+  const poolMaxima = buildPoolMaxima(planner);
+  const sealedMana = sealedPoolView("Sealed Mana", poolMaxima.mana, displayedAuraLedger.manaReservedPercent, displayedAuraLedger.manaDemandPercent);
+  const sealedLife = sealedPoolView("Sealed Life", poolMaxima.life, displayedAuraLedger.lifeReservedPercent, displayedAuraLedger.lifeDemandPercent);
+  const reservationInvalid = sealedMana.over || sealedLife.over;
   const reservationSummary = $("#aura-reservation-summary");
   reservationSummary.hidden = activeSkillBoardTab !== "auras";
   reservationSummary.classList.toggle("over-capacity", reservationInvalid);
-  reservationSummary.classList.toggle("mana-over-capacity", manaOverCapacity);
-  reservationSummary.classList.toggle("life-over-capacity", lifeOverCapacity);
-  $("#aura-sealed-mana").textContent = `${format(sealedMana)} / ${format(maximumMana)}`;
-  $("#aura-mana-percent").textContent = `${format(displayedAuraLedger.manaReservedPercent)}% sealed${manaOverCapacity ? ` · ${format(manaDemandPercent)}% requested before cap` : ` · ${format(Math.max(0, maximumMana - sealedMana))} usable`}`;
-  $("#aura-mana-meter").style.width = `${Math.min(100, displayedAuraLedger.manaReservedPercent)}%`;
-  $("#aura-sealed-life").textContent = `${format(sealedLife)} / ${format(maximumLife)}`;
-  $("#aura-life-percent").textContent = `${format(displayedAuraLedger.lifeReservedPercent)}% sealed${lifeOverCapacity ? ` · ${format(lifeDemandPercent)}% requested before cap` : ` · ${format(Math.max(0, maximumLife - sealedLife))} usable`}`;
-  $("#aura-life-meter").style.width = `${Math.min(100, displayedAuraLedger.lifeReservedPercent)}%`;
+  reservationSummary.classList.toggle("mana-over-capacity", sealedMana.over);
+  reservationSummary.classList.toggle("life-over-capacity", sealedLife.over);
+  for (const [key, view] of [["mana", sealedMana], ["life", sealedLife]]) {
+    $(`#aura-sealed-${key}`).innerHTML = view.figureHtml;
+    $(`#aura-${key}-percent`).innerHTML = view.notes.map((note) => `<span>${escapeHtml(note)}</span>`).join("");
+    const fill = $(`#aura-${key}-meter`);
+    fill.style.width = `${view.percent}%`;
+    describeMeter(fill.parentElement, view.label, view.sealed, view.maximum);
+  }
   const reservationStatus = $("#aura-reservation-status");
   reservationStatus.hidden = !reservationInvalid;
   reservationStatus.innerHTML = reservationInvalid
-    ? `<strong>${t("Aura reservation over capacity")}</strong><span>${[manaOverCapacity ? "Mana reservation reaches 100%" : "", lifeOverCapacity ? "Life reservation reaches 100%" : ""].filter(Boolean).join(" · ")}. Every Aura is still counted in the calculation.</span>`
+    ? `<strong>${t("Aura reservation over capacity")}</strong><span>${t("{reasons}. Every Aura is still counted in the calculation.", { reasons: [sealedMana.over ? t("Mana reservation reaches 100%") : "", sealedLife.over ? t("Life reservation reaches 100%") : ""].filter(Boolean).join(" · ") })}</span>`
     : "";
-  $("#energy-total").textContent = `${allocation.knownAllocated}/${energy.available}`;
-  $("#energy-meter").style.setProperty("--energy-ratio", `${Math.min(100, allocation.knownAllocated / energy.available * 100)}%`);
   $("#energy-source-list").innerHTML = `${energy.sources.map((source) => `<div class="energy-source ${source.enabled ? "" : "disabled"}"><span>${gameName("skill",source.name)}</span><strong>${source.enabled ? "+" : "−"}${source.value}</strong></div>`).join("")}<div class="energy-source"><span>${t("Other captured character sources")}</span><strong>+${profile.nonEquipmentEnergy}</strong></div>`;
   $("#energy-allocation").innerHTML = allocation.allocations.map((entry) => `<div class="energy-allocation-row"><span>${gameName("skill",entry.name)}<small>${setups[entry.index].enabledSupportSlots} support slots</small></span><strong class="energy-${entry.status}">${entry.cost ?? "?"} · ${entry.status === "insufficient-energy" ? "insufficient Energy · counted" : entry.status === "uncaptured" ? "cost unknown · counted" : entry.status}</strong></div>`).join("");
   const activationChanged = setups.some((setup) => setup.supports.some((support) => !support.enabled)) || allocation.knownAllocated !== profile.observedUsed || allocation.allocations.some((entry) => entry.status !== "active");
@@ -4178,8 +4272,14 @@ function renderSkills() {
   const supportSlots = (setup) => supportSlotsForSetup(setup,plannerState.skills.supportOrder[setupStateKey(setup)],{traitGrants:true});
   const slotEnergy = (setup) => energyCostForSupportPositions(setup.role, setup.occupiedSupportSlots || supportSlots(setup).map(Boolean), profile);
   const dynamicEnergyUsed = setups.filter((setup)=>setup.enabled).reduce((sum,setup)=>sum+slotEnergy(setup),0);
-  $("#energy-total").textContent = `${dynamicEnergyUsed}/${energy.available}`; $("#energy-meter").style.setProperty("--energy-ratio", `${Math.min(100,dynamicEnergyUsed/energy.available*100)}%`);
-  $("#energy-meter").closest(".energy-panel").classList.toggle("overused",dynamicEnergyUsed>energy.available);
+  const energyBudget = energyBudgetView(dynamicEnergyUsed, energy.available);
+  const energyTotal = $("#energy-total"), energyMeter = $("#energy-meter");
+  energyTotal.innerHTML = energyBudget.figureHtml;
+  energyTotal.nextElementSibling.textContent = energyBudget.note;
+  energyTotal.parentElement.title = energyBudget.label;
+  energyMeter.style.setProperty("--energy-ratio", `${energyBudget.percent}%`);
+  describeMeter(energyMeter, energyBudget.label, energyBudget.used, energyBudget.available);
+  energyMeter.closest(".energy-panel").classList.toggle("overused", energyBudget.over);
   const boardRows = Array.from({length:activeSkillBoardTab === "auras" ? 4 : 5}, (_,row) => boardSetups[row] || null);
   $("#skill-groups").innerHTML = boardRows.map((skill,row) => {
     const supports = skill ? supportSlots(skill) : [];
@@ -5388,7 +5488,7 @@ document.addEventListener("input", (event) => {
   if(event.target.matches("[data-craft-affix-roll]")){ event.target.closest("label")?.querySelector("em")?.replaceChildren(event.target.value); updateCraftPreview(); }
   if(event.target.matches("[data-legendary-base]")){ selectedLegendaryBase=event.target.value; if(towerSequenceById(selectedLegendaryTowerSequenceId)?.weaponType!==selectedLegendaryBase)selectedLegendaryTowerSequenceId=""; selectedCorrosionIndex=-1; renderEquipmentCrafterKeepingInputs(); }
   if(event.target.matches("[data-legendary-belt-blend],[data-legendary-tower-sequence]")){ if(event.target.matches("[data-legendary-belt-blend]"))selectedLegendaryBeltBlendId=event.target.value; else selectedLegendaryTowerSequenceId=event.target.value; refreshLegendaryCraftPreview(); }
-  if(event.target.matches("[data-legendary-corrosion]")){ selectedCorrosionIndex=Number(event.target.value); renderEquipmentCrafterKeepingInputs({keepEnergy:true}); }
+  if(event.target.matches("[data-legendary-corrosion]")){ selectedCorrosionIndex=Number(event.target.value); /* an edited item's saved line chosen again reads as saved */ if(legendaryCardEditActive()&&(event.target.value==="current"||(legendaryCardEdit.corrosion.value.startsWith("pool:")&&selectedCorrosionIndex===legendaryCardEdit.corrosion.index))){ legendaryCardEdit.corrosionTouched=false; selectedCorrosionIndex=legendaryCardEdit.corrosion.index; } renderEquipmentCrafterKeepingInputs({keepEnergy:true}); }
   if(event.target.matches("[data-edit-corrosion]")){ selectEditCorrosion(inventoryItems().find((entry)=>entry.id===selectedInventoryItemId),event.target.value); }
   if(event.target.matches("[data-edit-corrosion-roll]")){ const entry=editCorrosionEntry(inventoryItems().find((entry)=>entry.id===selectedInventoryItemId)); if(entry){ editingCorrosionImplicit={...editingCorrosionImplicit,percent:Number(event.target.value),lines:[interpolateCorrosionRoll(entry,event.target.value)]}; const text=event.target.closest("[data-edit-corrosion-row]")?.querySelector("[data-edit-corrosion-text]"); if(text)text.textContent=displayGameLine("affix",editingCorrosionImplicit.lines[0]); } }
   if(event.target.matches("[data-legendary-roll]")){ const index=Number(event.target.dataset.legendaryRoll), selected=legendaryGearSs13[selectedLegendaryIndex], control=event.target.closest(".legendary-mod-control"), sliders=[...control.querySelectorAll("[data-legendary-roll]")], text=resolveModifierRolls(legendaryModifierTemplate(selected,index),sliders.map((slider)=>slider.value)); control.querySelector("[data-legendary-mod]").innerHTML=modifierTextMarkup(text); event.target.closest("label").querySelector("em").textContent=event.target.value; refreshLegendaryCraftPreview(); }
@@ -5906,7 +6006,7 @@ document.addEventListener("click", (event) => {
   const talentSlatesButton=event.target.closest("[data-talent-slates]");
   if(talentSlatesButton){ activeWorkspaceView="talents"; setTalentSlateMode(true); renderTalents(); renderSlates(); saveWorkspaceLocation(); }
   const selectPanelButton=event.target.closest("[data-select-panel]");
-  if (selectPanelButton) {
+  if (selectPanelButton && !selectPanelButton.disabled) {
     const name=selectPanelButton.dataset.selectPanel;
     const previous=plannerState.talents.selectedTrees[activeTalentSlot];
     if (previous!==name){clearTalentTreeState(previous);delete plannerState.talents.installedPrisms[previous];delete plannerState.talents.installedPrismNodes[previous];}
@@ -5934,7 +6034,7 @@ document.addEventListener("click", (event) => {
     } else renderEquipment();
   }
   const openEquipmentCraft=event.target.closest("[data-open-equipment-craft]");
-  if(openEquipmentCraft){ editingCraftItemId=null; equipmentCraftMode=openEquipmentCraft.dataset.openEquipmentCraft; selectedVoraxBaseName=""; selectedLegendaryIndex=-1; selectedLegendaryBase=""; selectedLegendaryBeltBlendId=""; selectedLegendaryTowerSequenceId=""; selectedCorrosionIndex=-1; selectedLegendaryCorrodedModifiers=new Set(); selectedLegendaryPlaceholderChoices=new Map(); selectedLegendaryTierChoices=new Map(); selectedFolkloreRingOption="left"; craftAemberTargetId=""; editingAemberLines=[]; equipmentSearch=""; openCardPicker=null; renderEquipmentCrafter(); $("#equipment-crafter").showModal(); focusLegendarySearch(); if(!$("#equipment-crafter-body [data-legendary-search]"))focusPanelSearch($("#equipment-crafter-body")); }
+  if(openEquipmentCraft){ editingCraftItemId=null; legendaryCardEdit=null; equipmentCraftMode=openEquipmentCraft.dataset.openEquipmentCraft; selectedVoraxBaseName=""; selectedLegendaryIndex=-1; selectedLegendaryBase=""; selectedLegendaryBeltBlendId=""; selectedLegendaryTowerSequenceId=""; selectedCorrosionIndex=-1; selectedLegendaryCorrodedModifiers=new Set(); selectedLegendaryPlaceholderChoices=new Map(); selectedLegendaryTierChoices=new Map(); selectedFolkloreRingOption="left"; craftAemberTargetId=""; editingAemberLines=[]; equipmentSearch=""; openCardPicker=null; renderEquipmentCrafter(); $("#equipment-crafter").showModal(); focusLegendarySearch(); if(!$("#equipment-crafter-body [data-legendary-search]"))focusPanelSearch($("#equipment-crafter-body")); }
   const voraxBaseChoice=event.target.closest("[data-select-vorax-base]");
   if(voraxBaseChoice){ selectedVoraxBaseName=voraxBaseChoice.dataset.selectVoraxBase; openCardPicker=null; renderEquipmentCrafter(); }
   if(event.target.closest("[data-change-vorax-base]")){ selectedVoraxBaseName=""; openCardPicker=null; renderEquipmentCrafter(); }
@@ -5946,16 +6046,17 @@ document.addEventListener("click", (event) => {
     const select=body.querySelector(`[data-craft-affix-family="${index}"]`), type=body.querySelector("[data-craft-type]")?.value; if(select){ select.innerHTML=craftAffixFamilyOptions(type,index); select.value=""; }
     updateCraftAffixConfig(index); updateCraftPreview();
   }
-  if(event.target.closest("[data-close-equipment-craft]")){ editingCraftItemId=null; $("#equipment-crafter").close(); }
+  if(event.target.closest("[data-close-equipment-craft]")){ editingCraftItemId=null; legendaryCardEdit=null; $("#equipment-crafter").close(); }
   const legendaryChoice=event.target.closest("[data-legendary-id]");
   if(legendaryChoice){ selectedLegendaryIndex=legendaryGearSs13.findIndex((entry)=>entry.id===legendaryChoice.dataset.legendaryId); selectedLegendaryBase=defaultBaseForItem(legendaryGearSs13[selectedLegendaryIndex]); selectedLegendaryBeltBlendId=""; selectedLegendaryTowerSequenceId=""; selectedCorrosionIndex=-1; selectedLegendaryCorrodedModifiers=new Set(); selectedLegendaryPlaceholderChoices=new Map(); selectedLegendaryTierChoices=new Map(); selectedFolkloreRingOption="left"; craftAemberTargetId=""; editingAemberLines=[]; openCardPicker=null; renderEquipmentCrafter(); }
-  if(event.target.closest("[data-change-legendary]")){ craftAemberTargetId=""; editingAemberLines=[]; selectedLegendaryIndex=-1; selectedLegendaryBase=""; selectedLegendaryBeltBlendId=""; selectedLegendaryTowerSequenceId=""; selectedCorrosionIndex=-1; selectedLegendaryCorrodedModifiers=new Set(); selectedLegendaryPlaceholderChoices=new Map(); selectedLegendaryTierChoices=new Map(); openCardPicker=null; renderEquipmentCrafter(); focusLegendarySearch(); }
+  if(event.target.closest("[data-change-legendary]")){ legendaryCardEdit=null; craftAemberTargetId=""; editingAemberLines=[]; selectedLegendaryIndex=-1; selectedLegendaryBase=""; selectedLegendaryBeltBlendId=""; selectedLegendaryTowerSequenceId=""; selectedCorrosionIndex=-1; selectedLegendaryCorrodedModifiers=new Set(); selectedLegendaryPlaceholderChoices=new Map(); selectedLegendaryTierChoices=new Map(); openCardPicker=null; renderEquipmentCrafter(); focusLegendarySearch(); }
   const toggleLegendaryCorrosion=event.target.closest("[data-toggle-legendary-corrosion]");
   if(toggleLegendaryCorrosion){ const index=Number(toggleLegendaryCorrosion.dataset.toggleLegendaryCorrosion); if(selectedLegendaryCorrodedModifiers.has(index)) selectedLegendaryCorrodedModifiers.delete(index); else selectedLegendaryCorrodedModifiers.add(index); refreshLegendaryModRow(index,`#equipment-crafter-body [data-toggle-legendary-corrosion="${index}"]`); }
   const addCraftedEquipment=event.target.closest("[data-add-crafted-equipment]");
   if(addCraftedEquipment){
     let item;
-    if(equipmentCraftMode==="legendary") { const selected=legendaryGearSs13[selectedLegendaryIndex]; if(!selected){ showToast("Select a legendary item first"); return; } const aemberCraft=craftAemberItem(selected); if(aemberCraft&&isTransformedAember(aemberCraft)){ const {id:ignoredId,remoteIcon:ignoredIcon,...crafted}=legendaryCraftItem(configuredLegendaryModifiers()); item=crafted; } else { const {remoteIcon,variant:catalogVariant,...localItem}=structuredClone(selected), blend=beltBlendById(selectedLegendaryBeltBlendId), sequence=towerSequenceById(selectedLegendaryTowerSequenceId), legendaryModifiers=configuredLegendaryModifiers(), implicitModifiers=legendaryGameBaseLines({...selected,modifiers:legendaryModifiers})?.lines||[]; item={...localItem,...(blend?{beltBlendId:blend.id}:{}),...(sequence?{towerSequenceId:sequence.id}:{}),legendaryModifiers,...(implicitModifiers.length?{implicitModifiers}:{}),itemLevel:100,energy:equipmentEnergyAllowed(selected.slot)?Number($("#equipment-crafter-body [data-legendary-energy]")?.value)||0:0,modifiers:[...legendaryModifiers,...implicitModifiers,...(blend?[blend.modifier]:[]),...(sequence?[sequence.modifier]:[])],corrodedModifierIndices:[...selectedLegendaryCorrodedModifiers],base:selectedLegendaryBase||defaultBaseForItem(selected),rarity:"legendary"}; const corrosion=aemberCraft?"":configuredCorrosionModifier(), aemberLines=aemberCraft?aemberEditingTexts():[]; if(corrosion) item.corrosionModifiers=[corrosion]; if(aemberLines.length) item.corrosionModifiers=aemberLines; } }
+    if(equipmentCraftMode==="legendary"&&legendaryCardEditActive()){ const stored=plannerState.equipmentInventory.find((entry)=>entry.id===legendaryCardEdit.itemId); item=legendaryCardEditItem(); if(stored&&sameItemJson(stored,item)){ editingCraftItemId=null; legendaryCardEdit=null; $("#equipment-crafter").close(); showToast(t("No changes")); return; } }
+    else if(equipmentCraftMode==="legendary") { const selected=legendaryGearSs13[selectedLegendaryIndex]; if(!selected){ showToast("Select a legendary item first"); return; } const aemberCraft=craftAemberItem(selected); if(aemberCraft&&isTransformedAember(aemberCraft)){ const {id:ignoredId,remoteIcon:ignoredIcon,...crafted}=legendaryCraftItem(configuredLegendaryModifiers()); item=crafted; } else { const {remoteIcon,variant:catalogVariant,...localItem}=structuredClone(selected), blend=beltBlendById(selectedLegendaryBeltBlendId), sequence=towerSequenceById(selectedLegendaryTowerSequenceId), legendaryModifiers=configuredLegendaryModifiers(), implicitModifiers=legendaryGameBaseLines({...selected,modifiers:legendaryModifiers})?.lines||[]; item={...localItem,...(blend?{beltBlendId:blend.id}:{}),...(sequence?{towerSequenceId:sequence.id}:{}),legendaryModifiers,...(implicitModifiers.length?{implicitModifiers}:{}),itemLevel:100,energy:equipmentEnergyAllowed(selected.slot)?Number($("#equipment-crafter-body [data-legendary-energy]")?.value)||0:0,modifiers:[...legendaryModifiers,...implicitModifiers,...(blend?[blend.modifier]:[]),...(sequence?[sequence.modifier]:[])],corrodedModifierIndices:[...selectedLegendaryCorrodedModifiers],base:selectedLegendaryBase||defaultBaseForItem(selected),rarity:"legendary"}; const corrosion=aemberCraft?"":configuredCorrosionModifier(), aemberLines=aemberCraft?aemberEditingTexts():[]; if(corrosion) item.corrosionModifiers=[corrosion]; if(aemberLines.length) item.corrosionModifiers=aemberLines; } }
     else item=currentCraftPreview();
     item=definedItemFields(item);
     const editingItem=editingCraftItemId?plannerState.equipmentInventory.find((entry)=>entry.id===editingCraftItemId):null, editedBefore=editingItem?structuredClone(editingItem):null, overridesBefore=structuredClone(plannerState.equipmentOverrides||{});
@@ -5964,7 +6065,7 @@ document.addEventListener("click", (event) => {
     // A save the state check refuses (an item field the saved shape does not hold) takes the item back out, so it cannot block every
     // later save of this tab; the dialog stays open with the reason.
     try{ persistPlannerState(); }catch(error){ if(editingItem){ const at=plannerState.equipmentInventory.findIndex((entry)=>entry.id===editedBefore.id); if(at>=0)plannerState.equipmentInventory[at]=editedBefore; } else plannerState.equipmentInventory=plannerState.equipmentInventory.filter((entry)=>entry.id!==item.id); plannerState.equipmentOverrides=overridesBefore; console.error(error); showToast(t("The item could not be saved: {reason}",{reason:error?.message||String(error)})); return; }
-    const edited=Boolean(editingItem); editingCraftItemId=null; $("#equipment-crafter").close(); renderCandidateViews(); showToast(`${toastText(item.name)} ${edited?"updated":"added to Inventory"}`);
+    const edited=Boolean(editingItem); editingCraftItemId=null; legendaryCardEdit=null; $("#equipment-crafter").close(); renderCandidateViews(); showToast(`${toastText(item.name)} ${edited?"updated":"added to Inventory"}`);
   }
   const inventoryButton=event.target.closest("[data-equip-inventory]");
   if(inventoryButton&&!event.target.closest("[data-quick-edit-item],[data-duplicate-item]")){ const item=inventoryItems().find((entry)=>entry.id===inventoryButton.dataset.equipInventory); if(item){ hidePlannerTooltip(); selectedInventoryItemId=item.id; inventoryItemEditing=false; renderInventoryItemDialog(); $("#inventory-item-dialog").showModal(); } }
@@ -7551,7 +7652,7 @@ document.addEventListener("click",(event)=>{
   const panelChoice=event.target.closest("[data-affix-panel-choice]");
   if(panelChoice){ if(!panelChoice.disabled)applyLegendaryChoice(body,panelChoice.dataset.affixPanelChoice); return; }
   if(equipmentCraftMode==="legendary"&&body.querySelector("[data-craft-affix-panel]")&&!event.target.closest("[data-craft-affix-panel],input,select,button,label,a")){
-    const line=event.target.closest("[data-legendary-card] .legendary-mod-control"), aember=event.target.closest("[data-legendary-card] .craft-card-aember");
+    const line=event.target.closest("[data-legendary-card] .legendary-mod-control"), aember=!event.target.closest('[data-card-row="aembertarget"]')&&event.target.closest("[data-legendary-card] .craft-card-aember");
     if(aember){ openCardPicker=setCardPicker(body,"aember"); }
     else if(line){ const index=line.querySelector("[data-toggle-legendary-corrosion]")?.dataset.toggleLegendaryCorrosion; if(index!=null)openCardPicker=setCardPicker(body,legendaryLineHasChoice(body,index)?`lmod-${index}`:null); }
   }

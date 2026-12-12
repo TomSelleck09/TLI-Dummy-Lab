@@ -240,7 +240,7 @@ export function compileTickLedger(planner, { seconds = 54, live = TICK_LAYER_KEY
   if (readings.reapBlessing === "held" && layerContext?.prebuilt) for (const item of layerContext.targetBlessings || []) layerContext.initialBuffs.push({ buff: item.buff, stacks: item.stacks, seconds: item.seconds, layered: true });
   // Aim's state on the loop (src/tick-layers.js aimLayer) enters a held Ignite or Trauma application's amount.
   const ailmentProgram = live.length ? compileAilmentProgram(planner, { ...readings, targetBlessings }, timerField(readings), { aimBuff: layerContext?.once.has("aim") ? "aim" : null, bus, othersIgnite: layerContext?.othersIgnite ?? null, penetrationStacks: layerContext?.penetrationStacks ?? [], stateGates: layerContext ? dotStateGates(layerContext) : [], ignitedGate: layerContext?.ignitedPenetration ?? null, infiltrationGate: layerContext?.ignitedInfiltration ?? null }) : null;
-  const plain = live.length ? compilePlainProgram(planner, plainHits, paths, readings, ailmentProgram, layered, bus) : null;
+  const plain = live.length ? compilePlainProgram(planner, plainHits, paths, readings, ailmentProgram, layered, bus, hits.filter((hit) => hit !== core && !plainHits.includes(hit))) : null;
   if (plain) Object.assign(paths, plain.paths);
   // Main Skill triggers (Vendetta) as loop actions (src/tick-trigger-main.js; chunk 15 §10.4): the casts and the Main Skill's own uses on one
   // queue, each cast's triggered uses on the Main Skill's layered path.
@@ -269,11 +269,14 @@ export function compileTickLedger(planner, { seconds = 54, live = TICK_LAYER_KEY
   // lingerReactivationLayer), on a static stream too (Groundshaker triggered by an Activation Medium).
   const layeredStream = (hit) => {
     const live = layered.get(hit.key);
-    const lingering = lingerReactivationLayer(hit, live ? live.path : paths[hit.key]);
-    if (!live && !lingering) return hitActions(hit);
-    paths[hit.key] = lingering ? lingering.path : live.path;
+    // Its Demolisher Charge runs live (an Activation Medium's casts on their own frames: src/tick-plain-skills.js demolisherLayer).
+    const demolisher = plain?.demolisherLayers.get(hit.key) || null;
+    const path = demolisher?.path ?? (live ? live.path : paths[hit.key]);
+    const lingering = lingerReactivationLayer(hit, path, demolisher?.buff);
+    if (!live && !lingering && !demolisher) return hitActions(hit);
+    paths[hit.key] = lingering ? lingering.path : path;
     if (lingering) assumptions.push({ id: `tick:lingering:${hit.setupKey ?? hit.key}`, value: lingering.report.events, text: `${lingering.report.label}: ${lingering.report.events} (provisional: open question groundshaker-collapse).` });
-    const onHit = live?.onHit || [], onUse = live?.onUse || [], after = [...(live?.after || []), ...(lingering?.after || [])];
+    const onHit = [...(lingering?.onHit || []), ...(demolisher?.onHit || []), ...(live?.onHit || [])], onUse = live?.onUse || [], after = [...(live?.after || []), ...(lingering?.after || [])];
     const strike = (effect) => ({ ...effect, ...(onHit.length ? { onHit: [...(effect.onHit || []), ...onHit] } : {}) });
     return hitActions(hit).map((action) => ({ ...action, effects: [...onUse, ...action.effects.map((effect) => effect.kind === "hit" ? strike(effect) : effect), ...after] }));
   };
@@ -307,7 +310,7 @@ export function compileTickLedger(planner, { seconds = 54, live = TICK_LAYER_KEY
     const uses = bus.useIds?.length > 0;
     assumptions.push({ id: "tick:triggerBus", value: [...bus.ids].join(","), text: `Trigger bus (${[...bus.ids].join(", ")}): ${bus.listeners.length} listener${bus.listeners.length === 1 ? "" : "s"} on your hits${bus.ids.has(1000030) ? ", your DoT ticks" : ""}${bus.ids.has(1000030) || bus.ids.has(1000032) ? " and your Reaps" : ""}${uses ? ", and your skill uses by the planner's use sources" : ""}${bus.ids.has(1000047) ? ", your Minions' hits (1000047 on you, their own ids on them)" : ""}${bus.regainPools?.length ? ", your Regains" : ""}${bus.inflictIds?.length ? ", your ailment and DoT applications" : ""}; their buffs held on the loop as expected values${bus.owned.blur ? "; Blur from 0 on its gains" : ""}${bus.owned.reapStacks?.length ? `; Reaping Duration stacks from 0 on the Reaps (${bus.owned.reapStacks.join("; ")})` : ""}${bus.owned.useBlessings?.length ? `; ${bus.owned.useBlessings.join(", ")} Blessing pre-built and renewed by your uses` : ""}${bus.owned.profane ? "; Profane from 0 on your Wilt applications" : ""} (open questions trigger-bus-hit-events${bus.ids.has(1000030) || bus.ids.has(1000032) ? ", trigger-bus-dot-events" : ""}${bus.owned.blur ? ", trigger-bus-blur-from-reaps" : ""}${bus.owned.reapStacks?.length ? ", trigger-bus-reap-stacks" : ""}${uses ? ", trigger-bus-use-events" : ""}${bus.ids.has(1000047) || bus.regainPools?.length ? ", trigger-bus-minion-regain-events" : ""}${bus.owned.profane || Object.keys(bus.owned.inflictReaps || {}).length ? ", trigger-bus-inflict-events" : ""}).` });
   }
-  const busSpec = bus ? { bus } : {};
+  const busSpec = { ...(bus ? { bus } : {}), ...(plain?.gauges.length ? { gauges: plain.gauges } : {}) };
   const dots = plain?.dots || [], ailmentLayers = ailments?.layers || [], plainProgram = Boolean(plain?.actions.length || plain?.dots.length || ailmentLayers.length || ailmentProgram?.actions.length || minions?.actions.length || general?.actions.length || general?.liveLayers.length);
   const held = [...(ailmentLayers.length ? ailmentProgram.held : []), ...(minions?.held || [])];
   const minionList = minions ? { minions: minions.minions } : {};

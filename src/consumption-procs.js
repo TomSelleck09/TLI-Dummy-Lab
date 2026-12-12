@@ -45,14 +45,115 @@ export function consumptionShare(gainPerSecond, castsPerSecond) {
 
 // One gain source's rate (stacks per second), or { unmodeled } with the reason. `facts` is the planner's measured hit pass
 // (null on the measuring pass: a hit-driven rate is then held at its interval cap, as the other rate-driven effects are).
-function agilitySourceRate(text, facts) {
-  const clean = String(text || "").replace(/\s+/g, " ").trim();
+// A source the planner bound to its game record (`source.record`, src/blessing-gain-records.js, 2026-12-10) is read from the record's
+// rows: the trigger names the event whose rate counts, gate 188 the chance, gate 206 the interval, the once-per-frame flag caps the events
+// at one a frame (30 a second) on the dummy, node 301's `num` the stacks; numbers the recipe table leaves unbound read the line's text.
+// Without a record (the browser before the table loads, a planner-made line) the text reading below stays.
+const FRAMES_PER_SECOND = 30;
+const textChance = (text) => { const match = text.match(/([\d.]+) ?% (?:chance|for)/i); return match ? num(match[1]) : null; };
+const textInterval = (text) => { const match = text.match(/Interval: ?([\d.]+) ?s/i); return match ? num(match[1]) : null; };
+const textStacks = (text) => Number(text.match(/(\d+) stacks?(?:\(s\))? of/i)?.[1]) || 1;
+// Triggers with no event the planner rates on the dummy, with the reason (src/recipe-interpreter.js TRIGGERS).
+const UNRATED_TRIGGERS = Object.freeze({
+  1000010: { reason: "on defeat: no enemy is defeated on the training dummy", notOnDummy: true },
+  1000036: { reason: "on Evasion: the training dummy never attacks", notOnDummy: true },
+  1000110: { reason: "when a Blessing is gained: the rate of the other Blessing gains is not read here" },
+  1000111: { reason: "when any Blessing is gained: the rate of the other Blessing gains is not read here" }
+});
+function recordRowRate(row, text, facts, maxStacks, sourceRate = null) {
+  const stacks = row.stacks === "max" ? maxStacks : row.stacksUnbound ? textStacks(text) : row.stacks;
+  const chancePercent = row.chancePercent ?? (row.chanceUnbound ? textChance(text) : 100);
+  const chance = chancePercent === null ? NaN : chancePercent / 100;
+  const interval = row.cooldownSeconds ?? (row.cooldownUnbound ? textInterval(text) : null);
+  if (row.minion) return { unmodeled: "a gain on your Minions' damage: the Minions' event rate is not read here" };
+  if (UNRATED_TRIGGERS[row.trigger]) return { unmodeled: UNRATED_TRIGGERS[row.trigger].reason, ...(UNRATED_TRIGGERS[row.trigger].notOnDummy ? { notOnDummy: true } : {}) };
+  // A gate this reader does not name, or a target tag on the trigger, is never rated in full: the row stays unmodeled with it named. Gate 290
+  // on 1000303 (the Spell Burst charge, resource 11) is that trigger's own condition.
+  const unread = (row.unknownGates || []).filter((gate) => !(gate === 290 && row.trigger === 1000303));
+  if (unread.length) return { unmodeled: `gate ${unread.join(", ")} on its row is not read here` };
+  if ((row.others || []).length) return { unmodeled: `the trigger's target tags ${row.others.join(", ")} are not read here` };
+  if (!Number.isFinite(chance) || !(stacks > 0)) return { unmodeled: "its chance or stacks could not be read" };
+  const share = row.share ?? 1, per = stacks * share;
+  const shareText = share < 1 ? `, one of ${round(1 / share)} Blessings at random (bAverage)` : "";
+  if (row.trigger === null) {
+    // A distance collector (node 612, data type 10000100) runs the row every N m moved: the source is available only while moving (the
+    // Movement group), at the player's movement speed (src/dummy-target.js playerMoveSpeed: the stat sheet's, read before the line resolver).
+    const metres = row.perMetres ?? (row.perMetresUnbound ? num(text.match(/per ([\d.]+) ?m\b/i)?.[1]) : null);
+    if (row.perMetresUnbound && !(metres > 0)) return { unmodeled: "Agility per metre moved: the distance could not be read" };
+    if (metres > 0) return Number(facts?.moveSpeed) > 0 ? { rate: chance * facts.moveSpeed / metres * per, how: `${round(chance * 100)}% per ${metres} m moved at ${round(facts.moveSpeed)} m/s (moving all the time: the Movement group's best case)` } : { unmodeled: "Agility per metre moved: no movement speed" };
+    const every = row.periodicSeconds ?? (row.periodicUnbound ? num(text.match(/per ([\d.]+) ?s\b/i)?.[1]) : null);
+    if (row.periodicUnbound && !(every > 0)) return { unmodeled: "a periodic gain whose interval could not be read" };
+    if (every > 0) return { rate: per / every, how: `${round(per)} per ${every} s${row.movingGate ? " while moving (the Movement group's best case)" : ""}` };
+    if (row.inTurn?.waitSeconds > 0) return { rate: per / (row.inTurn.waitSeconds * row.inTurn.cycle), how: `${round(per)} every ${row.inTurn.waitSeconds * row.inTurn.cycle} s (one of ${row.inTurn.cycle} Blessings in turn, ${row.inTurn.waitSeconds} s apart)` };
+    return { unmodeled: "a row with no trigger this reader rates" };
+  }
+  if (row.trigger === 1000074 || row.trigger === 1000069) {
+    if (row.tagNames?.includes("Mobility")) return facts?.mobilityUsesPerSecond > 0 ? { rate: per * facts.mobilityUsesPerSecond, how: `${round(per)} per Mobility Skill use, ${round(facts.mobilityUsesPerSecond)} uses/s ${facts.mobilityUsesNote ? `(${facts.mobilityUsesNote})` : "on cooldown (best case)"}` } : { unmodeled: "Agility from using Mobility Skills (no Mobility Skill with a cooldown on the board)" };
+    return { unmodeled: `uses of ${row.tagNames?.join(" ") || "a"} skill: their rate is not read here` };
+  }
+  if (row.trigger === 1000071) {
+    // Node 307 toMaxLimit: fills the Blessing to its max at each Max Multistrike Count event (read as max stacks gained per event: an upper
+    // bound, provisional; the stacks it actually adds depend on those held).
+    const events = facts?.multistrikeEventsPerSecond;
+    if (events === undefined || events === null) return facts && !facts.pending ? { unmodeled: "Max Multistrike Count events not measured" } : { rate: Infinity, how: "per Max Multistrike Count event (rate measured by the hit pass)" };
+    return { rate: per * chance * Math.min(FRAMES_PER_SECOND, events), how: `${row.stacks === "max" ? `max stacks (${maxStacks})` : round(per)} per Max Multistrike Count event, ${round(events)}/s (filling to max read as ${maxStacks} gained: provisional)` };
+  }
+  if (row.trigger === 1001200 || row.trigger === 1001210) {
+    const pool = facts?.regainPools?.[row.trigger === 1001200 ? "life" : "energyShield"];
+    if (!facts || facts.pending) return { rate: Infinity, how: "per Regain (rate measured by the hit pass)" };
+    const events = Number(facts.hitEventsPerSecond) > 0 ? Number(facts.hitEventsPerSecond) : Number(facts.hitsPerSecond) || 0;
+    const rate = pool?.active ? Number(pool.ratePerSecond) || 0 : 0;
+    const regains = rate > 0 && events > 0 ? events / Math.max(1, Math.ceil(events / rate - 1e-9)) : 0;
+    return { rate: chance * per * regains, how: `${round(per)} per ${row.trigger === 1001200 ? "Life" : "Energy Shield"} Regain, ${round(regains)}/s` };
+  }
+  if (row.trigger === 1000303) {
+    // Raised when a Spell Burst component consumes its charge (record 816003904's trigger): one gain per activation, the Blessing model's
+    // measured activations (`ratePerSecond` on the source, src/blessing-model.js).
+    const activations = Number(sourceRate);
+    if (!(activations > 0)) return { unmodeled: "when consuming Spell Burst: the activations' rate is not read for this line" };
+    return { rate: chance * per * activations, how: `${round(per)} per Spell Burst activation, ${round(activations)}/s${shareText}` };
+  }
+  if (row.trigger === 1000033 || row.trigger === 1000030) {
+    if (row.notWithinMeters > 0 && facts?.nearTarget !== false) return { rate: 0, how: `needs the target beyond ${row.notWithinMeters} m (gate 189): the Distance group stands close` };
+    const measured = facts && !facts.pending;
+    let events = null, what;
+    if (row.crit === "crit") { events = measured ? Number(facts.critHitsPerSecond) || 0 : null; what = "crit hits"; }
+    else if (row.crit === "nonCrit") { events = measured && Number.isFinite(facts.critEventsPerSecond) ? Math.max(0, facts.critEventsPerSecond - (Number(facts.critHitsPerSecond) || 0)) : null; what = "non-crit hits"; if (measured && events === null) return { unmodeled: "non-crit hit events not measured" }; }
+    else if (row.tagNames?.length) {
+      const byTag = facts?.hitsByTag;
+      if (measured && !byTag) return { unmodeled: `hits of ${row.tagNames.join(" ")} skills: not measured by tag` };
+      events = measured ? Math.min(...row.tagNames.map((name) => Number(byTag[name]) || 0)) : null; what = `${row.tagNames.join(" ")} hits`;
+    }
+    else { events = measured ? (Number(facts.hitsPerSecond) || 0) + (row.trigger === 1000030 ? Number(facts.dotTicksPerSecond) || 0 : 0) : null; what = row.trigger === 1000030 ? "damage events (your hits and each server tick your damage over time ticks)" : "hits"; }
+    const cap = interval > 0 ? 1 / interval : Infinity;
+    if (events === null) return { rate: Number.isFinite(cap) ? cap * per : Infinity, how: `${round(chance * 100)}% of ${what}${interval ? `, at most 1 per ${interval} s` : ""} (rate measured by the hit pass)` };
+    const counted = row.once ? Math.min(FRAMES_PER_SECOND, events) : events;
+    return { rate: Math.min(cap, chance * counted) * per, how: `${round(chance * 100)}% of ${what} (${round(counted)}/s${row.once ? ", once a frame" : ""})${interval ? `, at most 1 per ${interval} s` : ""}${row.targetBuff ? " on a Numbed target (held on the dummy)" : ""}${shareText}` };
+  }
+  return { unmodeled: `trigger ${row.trigger}: its event rate is not read here` };
+}
+
+function agilitySourceRate(source, facts, maxStacks = 0) {
+  const text = String(source?.text || "").replace(/\s+/g, " ").trim();
+  const rows = source?.record?.rows || [];
+  if (rows.length) {
+    const read = rows.map((row) => recordRowRate(row, text, facts, maxStacks, source.ratePerSecond ?? null));
+    const rated = read.filter((item) => item.rate !== undefined);
+    const record = `game record ${source.record.id}`;
+    if (rated.length) return { rate: rated.reduce((sum, item) => sum + item.rate, 0), how: `${rated.map((item) => item.how).join(" + ")} (${record})`, recordId: source.record.id };
+    const first = read.find((item) => item.unmodeled) || {};
+    return { unmodeled: `${first.unmodeled} (${record})`, ...(first.notOnDummy ? { notOnDummy: true } : {}), recordId: source.record.id };
+  }
+  return agilityTextRate(text, facts);
+}
+
+function agilityTextRate(clean, facts) {
   const stacks = Number(clean.match(/gain (\d+) stacks?(?:\(s\))? of Agility/i)?.[1]) || 1;
   if (/Mobility Skill/i.test(clean)) return facts?.mobilityUsesPerSecond > 0 ? { rate: stacks * facts.mobilityUsesPerSecond, how: `${stacks} per Mobility Skill use, ${round(facts.mobilityUsesPerSecond)} uses/s ${facts.mobilityUsesNote ? `(${facts.mobilityUsesNote})` : "on cooldown (best case)"}` } : { unmodeled: "Agility from using Mobility Skills (no Mobility Skill with a cooldown on the board)" };
   if (/upon reaching Max Multistrike|max stacks of Agility/i.test(clean)) return { unmodeled: "max-stack Agility grants (their event rate is not modeled)" };
   let match = clean.match(/upon inflicting damage\. Interval: ([\d.]+) ?s/i);
   if (match) { const cap = 1 / num(match[1]); return { rate: facts?.hitsPerSecond != null ? Math.min(cap, facts.hitsPerSecond) : cap, how: `1 per ${num(match[1])} s while hitting` }; }
-  match = clean.match(/([\d.()–-]+)% chance to gain \d+ stacks? of Agility Blessing on Critical Strike(?:\. Interval: ([\d.]+) ?s)?/i);
+  match = clean.match(/([\d.()–-]+)% chance to gain (?:\d+ stacks? of )?Agility Blessing on Critical Strike(?:\. Interval: ([\d.]+) ?s)?/i);
   if (match) {
     const chance = num(match[1]) / 100, cap = match[2] ? 1 / num(match[2]) : Infinity;
     if (!Number.isFinite(chance)) return { unmodeled: "a rolled chance range" };
@@ -66,10 +167,24 @@ function agilitySourceRate(text, facts) {
   return { unmodeled: "its gain rate is not modeled" };
 }
 
+/** The extra facts the available Agility gains' records read: "nonCrit", "tags", "dot", "regain". */
+export function agilityRecordNeeds(entry) {
+  const needs = new Set();
+  for (const source of (entry?.gainSources || []).filter((item) => item.available)) for (const row of source.record?.rows || []) {
+    if (row.minion) continue;
+    if (row.trigger === 1001200 || row.trigger === 1001210) needs.add("regain");
+    if (row.trigger !== 1000033 && row.trigger !== 1000030) continue;
+    if (row.crit === "nonCrit") needs.add("nonCrit");
+    else if (!row.crit && row.tagNames?.length) needs.add("tags");
+    else if (!row.crit && row.trigger === 1000030) needs.add("dot");
+  }
+  return [...needs];
+}
+
 /** Agility Blessing gain rate from the Blessing model's available gain sources. */
 export function agilityGainRate(entry, facts = null) {
   const sources = (entry?.gainSources || []).filter((source) => source.available);
-  const read = sources.map((source) => ({ source: source.source, text: source.text, ...agilitySourceRate(source.text, facts) }));
+  const read = sources.map((source) => ({ source: source.source, text: source.text, ...agilitySourceRate(source, facts, entry?.maxStacks ?? 0) }));
   const modeled = read.filter((item) => item.rate != null), unmodeled = read.filter((item) => item.unmodeled);
   return { perSecond: modeled.reduce((sum, item) => sum + item.rate, 0), modeled, unmodeled, any: sources.length > 0 };
 }
@@ -169,6 +284,9 @@ export function resolveConsumption({ texts = [], agility = null, blurSources = [
   const waiting = has(/^Consumes all Agility Blessing every \d+ ?s\. For each stack consumed/i);
   const stab = has(/^While Blur is active, loses Blur after casting a Main Skill/i);
   const result = { measured: Boolean(facts) && !facts.pending, castsPerSecond: round(castsPerSecond || 0), agility: null, blur: null, waitingAttack: null, agilityHeld: null, regainSpend: null };
+  // The facts an available Agility gain's record reads beside the hit pass's totals (src/planner.js adds them only when listed here).
+  const needs = agilityRecordNeeds(agility);
+  if (needs.length) result.agilityNeeds = needs;
   // Node 623 on a Regain (W10 step 4a, regainAgilitySpend): its held stacks, the lower of it and a consumption core's when both spend Agility.
   result.regainSpend = regainAgilitySpend({ agility, spends: regainSpends, facts });
   const regainHeld = result.regainSpend?.active ? { stacks: result.regainSpend.held, reason: `Regains spend Agility (node 623): ${result.regainSpend.reason}`, regain: true } : null;

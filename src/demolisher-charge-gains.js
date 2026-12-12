@@ -7,7 +7,9 @@
 // gives every Demolisher skill a charge, at most once per gate. The gate is the fixed-interval class (node 206: the nearest whole frame,
 // src/frame-snapping.js fixedIntervalSeconds, 0.25 s = 8 frames). Against a periodic use stream every use passes when its interval is at least
 // the gate, else one in ceil(gate ÷ interval): gains = uses/s ÷ max(1, ceil(gate × uses/s)). Several streams of the tag are read as one
-// periodic stream (an approximation). A charge gained while one is held is lost (src/skill-hit-model.js demolisherShare).
+// periodic stream here (chargesPerSecond: what the notes and the badge show); the share of uses that find a charge walks each stream through the
+// gate itself (src/demolisher-charge-walk.js). A charge gained while one is held is lost, and one gained while the skill's own restoration runs
+// voids its progress (the clamp at one charge).
 import { fixedIntervalSeconds } from "./frame-snapping.js";
 import { normalizePercentageText } from "./percentage-text.js";
 

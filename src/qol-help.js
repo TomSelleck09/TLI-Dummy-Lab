@@ -24,6 +24,7 @@ export const SECTION_HELP = {
       { action: "Click", text: "an open skill slot to pick a Tartarus Skill; type to search the list." },
       { action: "Right-click", text: "a skill slot to clear it." },
       { action: "Hover", text: "a skill or the follower card for its text and what the planner applies." },
+      { action: "Alt", text: "held over a ULT follower's tooltip shows its special effect's lines." },
     ],
   },
   talents: {

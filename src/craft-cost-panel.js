@@ -27,7 +27,7 @@
 
 import { craftingCostPlan, FLAME_ELEMENTIUM, handsForBase } from "./crafting-cost.js";
 import { CRAFTING_SS14 } from "./data/gear/crafting-ss14.js";
-import { craftAffixesSs13 } from "./data/gear/craft-affixes-ss13.generated.js";
+import { craftAffixCatalog, isDropOnlyTier } from "./craft-affix-catalog.js";
 import { craftingMaterialIcon } from "./data/gear/crafting-material-icons.js";
 import { t, displayGameText, displayGameLine, displayGameTemplate, onLanguageChange } from "./i18n.js";
 import { toPagePx } from "./page-scale.js";
@@ -384,7 +384,9 @@ function headlineMarkup(plan) {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // The item, as the game's craft screen shows it
 
-const familyOf = (item, index) => (craftAffixesSs13?.[item?.base]?.[SIDE_OF(index)] || []).find((entry) => entry.id === item.craftAffixFamilyIds[index]) || null;
+// The item's families with their drop-only tiers (src/craft-affix-catalog.js), so a T8 / T9 line shows its own text; it is never a craft
+// target (src/crafting-cost.js readCraftTargets: "drop only").
+const familyOf = (item, index) => (craftAffixCatalog?.[item?.base]?.[SIDE_OF(index)] || []).find((entry) => entry.id === item.craftAffixFamilyIds[index]) || null;
 
 /** The item's affix rows: [{ index, side, tier, text, craftable, reason }]. The text is the tier's range template. */
 export function itemAffixRows(item, plan = null) {
@@ -396,7 +398,8 @@ export function itemAffixRows(item, plan = null) {
     const template = tierTemplate || shortAffix(label);
     const blocked = plan?.notCraftable?.find((entry) => entry.index === index);
     const legendary = tier === "L" || item.craftAffixLegendary?.[index];
-    return { index, side: SIDE_OF(index), tier, text: template, label: tierTemplate ? null : label, craftable: !blocked && !legendary && Boolean(family) && tier !== "0+", reason: blocked?.reason || (legendary ? "a Vorax legendary line is grafted, not crafted" : !family ? "not in the craft pool" : "") };
+    const dropOnly = !legendary && isDropOnlyTier(tier);
+    return { index, side: SIDE_OF(index), tier, text: template, label: tierTemplate ? null : label, craftable: !blocked && !legendary && !dropOnly && Boolean(family) && tier !== "0+", reason: blocked?.reason || (legendary ? "a Vorax legendary line is grafted, not crafted" : !family ? "not in the craft pool" : dropOnly ? "drop only" : "") };
   });
 }
 

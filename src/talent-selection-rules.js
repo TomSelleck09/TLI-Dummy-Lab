@@ -15,6 +15,16 @@ export function talentOptionsForSlot(slot,selectedTrees) {
   return source.filter((name)=>!occupied.has(name));
 }
 
+// The tree picker's content for one slot (user request 2026-12-12): slot 1 the six gods, slot 2 the chosen god's class trees, slots 3
+// and 4 every god's class trees, one group per god. A tree another slot holds stays in its place with takenSlot = that slot's number
+// (1-4, 0 when free): the picker shows it disabled.
+export function talentPickerGroups(slot,selectedTrees) {
+  const tree=(name)=>{ const taken=selectedTrees.findIndex((picked,index)=>index!==slot&&picked===name); return {name,takenSlot:taken+1}; };
+  if(slot===0) return {mode:"gods",groups:[{name:"",trees:godTalentTreesSs13.map(tree)}]};
+  const families=slot===1 ? godTalentTreesSs13.filter((name)=>name===selectedTrees[0]) : godTalentTreesSs13;
+  return {mode:slot===1?"family":"classes",groups:families.map((name)=>({name,trees:talentFamiliesSs13[name].map(tree)}))};
+}
+
 export function normalizeTalentTreeSelection(value,fallback=["Goddess of Deception","Psychic","Warlord","Lich"]) {
   const input=Array.isArray(value) ? value : fallback;
   const result=["","","",""];

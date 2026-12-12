@@ -213,14 +213,19 @@ export function cardTabChain(card) {
   return [...values.map((entry) => entry.element), ...inline];
 }
 
-/** Tier chips for a family's tier choices: [{ tier, label, title, allowed }]; the chosen tier pressed. */
+export const DROP_ONLY_CHIP_TITLE = "Drop only: not craftable";
+/**
+ * Tier chips for a family's tier choices: [{ tier, label, title, allowed, dropOnly }]; the chosen tier pressed. A drop-only tier (T8, T9:
+ * src/craft-affix-catalog.js) is titled "Drop only: not craftable" and carries the class craft-tier-chip-drop.
+ */
 export function tierChipsMarkup(index, choices, selectedTier) {
   if (!choices?.length) return "";
   return `<div class="craft-tier-chips" role="group">${choices.map((choice) => {
     const tier = String(choice.tier);
     const key = tier.toLowerCase().replace("+", "plus");
     const pressed = tier === String(selectedTier);
-    return `<button type="button" class="affix-tier-badge craft-tier-chip tier-t${escapeHtml(key)}${choice.allowed === false ? " craft-tier-chip-kept" : ""}" data-craft-tier-chip="${escapeHtml(index)}" data-tier="${escapeHtml(tier)}"${choice.family ? ` data-family="${escapeHtml(choice.family)}"` : ""} aria-pressed="${pressed}"${choice.title ? ` title="${escapeHtml(choice.title)}"` : ""}>${escapeHtml(choice.label || `T${tier}`)}</button>`;
+    const title = choice.dropOnly ? DROP_ONLY_CHIP_TITLE : choice.title;
+    return `<button type="button" class="affix-tier-badge craft-tier-chip tier-t${escapeHtml(key)}${choice.allowed === false ? " craft-tier-chip-kept" : ""}${choice.dropOnly ? " craft-tier-chip-drop" : ""}" data-craft-tier-chip="${escapeHtml(index)}" data-tier="${escapeHtml(tier)}"${choice.family ? ` data-family="${escapeHtml(choice.family)}"` : ""}${choice.dropOnly ? " data-drop-only=\"true\"" : ""} aria-pressed="${pressed}"${title ? ` title="${escapeHtml(title)}"` : ""}>${escapeHtml(choice.label || `T${tier}`)}</button>`;
   }).join("")}</div>`;
 }
 

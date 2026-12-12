@@ -1,3 +1,4 @@
+import { poolMaximaOf } from "./energy-seal-bars.js";
 import { statSheetModel } from "./stat-sheet.js";
 import { statSheetPanelModel } from "./stat-sheet-panel.js";
 import { formatShortNumber, toggleNumberMarkup } from "./dummy-recount-panel.js";
@@ -137,6 +138,7 @@ function sidebarTotalsModel(planner, model, format) {
   return {
     skillName: model.skill?.name || "",
     modeled, notModeled, damage, figures, figureRows: figureRowsOf(figures), offence, defence, resistances, damageLimit,
+    poolMaxima: poolMaximaOf(model.ehp), // before sealing: the Auras sub-tab's sealed cards (src/app.js renderSkills)
     assumptions: (planner.assumptions || []).length,
     warnings: (planner.warnings || []).length
   };

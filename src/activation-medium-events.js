@@ -6,8 +6,8 @@
 // and src/trigger-interval.js). Event sources (provisional readings, open question am-event-sources):
 //   - Spell Burst: every Spell Burst activation of the build's other skills (src/skill-hit-model.js spellBurst.activationsPerSecond:
 //     1 / max(full charge time, use interval); Burst Activation and Solid River activations included);
-//   - Demolisher: Demolisher Charges gained per second by the build's Demolisher skills (a charge every N s while one is consumed per
-//     use: the uses that consume one, demolisherShare × the skill's uses per second);
+//   - Demolisher: Demolisher Charges gained per second by the build's Demolisher skills (as many as their uses consume: demolisherShare × the
+//     skill's uses per second, on the server's frames: src/demolisher-charge-walk.js);
 //   - Resonance: the player's uses per second of the skills with Activation Medium: Resonance Activation (a skill with no modeled
 //     hit: one use per cooldown, best case; with neither, not measured);
 //   - Lock On: the player's uses per second of the skills with Activation Medium: Lock On; Track's T1 "Always Locks On" locks the

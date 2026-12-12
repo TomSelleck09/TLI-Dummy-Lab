@@ -182,6 +182,8 @@ export function expectedCappedPoisson(mean, cap) {
 }
 
 // Lines this module reads, by family (also the "handled" set for src/line-effects.js).
+/** Paralysis on Blocking, the "Hit or blocked recently" best case (named for its Config row by src/best-case-readers.js). */
+export const PARALYSIS_ON_BLOCK_LINE = /^Paralyze enemies Nearby when Blocking$/i;
 const PATTERNS = {
   hasFervor: /^(?:Have|Has|Gains) Fervor(?: when there are enemies Nearby)?$/i,
   // Negative values too (2026-10-17: the follower's Focused Slash "-5% Fervor Effect … for each Sweep Slash", src/follower-model.js).
@@ -311,7 +313,7 @@ const PATTERNS = {
   paralysisTenacity: /^\+(\d+(?:\.\d+)?)% chance to inflict Paralysis on hit when Tenacity Blessing reaches max stacks$/i,
   paralysisDealDamage: /^Inflicts Paralysis and Weaken when you or Minions deal damage$/i,
   paralysisNearby: /^Nearby enemies are Paralyzed$/i,
-  paralysisBlocking: /^Paralyze enemies Nearby when Blocking$/i,
+  paralysisBlocking: PARALYSIS_ON_BLOCK_LINE,
   // "+100% Fire Infiltration Effect" scales that Infiltration's +13% damage taken (keyword value × (1 + effect)).
   infiltrationEffect: /^\+(\d+(?:\.\d+)?)% (Fire|Cold|Lightning) Infiltration Effect$/i,
   // "+40% Frail Effect" (batch 7, 2026-10-28; game recipe 540757504: attr 3401 Status Effect, increased, on the Frail tag 5200073, as the

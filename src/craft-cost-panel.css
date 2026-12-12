@@ -104,7 +104,11 @@
 .corrosion-cost-base select:focus-visible{outline:1px solid #a67736;border-color:#a67736}
 .corrosion-cost-base select:disabled{opacity:.5;cursor:not-allowed}
 .corrosion-cost-target{display:block;margin-top:2px;color:#c58cff;font-size:.66rem}
-.corrosion-cost-method{display:flex;align-items:center;gap:6px;color:#c4ccd4;font-size:.72rem}
+.corrosion-cost-method{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;color:#c4ccd4;font-size:.72rem;line-height:18px}
+/* The method line's material: a small inline icon (the line's height) then the name, not the materials table's 32 px tile (user report 2026-12-08). */
+.corrosion-cost-method .craft-cost-material{display:inline-flex;align-items:center;gap:5px;min-width:0}
+.corrosion-cost-method .craft-cost-material-icon{position:static;flex:none;width:18px;height:18px;padding:1px;margin:0;border-radius:3px}
+.corrosion-cost-method .craft-cost-material > span{line-height:18px;white-space:nowrap}
 .corrosion-cost-note{border-style:solid;color:#8797a8;font-size:.72rem;line-height:1.4}
 .corrosion-cost-summary td{color:#f9ca65;font-weight:700}
 .corrosion-cost-box .craft-cost-affix{grid-template-columns:minmax(0,1fr) auto}

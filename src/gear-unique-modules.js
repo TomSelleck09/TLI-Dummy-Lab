@@ -73,6 +73,7 @@ export const GEAR_MODULES = Object.freeze([
   // Unique-item survey fixes (research/unique-item-coverage-2026-10-13.md §4.3 / §4.5).
   { key: "joinedRows", items: ["any"], status: "In calc", rule: "A base row that prints several lines with no separator is split generically (splitJoinedClauses): by the corroded catalog's line breaks for the same wording, else between signed clauses (\"-80% additional Spell Damage -80% additional Minion Damage\"); \"up to +X%\", \"for every +X%\" and ranges stay whole" },
   { key: "rotatingBuffs", items: ["Kaleidoscope"], status: "Provisional", rule: "\"Gains the following buffs by turns. Each buff lasts for 8 s: +X% additional Erosion / Elemental / Physical Damage\": each buff at its time average X / 3 (averageRotatingBuffs), listed in the assumptions; the user may prefer the best case (one buff held for the whole 5 s window; survey Q5)" },
+  { key: "rotatingSupports", items: ["Wriggling Tango", "Illusory Chimera"], status: "Provisional", rule: "\"Every 10 s, gains the following effects in turn: The Main Skill is supported by Lv. N X and Y. Main Skill is supported by Lv. M Z and W.\": one planner pass per turn with that turn's supports, the sustained figure their mean, the windows from the first turn (src/rotating-supports.js; record 229621264; also the Vorax graft)" },
 ]);
 
 // Rows that are two lines printed without a separator (reference data text), split before every reader sees them.

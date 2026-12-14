@@ -14,7 +14,7 @@ import { allHeroTraitsSs13 } from "./data/heroes/all-hero-traits-ss13.generated.
 import { baseTraitDescriptionForLevel, endsArtificialMoonSection } from "./hero-memory-rules.js";
 import { artificialMoonGate } from "./hero-memory-rules.js";
 import { heroTraitSlotLevel } from "./character-stats.js";
-import { armorLineStatus, heldStatLineStatus, refineCoverage, engineLineStatus, neutralStatuses, routeStatus, coverageContext, combineStatuses, inForceStatus, dazeStatus, heroModuleLineStatus, skillLevelLineStatus, intelligenceLineStatus, mainStatLineStatus, nameReadCoreStatus, weaponSpeedOnlyBombs, CURSE_LIMIT_LINE, CURSE_LIMIT_LINE_REASON } from "./line-coverage.js";
+import { armorLineStatus, rotatingGrantCoverage, heldStatLineStatus, refineCoverage, engineLineStatus, neutralStatuses, routeStatus, coverageContext, combineStatuses, inForceStatus, dazeStatus, heroModuleLineStatus, skillLevelLineStatus, intelligenceLineStatus, mainStatLineStatus, nameReadCoreStatus, weaponSpeedOnlyBombs, isSupportGrantLine, supportGrantNeutralReason, CURSE_LIMIT_LINE, CURSE_LIMIT_LINE_REASON } from "./line-coverage.js";
 import { isNameReadCoreClause, nameReadCoreGrant, slateCoreName, talentGrantLines } from "./granted-core-lines.js";
 import { matchTalentTextClause, talentKeyRoute } from "./talent-text-effects.js";
 import { prismMutationDownside, signedPrismEffect } from "./prism-crafting.js";
@@ -646,8 +646,8 @@ function duplicateSlateCoreCopy(text, slateId = null) {
 const duplicateCoreReason = (copy) => copy ? `core already active from ${copy.activeFrom}` : "";
 // A "+N additional Curses" line (No DPS effect since 2026-10-21: the curse limit no longer gates the calculation).
 const curseLimitLineReason = (text) => String(text || "").split(/\r?\n|\s+\|\s+|\s+·\s+/).some((part) => CURSE_LIMIT_LINE.test(part.trim().replace(/^[^:|·]+:\s*[^:|·]*Talent[^:|·]*:\s*/i, ""))) ? CURSE_LIMIT_LINE_REASON : "";
-/** The badge title for a gear row that is an inactive duplicate core copy, a curse-limit line or an Inactive legendary-audit line, else "". */
-export const gearLineCoverageReason = (item, text) => duplicateCoreReason(duplicateGearCoreCopy(item, text)) || curseLimitLineReason(text) || (coverageContext() ? legendaryLineReason(text, coverageContext()) : "");
+/** The badge title for a gear row that is an inactive duplicate core copy, a curse-limit line, an Inactive legendary-audit line or an Inactive support grant, else "". */
+export const gearLineCoverageReason = (item, text) => duplicateCoreReason(duplicateGearCoreCopy(item, text)) || curseLimitLineReason(text) || (coverageContext() ? rotatingGrantCoverage(text)?.reason || legendaryLineReason(text, coverageContext()) || supportGrantNeutralReason(text, coverageContext()) : "");
 // A Nether King Authority-conditioned line ("When Judgment is active, for every 1 Divinity Slate along the connecting line, gain: …",
 // the Banishment counts, the Effect Increase Multiplier and Projection Effect lines; slates audit 2026-10-22): its reading in this
 // build (src/nether-king-authority.js authorityLineReading), or null for any other line.
@@ -718,10 +718,10 @@ function isomorphicArmsCopy(item, text) {
   if ((arms.unread || []).includes(line) && minions.length) return { status: "Not modeled", unread: true, reason: `${label}, but the Minion model has no reading for this line` };
   return null;
 }
-/** The badge title for a main-hand line Isomorphic Arms carries onto the Minions, else "". */
+/** The badge title for a main-hand line Isomorphic Arms carries onto the Minions, or for what a support grant leaves out of force, else "". */
 export const gearCopyReason = (item, text) => {
   const copy = isomorphicArmsCopy(item, text);
-  if (!copy) return "";
+  if (!copy) return supportGrantNeutralReason(text, coverageContext());
   if (!copy.unread) return copy.reason;
   return gearLineCoverage(item, text, true) === "Not modeled" ? copy.reason : "";
 };
@@ -749,6 +749,10 @@ export function gearLineCoverage(item, text, active, block, lowResources, blurEf
   // Slash audit G1): judged by the core's clauses, as the engine reads it; a duplicate copy reads Inactive (cores never stack).
   const granted = /\n/.test(String(text || "")) ? null : talentGrantLines(String(text || "").trim());
   if (granted) return active && duplicateGearCoreCopy(item, granted.join("\n")) ? "Inactive" : gearLineCoverage(item, granted.join("\n"), active, block, lowResources, blurEffects);
+  // An affix that grants a support beside another line ("Main Skill is supported by Lv. 10 Hunting Tempo" / "… Projectile Penetration" on a bow):
+  // separate rows, so one that is Inactive in this build (Hunting Tempo while standing still) is a row not in force, as in a joined legendary line.
+  const rows = String(text || "").split(/\r?\n/).map((row) => row.trim()).filter(Boolean);
+  if (rows.length > 1 && rows.some(isSupportGrantLine)) return joinedLineStatus(rows.map((row) => gearLineCoverage(item, row, active, block, lowResources, blurEffects)));
   // A legendary affix reference data prints joined (src/legendary-joined-lines.js): judged per line, as the engine reads it.
   const split = splitJoinedLegendaryLines(String(text || ""));
   if (split !== String(text || "")) return joinedLineStatus(split.split("\n").map((part) => gearLineCoverage(item, part, active, block, lowResources, blurEffects)));

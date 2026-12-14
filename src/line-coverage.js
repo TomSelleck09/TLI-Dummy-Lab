@@ -1,5 +1,6 @@
 import { MOBILITY_COOLDOWN_LINE } from "./mobility-cooldown.js";
-import { enemyBuffSet } from "./unit-buff-set.js";
+import { enemyBuffSet, ownBlurHeldShare } from "./unit-buff-set.js";
+import { BUILD_PENETRATION_LINE, penetrationLineShare } from "./penetration-quantity.js";
 import { REPENTANCE_PATTERNS } from "./repentance.js";
 import { arenaLineKey } from "./soldier-arena.js";
 import { normalizePercentageText } from "./percentage-text.js";
@@ -33,7 +34,9 @@ import { parseItemTrigger, itemTriggerEvent } from "./item-triggered-skills.js";
 import { inferDamageProfile } from "./skill-damage-profiles.js";
 import { refdataSkillCatalogSs13, refdataSupportCatalogSs13 } from "./data/catalogs/refdata-ss13.js";
 import { resolveSupportEffects, supportClauseSummary } from "./support-effects.js";
-import { expandScriptedItemLine, grantedPreciseAuras, PASSIVE_GRANT } from "./gear-unique-modules.js";
+import { expandScriptedItemLine, grantedPreciseAuras, PASSIVE_GRANT, PASSIVE_ROWS_GRANT, TAG_GRANT } from "./gear-unique-modules.js";
+import { carriedRotation, rotatingGrantLine, turnPlanner } from "./rotating-supports.js";
+import { installedSupportRejected, supportRuleText } from "./support-compatibility.js";
 import { NAMED_AURA_SMC_ADDITIONAL } from "./aura-effects.js";
 import { auraGainedLineStatus } from "./aura-gained-effects.js";
 import { RADICAL_EVOLUTION, radicalEvolutionAuraEffects, isVerdantOriginLine } from "./origin-of-spirit-magus.js";
@@ -307,7 +310,34 @@ function buffTimingLineStatus(text, planner) {
   return null;
 }
 
+/**
+ * A line that grants the Main Skill supports in turns (src/rotating-supports.js): { status, reason }, or null for any other line. Provisional where a
+ * support it grants reads In calc on the Main Skill in its own turn, each support that cannot support the skill named; Inactive where none can.
+ * A line this build does not carry (a crafting preview) is judged as it would read once equipped.
+ */
+export function rotatingGrantCoverage(text, planner = context) {
+  const read = / in turn: /i.test(String(text ?? "")) ? rotatingGrantLine(text, { isSupport: (name) => refdataSupportCatalogSs13.some((entry) => entry.name === name) }) : null;
+  if (!read || !planner?.activation) return null;
+  const main = planner.mainSkill, carried = carriedRotation(planner, text), setup = main && planner.activation.setups?.find((item) => item.name === main.name);
+  const preview = (grant) => {
+    const support = refdataSupportCatalogSs13.find((entry) => entry.name === grant.name), skill = refdataSkillCatalogSs13.find((entry) => entry.name === setup?.name) ?? setup;
+    const reason = !setup ? "no Main Skill in Active slot 1" : support && installedSupportRejected(support, skill, setup.supports || []) ? `cannot support ${setup.name} in game (${supportRuleText(support)})` : null;
+    return { reason, status: reason ? "Inactive" : uncarriedPreviewStatus(`Main Skill is supported by Lv. ${grant.level} ${grant.name}`, planner) ?? "Not modeled" };
+  };
+  const held = (grant) => {
+    const own = carried.supports.filter((support) => support.name === grant.name), entry = own.find((support) => support.applied) ?? own[0];
+    if (!entry?.applied) return { reason: entry?.reason ?? "another item's copy is at a higher level", status: "Inactive" };
+    return { level: entry.effectiveLevel, status: classifySkillCoverage(turnPlanner(planner, entry.turn), { skillName: main.name, supportName: grant.name }).status };
+  };
+  const supports = read.turns.flatMap((grants, turn) => grants.map((grant) => ({ ...grant, turn, ...(carried ? held(grant) : preview(grant)) })));
+  const fitting = supports.filter((support) => !support.reason), status = fitting.length ? inForceStatus(fitting.map((support) => support.status)) : "Inactive";
+  const turns = read.turns.map((_, turn) => supports.filter((support) => support.turn === turn).map((support) => `${support.name} Lv.${support.level}: ${support.reason ?? support.status}`).join(", "));
+  return { status: status === "In calc" ? "Provisional" : status, reason: `${read.seconds} s each in turn on the Main Skill${setup ? ` (${setup.name})` : ""}. ${turns.map((turn, index) => `Turn ${index + 1}: ${turn}`).join(". ")}${status === "Inactive" ? "" : ". The sustained figure is the mean of the turns; the windows start with turn 1 (open question rotating-main-skill-supports)"}` };
+}
+
 export function engineLineStatus(text, planner = context) {
+  const rotating = rotatingGrantCoverage(text, planner);
+  if (rotating) return rotating.status;
   // "X% Elemental / Erosion Resistance per N Armor. Stacks up to Y%" and "+X% … Resistance when Armor is no lower than N" (src/resistance-model.js): read into planner.resistances. It moves a
   // dummy figure only through the lines that read a resistance total (Double Rainbow, "for every 1% … Resistance", World Within).
   const armorResistance = planner?.resistances ? (planner.resistances.sources || []).find((source) => (source.armorRead || source.armorGate) && source.text === normalizePercentageText(String(text || "")).replace(/^.*:\s*/, "").trim()) : null;
@@ -856,6 +886,9 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
     // The Blur line counts only while Blur is held (its J source lists it in the Merge note); else it adds no chain.
     if (chainNotes.length) return !/when Blur/i.test(text) || chainNotes.some((notes) => notes.some((note) => note.includes(text))) ? "In calc" : "Inactive";
   }
+  // "+N Horizontal Projectile Penetration(s)" (record 101080025; on Blur's state 461959 / 101080045): In calc where a modeled hit's damage reads its
+  // Penetration (Blazing Bullet, src/penetration-quantity.js), the Blur lines Inactive where their state never holds; else nothing on one dummy.
+  if (BUILD_PENETRATION_LINE.test(text) && planner?.activation && (planner.skillHits || []).some((hit) => hit.modeled && hit.projectilePenetration?.horizontal)) return penetrationLineShare(text, ownBlurHeldShare(planner)) > 0 ? "In calc" : "Inactive";
   if (yougaRecall) return yougaRecall;
   // "+X% additional (Attack and) Cast Speed" (Spell Aggression's, Hasten's and Origin of Thunder's derived lines among them): the cast-rate
   // ledger reads every such line (src/engine.js castSpeedPercent "more"), so In calc where a modeled skill runs on Cast Speed (15 T audit §7).
@@ -965,7 +998,7 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
     const granted = note.match(/^Granted support: (.+?) Lv\.\d+ on the Main Skill/);
     if (granted && planner?.mainSkill) {
       const main = planner.activation?.setups?.find((setup) => setup.name === planner.mainSkill.name);
-      if (main?.supportEffects && grantedSupportStatus(main.supportEffects, granted[1]) === "Not modeled") return "Not modeled";
+      if (main?.supportEffects && grantedSupportStatus(main.supportEffects, granted[1]) === "Not modeled") return grantCannotSupport(main, granted[1]) ? "Inactive" : "Not modeled";
       const status = classifySkillCoverage(planner, { skillName: planner.mainSkill.name, supportName: granted[1] }).status;
       return status === "Not installed" ? "Inactive" : status;
     }
@@ -2345,6 +2378,45 @@ function grantedSupportStatus(effects, name) {
 // (or the census) is judged here by the same readers against this build, so it reads what it would read once equipped.
 const SINGLE_RING_GRANT = /^If only 1 Ring is equipped, the Main Skill is supported by (?:a )?Lv\. (\d+) ([\w' :()-]+?)\.?$/i;
 const MAIN_SKILL_GRANT = /^(?:The )?Main Skill is supported by (?:a )?Lv\. (\d+) ([\w' :()-]+?)\.?$/i;
+/** A line that grants a support ("Main Skill is supported by Lv. N X", the Passive Skill slots' and the tagged skills' forms). */
+export const isSupportGrantLine = (text) => [MAIN_SKILL_GRANT, SINGLE_RING_GRANT, PASSIVE_GRANT, PASSIVE_ROWS_GRANT, TAG_GRANT].some((pattern) => pattern.test(String(text ?? "").replace(/\s+/g, " ").trim()));
+// The game's stone filter keeps the support off the Main Skill (src/support-compatibility.js): no clause of the grant can be in force, so a reading
+// the skill's engine lacks is no gap (2026-12-14: Hunting Tempo on Scorching Beam read Not modeled).
+function grantCannotSupport(main, name) {
+  const support = refdataSupportCatalogSs13.find((entry) => entry.name === name), skill = refdataSkillCatalogSs13.find((entry) => entry.name === main?.name);
+  return Boolean(support && skill && installedSupportRejected(support, skill, main.supports || []));
+}
+// An uncarried Main Skill grant's clauses as they would resolve at its own level on this build's Main Skill.
+function previewGrantEffects(planner, main, name, level) {
+  const profile = (planner.damageSources || []).find((source) => source.setupKey === main.setupKey)?.profile || null;
+  // Cataclysm on a hit skill reads the ailments the planner found it inflicting (src/cataclysm-hit-ailments.js).
+  const hitAilment = name === "Cataclysm" && Array.isArray(planner.cataclysmAilments) ? planner.cataclysmAilments.find((item) => item.setupKey === main.setupKey)?.ailments || [] : null;
+  const hitDot = Boolean(profile && profile.engine === "skill-hit" && skillHitDotComponents(profile).length);
+  return resolveSupportEffects({ ...main, supports: [{ name, level, effectiveLevel: level, enabled: true }] }, { profile, engine: main.supportEffects?.engine ?? profile?.engine, hitAilment, hitDot });
+}
+
+/**
+ * What of a Main Skill support grant is not in force, for its badge's title (one clause per entry, each with its status and reason): a support
+ * that reads In calc may hold clauses with no dummy effect (a Penetration, Knockback), and a joined affix a whole grant that is Inactive
+ * (Hunting Tempo while standing still). "" where nothing is left out.
+ */
+export function supportGrantNeutralReason(text, planner = context) {
+  const main = planner?.mainSkill && planner.activation?.setups?.find((setup) => setup.name === planner.mainSkill.name);
+  if (!main) return "";
+  const parts = [];
+  for (const line of String(text ?? "").split(/\r?\n/).map((part) => part.trim()).filter(Boolean)) {
+    const grant = line.match(MAIN_SKILL_GRANT) || line.match(SINGLE_RING_GRANT);
+    if (!grant) continue;
+    const name = grant[2].trim();
+    const carried = (main.supportEffects?.clauses || []).filter((clause) => clause.support === name);
+    const clauses = carried.length ? carried : refdataSupportCatalogSs13.some((entry) => entry.name === name) ? (previewGrantEffects(planner, main, name, Number(grant[1]))?.clauses || []).filter((clause) => clause.support === name) : [];
+    const left = clauses.filter((clause) => clause.status === "Inactive" || neutralStatuses.has(clause.status));
+    if (clauses.length && clauses.every((clause) => clause.status === "Not modeled" || left.includes(clause)) && grantCannotSupport(main, name)) { parts.push(`${name}: Inactive (cannot support ${main.name} in game: ${supportRuleText(refdataSupportCatalogSs13.find((entry) => entry.name === name))})`); continue; }
+    for (const clause of left) parts.push(`${name}, "${clause.text}": ${clause.status}${clause.reason ? ` (${clause.reason})` : ""}`);
+    for (const clause of clauses) if (clause.knockback && clause.status === "In calc") parts.push(`${name}, +${clause.knockback}% Knockback Chance: No DPS effect`);
+  }
+  return parts.length ? `Not in force on the dummy: ${parts.join("; ")}` : "";
+}
 function uncarriedPreviewStatus(text, planner) {
   if (!planner?.activation) return null;
   const trigger = parseItemTrigger(text);
@@ -2382,14 +2454,11 @@ function uncarriedPreviewStatus(text, planner) {
     if (!main || !planner.activation.activeNames?.has(main.name)) return "Inactive";
     // Cataclysm on Scorching Beam keeps its Ignite-ledger path (src/planner.js); other grants join the main skill's supports.
     if (name === "Cataclysm" && main.name === "Scorching Beam") return "In calc";
-    const profile = (planner.damageSources || []).find((source) => source.setupKey === main.setupKey)?.profile || null;
-    // Cataclysm on a hit skill reads the ailments the planner found it inflicting (src/cataclysm-hit-ailments.js).
-    const hitAilment = name === "Cataclysm" && Array.isArray(planner.cataclysmAilments) ? planner.cataclysmAilments.find((item) => item.setupKey === main.setupKey)?.ailments || [] : null;
-    const hitDot = Boolean(profile && profile.engine === "skill-hit" && skillHitDotComponents(profile).length);
-    const effects = resolveSupportEffects({ ...main, supports: [{ name, level: Number(grant[1]), effectiveLevel: Number(grant[1]), enabled: true }] }, { profile, engine: main.supportEffects?.engine ?? profile?.engine, hitAilment, hitDot });
+    const effects = previewGrantEffects(planner, main, name, Number(grant[1]));
     const own = (effects?.clauses || []).filter((clause) => clause.support === name);
     if (name === "Cataclysm" && own.length && own.every((clause) => clause.status === "Inactive")) return "Inactive";
-    return grantedSupportStatus(effects, name);
+    const status = grantedSupportStatus(effects, name);
+    return status === "Not modeled" && grantCannotSupport(main, name) ? "Inactive" : status;
   }
   // Max / Min Channeled Stacks (src/build-mechanics.js): the main skill's channel when it channels.
   if (/^\+\d+ (?:to )?Max Channeled Stacks?$|^Min Channeled Stacks \+\d+$/i.test(text)) {

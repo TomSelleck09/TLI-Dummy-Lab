@@ -11,10 +11,16 @@
 //   level bands, like Rare", corrected the same day: "all ultimates available at 89. so make the 90 89. 89 to 86 and the lowest is 85";
 //   VORAX_ITEM_LEVEL_BANDS): item level 85 grafts T5–T3, 86 only T2, 89 T2–T0, and Ultimate affixes only at 89, every Ultimate tier
 //   (T0+ included). A level of 90–100 reads as the 89 band, 87–88 as the 86 band, below 85 as the 85 band. A non-Ultimate tier outside
-//   the item level's band (T0+, T6 and T7 are in none) is not offered, and a saved one is kept and flagged. "Ultimate only from 89"
+//   the item level's band (T6 and T7 are in none) is not offered, and a saved one is kept and flagged. "Ultimate only from 89"
 //   agrees with the game help text (system_help 45, the Grafting manual: Special Organs add Ultimate affixes only "to Lv. 89 or above
 //   Vorax Gear"); the T2-only, no-Ultimate 86 band is user-confirmed 2026-12-04. For the crafter this replaces
-//   the earlier reading, which gated Ultimate families at item level 89 and every other tier at none. Legendary donors keep their own
+//   the earlier reading, which gated Ultimate families at item level 89 and every other tier at none.
+//   T0+ is T0's corroded form (2026-12-14): a Vorax item can be corroded ("Vorax Corrosion can be performed on Vorax Gear", game manual
+//   2002040127: 1 or 2 random affixes, all pre-fixes or all suffixes go up 1–2 tiers) and the user's in-game Lv.89 Vorax Limb: Legs holds
+//   "+3 Fire Skill Level", an Advanced T0+, in the corroded colour. So T0+ is offered at 89 for every library, and the craft rows give it
+//   weight 0: no graft rolls it. A corroded tier (isCorrodedTier) stands after the others in craftTierChoices, so a new affix starts at
+//   T1, else the best tier without corrosion. Not read: the same step on an item of the 85 or 86 band (T3 → T2, T2 → T1) gives an
+//   ordinary tier above its band; the bands stay the user's rule. Legendary donors keep their own
 //   level (reference data; "Core Organs of some Legendary gear can only be Grafted to high-level Vorax Gear"). Crafter eligibility only: no
 //   calculation reads it.
 // - Base affixes (15BBBNN), corrosion base affixes (6006BBNN) and TOWER Sequences (1604xxxxx) roll at item level 1: no gate.
@@ -67,21 +73,31 @@ export function voraxItemLevelBand(itemLevel) {
   const level = editorItemLevel(itemLevel);
   return VORAX_ITEM_LEVEL_BANDS.filter((band) => band.level <= level).at(-1) || VORAX_ITEM_LEVEL_BANDS[0];
 }
-const voraxBandAllows = (band, family, tier) => (family?.library === "Ultimate Affix" ? band.ultimate : band.tiers.includes(String(tier?.tier)));
+// A T0+ is its T0 corroded: the band that grafts T0.
+const voraxBandAllows = (band, family, tier) => (family?.library === "Ultimate Affix" ? band.ultimate : band.tiers.includes(String(tier?.tier) === "0+" ? "0" : String(tier?.tier)));
+
+const tierIdOf = (tier) => String((tier !== null && typeof tier === "object" ? tier.tier : tier) ?? "");
+/**
+ * Whether a tier (an entry of family.tiers or its id) is a grafted Vorax Legendary line's: "L" the donor's normal line, "LC" its corroded
+ * form ("LC2" a second one; src/vorax-legendary-pool.js). These carry the donor's own level and no craft tier.
+ */
+export const isGraftTier = (tier) => /^L(?:C\d*)?$/.test(tierIdOf(tier));
+/** Whether a tier (an entry of family.tiers or its id) exists only through corrosion: a craft T0+ ("0+") or a corroded graft line ("LC", "LC2"). */
+export const isCorrodedTier = (tier) => /^(?:0\+|LC\d*)$/.test(tierIdOf(tier));
 
 /**
  * The item level a craft or graft tier needs. `mode` is the crafter's ("rare" or "vorax"). A Vorax craft tier: the first band level that
- * grafts it (89 for every Ultimate tier), null when no band does (a non-Ultimate T0+, T6, T7).
+ * grafts it (89 for every Ultimate tier and every T0+), null when no band does (a non-Ultimate T6 or T7).
  */
 export function craftTierRequiredLevel(family, tier, { mode = "rare" } = {}) {
   const level = Number(tier?.level) || 1;
-  if (mode === "vorax" && tier?.tier !== "L") return VORAX_ITEM_LEVEL_BANDS.find((band) => voraxBandAllows(band, family, tier))?.level ?? null;
+  if (mode === "vorax" && !isGraftTier(tier)) return VORAX_ITEM_LEVEL_BANDS.find((band) => voraxBandAllows(band, family, tier))?.level ?? null;
   return level;
 }
 
 /** { allowed, requiredLevel, flag } for one tier at an item level; flag is "needs item level N" when not allowed. */
 export function craftTierEligibility(family, tier, itemLevel, options = {}) {
-  if (options.mode === "vorax" && tier?.tier !== "L") {
+  if (options.mode === "vorax" && !isGraftTier(tier)) {
     const band = voraxItemLevelBand(itemLevel), requiredLevel = craftTierRequiredLevel(family, tier, options), allowed = voraxBandAllows(band, family, tier);
     const flag = allowed ? "" : requiredLevel == null ? "not in a Vorax item level band" : `needs item level ${VORAX_ITEM_LEVEL_BANDS.find((entry) => entry.level === requiredLevel).label}`;
     return { allowed, requiredLevel, flag };
@@ -94,12 +110,14 @@ export function craftTierEligibility(family, tier, itemLevel, options = {}) {
 /**
  * The tier choices an editor offers: the family's tiers the item level allows, plus a stored tier (`keepTier`, its tier id) the
  * level does not allow, flagged, so changing the item level or reopening an item never drops or changes a saved affix.
- * Returns [{ tier, allowed, requiredLevel, flag }] in the family's order.
+ * Returns [{ tier, allowed, requiredLevel, flag }] in the family's order, a Vorax family's corroded tiers (isCorrodedTier) after the others:
+ * an editor that starts a new affix at the first allowed tier never starts it corroded, unless the family has no other tier.
  */
 export function craftTierChoices(family, itemLevel, { mode = "rare", keepTier = "" } = {}) {
   const keep = keepTier === null || keepTier === undefined ? "" : String(keepTier);
-  return (family?.tiers || []).map((tier) => ({ tier, ...craftTierEligibility(family, tier, itemLevel, { mode }) }))
+  const choices = (family?.tiers || []).map((tier) => ({ tier, ...craftTierEligibility(family, tier, itemLevel, { mode }) }))
     .filter((choice) => choice.allowed || (keep !== "" && String(choice.tier.tier) === keep));
+  return mode === "vorax" ? [...choices.filter((choice) => !isCorrodedTier(choice.tier)), ...choices.filter((choice) => isCorrodedTier(choice.tier))] : choices;
 }
 
 /** The game's memory rarities in quality order: the planner's stored key, the game's name, the quality (game log RareValue). */

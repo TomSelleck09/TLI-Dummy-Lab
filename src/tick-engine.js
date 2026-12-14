@@ -1557,8 +1557,9 @@ const STAGES = {
     // Sources the loop does not model yet: the planner's average, spread over the ticks (named in the result as averaged).
     for (const item of world.averaged) {
       if (world.frame < item.startFrame) continue;
-      world.bySource[item.key][world.frame - 1] += item.dps * FRAME_SECONDS;
-      world.stats[item.key].damage += item.dps * FRAME_SECONDS;
+      const damage = item.dps * FRAME_SECONDS * (item.factorAt ? item.factorAt(world.frame * FRAME_SECONDS) : 1);
+      world.bySource[item.key][world.frame - 1] += damage;
+      world.stats[item.key].damage += damage;
       if (item.dps > 0 && world.firstDamageFrame === null) world.firstDamageFrame = world.frame;
     }
   },
@@ -1645,7 +1646,7 @@ export const firstHitTimeline = (run) => ({ ...run, firstDamageSeconds: Number.i
  * @param {object[]} [spec.collectors] { key, windowSeconds, seed: [{ frame, value }] (ticks ≤ 0, oldest first) }
  * @param {object[]} [spec.initialBuffs] buffs held at engagement: { buff, stacks, seconds, refresh, layered, layers: [{ seconds, stacks }] (a layered buff's layers) }
  * @param {Record<string, {increasedPercent, additionalFactor, modifiers}>} [spec.speeds] named speeds, built like a path of base 1
- * @param {object[]} [spec.averaged] { key, label, dps, fromSeconds, reason }
+ * @param {object[]} [spec.averaged] { key, label, dps, fromSeconds, reason, factorAt? (seconds → factor on dps) }
  * @param {object} [spec.bus] the trigger bus (src/trigger-bus.js compileTriggerBus): { create(helpers) } giving the run's state { emit(world, hit, fire),
  *   emitDot(world, record, fire), emitReap(world, reapSpec, mass, fire), expire(world), sample(world), share(name), report() }; each hit of a path
  *   with a `busEvent` raises that event, each DoT record dealt raises its DoT's event (the bus knows which are yours) in the share of the tick it is

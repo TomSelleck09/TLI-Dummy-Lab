@@ -22,6 +22,7 @@ import { usesPerPlacement } from "./tick-engine.js";
 import { compileAilmentProgram } from "./tick-ailments.js";
 import { compileMinionProgram } from "./tick-minions.js";
 import { compileTriggerMains } from "./tick-trigger-main.js";
+import { recountPartFactor } from "./timed-effects.js";
 
 const FOLLOWER_REASON = "the follower's casts are not on the loop in this run; the planner's steady DPS, spread over the ticks";
 const OTHER_REASON = "not on the tick loop yet; the planner's steady DPS, spread over the ticks";
@@ -168,6 +169,12 @@ function hitActions(hit) {
   });
 }
 
+// A timed part keyed to an averaged source (Mercury Baptism under supports granted in turns, src/rotating-supports.js): its level on each tick.
+function averagedFactor(planner, key) {
+  const parts = (planner.dummyRecount?.inputs?.timedEffects?.parts || []).filter((part) => part.keys?.includes(key));
+  return parts.length ? { factorAt: (seconds) => parts.reduce((factor, part) => factor * recountPartFactor(part, seconds), 1) } : {};
+}
+
 function averagedSources(planner, paths, onLoop) {
   const steady = planner.dummyRecount?.steady?.bySource || {};
   const labels = planner.dummyRecount?.timeline?.labels || {};
@@ -175,7 +182,7 @@ function averagedSources(planner, paths, onLoop) {
   return Object.entries(steady).filter(([key]) => !paths[key] && !onLoop.has(key)).map(([key, dps]) => {
     const follower = followers.get(key);
     const reason = follower ? FOLLOWER_REASON : key.startsWith("reap:") ? REAP_REASON : key === "illOmen" || key === "turbulence" ? REAP_BUILT_REASON : OTHER_REASON;
-    return { key, label: labels[key] || key, dps, fromSeconds: follower?.firstUseSeconds ?? 0, reason };
+    return { key, label: labels[key] || key, dps, fromSeconds: follower?.firstUseSeconds ?? 0, reason, ...averagedFactor(planner, key) };
   });
 }
 

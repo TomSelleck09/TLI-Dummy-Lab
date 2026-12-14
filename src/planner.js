@@ -2,6 +2,7 @@ import { resolveRegain, selfDrainSources } from "./regain-model.js";
 import { allSkillEffectsSs13 } from "./data/skills/all-skill-effects-ss13.generated.js";
 import { supportProgressionSs13 } from "./data/skills/support-progression-ss13.generated.js";
 import { maxSpellBurstTotal } from "./max-spell-burst.js";
+import { isBlurPenetrationLine } from "./penetration-quantity.js";
 import { SPELL_BURST_USE_GAIN } from "./spell-burst-refill.js";
 import { demolisherChargeGains, demolisherUseGainLines } from "./demolisher-charge-gains.js";
 import { prophecyOfRevelationInLines } from "./prophecy-of-revelation.js";
@@ -135,7 +136,7 @@ import { compileScorchingBeamIgniteSources } from "./theoretical-sources.js";
 import { maxAfflictionUptime } from "./max-affliction-resistance.js";
 import { defaultConfigurableSupportConfig, specialSupportStarBonusFor, progressionSupportTierData, progressionSupportText, normalizeProgressionSupportConfig, isActivationMedium } from "./data/skills/special-support-tiers-ss13.js";
 import { refdataSkillCatalogSs13, refdataSupportCatalogSs13 } from "./data/catalogs/refdata-ss13.js";
-import { installedSupportRejected, setupEventTagIds, skillTagsWithSupportChanges, supportAddedTagNames, supportRemovedTagNames } from "./support-compatibility.js";
+import { installedSupportRejected, supportRuleText, setupEventTagIds, skillTagsWithSupportChanges, supportAddedTagNames, supportRemovedTagNames } from "./support-compatibility.js";
 import { isDerivedLevelLine, skillLevelAt, registerSkillLevelCandidates, stoneCarriesMinionTag, stoneTagIdsFor } from "./skill-level-bonuses.js";
 import { supportEffectsAtLevel } from "./skill-effect-progression.js";
 // Saved base levels stay within the selector's 1–40 range; "+N level" sources are added on top.
@@ -148,6 +149,7 @@ import { markCastSpeedSource } from "./cast-speed-producers.js";
 import { activationMediumDotTrigger } from "./trigger-interval.js";
 import { skillTimingSs13 } from "./data/skills/skill-timing-ss13.generated.js";
 import { standStillBreak, breakingPresses, breakWindowSeconds, breakShares, breakMix } from "./standing-still-break.js";
+import { meanSustained, rememberTurnPlanners, supportRotation, turnFactor, turnGrants, turnParts, turnText } from "./rotating-supports.js";
 import { blessingUseWindow, pressRotation, collectPressInputs, mobilityNeeds, mobilityWindowSplit, mobilityWindowMovesDamage, mobilityPressInterval, setupTrigger, useTrigger, PRESS_SWITCH, resolveSkillUse, skillUseText } from "./press-schedule.js";
 import { idleBuffReason } from "./skill-coverage.js";
 import { scorchingBeamCritical, critLineReading } from "./scorching-beam-critical.js";
@@ -1943,7 +1945,7 @@ function settleConsumeUses(facts, run, { fullTail = false, tailLater = false } =
   });
 }
 
-function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = false, debuffHitRates = null, hitRateFacts = null, deferDisplayTail = false, tailLater = false } = {}) {
+function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = false, debuffHitRates = null, hitRateFacts = null, deferDisplayTail = false, tailLater = false, turnPasses = new Map() } = {}) {
   const requestedSkipVariation = skipVariation;
   // The damage types each modeled hit really deals, measured by the hit pass (null on the first pass: the profiles' types are read).
   // The press rotation the hit pass's rates set (pressRotation; null on the first pass).
@@ -2140,7 +2142,13 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Supports item lines grant to the Main Skill (src/gear-unique-modules.js; gear-pact batch chunk 4): "The Main Skill is
   // supported by Lv. N X" and Lonesome's single-Ring grant. They join the first enabled main setup at their fixed level and
   // take no support slot. Cataclysm on Scorching Beam keeps its Ignite-ledger path (build-mechanics grantedSupports).
-  const itemGrantedSupports = grantedMainSkillSupports(modifierTexts, equipment, state.disabledEquipmentSlots);
+  // Supports granted in turns ("Every 10 s, gains the following effects in turn: …", Wriggling Tango; src/rotating-supports.js): this pass holds the
+  // grants of one turn (condition rotatingSupportTurn, the first one without it); rotatingMix below runs the others and mixes the results.
+  const rotation = supportRotation(modifierTexts, { isSupport: (name) => catalogSupportsByName.has(name) });
+  const rotationTurn = rotation ? requestedConditions.rotatingSupportTurn ?? 0 : 0;
+  const itemGrantedSupports = turnGrants(grantedMainSkillSupports(modifierTexts, equipment, state.disabledEquipmentSlots), rotation, rotationTurn);
+  // A socketed copy at least as high stands instead of the grant; another turn's support is not listed beside a socketed copy.
+  const socketedCopyStands = (grant, ownSupports) => ownSupports.some((support) => support.name === grant.name && (grant.offTurn || (support.level ?? 1) >= grant.level));
   // "Replaces the Main Skill with Lv. N <Skill>" (Immolating World, Necklace of Firebird; src/item-main-skill-replacement.js): the
   // granted skill holds Active slot 1, so the Main Skill support grants land on it (applied below) and on no user setup.
   const itemMainGrant = itemMainSkillGrants(modifierTexts).some((grant) => grant.known);
@@ -2189,7 +2197,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // `stored` (a hero-trait slot, src/hero-trait-slot-supports.js): { level, config } from hero.heroTraitSupportLevels / Configs in place of
   // the skill-board keys.
   function resolveSetupSupports(setup, setupKey, ownSupports, grants = [], capturedSlotFallback = null, stored = null) {
-    const supports = [...ownSupports.filter((support) => !grants.some((grant) => grant.name === support.name)), ...grants.map((grant) => ({ name: grant.name, level: grant.level, granted: true, grantSource: grant.source, grantText: grant.text, ...(grant.fixedLevel ? { fixedLevel: true } : {}) }))].map((support) => {
+    const supports = [...ownSupports.filter((support) => !grants.some((grant) => grant.name === support.name)), ...grants.map((grant) => ({ name: grant.name, level: grant.level, granted: true, grantSource: grant.rotating ? turnText(grant.rotating) : grant.source, grantText: grant.text, ...(grant.fixedLevel ? { fixedLevel: true } : {}), ...(grant.rotating ? { rotating: grant.rotating } : {}), ...(grant.offTurn ? { offTurn: true } : {}) }))].map((support) => {
       const key = `${setupKey}:${support.name}`;
       const defaultConfig = defaultConfigurableSupportConfig(support.name, support.effects);
       const savedConfig = normalizeProgressionSupportConfig(support.name, stored ? stored.config : state.skills.specialSupportConfigs[key]);
@@ -2203,15 +2211,15 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       const leveled = { ...support, level: baseLevel, baseLevel, addedLevels: sourceBonus.total, effectiveLevel: baseLevel + sourceBonus.total };
       const effects = supportEffectsAtLevel(leveled, catalogSupportsByName.get(support.name));
       if (progressionSupportTierData(support.name) && specialConfig) effects.push(`Configured T${specialConfig.tier} affix: ${progressionSupportText(support.name,specialConfig)}`);
-      return { ...leveled, effects, levelBonusSources: sourceBonus.contributions, enabled: support.granted || stored ? true : state.skills.supportEnabled[key] ?? true,...(specialConfig ? { specialConfig, tier: specialConfig.tier, roll: specialConfig.roll, ...(Number.isFinite(specialConfig.stars) ? { stars: specialConfig.stars, starAdditionalDamagePercent: specialSupportStarBonusFor(support.name, specialConfig.stars) } : {}) } : {}) };
+      return { ...leveled, effects, levelBonusSources: sourceBonus.contributions, enabled: support.granted || stored ? !support.offTurn : state.skills.supportEnabled[key] ?? true,...(specialConfig ? { specialConfig, tier: specialConfig.tier, roll: specialConfig.roll, ...(Number.isFinite(specialConfig.stars) ? { stars: specialConfig.stars, starAdditionalDamagePercent: specialSupportStarBonusFor(support.name, specialConfig.stars) } : {}) } : {}) };
     });
     // A support the game does not allow on this skill (src/support-compatibility.js installedSupportRejected: the support
     // stone's include / exclude tag groups, src/data/skills/support-eligibility-ss13.generated.js) stays saved in state but
     // feeds nothing: `enabled` is derived false here only (state.skills.supportEnabled is never written), `savedEnabled`
-    // keeps the user's flag for the support card, and `incompatible` drives the coverage badge.
+    // keeps the user's flag for the support card, and `incompatible` drives the coverage badge. A support granted in turns is filtered too.
     const catalogSkill = catalogSkillsByName.get(setup.name);
     supports.forEach((support, supportIndex) => {
-      if (support.granted || !catalogSkill || !installedSupportRejected(catalogSupportsByName.get(support.name), catalogSkill, supports)) return;
+      if ((support.granted && !support.rotating) || !catalogSkill || !installedSupportRejected(catalogSupportsByName.get(support.name), catalogSkill, supports)) return;
       supports[supportIndex] = { ...support, enabled: false, incompatible: true, savedEnabled: support.enabled };
     });
     const hasExplicitSupportOrder = Object.hasOwn(state.skills.supportOrder, setupKey);
@@ -2240,7 +2248,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const levels = state.skills.skillLevels[setupKey] || {};
     const ownSupports = [...setup.supports, ...(state.skills.customSupports[setupKey] || [])];
     // Main-skill grants on the main setup; "All Passive Skill slots are supported by …" grants (gear affix batch C) on every Aura-slot setup.
-    const grantFits = (grant) => grant.active && catalogSupportsByName.has(grant.name) && !(grant.name === "Cataclysm" && setup.name === "Scorching Beam") && !ownSupports.some((support) => support.name === grant.name && (support.level ?? 1) >= grant.level);
+    const grantFits = (grant) => grant.active && catalogSupportsByName.has(grant.name) && !(grant.name === "Cataclysm" && setup.name === "Scorching Beam") && !socketedCopyStands(grant, ownSupports);
     // Headless Crown's "The first / last N Passive Skill slots …" (legendary audit batch 2): the setup's row among the 4 Aura-slot rows.
     const passiveRow = passiveBoardRows.findIndex((row) => row && (row.instanceId || row.name) === setupKey);
     const rowFits = (grant) => !grant.rows || (grant.rows.first != null ? passiveRow >= 0 && passiveRow < grant.rows.first : grant.rows.last != null ? passiveRow >= 4 - grant.rows.last : true);
@@ -2308,7 +2316,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const saved = replaced ? setupSources.find((item) => (item.instanceId || item.name) === supportsKey) : null;
     const raw = saved ? { ...(catalogSkillsByName.get(saved.name) || {}), ...saved } : null;
     const ownSupports = [...(raw?.supports || []), ...(state.skills.customSupports[supportsKey] || [])];
-    const grants = itemGrantedSupports.filter((grant) => !["passive", "tag"].includes(grant.target) && grant.active && catalogSupportsByName.has(grant.name) && !ownSupports.some((support) => support.name === grant.name && (support.level ?? 1) >= grant.level));
+    const grants = itemGrantedSupports.filter((grant) => !["passive", "tag"].includes(grant.target) && grant.active && catalogSupportsByName.has(grant.name) && !socketedCopyStands(grant, ownSupports));
     return resolveSetupSupports(granted, supportsKey, ownSupports, grants, replaced?.enabledSupportSlots ?? null);
   }, resolveLevel: (granted) => { const bonus = skillLevelAt(statPool, `itemMain:${granted?.name}`, { ...granted, isMainSkill: true }, levelSources); observeSkillLevel(statOracle, `itemMain:${granted?.name}`, { ...granted, isMainSkill: true }, bonus, modifierTexts); return bonus; } });
   if (itemReplacement.summary?.grant) setups.splice(0, setups.length, ...itemReplacement.setups);
@@ -3619,8 +3627,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     if (effect.type === "Hit" && activeNames.has("Scorching Beam")) mechanics.hit.push({ source, bucket: "additional", percent: line.value, text: line.text });
   }
   // Item-granted supports (src/gear-unique-modules.js): their tooltip lines read through the build-mechanics notes.
+  for (const line of rotation?.lines || []) mechanics.recognized.set(normalizeLineText(line.text), "Granted supports in turns on the Main Skill (provisional)");
   for (const grant of itemGrantedSupports) {
-    if (grant.name === "Cataclysm" && activeNames.has("Scorching Beam")) continue;
+    if (grant.rotating || (grant.name === "Cataclysm" && activeNames.has("Scorching Beam"))) continue;
     const note = !grant.active ? `Inactive: ${grant.reason}` : !catalogSupportsByName.has(grant.name) ? `Not modeled: ${grant.name} is not a known support` : grant.target === "tag" ? `Granted support: ${grant.name} Lv.${grant.level} on every ${grant.tag} Skill (provisional)` : grant.target === "passive" ? `Granted support: ${grant.name} Lv.${grant.level} on ${grant.rows ? `the ${grant.rows.first != null ? `first ${grant.rows.first}` : `last ${grant.rows.last}`} Passive Skill slots` : "every Passive Skill slot"} (provisional)` : `Granted support: ${grant.name} Lv.${grant.level} on the Main Skill (provisional)`;
     mechanics.recognized.set(normalizeLineText(grant.text), note);
   }
@@ -5061,6 +5070,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // "+N Jump(s) when Blur is active" (record 600024: field 2006111 on Blur's state 4000060) reaches Chain Lightning's Jumps at Blur's held
     // share (src/support-hit-count-batch5.js chainLightningJumps); set only on a build with the line.
     if (modifierTexts.some((line) => /^\+\d+ Jump\(s\) when Blur is active$/i.test(String(line?.text ?? "").replace(/\s+/g, " ").trim()))) common.blurHeldShare = ownBlurHeldShare(lineConditionState);
+    // "+N Horizontal Projectile Penetration(s) while Blur is (not) active" on a skill whose damage reads its Penetration (Blazing Bullet,
+    // src/penetration-quantity.js): this pass's own Blur (your final buff set), so no measuring pass is needed.
+    if (source.profile?.penetrationAdditional && modifierTexts.some(isBlurPenetrationLine)) common.blurHeldShare = ownBlurHeldShare({ playerBuffs });
     common.recipeState = { targetCursed, sealedLifeAndMana: aura.entries.some((entry) => entry.reservation?.resource === "life") && aura.entries.some((entry) => entry.reservation?.resource === "mana") };
     common.attributePool = attributePoolFor();
     common.lineIntake = lineIntake;
@@ -6065,7 +6077,33 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     return { break: standBreak, after, shares: breakShares(standBreak, after.seconds), sources: breakMix(standBreak, sources, after.seconds) };
   })();
   const standStillParts = (standStillMix?.sources || []).map((source) => source.part).filter(Boolean);
-  const timedParts = [...(lineEffects.combat?.timedEffects || []).filter((effect) => effect.active).flatMap((effect) => sided((effect.parts || []).flatMap((part) => followerTimedPart(part, effect.target ?? "enemy")), effect.target ?? "enemy")), ...recentCritParts, ...sided(windStalker?.timedParts || [], "self"), ...sided(yougaTimedParts, "self"), ...sided(empowerTimedParts(empowerEffects.entries, skillHits), "self"), ...standStillParts];
+  // Supports granted in turns (src/rotating-supports.js): this pass is the first turn. Each other turn is a whole planner pass of its own (its own
+  // measuring pass, consumption settle and standing-still mix), so its sustained figures are a build's with those supports granted for good. The
+  // ledgers here keep the first turn's values: the windows and the recount read each source at the value of the turn that is on, the sustained
+  // figure is the mean of the turns' results (meanSustained, damagePaths below). `turnPasses` keeps the passes over a settling build's second passes.
+  const rotatingSetup = rotation && resolvedMain && activeNames.has(resolvedMain.name) ? resolvedMain : null;
+  const rotatingSupportsRead = (rotatingSetup?.supports || []).some((support) => support.rotating ? !support.incompatible : rotation.turns.some((turn) => turn.grants.some((grant) => grant.name === support.name)));
+  const rotatingMix = (() => {
+    if (!rotatingSupportsRead || rotationTurn > 0 || conditions.standStillBroken || probeDebuffHitRates) return null;
+    const passes = rotation.turns.map((_, turn) => {
+      if (turn > 0 && !turnPasses.has(turn)) turnPasses.set(turn, calculatePlannerOnce(input, { ...conditionOverrides, rotatingSupportTurn: turn }, { skipVariation: true, deferDisplayTail: true }));
+      return turn > 0 ? turnPasses.get(turn) : null;
+    }).slice(1);
+    const values = (own, read) => [Number(own) || 0, ...passes.map((pass) => Number(read(pass)) || 0)];
+    const sources = [
+      ...modeledSkillHits.filter((hit) => hit.key).map((hit) => ({ key: hit.key, values: values(hit.combat?.dps, (pass) => (pass.skillHits || []).find((item) => item.modeled && item.key === hit.key)?.combat?.dps) })),
+      ...Object.entries(ailments).filter(([, ailment]) => ailment?.modeled && ailment.key).map(([name, ailment]) => ({ key: ailment.key, values: values(ailment.combat?.steadyDps, (pass) => pass.ailments?.[name]?.combat?.steadyDps) })),
+      ...modeledMinions.map((minion) => ({ key: minion.key, values: values(minion.combat?.dps, (pass) => (pass.minions || []).find((item) => item.modeled && item.key === minion.key)?.combat?.dps) })),
+      ...(activeNames.has("Scorching Beam") ? [{ key: "beam", values: values(sustainedBeamDps(beamDelivery, nativeHitCycle), (pass) => pass.damagePaths?.sustained?.beamDps) }] : []),
+      ...(canIgnite ? [{ key: "ignite", values: values(theoretical.combat.expectedActiveIgnite?.expectedDps, (pass) => pass.theoretical?.combat?.expectedActiveIgnite?.expectedDps) }] : [])
+    ];
+    // A source known by its row only (a Main Skill trigger's net row, Mercury Baptism).
+    const row = (key, own) => values(own, (pass) => (pass.damagePaths?.sustained?.hits || []).find((item) => item.key === key)?.dps);
+    return { passes, values, row, parts: turnParts(rotation, sources) };
+  })();
+  const rotatingRowFactor = (key, own, seconds) => rotatingMix ? turnFactor(rotation, rotatingMix.row(key, own), seconds) : 1;
+  if (rotatingMix) for (const line of rotation.lines) provisionalLineReadings.push({ id: `rotatingSupports:${line.source}`, value: line.seconds, text: `${line.source}: the supports it grants the Main Skill change every ${line.seconds} s. The sustained figure is the mean of the turns, each a whole result of its own; the windows and the recount start with the first turn (${line.turns[0].map((grant) => `Lv.${grant.level} ${grant.name}`).join(", ")}) at engagement (provisional, open question rotating-main-skill-supports).` });
+  const timedParts = [...(lineEffects.combat?.timedEffects || []).filter((effect) => effect.active).flatMap((effect) => sided((effect.parts || []).flatMap((part) => followerTimedPart(part, effect.target ?? "enemy")), effect.target ?? "enemy")), ...recentCritParts, ...sided(windStalker?.timedParts || [], "self"), ...sided(yougaTimedParts, "self"), ...sided(empowerTimedParts(empowerEffects.entries, skillHits), "self"), ...standStillParts, ...(rotatingMix?.parts || [])];
   const beamShare = { hit: true, types: { Fire: 1 } }, igniteShare = { hit: false, types: { Fire: 1 } };
   // A part keyed to the beam or its Ignite (`keys` "beam" / "ignite") reaches them: their shares carry the key when a part is read against them
   // (2026-12-07; before, only the hits' and DoTs' shares carried one, so a keyed part never reached the beam paths). The recount's shares stay
@@ -6263,6 +6301,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   for (const dot of skillDots) dot.notes?.push(...(terraSupportCache.get(dot.setupKey)?.notes || []));
   for (const dot of skillDots) { const item = skillDotPlans.get(dot.setupKey); dot.recipe = item?.plan ? dotPlanSummary(item.plan, item.shared) : { mode: "text" }; }
   for (const dot of skillDots) ailments[dot.key] = dot;
+  // Supports granted in turns: a skill's own damage over time, modeled after rotatingMix's other sources (fixed at each application: target "self").
+  if (rotatingMix) timedParts.push(...turnParts(rotation, skillDots.filter((dot) => dot.modeled && dot.key).map((dot) => ({ key: dot.key, values: rotatingMix.values(dot.combat?.steadyDps, (pass) => pass.ailments?.[dot.key]?.combat?.steadyDps) }))));
   // Ill Will on the loop (2026-11-12, user-approved): the windows and the recount start it at the follower's first Shackles of Malice hit,
   // each hit holding the crowd control types on the clean dummy then (the combat pass's schedules), for 4 s (src/follower-model.js
   // illWillTimedParts). Each part's percent comes from the sources' steady resistance factor by type and reach (DPS-weighted; the beam
@@ -6413,7 +6453,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Minion's hit by its skill's type. Ice Cage: one stack per second from t = 0, one factor each (src/ice-cage-ramp.js).
   // The source key lets a timed part reach one skill's DoT only (`keys`: Thornfield: Sacrifice's stacks); parts without keys ignore it.
   const dotShare = (key) => ({ hit: false, types: ailments[key]?.damageType ? { [ailments[key].damageType]: 1 } : key === "ignite" ? { Fire: 1 } : {}, key });
-  const minionEventShare = (minion) => { const types = new Map((minion.skills || []).map((item) => [item.name, item.type])); return (event) => ({ hit: true, types: types.get(event.skill) ? { [types.get(event.skill)]: 1 } : {} }); };
+  const minionEventShare = (minion) => { const types = new Map((minion.skills || []).map((item) => [item.name, item.type])); return (event) => ({ hit: true, types: types.get(event.skill) ? { [types.get(event.skill)]: 1 } : {}, ...(rotatingMix?.parts.some((part) => part.keys.includes(minion.key)) ? { key: minion.key } : {}) }); };
   const minionWindowDps = (minion, seconds) => {
     if (!timedParts.length) return seconds === 5 ? minion.combat.fiveSecondAverageDps : minion.combat.twentySecondAverageDps;
     const share = minionEventShare(minion);
@@ -6424,11 +6464,13 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // non-Channeled Attack Elemental hit damage as True Damage while the Realm exists; each window reads its own hit figures.
   const rosaBaptism = (seconds) => lineConditionState.rosa?.mercury?.baptism ? mercuryBaptismSource(lineConditionState.rosa, modeledSkillHits.map((hit) => ({ dps: seconds === 5 ? hit.combat.fiveSecondAverageDps : seconds === 20 ? hit.combat.twentySecondAverageDps : hit.combat.dps,
     components: hit.components, setupTags: setups.find((setup) => setup.setupKey === hit.setupKey)?.tags || hit.profile?.tags || [], kind: hit.profile?.useModel?.kind }))) : null;
+  // Supports granted in turns: Mercury Baptism's record follows the hits of the turn that is on (the loop carries it as an averaged source).
+  if (rotatingMix) { const baptism = rosaBaptism(0); if (baptism) timedParts.push(...turnParts(rotation, [{ key: baptism.key, values: rotatingMix.row(baptism.key, baptism.dps) }])); }
   // Approaching Nightfall (src/approaching-nightfall.js) is run on the damage paths: an Ignite-only beam build carrying it takes them too, so its
   // Ignite and Reaps answer the affix as every other DoT does.
   const nightfallLine = approachingNightfall(modifierTexts);
   const damagePaths = (() => {
-    if (!otherAilments.length && !modeledSkillHits.length && !modeledMinions.length && !modeledTriggers.length && !(nightfallLine && canIgnite)) return null;
+    if (!otherAilments.length && !modeledSkillHits.length && !modeledMinions.length && !modeledTriggers.length && !((nightfallLine || rotatingSupportsRead) && canIgnite) && !(rotatingSupportsRead && activeNames.has("Scorching Beam"))) return null;
     const igniteDps = (seconds) => seconds === 5 ? recountFiveSeconds?.igniteDps || 0 : seconds === 20 ? recountOpening?.igniteDps || 0 : theoretical.combat.expectedActiveIgnite?.expectedDps || 0;
     const ailmentDps = (ailment, seconds) => seconds === 5 ? ailment.combat.fiveSecondAverageDps : seconds === 20 ? ailment.combat.twentySecondAverageDps : ailment.combat.steadyDps;
     // What a Reap settles: the held stacks (no expiry-tick remainder, SS14 client 2026-11-03; src/ailment-model.js reapBasisDps).
@@ -6543,11 +6585,11 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
         // Minions (src/minion-damage-model.js): their cycle's hits from the summon cast on; windows follow the scheduled events.
         ...modeledMinions.map((minion) => ({ key: minion.key, name: `${minion.name} (Minion)`, minion: true, dps: seconds === 5 || seconds === 20 ? minionWindowDps(minion, seconds) : minion.combat.dps })),
         // Main Skill triggers (src/vendetta-model.js): the net gain of the triggered uses over the attacks their casts replace.
-        ...modeledTriggers.map((trigger) => ({ key: trigger.key, name: `${trigger.name} (triggers ${trigger.main.name}; net)`, trigger: true, dps: seconds === 5 ? trigger.combat.fiveSecondAverageDps : seconds === 20 ? trigger.combat.twentySecondAverageDps : trigger.combat.dps })),
+        ...modeledTriggers.map((trigger) => ({ key: trigger.key, name: `${trigger.name} (triggers ${trigger.main.name}; net)`, trigger: true, dps: (seconds === 5 ? trigger.combat.fiveSecondAverageDps : seconds === 20 ? trigger.combat.twentySecondAverageDps : trigger.combat.dps) * (seconds ? rotatingRowFactor(trigger.key, trigger.combat.dps, seconds) : 1) })),
         // The follower's own damage (src/follower-model.js followerDamageSources): from its first cast on.
         ...followerDamage.map((source) => ({ key: source.key, name: source.name, follower: true, dps: followerWindowDps(source, seconds) })),
         // Mercury Baptism (Rosa – Unsullied Blade, hero trait audit B11): True Damage from the recorded hits.
-        ...(() => { const baptism = rosaBaptism(seconds); return baptism ? [{ key: baptism.key, name: baptism.name, trueDamage: true, dps: baptism.dps }] : []; })()
+        ...(() => { const baptism = rosaBaptism(seconds); return baptism ? [{ key: baptism.key, name: baptism.name, trueDamage: true, dps: baptism.dps * (seconds ? rotatingRowFactor(baptism.key, rosaBaptism(0)?.dps, seconds) : 1) }] : []; })()
       ];
       // Ill Omen True Damage from the damage that builds stacks (DoT and Reaping; hits do not).
       const stackBuildingDps = dots.reduce((sum, dot) => sum + dot.dps, 0) + reaping.reapingDps;
@@ -6571,6 +6613,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     damagePaths.sustained = { ...sustained, hits: sustained.hits.map(mix), dots: sustained.dots.map(mix) };
     damagePaths.sustained.totalDps = sustained.totalDps + delta;
   }
+  // Supports granted in turns: the sustained window is the mean of the turns' own (src/rotating-supports.js).
+  const firstTurnSustained = damagePaths?.sustained?.totalDps ?? null;
+  if (damagePaths?.sustained && rotatingMix) damagePaths.sustained = meanSustained([damagePaths.sustained, ...rotatingMix.passes.map((pass) => pass.damagePaths?.sustained || {})], rotation);
   // Reaping Agony's badges (src/follower-model.js): In calc where its Reap settles a DoT of yours on the sustained figure.
   settleReapingAgonyBadges(lineEffects.follower, damagePaths?.sustained?.reaping || null);
   // Hasty Howl's badge (src/follower-model.js): In calc where one of your Warcries reads it.
@@ -7371,7 +7416,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // The consumption settles at the second pass's own uses (settleConsumeUses): a build whose consumption feeds its own use rate (the
     // Vorax neck's Attack Speed per Life consumed) is computed again on its final uses until they stop moving; every other build returns
     // the first second pass unchanged.
-    return settleConsumeUses(facts, (passFacts, settling) => calculatePlannerOnce(input, conditionOverrides, settling ? { skipVariation: true, debuffHitRates: rates, hitRateFacts: passFacts, deferDisplayTail: true } : { skipVariation: requestedSkipVariation, debuffHitRates: rates, hitRateFacts: passFacts, deferDisplayTail }), { fullTail: !requestedSkipVariation && !deferDisplayTail, tailLater });
+    return settleConsumeUses(facts, (passFacts, settling) => calculatePlannerOnce(input, conditionOverrides, settling ? { skipVariation: true, debuffHitRates: rates, hitRateFacts: passFacts, deferDisplayTail: true, turnPasses } : { skipVariation: requestedSkipVariation, debuffHitRates: rates, hitRateFacts: passFacts, deferDisplayTail, turnPasses }), { fullTail: !requestedSkipVariation && !deferDisplayTail, tailLater });
   }
   // Skills an item (or a support) triggers whose value the calculation reads at their level (user decision 2026-11-16, itemSkillLevel): the
   // level-line badges count them as users (src/line-coverage.js). Listed only when the build has one, so other results stay as they were.
@@ -7405,7 +7450,21 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     sources: (standStillMix?.sources || []).map(({ part, ...rest }) => rest),
     readers: (standStillMix?.sources || []).filter((source) => source.factor < 1 - 1e-12).map((source) => `${source.name}: ×${Math.round(source.ratioPress * 1e4) / 1e4} in a press (${Math.round(source.pressShare * 1e6) / 1e4}% of the time), ×${Math.round(source.ratioAfter * 1e4) / 1e4} on the way back (${Math.round(source.afterShare * 1e6) / 1e4}%): sustained ×${Math.round(source.factor * 1e6) / 1e6}`)
   } : null;
-  const result = { ...(standStillSummary ? { standStillBreak: standStillSummary } : {}), ...(chargingArmor ? { followerChargingArmor: chargingArmor } : {}), ...(offHandBlock?.stored ? { offHandBlocked: { mainHand: offHandBlock.mainHand.name, stored: offHandBlock.stored.name, reason: `${offHandBlock.stored.name} kept in Weapon 2 but not counted: Weapon 1 (${offHandBlock.mainHand.name}) is two-handed` } } : {}), ...(skillHitDebuffs.entries.length ? { skillHitDebuffs: skillHitDebuffs.entries } : {}), ...(heartOfTheStorm ? { heartOfTheStorm: (({ lines, ...rest }) => ({ ...rest, lines: lines.map((line) => line.text) }))(heartOfTheStorm) } : {}), ...((() => { const readers = [...(heartOfTheStorm?.readsDistance ? ["Heart of the Storm"] : []), ...(lineConditionState.carino?.returning?.readsDistance && lineConditionState.carino.returning.on ? ["Evil Ouroboros"] : [])]; return readers.length ? { standingDistanceReaders: readers } : {}; })()), pressRotation: pressRotationState ? { assumptions: pressRotationState.assumptions, bySetup: Object.fromEntries(pressRotationState.bySetup) } : null, state, playerBuffs, playerMoveSpeed: lineConditionState.playerMoveSpeed || null, prophecyOfRevelation, minionAilmentTypes, ...(minionFrostbite ? { minionFrostbite: (({ schedules, types, ...rest }) => rest)(minionFrostbite) } : {}), beamTypedTypes: [...new Set(beamTypedAdded.flatMap((part) => part.chain))], levelFacts: hitRateFacts?.levelFacts || null,pactLimits: pactLimitsSummary, moduleProtocols: moduleProtocols.modules, coreCopies: { active: Object.fromEntries([...coreCopies.active].map(([name, copy]) => [name, { kind: copy.kind, source: copy.source, label: copy.label }])), duplicates: coreCopies.duplicates.map(({ name, kind, source, activeFrom, affix, lines, slot, slateId }) => ({ name, kind, source, activeFrom, affix: affix ?? null, lines: lines ?? null, slot: slot ?? null, slateId: slateId ?? null })) }, damageTypeRestriction, enemyDebuffCores, weaponToSpells, critNumbedBuffs, periodicBurst, hitRateFacts, modifierTexts, lineEffects, follower: lineEffects.follower, mechanics: mechanicsSummary, supportEffects, afflictionRating, initialAffliction, cataclysmAilments: cataclysmAilments.setups, afflictionFireHits: { state: afflictionFireState, bySetup: { ...Object.fromEntries(skillHits.filter((hit) => hit.setupKey).map((hit) => { const setup = setups.find((item) => item.setupKey === hit.setupKey); return [hit.setupKey, setup ? afflictionFireHitLines(afflictionFireState, { ownAdditionalPercent: cataclysmEffectPercent(setup), label: setup.name }).entries : []]; })), ...(beamAfflictionFire?.entries.length && main?.setupKey ? { [main.setupKey]: beamAfflictionFire.entries } : {}) }, ...(beamAfflictionFire?.entries.length ? { beam: { setupKey: main?.setupKey ?? null, entries: beamAfflictionFire.entries, typedParts: beamTypedParts.some((part) => part.added?.min > 0 || part.added?.max > 0) } } : {}) }, ailments, igniteAppliers, igniteAttemptsPerSecond, skillDots, skillHits, triggerSkills, minions, minionCores: { commanderGambit, spiritMagiLimit, darkGate: lineConditionState.darkGate, bond: { canObtain: minionBond.canObtain, maxStacks: minionBond.maxStacks, intervalSeconds: minionBond.intervalSeconds, prebuilt: minionBond.prebuilt, any: minionBond.any, lineCounts: Object.fromEntries(Object.entries(minionBond.sources).map(([key, list]) => [key, list.length])) }, summonCastSpeed: minionSummonCast, overlyModified, isomorphicArms: isomorphicArms ? { weapon: isomorphicArms.weapon, read: isomorphicArms.read || [], unread: isomorphicArms.unread, lines: isomorphicArms.lines.length, reason: isomorphicArms.reason } : null, comradeship: comradeship ? { belt: comradeship.belt, read: comradeship.read, unread: comradeship.unread, ...(comradeship.neutral?.length ? { neutral: comradeship.neutral } : {}), lines: comradeship.lines.length, reason: comradeship.reason } : null, command: minionCommand ? { perSecond: minionCommand.perSecond, returnPerSecond: minionCommand.returnPerSecond, returnPerPoint: minionCommand.returnPerPoint, full: minionCommand.full, points: minionCommand.points, value: minionCommand.value, sources: minionCommand.sources.map((item) => item.source), gated: minionCommand.gated || [] } : null }, weaponAttack, damageSources, mainSkill: resolvedMain, timedDotLayers, fullLife, damagePaths, dummyRecount, firesAllure, lowResources, resistances, curseLimit, resolvedSlates: slate.setup.slates, netherKingAuthority: slate.setup.netherKingAuthority || null, blessings, aim, block, barrierSources, blurSources, blurEffects, effectiveTargetFireResistancePercent: damageCombat.targetFireResistancePercent, coreTalents, murmursTideEffectPercent, seaFoamNocturne, tideEffectFactor, singWithTheTide, danceOfTheDeep, windStalker, yougaUltimateOne: yougaPlainState(yougaUltimateOne), mark, pureHeart: pureHeartWithPresses(pureHeart, hitRateFacts?.pressInputs?.skills), activationMediumTerra, cycleResist, illOmen, tangles, miraculousGain, igniteIllOmen, windRhythmTerra: Object.fromEntries([...windRhythmTerra].filter(([, value]) => value)), dotTriggers: Object.fromEntries([...dotTriggers].filter(([, value]) => value)), empowerEffects, defensiveBuffs, ...(terrainCurses.length ? { terrainCurses, curseState: { share: curseState.share, terrainOnly: curseState.terrainOnly } } : {}), heroMemories, support, townSupportPrediction, talentSlate, equipment, pact, activation, aura, igniteLimit, igniteRecipe: ignitePatchSummary(ignitePatch), skillLevelFactor, sourceDamageMultiplier, theoretical, directHit, beamCastRate, beamCritical, beamAddedDamage, nativeHitCycle, bardDelivery, beamDelivery, combatProjection, recountFiveSeconds, recountOpening, recountVariation, configured, conditions, ...(auraAllies.derived && safetyInNumbersActive ? { auraAllies } : {}), ...(itemTriggeredSkills.length ? { itemTriggeredSkills } : {}), ...(ignitedFirePenetration ? { ignitedFirePenetration } : {}), ...(ignitedFireInfiltration ? { ignitedFireInfiltration } : {}), ...(beamAilmentCrit && activeNames.has("Scorching Beam") ? { beamAilmentCrit } : {}), ...(heroTraitSlot ? { heroTraitSlot: { heroId: heroTraitSlot.heroId, skill: heroTraitSlot.skill, stone: heroTraitSlot.stone, tags: heroTraitSlot.tags, support: heroTraitSlot.supportName, baseLevel: heroTraitSlot.support?.baseLevel ?? null, effectiveLevel: heroTraitSlot.support?.effectiveLevel ?? null, fits: heroTraitSlot.fits, active: heroTraitSlot.active, reason: heroTraitSlot.reason, barrierHeld: Boolean(heroTraitSlot.barrierHeld), barrierReaders: heroTraitSlot.barrierReaders || [] } } : {}), warnings: [...new Set(warnings)] };
+  // Supports granted in turns: what each turn grants on this build, read from that turn's own pass (the badges, the granted-supports list).
+  const rotatingSummary = rotation ? (() => {
+    const passes = [null, ...(rotatingMix?.passes || [])];
+    const turns = rotation.turns.map((turn, index) => {
+      const supports = passes[index]?.activation?.setups?.find((setup) => setup.setupKey === resolvedMain?.setupKey)?.supports || resolvedMain?.supports || [];
+      return { index, share: turn.share, sustainedDps: index ? passes[index]?.damagePaths?.sustained?.totalDps ?? null : firstTurnSustained, supports: turn.grants.map((grant) => {
+        const entry = supports.find((support) => support.name === grant.name), own = entry?.rotating && !entry.incompatible;
+        const reason = !resolvedMain ? "no Main Skill in Active slot 1" : !rotatingSetup ? `${resolvedMain.name} is off` : !catalogSupportsByName.has(grant.name) ? "not a known support" : entry?.incompatible ? `cannot support ${resolvedMain.name} in game (${supportRuleText(catalogSupportsByName.get(grant.name))})` : own ? null : "another copy at least as high supports the Main Skill";
+        return { name: grant.name, level: grant.level, effectiveLevel: own ? entry.effectiveLevel : null, source: grant.source, text: grant.text, on: turnText(grant), applied: Boolean(own && rotatingSetup), ...(reason ? { reason } : {}) };
+      }) };
+    });
+    const reasons = [...new Set(turns.flatMap((turn) => turn.supports.filter((support) => support.reason).map((support) => `${support.name}: ${support.reason}`)))];
+    return rememberTurnPlanners({ setupKey: resolvedMain?.setupKey ?? null, skill: resolvedMain?.name ?? null, active: turns.some((turn) => turn.supports.some((support) => support.applied)), cycleSeconds: rotation.cycleSeconds, lines: rotation.lines.map(({ text, source, seconds }) => ({ text, source, seconds })), turns, ...(reasons.length ? { reason: reasons.join("; ") } : {}) }, passes);
+  })() : null;
+  const result = { ...(rotatingSummary ? { rotatingSupports: rotatingSummary } : {}), ...(standStillSummary ? { standStillBreak: standStillSummary } : {}), ...(chargingArmor ? { followerChargingArmor: chargingArmor } : {}), ...(offHandBlock?.stored ? { offHandBlocked: { mainHand: offHandBlock.mainHand.name, stored: offHandBlock.stored.name, reason: `${offHandBlock.stored.name} kept in Weapon 2 but not counted: Weapon 1 (${offHandBlock.mainHand.name}) is two-handed` } } : {}), ...(skillHitDebuffs.entries.length ? { skillHitDebuffs: skillHitDebuffs.entries } : {}), ...(heartOfTheStorm ? { heartOfTheStorm: (({ lines, ...rest }) => ({ ...rest, lines: lines.map((line) => line.text) }))(heartOfTheStorm) } : {}), ...((() => { const readers = [...(heartOfTheStorm?.readsDistance ? ["Heart of the Storm"] : []), ...(lineConditionState.carino?.returning?.readsDistance && lineConditionState.carino.returning.on ? ["Evil Ouroboros"] : [])]; return readers.length ? { standingDistanceReaders: readers } : {}; })()), pressRotation: pressRotationState ? { assumptions: pressRotationState.assumptions, bySetup: Object.fromEntries(pressRotationState.bySetup) } : null, state, playerBuffs, playerMoveSpeed: lineConditionState.playerMoveSpeed || null, prophecyOfRevelation, minionAilmentTypes, ...(minionFrostbite ? { minionFrostbite: (({ schedules, types, ...rest }) => rest)(minionFrostbite) } : {}), beamTypedTypes: [...new Set(beamTypedAdded.flatMap((part) => part.chain))], levelFacts: hitRateFacts?.levelFacts || null,pactLimits: pactLimitsSummary, moduleProtocols: moduleProtocols.modules, coreCopies: { active: Object.fromEntries([...coreCopies.active].map(([name, copy]) => [name, { kind: copy.kind, source: copy.source, label: copy.label }])), duplicates: coreCopies.duplicates.map(({ name, kind, source, activeFrom, affix, lines, slot, slateId }) => ({ name, kind, source, activeFrom, affix: affix ?? null, lines: lines ?? null, slot: slot ?? null, slateId: slateId ?? null })) }, damageTypeRestriction, enemyDebuffCores, weaponToSpells, critNumbedBuffs, periodicBurst, hitRateFacts, modifierTexts, lineEffects, follower: lineEffects.follower, mechanics: mechanicsSummary, supportEffects, afflictionRating, initialAffliction, cataclysmAilments: cataclysmAilments.setups, afflictionFireHits: { state: afflictionFireState, bySetup: { ...Object.fromEntries(skillHits.filter((hit) => hit.setupKey).map((hit) => { const setup = setups.find((item) => item.setupKey === hit.setupKey); return [hit.setupKey, setup ? afflictionFireHitLines(afflictionFireState, { ownAdditionalPercent: cataclysmEffectPercent(setup), label: setup.name }).entries : []]; })), ...(beamAfflictionFire?.entries.length && main?.setupKey ? { [main.setupKey]: beamAfflictionFire.entries } : {}) }, ...(beamAfflictionFire?.entries.length ? { beam: { setupKey: main?.setupKey ?? null, entries: beamAfflictionFire.entries, typedParts: beamTypedParts.some((part) => part.added?.min > 0 || part.added?.max > 0) } } : {}) }, ailments, igniteAppliers, igniteAttemptsPerSecond, skillDots, skillHits, triggerSkills, minions, minionCores: { commanderGambit, spiritMagiLimit, darkGate: lineConditionState.darkGate, bond: { canObtain: minionBond.canObtain, maxStacks: minionBond.maxStacks, intervalSeconds: minionBond.intervalSeconds, prebuilt: minionBond.prebuilt, any: minionBond.any, lineCounts: Object.fromEntries(Object.entries(minionBond.sources).map(([key, list]) => [key, list.length])) }, summonCastSpeed: minionSummonCast, overlyModified, isomorphicArms: isomorphicArms ? { weapon: isomorphicArms.weapon, read: isomorphicArms.read || [], unread: isomorphicArms.unread, lines: isomorphicArms.lines.length, reason: isomorphicArms.reason } : null, comradeship: comradeship ? { belt: comradeship.belt, read: comradeship.read, unread: comradeship.unread, ...(comradeship.neutral?.length ? { neutral: comradeship.neutral } : {}), lines: comradeship.lines.length, reason: comradeship.reason } : null, command: minionCommand ? { perSecond: minionCommand.perSecond, returnPerSecond: minionCommand.returnPerSecond, returnPerPoint: minionCommand.returnPerPoint, full: minionCommand.full, points: minionCommand.points, value: minionCommand.value, sources: minionCommand.sources.map((item) => item.source), gated: minionCommand.gated || [] } : null }, weaponAttack, damageSources, mainSkill: resolvedMain, timedDotLayers, fullLife, damagePaths, dummyRecount, firesAllure, lowResources, resistances, curseLimit, resolvedSlates: slate.setup.slates, netherKingAuthority: slate.setup.netherKingAuthority || null, blessings, aim, block, barrierSources, blurSources, blurEffects, effectiveTargetFireResistancePercent: damageCombat.targetFireResistancePercent, coreTalents, murmursTideEffectPercent, seaFoamNocturne, tideEffectFactor, singWithTheTide, danceOfTheDeep, windStalker, yougaUltimateOne: yougaPlainState(yougaUltimateOne), mark, pureHeart: pureHeartWithPresses(pureHeart, hitRateFacts?.pressInputs?.skills), activationMediumTerra, cycleResist, illOmen, tangles, miraculousGain, igniteIllOmen, windRhythmTerra: Object.fromEntries([...windRhythmTerra].filter(([, value]) => value)), dotTriggers: Object.fromEntries([...dotTriggers].filter(([, value]) => value)), empowerEffects, defensiveBuffs, ...(terrainCurses.length ? { terrainCurses, curseState: { share: curseState.share, terrainOnly: curseState.terrainOnly } } : {}), heroMemories, support, townSupportPrediction, talentSlate, equipment, pact, activation, aura, igniteLimit, igniteRecipe: ignitePatchSummary(ignitePatch), skillLevelFactor, sourceDamageMultiplier, theoretical, directHit, beamCastRate, beamCritical, beamAddedDamage, nativeHitCycle, bardDelivery, beamDelivery, combatProjection, recountFiveSeconds, recountOpening, recountVariation, configured, conditions, ...(auraAllies.derived && safetyInNumbersActive ? { auraAllies } : {}), ...(itemTriggeredSkills.length ? { itemTriggeredSkills } : {}), ...(ignitedFirePenetration ? { ignitedFirePenetration } : {}), ...(ignitedFireInfiltration ? { ignitedFireInfiltration } : {}), ...(beamAilmentCrit && activeNames.has("Scorching Beam") ? { beamAilmentCrit } : {}), ...(heroTraitSlot ? { heroTraitSlot: { heroId: heroTraitSlot.heroId, skill: heroTraitSlot.skill, stone: heroTraitSlot.stone, tags: heroTraitSlot.tags, support: heroTraitSlot.supportName, baseLevel: heroTraitSlot.support?.baseLevel ?? null, effectiveLevel: heroTraitSlot.support?.effectiveLevel ?? null, fits: heroTraitSlot.fits, active: heroTraitSlot.active, reason: heroTraitSlot.reason, barrierHeld: Boolean(heroTraitSlot.barrierHeld), barrierReaders: heroTraitSlot.barrierReaders || [] } } : {}), warnings: [...new Set(warnings)] };
   // A second pass of a build whose consumption the hit pass measured: its consume uses again, on its own final hits (settleConsumeUses). With
   // Disarmed (Ritual of Offering, rehanPlayer) the player's Attack hits carry this pass's own use-rate factor and player-phase lines, which the
   // Rage cycle applies again to the rates it reads, so its Rehan facts stay the hit pass's (no fixture has it; the Disarmed uses are the

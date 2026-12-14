@@ -3,6 +3,7 @@ import { DEFAULT_SHOTGUN_KEPT, keptShareFromCoefficient } from "./shotgun-effect
 import { supportProgressionSs13 } from "./data/skills/support-progression-ss13.generated.js";
 import { dummyTarget, explicitRadiusHolds, DISTANT_STANDING_METERS, distantMetersOf } from "./dummy-target.js";
 import { residualNonDamageStatus } from "./line-families.js";
+import { SUPPORT_PENETRATION_CLAUSE } from "./penetration-quantity.js";
 import { resolveLineCondition } from "./line-conditions.js";
 import { allSkillEffectsSs13 } from "./data/skills/all-skill-effects-ss13.generated.js";
 import { specialSupportTierData, progressionSupportTierData, progressionSupportText, specialSupportStarBonusFor, isActivationMedium } from "./data/skills/special-support-tiers-ss13.js";
@@ -440,6 +441,8 @@ export const SUPPORT_CLAUSE_RULES = [
   { family: "rebound", pattern: /^After Jumping off the ground, they can Jump toward enemies they have hit before$/i, build: () => ({ kind: "back" }) },
   { family: "rebound", pattern: /^The Shotgun Effect takes effect when dealing damage to the same enemy more than once$/i, build: () => ({ kind: "shotgun" }) },
   { family: "supportJumps", pattern: /^\+\d+ Jumps for the supported skill$/i, build: () => ({}) },
+  // Projectile Penetration (record 101080132: field 2006213 on [this skill, Horizontal]): a count Blazing Bullet's damage reads (src/penetration-quantity.js).
+  { family: "supportPenetration", pattern: SUPPORT_PENETRATION_CLAUSE, build: (m) => ({ value: num(m[1]) }) },
   { family: "perJump", pattern: new RegExp(`^\\+?${N}% additional Hit Damage \\(multiplies\\) for the supported skill for every Jump$`, "i"), build: (m) => ({ value: num(m[1]) }) },
   // Conditional additional damage resolved from planner state (chunk 2; research/support-batch-2026-10-12.md §5.7).
   { family: "conditionalAdditional", pattern: new RegExp(`^The supported skill deals ${N}% additional damage to Cursed enemies$`, "i"), build: (m) => ({ value: num(m[1]), condition: "cursed" }) },
@@ -697,7 +700,7 @@ export const SUPPORT_CLAUSE_RULES = [
 ];
 
 // Clause families that never deal damage to the one dummy (the damage flag of the clause lists).
-const NON_DAMAGE_FAMILIES = new Set(["nonDamage", "blind", "refractions", "supportJumps"]);
+const NON_DAMAGE_FAMILIES = new Set(["nonDamage", "blind", "refractions", "supportJumps", "supportPenetration"]);
 
 function scopeFor(word) {
   const type = String(word);
@@ -965,6 +968,13 @@ function clauseStatus(clause, support, ctx) {
     if (webMerge && jumps > 0) return s("In calc", `Chain Lightning: +${jumps} Jumps: Web of Lightning releases 1 + Jumps Chain Lightnings and Merge lets each hit the dummy, each after the first keeping 20% (1 + 0.2 × Jumps hits; research/chain-lightning-jumps-2026-12-01.md, the ring fill inferred: open question hit-count-batch5-shotgun)`, ["skill-hit"]);
     if (rebound && jumps >= 2) return s("In calc", `Ice Lances: Rebound: +${jumps} Jumps, 1 + floor(Jumps ÷ 2) hits per lance on the dummy (src/ice-lances-rebound.js; the field read admitting a support's "this skill" write is inferred, open question ice-lances-rebound-repeat-share)`, ["skill-hit"]);
     return s("Not on dummy", rebound ? `+${jumps} Jump: whether it adds a return depends on the total Jumps' parity (a ground Jump and a Jump back per return); read only for +2 or more` : "a Jump goes to another enemy (game manual: Jumps); the dummy is the only enemy");
+  }
+  // "+N Horizontal Projectile Penetration(s) of the supported skill": In calc on a skill with damage per Penetration (Blazing Bullet); a Penetration
+  // itself only lets the projectile go on to other enemies.
+  if (clause.family === "supportPenetration" && engine !== "minion") {
+    const rule = ctx.profile?.penetrationAdditional;
+    if (rule && tags.has("Horizontal")) return s("In calc", `${ctx.skillName}: +${rule.percent}% additional damage for every ${rule.every} Projectile Penetration it has: +${round(clause.value / rule.every * rule.percent)}% in that one factor (game record ${rule.recipe}; src/penetration-quantity.js)`, ["skill-hit"]);
+    return s("Not on dummy", "a Penetration lets the projectile go on to other enemies; the dummy is the only enemy");
   }
   // Ice Lances: Rebound / Bounce (G2): the lance's returns to the dummy (src/ice-lances-rebound.js), on Ice Lances' own hits.
   if (clause.family === "rebound" || clause.family === "perJump") {
@@ -2075,7 +2085,7 @@ export function resolveSupportEffects(setup, ctx = {}) {
       if (ccStatus) Object.assign(clause, { status: ccStatus.status, reason: ccStatus.reason, consumers: ccStatus.status === "In calc" ? ["crowd-control"] : [], crowdControl: ccStatus.types });
       clause.damage = clause.family !== "other" ? !NON_DAMAGE_FAMILIES.has(clause.family) : damageWords.test(clause.text);
       // A Jump clause deals damage only where a reader counts it (Rebound's returns, Youga's Recall): its damage flag follows its status.
-      if (clause.family === "supportJumps") clause.damage = ["In calc", "Provisional", "Not modeled"].includes(clause.status);
+      if (clause.family === "supportJumps" || clause.family === "supportPenetration") clause.damage = ["In calc", "Provisional", "Not modeled"].includes(clause.status);
       const entry = { support: support.name, source, text: clause.text, origin: clause.origin, status: clause.status, level: clause.level, tier: clause.tier, stars: clause.stars };
       switch (clause.family) {
         case "additional": effects.additional.push({ ...entry, value: clause.value, typed: clause.typed || null, scope: clause.scope }); break;

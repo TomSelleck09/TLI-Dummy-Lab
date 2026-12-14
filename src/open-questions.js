@@ -827,6 +827,18 @@ export const OPEN_QUESTIONS = Object.freeze([
     source: "research/mia-sheet-check-2026-11-24.md P1 / P2; src/skill-hit-model.js splitQuantityAdditional",
     appliesWhen: (ctx) => ctx.setups.some((setup) => setup.name === "Thunderbolt Overload" && setup.enabled !== false)
   },
+  // A Lonely Hunter's Bow on Blazing Bullet (2026-12-14; src/penetration-quantity.js).
+  {
+    id: "blazing-bullet-penetration-sources",
+    title: "Blazing Bullet: which Projectile Penetrations its per-Penetration damage counts",
+    question: "Does \"+7% additional damage dealt by this skill for every 1 Projectile Penetration(s) this skill has\" count the \"Horizontal Projectile Penetration\" that supports (Projectile Penetration) and gear, talents or slates add, beside the skill's own +2?",
+    evidence: "game data (partial)",
+    current: "Yes, every one that reaches the skill. Record 777825 (node 114, proven) turns the skill's Penetration count (field 2006213) into one additional factor, 7% each, linear, with no cap. The support (record 101080132) and the gear, talent and slate lines (101080025, 461959) write that same field for Horizontal skills, and both the bullet and its explosion carry the Horizontal tag (Split 891259, proven). Inferred: the count is read with the hit's own tags, as node 114 reads an attribute. A line that holds only while Blur is off counts for that share of the time.",
+    alternatives: [{ reading: "Only the skill's own +2 counts", effect: "×1.14 in all; the Lv. 10 support's 3 Penetrations then give nothing (×0.844 of today's figure with them)" }],
+    test: "Blazing Bullet Lv. 20 on the dummy with and without a Lv. 20 Projectile Penetration (+4): the damage numbers should differ by its own additional damage × 1.42 ÷ 1.14.",
+    source: "records 777825, 302103, 101080132, 101080025 (config_affix_effect); src/penetration-quantity.js",
+    appliesWhen: (ctx) => ctx.setups.some((setup) => setup.name === "Blazing Bullet" && setup.enabled !== false)
+  },
   // Core audit batch B7 (Minion): a reading still open, shown only with the core.
   {
     id: "joined-force-base",
@@ -4692,13 +4704,29 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "legendary-unmodeled-families",
     title: "Legendary lines still Not modeled, with the missing fact",
-    question: "Which of these facts can be read in game or from the hovers: Transcendence's uptime (Mortal's Reverie); Blur Rating per metre or per second (Chain behind the Curtain, Eternal Sea Fog, Illusory Chimera); the Storm and Zodiac Flash effects (Heart of the Storm, Realm Beyond Reach); the rotating Main Skill supports (Wriggling Tango, Illusory Chimera); Shattering's own hit (Frozen Will); Sentries that Multistrike or activate Spell Burst (Imperial Iron Sentry); Barrage Wave Interval; Mantra and Oracle of the Saints; Dragon Breath Armor's self-Ignite; Tangle crit (Old Grudge); Combo Finisher damage per Infiltration (Vajra Handguards); Life consumed at Full Life (Strange Snow); \"Legendary enemy units\" (Memory); Physical damage taken converted to Lightning within 10 m (Pantheon's Elegy); Blessing Duration lines; Blessings on Curse casts and on Spell Burst (Cover the Sun, Tranquil Stir); the Minion lines (Contained Mind, Iron and Bloom, Quantum Convergence); Ghost Slaughter's Fervor consumption at Low Life?",
+    question: "Which of these facts can be read in game or from the hovers: Transcendence's uptime (Mortal's Reverie); Blur Rating per metre or per second (Chain behind the Curtain, Eternal Sea Fog, Illusory Chimera); the Storm and Zodiac Flash effects (Heart of the Storm, Realm Beyond Reach); Shattering's own hit (Frozen Will); Sentries that Multistrike or activate Spell Burst (Imperial Iron Sentry); Barrage Wave Interval; Mantra and Oracle of the Saints; Dragon Breath Armor's self-Ignite; Tangle crit (Old Grudge); Combo Finisher damage per Infiltration (Vajra Handguards); Life consumed at Full Life (Strange Snow); \"Legendary enemy units\" (Memory); Physical damage taken converted to Lightning within 10 m (Pantheon's Elegy); Blessing Duration lines; Blessings on Curse casts and on Spell Burst (Cover the Sun, Tranquil Stir); the Minion lines (Contained Mind, Iron and Bloom, Quantum Convergence); Ghost Slaughter's Fervor consumption at Low Life?",
     evidence: "unknown",
     current: "Unknown: each family is listed in research/legendaries-chunk12-2026-11-01.md §12 with the fact it needs; the lines read Not modeled (or Partly modeled) until then.",
     alternatives: [{ reading: "A best-case reading for each family (full uptime, every trigger at its cap)", effect: "more damage than the game gives where the fact turns out lower" }],
     test: "One controlled dummy run per family (with and without the item), as listed in the audit document.",
     source: "research/legendaries-chunk12-2026-11-01.md §12",
-    appliesWhen: (ctx) => ctx.hasText(/additional Combo Finisher Damage to an enemy|triggers Shattering|Transcendence|Blur Rating for every|Blur Rating per second|windfield|Aquarius|Hercules|Scutum|in turn: The Main Skill|Sentries can (?:perform Multistrike|activate Spell Burst)|Wave Interval|Mantra of the Saints|Oracle of the Saints|ignores enemy Fire Resistance|inflicts \d+ Affliction to nearby|Legendary enemy units|Damage taken by enemies within \d+m to Lightning|% Blessing Duration|a random Blessing when consuming|simultaneously apply|empty Support Skill slot|initial Multistrike Count for|Life lost by a Synthetic Troop Minion|Consumes all Fervor Rating/i)
+    appliesWhen: (ctx) => ctx.hasText(/additional Combo Finisher Damage to an enemy|triggers Shattering|Transcendence|Blur Rating for every|Blur Rating per second|windfield|Aquarius|Hercules|Scutum|Sentries can (?:perform Multistrike|activate Spell Burst)|Wave Interval|Mantra of the Saints|Oracle of the Saints|ignores enemy Fire Resistance|inflicts \d+ Affliction to nearby|Legendary enemy units|Damage taken by enemies within \d+m to Lightning|% Blessing Duration|a random Blessing when consuming|simultaneously apply|empty Support Skill slot|initial Multistrike Count for|Life lost by a Synthetic Troop Minion|Consumes all Fervor Rating/i)
+  },
+  // Supports granted in turns (src/rotating-supports.js; user-approved 2026-12-14).
+  {
+    id: "rotating-main-skill-supports",
+    title: "Supports an item grants the Main Skill in turns (Wriggling Tango, Illusory Chimera, the Vorax graft)",
+    question: "\"Every 10 s, gains the following effects in turn: The Main Skill is supported by …\": which pair is on when a fight starts, do two such items (or an item and a graft) change together, and what happens when a pair holds a support the Main Skill cannot use or already has?",
+    evidence: "game data (partial)",
+    current: "Applied 2026-12-14. Record 229621264: the two supports of a pair are on together, each pair has its own level, one pair is on at any moment and they change every 10 s (proven by its rows). Blind and Wind Projectiles come first after the item is put on, and the change repeats (inferred from the counter's start value and the text). Nothing in the record ties the counter to a fight, so the windows and the 60 s recount start with the first pair at engagement, two such items in step. The sustained figure is the mean of the two pairs, each computed as a whole build. A granted support the game's own support filter refuses for the Main Skill does nothing, and one support counts once: the higher level of two items' copies, or of the item's and the socketed one. A change mid-fight is read on the uses and applications that follow it: buffs, stacks and debuffs that differ between the pairs change at once instead of building up.",
+    alternatives: [
+      { reading: "The second pair is on when the fight starts", effect: "the 5 s window only (sustained, 20 s and 60 s averages unchanged): ×0.983 on Split Shot and ×1.189 on Flame Jet at Lv. 34 / 26" },
+      { reading: "Two copies of one support both count", effect: "more damage with two such items, or beside another item that grants Wind Projectiles: ×1.13 on the 15 T Split Shot build, ×1.12 to ×1.16 on the three others with such an item (Lv. 34 / 26 rolls). Two constant grants of one support do both count in the planner today" },
+      { reading: "A granted support works on any Main Skill, as the planner reads a constant grant today", effect: "more damage where a pair holds one the skill cannot use: ×1.21 in its turn for Increased Area Lv. 26 on Split Shot" }
+    ],
+    test: "With Wriggling Tango on a projectile Main Skill, watch the hit numbers on the dummy change every 10 s: note which number comes first after re-entering the map, and compare the two levels with an Area skill and a skill that is no Area skill.",
+    source: "record 229621264 (config_affix_effect rows 1-3); src/rotating-supports.js",
+    appliesWhen: (ctx) => Boolean(ctx.planner?.rotatingSupports)
   },
   // Legendary Soldier Spectacles (src/soldier-arena.js; user request 2026-12-05).
   {

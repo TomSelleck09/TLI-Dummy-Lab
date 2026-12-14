@@ -23,6 +23,8 @@ import { towerSequencesSs13 } from "./data/gear/tower-sequences-ss13.generated.j
 import { towerSequenceSs13Texts } from "./data/changed-item-ids.js";
 import { voraxCraftingSs13 } from "./data/gear/vorax-crafting-ss13.generated.js";
 import { voraxLegendaryAffixPool } from "./vorax-legendary-pool.js";
+import { isCorrodedTier } from "./affix-tier-eligibility.js";
+import { voraxPlannerFamily } from "./tob1-vorax.js";
 import { selenaScorchingBeamGearSs13 } from "./data/gear/selena-scorching-beam-ss13.js";
 import { folkloreRingOptions } from "./legendary-ring-options.js";
 import { placeholderPool, placeholderOption } from "./legendary-placeholder-pools.js";
@@ -667,10 +669,36 @@ const clampLevel = (value) => Math.max(1, Math.min(100, Math.round(Number(value)
 const energyOf = (item) => Math.max(0, Math.min(1000, Math.round(Number(item.cost) || 0)));
 
 // A Vorax limb's grafted Legendary line logged by the legendary's own row id (src/data/gear/legendary-affix-ids-ss14.generated.js,
-// legendaryRolledRowIdsSs14): the donor family of that line, or of that roll of a rolled / placeholder slot (src/vorax-legendary-pool.js).
-// Normal rows only: a Vorax item cannot be corroded.
+// legendaryRolledRowIdsSs14): { family, tier }, the donor family of that line, or of that roll of a rolled / placeholder slot
+// (src/vorax-legendary-pool.js), and its tier: "L" for the normal row (id …1), "LC" / "LC2" for the corroded one (tier 0, id …0). A Vorax
+// item can be corroded (game manual 2002040127); that its raised graft line is logged by the legendary's own corroded row is inferred: no
+// log of a corroded Vorax item has been seen (the normal rows are logged that way).
 function voraxDonorLineById(baseName, affix) {
-  const hit = legendaryAffixIdsSs14[affix?.Id] ?? legendaryRolledRowIdsSs14[affix?.Id];
+  const rolled = legendaryRolledRowIdsSs14[affix?.Id], id = Number(affix?.Id), twin = id % 10 === 0 ? legendaryAffixIdsSs14[id + 1] : null;
+  // A corroded row the table does not list is its normal row's twin: one group (id ÷ 10), tier digit 0 for 1.
+  const listed = legendaryAffixIdsSs14[affix?.Id] ?? (!rolled && twin?.[2] === "normal" ? [twin[0], twin[1], "corroded", twin[3], null] : undefined);
+  if (/corroded$/.test((listed ?? rolled)?.[2] || "")) return voraxCorrodedDonorLine(baseName, listed ?? rolled);
+  const family = voraxNormalDonorFamily(baseName, listed ?? rolled);
+  return family ? { family, tier: family.tiers[0] } : null;
+}
+
+// A corroded row: the donor's line at that index (a pool row: that roll first) whose corroded form is the row's text.
+// A line whose corroded text equals its normal one has no corroded tier: its normal tier is read.
+function voraxCorrodedDonorLine(baseName, hit) {
+  const donorEntry = legendaryEntryById(hit[0]), index = hit[3]?.[0];
+  const option = hit[2] === "pool-corroded" ? placeholderOption(hit[0], index, hit[4]) : null;
+  const text = option ? option.corrodedTemplate : corrodedLinesFor(donorEntry)[index];
+  if (!text) return null;
+  const families = voraxLegendaryAffixPool(baseName).filter((family) => family.donor === donorEntry?.name && family.slotIndex === index);
+  const ordered = [...families.filter((family) => option && family.roll === hit[4]), ...families.filter((family) => !family.roll), ...families.filter((family) => family.roll)];
+  for (const wanted of [isCorrodedTier, () => true]) for (const family of ordered) {
+    const tier = family.tiers.find((entry) => wanted(entry) && affixSignature(entry.template) === affixSignature(text));
+    if (tier) return { family, tier };
+  }
+  return null;
+}
+
+function voraxNormalDonorFamily(baseName, hit) {
   if (!hit || (hit[2] !== "normal" && hit[2] !== "pool")) return null;
   const donorEntry = legendaryEntryById(hit[0]);
   const name = donorEntry?.name;
@@ -712,13 +740,18 @@ function resolveVorax(item, baseName, label, idMap, report, unresolved) {
       // A grafted Legendary line by its game row (the legendary's own config_modifier row, a rolled slot's other rolls included):
       // its donor family, whatever the id map's text says (pool rolls have none there).
       const grafted = voraxDonorLineById(baseName, affix);
-      const template = grafted?.tiers[0].template ?? text(affix);
+      // A crafted row the id map has no text for (SS14 rows): its family and tier from the row number itself, family × 100 + tier (T0+ is
+      // tier 80), as the Torch of Building reader does (src/tob1-vorax.js).
+      const byRow = grafted || text(affix) ? null : voraxPlannerFamily(baseName, Math.floor(Number(affix.Id) / 100), String(Number(affix.Id) % 100));
+      const template = grafted?.tier.template ?? text(affix) ?? byRow?.entry.template;
       if (!template) { unresolved(group, affix, "no text for this id"); continue; }
       const signature = affixSignature(template);
-      const candidates = grafted ? [{ id: grafted.id, tier: "L", template, legendary: true }] : [];
+      const candidates = grafted ? [{ id: grafted.family.id, tier: grafted.tier.tier, template, legendary: true }] : byRow ? [{ id: byRow.family.id, tier: byRow.entry.tier, template, legendary: false }] : [];
       if (!candidates.length) for (const family of voraxCraftingSs13.affixes[baseName]?.[group] || []) for (const tier of family.tiers) if (affixSignature(tier.template) === signature) candidates.push({ id: family.id, tier: tier.tier, template: tier.template, legendary: false });
-      // Donor lines by text: the catalog lines first (as before), then the other rolls of rolled / placeholder slots.
-      for (const rolls of [false, true]) if (!candidates.length) for (const family of voraxLegendaryAffixPool(baseName)) if (Boolean(family.roll) === rolls) for (const tier of family.tiers) if (affixSignature(tier.template) === signature) candidates.push({ id: family.id, tier: "L", template: tier.template, legendary: true });
+      // Donor lines by text: the catalog lines first (as before), then the other rolls of rolled / placeholder slots; then the corroded forms
+      // (first for a row the id map lists as a legendary's corroded one).
+      const corrodedRow = idMap.affixes[affix.Id]?.[0] === "legendary-corroded";
+      for (const corroded of [corrodedRow, !corrodedRow]) for (const rolls of [false, true]) if (!candidates.length) for (const family of voraxLegendaryAffixPool(baseName)) if (Boolean(family.roll) === rolls) for (const tier of family.tiers) if (isCorrodedTier(tier) === corroded && affixSignature(tier.template) === signature) candidates.push({ id: family.id, tier: tier.tier, template: tier.template, legendary: true });
       // A family whose SS14 ranges differ from the id map's SS13 text ("+(23–26) to Max Frostbite Rating" → "+(53–57) …"; gear affix
       // audit 2026-10-22): one family of the base with the same wording, numbers aside; its tier whose ranges hold the logged values.
       if (!candidates.length) {

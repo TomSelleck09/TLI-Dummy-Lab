@@ -88,7 +88,8 @@ export const RESIDUAL_C_RULES = [
   // Map, trade and pick-up meta.
   R("No DPS effect", "map, trade or pick-up rule", /Star of Calamity|Twinightmare|Surgical (?:Preparation|Instrument)|Tarot Path|When starting a trade|Pick-Up Radius|^[+-]?[\d.]+% Projectile Size$|^[+-]?[\d.]+% Defensive Skill Effect$/i),
   // Jumps (game manual 1001011521 / 1001011023 / 1001011027: a Jump goes to another enemy within the Jump area; Penetrate >
-  // Jump > Return). One dummy has no other enemy, so Jumps, damage per Jump and Horizontal Penetration change nothing.
+  // Jump > Return). One dummy has no other enemy, so Jumps, damage per Jump and Horizontal Penetration change nothing by themselves
+  // (Blazing Bullet's damage per Penetration is read before this rule: src/penetration-quantity.js, src/line-coverage.js).
   R("Not on dummy", "a Jump goes to another enemy (game manual: Jumps); the dummy is the only enemy", /^[+-]?\d+ Jumps?$|Horizontal Projectile Penetration|additional damage for every Jump|after each Jump|for every Jump$|Jump\(s\)(?: when| for the skill)|every time the supported skill Jumps|^Projectiles can Jump off the ground/i),
   R("No DPS effect", "Combo Finisher movement range", /^The max jump distance of the supported skill's Combo Finisher/i),
   // Enemy damage dealt (the dummy never attacks).

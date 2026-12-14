@@ -61,7 +61,7 @@ import { pactspiritTreesSs13 } from "./data/pacts/pactspirit-trees-ss13.js";
 import { kismetCatalogSs13 } from "./data/pacts/kismet-catalog-ss13.js";
 import { orderedPactspiritNodes, pactspiritEffectsAtLevel } from "./pactspirit-levels.js";
 import { followers, followerRarities, followerSkillEntryName, followerSkillSlots, normalizeFollowerState } from "./follower-model.js";
-import { craftTierEligibility, memoryAffixSlots, memoryRarityTiers } from "./affix-tier-eligibility.js";
+import { craftTierEligibility, isCorrodedTier, isGraftTier, memoryAffixSlots, memoryRarityTiers } from "./affix-tier-eligibility.js";
 import { fateExtraSlots, fateSlotChoices } from "./fate-slot-unlocks.js";
 import { tartarusAffixes, tartarusSkillAffixPools } from "./data/followers/tartarus-skill-affixes.generated.js";
 import { TOB1_TOOL_KEY, restoreEmbeddedPlannerState } from "./tob1-embedded.js";
@@ -856,14 +856,17 @@ function voraxFromCraft(tob, base, craft, idMap, report, label) {
     const rawText = tobLine(line?.text || "");
     const organValues = finite(line?.values);
     const text = new RegExp(RANGE.source).test(rawText) ? fillInOrder(rawText, [...rawText.matchAll(RANGE)].map((range, position) => organValues[position] ?? Math.max(Number(range[1]), Number(range[2])))) : rawText;
-    const fit = donors.map((family) => { const template = family.tiers[0].template; return { family, values: templateValues(template, text) ?? templateValues(template.replace(/\n/g, " "), text) }; }).find((candidate) => candidate.values);
+    // `corroded` (a field of the codes' organ lines) picks the form tried first: the two forms' ranges can overlap.
+    const graftLines = donors.flatMap((family) => family.tiers.map((tier) => ({ family, tier }))), firstForm = line?.corroded === true;
+    const fit = [...graftLines.filter(({ tier }) => isCorrodedTier(tier) === firstForm), ...graftLines.filter(({ tier }) => isCorrodedTier(tier) !== firstForm)]
+      .map(({ family, tier }) => ({ family, tier, values: templateValues(tier.template, text) ?? templateValues(tier.template.replace(/\n/g, " "), text) })).find((candidate) => candidate.values);
     if (!fit) return null;
-    const filled = fillInOrder(fit.family.tiers[0].template, fit.values);
+    const filled = fillInOrder(fit.tier.template, fit.values);
     // An organ line with no `side` / `at` (an older shape: `{ text, values, corroded }`) takes a free row after the crafted affixes
     // (below), prefixes first, as the line reading does.
-    if (!Number.isInteger(line?.at)) { unplaced.push({ id: fit.family.id, tier: "L", legendary: true, text: filled }); organRows.push(filled); continue; }
+    if (!Number.isInteger(line?.at)) { unplaced.push({ id: fit.family.id, tier: fit.tier.tier, legendary: true, text: filled }); organRows.push(filled); continue; }
     if (rows[side][line.at]) return null;
-    rows[side][line.at] = { id: fit.family.id, tier: "L", legendary: true, text: filled };
+    rows[side][line.at] = { id: fit.family.id, tier: fit.tier.tier, legendary: true, text: filled };
     organRows.push(filled);
   }
   for (const side of ["prefix", "suffix"]) {
@@ -962,13 +965,15 @@ function resolveVoraxItem(tob, report, label, idMap = null) {
   const donors = voraxLegendaryAffixPool(base.name);
   const organDonors = organ?.legendary ? donors.filter((family) => sameName(family.donor, organ.legendary)) : [];
   if (organ?.legendary && !organDonors.length) add(report, "gear", "unresolved", `${label}: organ ${organ.legendary}`, "not a Legendary this Vorax base can graft in the planner's tables");
-  for (const pool of [organDonors, donors]) {
+  // Each line as a normal graft line where one holds it, else as a corroded one.
+  const graftForms = (pool) => { const all = pool.flatMap((family) => family.tiers.map((tier) => ({ family, tier }))); return [...all.filter(({ tier }) => !isCorrodedTier(tier)), ...all.filter(({ tier }) => isCorrodedTier(tier))]; };
+  for (const pool of [graftForms(organDonors), graftForms(donors)]) {
     for (;;) {
-      const match = pool.length ? matchRun(lines, used, pool.map((family) => family.tiers[0].template)) : null;
+      const match = pool.length ? matchRun(lines, used, pool.map(({ tier }) => tier.template)) : null;
       if (!match) break;
-      const family = pool.find((candidate) => candidate.tiers[0].template === match.template);
+      const { family, tier } = pool.find((candidate) => candidate.tier.template === match.template);
       // A grafted line takes a free affix row: prefixes first (the code does not say which row).
-      takeOption({ group: prefixModifiers.length < 3 ? "prefix" : "suffix", family, tier: "L", template: match.template }, match, true);
+      takeOption({ group: prefixModifiers.length < 3 ? "prefix" : "suffix", family, tier: tier.tier, template: match.template }, match, true);
     }
   }
   const blend = voraxBlend(base, lines, used);
@@ -988,7 +993,7 @@ function resolveVoraxItem(tob, report, label, idMap = null) {
 
 // A crafted or Vorax item whose craft tiers its item level does not allow (src/affix-tier-eligibility.js, the game's craft levels and
 // Vorax item level bands: a Vorax T0 or Ultimate tier needs item level 89): kept as the code has it (the gear editor flags those
-// affixes "Kept as saved"), and noted, since the code's item level and tiers disagree. Grafted legendary rows ("L") have no tier level.
+// affixes "Kept as saved"), and noted, since the code's item level and tiers disagree. Grafted legendary rows ("L", "LC") have no tier level.
 function craftTierLevelNote(item, label, report) {
   if (item.rarity !== "rare" && item.rarity !== "vorax") return;
   const mode = item.rarity === "vorax" ? "vorax" : "rare";
@@ -997,7 +1002,7 @@ function craftTierLevelNote(item, label, report) {
   const out = [];
   (item.craftAffixFamilyIds || []).forEach((familyId, index) => {
     const tierId = String(item.craftAffixTierIds?.[index] ?? "");
-    if (!tierId || tierId === "L" || item.craftAffixLegendary?.[index]) return;
+    if (!tierId || isGraftTier(tierId) || item.craftAffixLegendary?.[index]) return;
     const family = families.find((entry) => entry.id === familyId);
     const tier = family?.tiers.find((entry) => String(entry.tier) === tierId);
     if (!tier) return;

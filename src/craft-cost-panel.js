@@ -25,7 +25,8 @@
 // usable), drawn position: fixed beside it; #equipment-crafter-body, which renderEquipmentCrafter replaces wholesale, never holds
 // it. Research note: research/gear-crafting-costs-2026-12-03.md (§0 the odds, settled tier first, §10 the stored item fields).
 
-import { craftingCostPlan, FLAME_ELEMENTIUM, handsForBase } from "./crafting-cost.js";
+import { CORRODED_GRAFT_REASON, CORRODED_TIER_REASON, craftingCostPlan, FLAME_ELEMENTIUM, GRAFT_REASON, handsForBase } from "./crafting-cost.js";
+import { isCorrodedTier, isGraftTier } from "./affix-tier-eligibility.js";
 import { CRAFTING_SS14 } from "./data/gear/crafting-ss14.js";
 import { craftAffixCatalog, isDropOnlyTier } from "./craft-affix-catalog.js";
 import { craftingMaterialIcon } from "./data/gear/crafting-material-icons.js";
@@ -61,7 +62,7 @@ export function craftCostItem(state) {
   if (!state || state.mode === "legendary" || !state.base) return null;
   const familyIds = SLOTS.map((index) => String(state.familyIds?.[index] || ""));
   const legendary = SLOTS.map((index) => Boolean(state.legendary?.[index]));
-  const tierIds = SLOTS.map((index) => (legendary[index] ? "L" : String(state.tierIds?.[index] || "")));
+  const tierIds = SLOTS.map((index) => (legendary[index] ? (isGraftTier(state.tierIds?.[index]) ? String(state.tierIds[index]) : "L") : String(state.tierIds?.[index] || "")));
   const itemLevel = Math.max(1, Math.min(100, Math.round(Number(state.itemLevel) || 100)));
   return {
     rarity: state.mode === "vorax" ? "vorax" : "rare",
@@ -398,15 +399,15 @@ export function itemAffixRows(item, plan = null) {
     const label = family?.label || item.craftAffixFamilyIds[index];
     const template = tierTemplate || shortAffix(label);
     const blocked = plan?.notCraftable?.find((entry) => entry.index === index);
-    const legendary = tier === "L" || item.craftAffixLegendary?.[index];
-    const dropOnly = !legendary && isDropOnlyTier(tier);
-    return { index, side: SIDE_OF(index), tier, text: template, label: tierTemplate ? null : label, craftable: !blocked && !legendary && !dropOnly && Boolean(family) && tier !== "0+", reason: blocked?.reason || (legendary ? "a Vorax legendary line is grafted, not crafted" : !family ? "not in the craft pool" : dropOnly ? "drop only" : "") };
+    const legendary = isGraftTier(tier) || item.craftAffixLegendary?.[index];
+    const dropOnly = !legendary && isDropOnlyTier(tier), corroded = isCorrodedTier(tier);
+    return { index, side: SIDE_OF(index), tier, text: template, label: tierTemplate ? null : label, craftable: !blocked && !legendary && !dropOnly && Boolean(family) && !corroded, reason: blocked?.reason || (legendary ? (corroded ? CORRODED_GRAFT_REASON : GRAFT_REASON) : corroded ? CORRODED_TIER_REASON : !family ? "not in the craft pool" : dropOnly ? "drop only" : "") };
   });
 }
 
 const tierChip = (tier) => {
   const key = String(tier).toLowerCase().replace("+", "plus");
-  return `<i class="affix-tier-badge tier-${escapeHtml(key === "l" ? "l" : `t${key}`)}">${escapeHtml(tier === "L" ? "L" : `T${tier}`)}</i>`;
+  return `<i class="affix-tier-badge tier-${escapeHtml(isGraftTier(tier) ? "l" : `t${key}`)}">${escapeHtml(isGraftTier(tier) ? "L" : `T${tier}`)}</i>`;
 };
 // The slot line: armour and jewellery by their slot, weapons by their hands (as the Craft screen reads "one-handed", research note
 // §0), shields as Shield.

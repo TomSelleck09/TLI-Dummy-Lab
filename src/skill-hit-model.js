@@ -20,6 +20,7 @@ import { supportEffectsFor, projectileQuantityFalloff, allElementalState, moveme
 import { setupEventTagIds, skillTagsWithSupportChanges } from "./support-compatibility.js";
 import { lineTriggerRows, rowTagsFit } from "./trigger-rows.js";
 import { maxSpellBurstTotal } from "./max-spell-burst.js";
+import { penetrationBonus, penetrationBonusText } from "./penetration-quantity.js";
 import { shotgunVolley, shotgunVolleyText } from "./shotgun-effect.js";
 import { level85DummyDefenses, armourMitigationPercent } from "./target-hit-mitigation.js";
 import { classifyHitLine, splitHitLineText, scopeApplies, scopeLabel, ELEMENTAL_TYPES } from "./skill-hit-lines.js";
@@ -2428,6 +2429,13 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
       notes.push(`${profile.name}: ${round(splits.total)} Split Quantity from the build's lines (Support Skills' excluded) is ${round(excess)} above ${splitRule.above}: +${round(value)}% additional damage on every hit (game record ${splitRule.recipe}; the split landings themselves are not modeled).`);
     } else if (splits.total > 0) notes.push(`${profile.name}: ${round(splits.total)} Split Quantity from the build's lines is not above ${splitRule.above}: its per-Split bonus adds nothing (game record ${splitRule.recipe}).`);
   }
+  // Blazing Bullet's "+7% additional damage … for every 1 Projectile Penetration(s) this skill has" (record 777825; src/penetration-quantity.js): its
+  // own 2, its supports' and the build's lines that reach a Horizontal skill; one additional factor on every hit part (both damage groups hold the tags).
+  const projectilePenetration = profile.penetrationAdditional ? penetrationBonus(profile.penetrationAdditional, { skillName: profile.name, skillTags, clauses: supports.effects.clauses, modifierTexts, blurHeldShare }) : null;
+  if (projectilePenetration?.value) {
+    const line = { source: `${profile.name}: Projectile Penetration`, text: `${penetrationBonusText(profile.penetrationAdditional, projectilePenetration)} (game record ${profile.penetrationAdditional.recipe})`, value: projectilePenetration.value };
+    for (const component of components) component.extraAdditional = [...(component.extraAdditional || []), line];
+  }
   // Banishment's Steep Strike trigger (steepRetrigger above): the triggered casts are `share` of the uses. Each deals a use's damage × (1 + P3%)
   // (node 624 on that cast, aFL 57191, read as mod 4), with +P3% additional Skill Area (aFL 62011, read as mod 4, the text's word: 3 T Berserking
   // audit K3, user decision 2026-11-24; the mods are not in the row: inferred, open question banishment-steep-strike-trigger) in the readers of
@@ -3501,6 +3509,8 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     ...(projectileLanding ? { projectileLanding } : {}),
     // Frost Spike's per-Projectile-Quantity line (user decision 2026-11-23): the count it read; a build-wide Projectile Quantity line's badge reads it.
     ...(perProjectileQuantity ? { perProjectileQuantity } : {}),
+    // Blazing Bullet's per-Penetration bonus: the count it read; the Penetration lines' badges read it.
+    ...(projectilePenetration ? { projectilePenetration } : {}),
     // Extreme Coldness (src/damage-type-restriction.js): the typed parts this hit loses.
     typeRestriction: typeRestriction ? { type: typeRestriction.type, label: typeRestriction.label, removedTypes: [...new Set(perType.filter((component) => removesType(typeRestriction, component.type)).map((component) => component.type))], keptTypes: [...new Set(perType.filter((component) => !removesType(typeRestriction, component.type)).map((component) => component.type))] } : null,
     level, baseLevel: base.level, effectiveness: primary?.effectiveness ?? base.effectiveness, components: perType, primary,

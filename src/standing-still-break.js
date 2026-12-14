@@ -34,6 +34,7 @@
 // share of each ("hand" vs "free").
 
 import { DISPLACING_SKILLS_SS14 } from "./data/skills/displacing-skills-ss14.generated.js";
+import { passPart, passScale } from "./pass-mix.js";
 
 export const FRAMES_PER_SECOND = 30;
 const HORIZON_SECONDS = 120;
@@ -148,18 +149,17 @@ export function breakMix(standBreak, sources = [], afterSeconds = 0) {
     const fp = hand ? 0 : shares.press, fa = shares.after;
     // The pressed skill's own hits land in its press (moving): all of them at the press's ratio.
     const factor = source.inPress ? ratioPress : 1 - fp * (1 - ratioPress) - fa * (1 - ratioAfter);
-    const low = Math.min(ratioPress, ratioAfter);
+    const scale = passScale([ratioPress, ratioAfter]);
     let part = null;
-    if (low < 1 - 1e-9 && fp + fa > 0) {
-      const p = 1 / low - 1;
-      const level = (ratio) => (ratio * (1 + p) - 1) / p;
+    if (scale && fp + fa > 0) {
+      const level = scale.level;
       const levels = [1, hand ? 1 : level(ratioPress), level(ratioAfter)];
       const points = [];
       let previous = null;
       // The pressed skill's own hits: the loop places them on its own presses, so the press's ratio on all of them (a constant level).
       if (source.inPress) points.push([0, round(level(ratioPress), 9)]);
       else for (let frame = 0; frame < states.length; frame += 1) { const value = round(levels[states[frame]], 9); if (value !== previous) { points.push([frame / FRAMES_PER_SECOND, value]); previous = value; } }
-      part = { type: null, reach: "all", percent: p * 100, keys: [source.key], target: "self", schedule: { kind: "steps", points, sustained: 1 } };
+      part = passPart(source.key, scale, points);
     }
     return { ...source, ratioPress: round(ratioPress), ratioAfter: round(ratioAfter), pressShare: fp, afterShare: fa, factor: round(factor, 9), part };
   });

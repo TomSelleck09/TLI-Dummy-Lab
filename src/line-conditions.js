@@ -230,6 +230,11 @@ const LINE_RULES = [
   // "up to +18%" only sets the number of stacks, 18 ÷ 6 (record 555742 limitStackNum; 454512's buff caps at 3 itself).
   [new RegExp(`^\\+${N}% additional (.+?) per second when an Elite is (?:Nearby|in [Pp]roximity), up to \\+?${N}%$`), (m) => ({ body: `+${m[1]}% additional ${m[2]}`, key: "nearTarget", params: { stacks: Math.floor(num(m[3]) / num(m[1]) + 1e-9), nominalPercent: num(m[3]) } })],
   [new RegExp(`^\\+${N}% (.+?) per second when an Elite is (?:Nearby|in [Pp]roximity), up to \\+${N}%$`), (m) => ({ body: `+${m[3]}% ${m[2]}`, key: "nearTarget" })],
+  // Starcatcher's, Luluri - Maple's and Winter Darer - Shallow Sea's Movement Speed: a stack a second of buffs 10000021 / 10000026 (records 555742,
+  // 454512) or 10000029 / 10000037 / 10000038 (149114, 577990, 387555) while an Elite is within 6 m, cap 3, held at the cap as the Cast Speed twin
+  // above. Each stack writes affix 101010040 (increased Movement Speed), and increased writes add: the "up to" figure, or X% × N stacks.
+  [new RegExp(`^\\+${N}% Movement Speed when an Elite is Nearby, up to \\+?${N}%$`), (m) => ({ body: `+${num(m[2])}% Movement Speed`, key: "nearTarget" })],
+  [new RegExp(`^\\+${N}% Movement Speed per second when an Elite is [Nn]earby, up to \\+(\\d+) stack\\(s\\)$`), (m) => ({ body: `+${round(num(m[1]) * Number(m[2]))}% Movement Speed`, key: "nearTarget" })],
   [/^(.+?) when an Elite is (?:Nearby|in [Pp]roximity)$/, (m) => ({ body: m[1], key: "nearTarget" })],
   // "+35% Aura Effect when there are at least 1 enemies Nearby" (Hanging Two-Tone Mask; gear uniques round 2): the dummy is one
   // enemy, Nearby while the player stands close; a count above 1 never holds on the dummy.

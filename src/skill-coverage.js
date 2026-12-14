@@ -7,6 +7,7 @@ import { isFireOnlyLedgerLine } from "./ailment-shared.js";
 import { curseTakenEffect, NO_DUMMY_EFFECT_CURSES } from "./curse-effects.js";
 import { refdataSkillCatalogSs13, refdataSupportCatalogSs13 } from "./data/catalogs/refdata-ss13.js";
 import { installedSupportRejected, supportRuleText } from "./support-compatibility.js";
+import { turnPlanner, turnText } from "./rotating-supports.js";
 import { isMinionOwnedSkill, minionOwnedSkill } from "./minion-skill-owners.js";
 import { engineLineStatus, plannerEngines, refineCoverage } from "./line-coverage.js";
 import { CURSE_SECONDS } from "./press-schedule.js";
@@ -494,7 +495,7 @@ function classifySkill(planner, skillName, setup) {
 // planner flags it `incompatible` and leaves it out of the calculation): the rule it breaks, or null. Saved setups keep it.
 function incompatibleSupport(supportName, skillName, setup) {
   const installed = setup?.supports?.find((item) => item.name === supportName);
-  if (installed?.granted) return null;
+  if (installed?.granted && !installed.incompatible) return null;
   const support = refdataSupportCatalogSs13.find((entry) => entry.name === supportName);
   const skill = refdataSkillCatalogSs13.find((entry) => entry.name === skillName);
   if (!installed?.incompatible && !installedSupportRejected(support, skill, setup?.supports || [])) return null;
@@ -958,8 +959,21 @@ export function classifySkillCoverage(planner, { skillName, supportName = "", in
   if (traitReplaced) return result("Inactive", supportName
     ? `replaced by ${traitReplaced.by} (${traitReplaced.trait}) in the second support slot; kept in the build and left out of the calculation`
     : `replaced by ${traitReplaced.by} (${traitReplaced.keyword}, ${traitReplaced.trait}) in Active slot ${traitReplaced.row + 1}; kept in the build and left out of the calculation`);
+  // A support an item grants in turns (src/rotating-supports.js): its status in the turn that holds it, from that turn's own pass.
+  const rotating = supportName ? setup?.supports?.find((item) => item.name === supportName && item.rotating) : null;
+  if (rotating && setup.enabled !== false && planner.rotatingSupports) {
+    const index = planner.rotatingSupports.turns.findIndex((turn) => turn.supports.some((support) => support.name === supportName && support.applied));
+    const pass = rotating.offTurn ? turnPlanner(planner, index) : planner;
+    const read = index < 0 ? result("Inactive", "no turn of its item grants it to this skill") : rotating.offTurn && pass === planner ? result("Provisional", "granted in another turn than the one shown") : classifySupportCoverage(pass, supportName, skillName, coverageSetup(pass, skillName));
+    return result(read.status, `${read.reason}; granted ${turnText(rotating.rotating)} by ${rotating.rotating.source} (the sustained figure is the mean of the turns: src/rotating-supports.js, provisional)`);
+  }
   if (!enabled) return result("Inactive", "disabled");
   if (!supportName) return classifySkill(planner, skillName, setup);
+  return classifySupportCoverage(planner, supportName, skillName, setup);
+}
+
+// An installed support's badge: the support's own reading with its clauses' statuses.
+function classifySupportCoverage(planner, supportName, skillName, setup) {
   const base = classifySupport(planner, supportName, skillName, setup);
   const lines = supportClauseEntries(planner, setup, supportName).map((clause) => { const refined = refineSupportClause(planner, setup, supportName, clause, base); return { text: clause.text, ...refined, damage: Boolean(refined.damage || clause.damage) }; });
   // The header badge reads the clauses as the tooltip lines do ("The buff lasts 2s" shares the previous clause's status; batch 7

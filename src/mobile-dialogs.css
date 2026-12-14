@@ -39,9 +39,9 @@
   #pactspirit-selector>.pactspirit-selector-filters>*{min-width:0;width:100%;height:44px}
   #pactspirit-selector>#pactspirit-selector-results{flex:1 1 0;min-height:0;max-height:none;margin:0;padding:0 12px var(--phone-foot-pad)}
   .pactspirit-choice.pactspirit-choice{min-height:0;padding:10px 12px}
-  :is(#hero-selector,#follower-selector,#sage-scent-selector,#carino-ammo-selector)>.hero-search{flex:none;min-height:44px;margin:10px 12px;padding:0 12px}
-  :is(#hero-selector,#follower-selector,#sage-scent-selector,#carino-ammo-selector)>.hero-search input{height:42px;min-width:0}
-  :is(#hero-selector,#follower-selector)>.hero-selector-grid{flex:1 1 0;min-height:0;height:auto;max-height:none;margin:0;padding:2px 12px var(--phone-foot-pad);gap:10px}
+  :is(#hero-selector,#craft-item-picker,#follower-selector,#sage-scent-selector,#carino-ammo-selector)>.hero-search{flex:none;min-height:44px;margin:10px 12px;padding:0 12px}
+  :is(#hero-selector,#craft-item-picker,#follower-selector,#sage-scent-selector,#carino-ammo-selector)>.hero-search input{height:42px;min-width:0}
+  :is(#hero-selector,#craft-item-picker,#follower-selector)>.hero-selector-grid{flex:1 1 0;min-height:0;height:auto;max-height:none;margin:0;padding:2px 12px var(--phone-foot-pad);gap:10px}
   :is(#sage-scent-selector,#carino-ammo-selector)>.sage-scent-options{flex:1 1 0;align-content:start;grid-auto-rows:max-content;min-height:0;height:auto;max-height:none;margin:0;padding:2px 12px 10px}
   #carino-ammo-selector>.carino-ammo-help{flex:none;margin:0 12px 8px;font-size:13px}
   #fate-slot-selector>p{flex:none;margin:0;padding:12px 14px 8px;font-size:14px}
@@ -69,6 +69,8 @@
   dialog[data-phone-full]:not(#_) .item-card-crafter.item-card-crafter .craft-strip-field{box-sizing:border-box;grid-column:1/-1;display:flex;width:100%;height:44px}
   dialog[data-phone-full]:not(#_) .item-card-crafter.item-card-crafter .craft-strip-field:is(.craft-strip-level,.craft-strip-number){grid-column:auto}
   dialog[data-phone-full]:not(#_) .item-card-crafter.item-card-crafter .craft-strip-field>:is(select,input){flex:1 1 auto;width:0;min-width:0;max-width:none;height:42px}
+  dialog[data-phone-full]:not(#_) .item-card-crafter.item-card-crafter .craft-strip-picker{flex:1 1 0;max-width:none;height:42px;font-size:16px}
+  dialog[data-phone-full]:not(#_) .item-card-crafter.item-card-crafter .craft-strip-picker>span{flex:1 1 auto;text-align:left}
   dialog[data-phone-full]:not(#_) .item-card-crafter.item-card-crafter .craft-strip-change{height:44px;font-size:13px}
   dialog[data-phone-full]:not(#_) .item-card-crafter .craft-strip-field>span{flex:none;font-size:12px;letter-spacing:.02em}
   /* Memory, slate and prism: tiles. The prism's 25 stand in two rows that slide sideways (src/phone-dialogs.js brings the chosen one into
@@ -197,12 +199,37 @@
   #prism-inventory-dialog:not(#_) .prism-inventory-item{grid-template-columns:1fr 1.4fr 48px;gap:8px}
   #prism-inventory-dialog:not(#_) .prism-inventory-summary{grid-column:1/-1}
   #prism-inventory-dialog:not(#_) :is(.prism-action,.prism-unequip){width:100%;min-width:0;min-height:44px;font-size:14px}
+  /* Craft Rare Item's Item type and Base item (src/craft-item-picker.js): one group, or one base, a row. */
+  #craft-item-picker:not(#_)>#craft-item-picker-grid{grid-auto-rows:max-content;grid-template-columns:minmax(0,1fr)}
+  #craft-item-picker:not(#_) .hero-select-group{grid-column:1/-1;--type-tiles:3}
+  #craft-item-picker:not(#_) .hero-select-group[data-type-group="accessories"]{--type-tiles:4}
+  #craft-item-picker:not(#_) .hero-select-group:is([data-type-group="one-handed"],[data-type-group="two-handed"]){--type-tiles:5}
+  #craft-item-picker:not(#_) .hero-loadout-tile{width:100%;padding:6px 1px}
+  #craft-item-picker:not(#_) .hero-loadout-tile img{width:52px;height:52px}
+  #craft-item-picker:not(#_) .hero-loadout-tile small{font-size:12px;-webkit-line-clamp:3}
+  #craft-item-picker:not(#_) .craft-base-tile strong{font-size:15px}
+  #craft-item-picker:not(#_) .craft-base-tile :is(b,small){font-size:13px}
   #hero-selector:not(#_)>#hero-selector-grid{grid-auto-rows:max-content;grid-template-columns:minmax(0,1fr)}
   #hero-selector:not(#_) .hero-select-group{display:grid;grid-template-columns:76px minmax(0,1fr);align-items:center;gap:8px;min-height:0;padding:8px}
   #hero-selector:not(#_) .hero-select-group-name{min-width:0;height:auto;margin:0;padding:0;border:0;font-size:16px;text-align:left;justify-content:flex-start}
   #hero-selector:not(#_) .hero-select-loadouts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;justify-content:stretch}
   #hero-selector:not(#_) .hero-loadout-tile{width:100%;min-width:0}
   #equipment-crafter:not(#_) .legendary-craft-layout{display:block;height:auto;padding:0 12px 12px}
+  /* Craft Legendary's types as #craft-item-picker's above: one group a row. The dialog's body scrolls, not the list. */
+  #equipment-crafter:not(#_) .legendary-craft-layout>section{display:block;padding:10px 0 0}
+  #equipment-crafter:not(#_) :is(.legendary-list,.legendary-type-view){display:block}
+  #equipment-crafter:not(#_) .legendary-type-view .hero-selector-grid{grid-auto-rows:max-content;grid-template-columns:minmax(0,1fr);overflow:visible;gap:10px}
+  #equipment-crafter:not(#_) .legendary-list .legendary-results{overflow:visible;grid-template-columns:minmax(0,1fr)}
+  #equipment-crafter:not(#_) .legendary-type-view .hero-select-group{grid-column:1/-1;--type-tiles:3;padding:7px 8px 9px}
+  #equipment-crafter:not(#_) .legendary-type-view .hero-select-group[data-type-group="accessories"]{--type-tiles:4}
+  #equipment-crafter:not(#_) .legendary-type-view .hero-select-group:is([data-type-group="one-handed"],[data-type-group="two-handed"]){--type-tiles:5}
+  #equipment-crafter:not(#_) .legendary-type-view .hero-select-loadouts.hero-select-loadouts{grid-template-columns:repeat(var(--type-tiles),minmax(0,88px))}
+  #equipment-crafter:not(#_) .legendary-type-view .hero-loadout-tile{width:100%;padding:6px 1px}
+  #equipment-crafter:not(#_) .legendary-type-view .hero-loadout-tile img{width:52px;height:52px}
+  #equipment-crafter:not(#_) .legendary-type-view .hero-loadout-tile :is(small,b){font-size:12px}
+  #equipment-crafter:not(#_) .legendary-type-view .hero-loadout-tile small{-webkit-line-clamp:3}
+  #equipment-crafter:not(#_) .legendary-type-heading button{height:44px;padding:0 14px;font-size:14px}
+  #equipment-crafter:not(#_) .legendary-type-heading small{font-size:13px}
   #equipment-crafter:not(#_) :is(.legendary-craft-layout,.vorax-select-layout)>*{max-height:none}
 
   /* --- The import forms have no title bar of their own: the dialog scrolls, its title and its buttons stick to the edges. --- */

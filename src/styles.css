@@ -477,7 +477,7 @@ body.unified-planner #skills-view>.talent-page-heading h1,body.unified-planner #
 .planner-tooltip.gear-tooltip{width:min(320px,calc(calc(100vw / var(--page-zoom)) - 24px));padding:0;border:1px solid #6c482a;background:linear-gradient(145deg,#35200f,#170e09 72%);clip-path:none;box-shadow:0 18px 55px rgba(0,0,0,.7)}.gear-tooltip-head{display:grid;justify-items:center;gap:7px;padding:16px 16px 15px;border-bottom:2px solid #ee7219;background:linear-gradient(rgba(82,47,18,.35),rgba(35,20,11,.2));text-align:center}.planner-tooltip .gear-tooltip-head img{display:block;width:50px;height:50px;padding:4px;border:1px solid #dc721e;border-radius:5px;background:linear-gradient(#b35d1d,#5d2b0c);object-fit:contain}.planner-tooltip .gear-tooltip-head strong{color:#ff8226;font:700 1.05rem/1.2 Arial,sans-serif}.gear-tooltip-head>div{display:flex;justify-content:center;gap:8px}.planner-tooltip .gear-tooltip-head span,.gear-tooltip-head em{margin:0;padding:4px 9px;border:1px solid #684c31;color:#c7b8a9;font-size:.62rem;font-style:normal;line-height:1;text-transform:uppercase}.gear-tooltip-head em.legendary{color:#ffd44f;border-color:#8a6a20}.gear-tooltip-head em.vorax{color:#df79ff;border-color:#733f80}.gear-tooltip-body{padding:16px}.planner-tooltip .gear-level,.planner-tooltip .gear-energy{display:inline-block;margin:0 5px 10px 0;padding:4px 7px;border:1px solid #634b37;color:#d1c3b6;font-size:.65rem;line-height:1}.planner-tooltip .gear-energy{color:#5fd6ee}.gear-tooltip-body h4{margin:2px 0 8px;color:#8e7764;font-size:.62rem;letter-spacing:.08em}.gear-tooltip-body ul{display:grid;gap:9px;margin:0;padding:0;list-style:none}.gear-tooltip-body li{display:grid;grid-template-columns:17px 1fr;gap:5px;align-items:start;color:#f2ece7;font-size:.73rem;line-height:1.45}.gear-tooltip-body li i{display:grid;place-items:center;width:15px;height:15px;margin-top:1px;border:1px solid #796c60;border-radius:3px;color:#ddd1c6;font-size:.55rem;font-style:normal}.gear-tooltip-body li b{grid-column:2;justify-self:start;padding:1px 5px;border:1px solid #426b42;border-radius:3px;color:#70d67b;background:#15351c;font-size:.52rem}.gear-tooltip-body li b.pending{border-color:#705c3c;color:#d6aa63;background:#342712}.gear-tooltip-body li b.neutral{border-color:#4f5a66;color:#aab6c3;background:#20262d}.planner-tooltip.gear-tooltip>small{margin:0;padding:10px 16px;border-top:1px solid #573b28;color:#8f7d6c;text-transform:none;letter-spacing:0}
 .inventory-item{display:block;min-height:112px;padding:0;border-color:#593313;background:#111720}.inventory-item-main{display:grid;justify-items:center;gap:5px;width:100%;height:100%;min-height:110px;padding:9px 34px 9px;border:0;color:#ff8626;background:transparent;cursor:pointer}.inventory-item-main .inventory-item-icon{grid-row:auto;width:48px;height:48px}.inventory-item-main strong{max-width:100%;color:#ff8626;font-size:.68rem;text-align:center}.inventory-item-main small{display:none}.inventory-item>em{left:5px;right:auto;top:5px;bottom:auto;padding:2px 4px;border:1px solid #5b321b;border-radius:4px;color:#b95c1d}.inventory-item-tools{position:absolute;top:5px;right:5px;display:grid;gap:3px}.inventory-item-tools button{display:grid;place-items:center;width:22px;height:22px;padding:0;border:0;border-radius:3px;color:#9aa8b8;background:#222b37;cursor:pointer}.inventory-item-tools button:hover{color:#fff;background:#3a4655}.inventory-quick-actions{display:grid;gap:9px;padding:28px 20px 20px}.inventory-quick-actions>img{width:58px;height:58px;margin:auto;padding:5px;border:2px solid #ff7717;border-radius:8px;background:#101722;object-fit:contain}.inventory-quick-actions>strong{text-align:center;color:#ff7f21}.inventory-quick-actions>button{padding:10px;border:0;border-radius:4px;color:#fff;background:#4c5561;font-weight:700;cursor:pointer}.inventory-quick-actions>button:nth-of-type(2){background:#2f66e8}.inventory-quick-actions>button.danger{background:#e92929}.inventory-item-dialog:not(.gear-editor-dialog){width:315px}.inventory-item-dialog:not(.gear-editor-dialog)>header{position:absolute;z-index:2;top:5px;right:5px;display:block;padding:0;border:0;background:transparent}.inventory-item-dialog:not(.gear-editor-dialog)>header>div{display:none}.inventory-item-dialog:not(.gear-editor-dialog)>header>button{display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;border-radius:4px;color:#aab8c7;background:#1a2430;cursor:pointer}.inventory-item-dialog:not(.gear-editor-dialog)>header>button:hover{color:#fff;background:#344253}.gear-editor-dialog{width:min(900px,calc(94vw / var(--page-zoom)))}.gear-edit-layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(260px,.85fr);min-height:610px}.gear-edit-layout>section{max-height:610px;padding:18px;border-right:1px solid #303946;overflow:auto}.gear-edit-layout>aside{padding:18px}.gear-edit-layout>section>label,.gear-edit-pair label{display:grid;gap:6px;margin-top:12px;color:#aab6c4;font-size:.72rem}.gear-edit-layout input,.gear-edit-layout select{padding:10px;border:1px solid #384556;border-radius:6px;color:#eef3f7;background:#192235}.gear-edit-selected{display:grid;grid-template-columns:58px 1fr auto;gap:12px;align-items:center;padding:12px;border:1px solid #786044;border-radius:8px}.gear-edit-selected img{width:58px;height:58px;padding:5px;border:2px solid #ffc46c;border-radius:5px;background:#2b1c13 url("./assets/legendary-gear-background-tile.webp") center top/cover no-repeat;box-shadow:inset 0 1px rgba(255,230,166,.16),0 3px 10px rgba(0,0,0,.3);object-fit:contain}
 .gear-edit-selected.rarity-vorax img{border-color:#ff8d80;background:#2d1110 url("./assets/ultimate-memory-vorax-background.webp") center top/cover no-repeat}.gear-edit-selected strong,.gear-edit-selected small{display:block}.gear-edit-selected strong{color:#f9ca65}.gear-edit-selected.rarity-legendary strong{color:#ff9a3d}.gear-edit-selected.rarity-legendary img{border-color:#ff9a3d}.gear-edit-selected.rarity-vorax strong{color:#ffaaa0}.gear-edit-selected small{color:#9ca9b7}.gear-edit-selected button{border:0;color:#9ea9b8;background:#1b2330}.gear-edit-pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}.gear-edit-layout h3{margin:22px 0 10px;color:#a8b2c0;font-size:.75rem}.gear-mod-editor{display:grid;gap:12px}.gear-mod-editor>label{display:grid;grid-template-columns:1fr auto;gap:8px;padding:12px;border:1px solid #425064;border-radius:8px;background:#202b3b}.gear-mod-editor label span{grid-column:1/-1;display:flex;gap:10px;align-items:center}.gear-mod-editor label span b{padding:5px 8px;border:1px solid #687485;border-radius:4px;font-size:.62rem}.gear-mod-editor label span input{flex:1;padding:4px;border:0;background:transparent}.gear-mod-editor label>input[type=range]{padding:0;accent-color:#ff7717}.gear-mod-editor label em{color:#62a8ff;font-style:normal}.save-gear-edit{position:absolute;right:18px;bottom:16px}.detailed-crafter>section{display:block!important;max-height:630px;overflow:auto}.craft-name-level,.craft-energy-row{display:grid;grid-template-columns:1fr 120px;gap:12px}.detailed-crafter>section>label,.craft-name-level label,.craft-energy-row label{display:grid;gap:6px;margin:12px 0;color:#aebdcc;font-size:.72rem}.detailed-crafter h3{margin:18px 0 10px;padding-top:15px;border-top:1px solid #293443;color:#aeb8c4;font-size:.75rem}.craft-affix-control{display:grid!important;gap:8px;margin-bottom:12px!important;padding:10px;border:1px solid #283547;border-radius:7px;background:#192235}.craft-affix-control>span{display:flex;justify-content:space-between}.craft-affix-control>span em{color:#ff891f;font-style:normal}.craft-affix-control input[type=range]{padding:0;accent-color:#ff7517}.craft-affix-control small{display:flex;justify-content:space-between;color:#8493a4}.craft-affix-control small b{color:#66d49a}.detailed-crafter>aside>small,.gear-edit-layout>aside>small{display:block;margin-bottom:10px;color:#9ba7b5}@media(max-width:800px){.gear-edit-layout{grid-template-columns:1fr}.gear-edit-layout>section{border-right:0}.craft-name-level,.craft-energy-row{grid-template-columns:1fr}}
-.legendary-config-layout{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(270px,.8fr);min-height:600px}.legendary-config-layout>section{max-height:620px;padding:14px;border-right:1px solid #323b48;overflow:auto}.legendary-config-layout>aside{padding:18px}.legendary-config-layout>section>label{display:grid;gap:7px;margin:16px 0;color:#aab5c3;font-size:.72rem}.legendary-config-layout select{padding:10px;border:1px solid #344153;border-radius:5px;color:#e7edf4;background:#192235}.legendary-config-layout h3{margin:18px 0;color:#aeb8c5;font-size:.76rem}.fixed-mod{display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:start;padding:12px;border:1px solid #425064;border-radius:8px;color:#eef2f6;background:#202b3b;font-size:.74rem;line-height:1.4}.fixed-mod>b{padding:4px 7px;border:1px solid #6c7786;border-radius:4px;font-size:.58rem}.fixed-mod input{width:100%;padding:3px!important;border:0!important;background:transparent!important}.corrosion-affix{color:#ce73ff!important}.fixed-mod.corrosion-affix{border-color:#734b8c;background:#2a1d35}.gear-tooltip-body li.corrosion-affix i{border-color:#9a58b7;color:#e69aff}.gear-tooltip-body li b.corrosion{border-color:#794395;color:#e49bff;background:#311b3d}.equipment-preview li.corrosion-affix{color:#d875ff}.modifier-list li.corrosion-affix{color:#d875ff}@media(max-width:800px){.legendary-config-layout{grid-template-columns:1fr}.legendary-config-layout>section{border-right:0}}
+.legendary-config-layout{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(270px,.8fr);min-height:600px}.legendary-config-layout>section{max-height:620px;padding:14px;border-right:1px solid #323b48;overflow:auto}.legendary-config-layout>aside{padding:18px}.legendary-config-layout>section>label{display:grid;gap:7px;margin:16px 0;color:#aab5c3;font-size:.72rem}.legendary-config-layout select{padding:10px;border:1px solid #344153;border-radius:5px;color:#e7edf4;background:#192235}.legendary-config-layout h3{margin:18px 0;color:#aeb8c5;font-size:.76rem}.fixed-mod{display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:start;padding:12px;border:1px solid #425064;border-radius:8px;color:#eef2f6;background:#202b3b;font-size:.74rem;line-height:1.4}.fixed-mod>b{padding:4px 7px;border:1px solid #6c7786;border-radius:4px;font-size:.58rem}.fixed-mod input{width:100%;padding:3px!important;border:0!important;background:transparent!important}.corrosion-affix{color:#d875ff!important}.fixed-mod.corrosion-affix{border-color:#734b8c;background:#2a1d35}.gear-tooltip-body li.corrosion-affix i{border-color:#9a58b7;color:#e69aff}.gear-tooltip-body li b.corrosion{border-color:#794395;color:#e49bff;background:#311b3d}.equipment-preview li.corrosion-affix{color:#d875ff}.modifier-list li.corrosion-affix{color:#d875ff}@media(max-width:800px){.legendary-config-layout{grid-template-columns:1fr}.legendary-config-layout>section{border-right:0}}
 .legendary-mod-control{display:grid;gap:10px;padding:12px;border:1px solid #425064;border-radius:8px;color:#eef2f6;background:#202b3b;font-size:.74rem;line-height:1.4}.legendary-mod-control>span{display:flex;gap:10px;align-items:flex-start;white-space:pre-line}.legendary-mod-control>span>button{flex:0 0 auto;padding:5px 8px;border:1px solid #687485;border-radius:4px;color:#aeb8c5;background:transparent;font-size:.62rem;font-weight:700;cursor:pointer}.legendary-mod-control>span>button:disabled{cursor:default;opacity:.65}.legendary-mod-control>label{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center}.legendary-mod-control input[type=range]{width:100%;padding:0;accent-color:#ff7717}.legendary-mod-control em{min-width:38px;color:#62a8ff;font-style:normal;text-align:right}.legendary-mod-control.corrosion-affix{border-color:#596fb7;background:#202b3b}.legendary-mod-control.corrosion-affix>span>button{border-color:#6888ef;color:#79a0ff}.legendary-mod-control.corrosion-affix input[type=range]{accent-color:#756dff}
 .base-affix-control{margin:12px 0}.base-affix-control>label{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;color:#aebdcc;font-size:.72rem}.base-affix-control select{width:100%;min-width:0;text-overflow:ellipsis}.base-affix-rolls{display:grid;gap:7px;margin-top:8px}.base-affix-roll{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center}.base-affix-roll input[type=range]{width:100%;padding:0;accent-color:#ff7717}.base-affix-roll em{min-width:42px;color:#66d49a;font-style:normal;text-align:right}
 .craft-affix-control select{width:100%}.craft-affix-config{display:grid;gap:8px}.craft-tier-select{display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:center;color:#91a1b3;font-size:.7rem}.craft-tier-rolls{display:grid;gap:7px}.craft-tier-rolls>label{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center}.craft-tier-rolls input[type=range]{width:100%;padding:0;accent-color:#ff7517}.craft-tier-rolls em{min-width:44px;color:#f6d51c;font-style:normal;text-align:right}.affix-level-warning{color:#ff7474}[data-tower-sequence-field][hidden]{display:none!important}
@@ -2540,17 +2540,17 @@ body.unified-planner #skill-selector .selector-preview.aura .aura-effect-value,
 .planner-tooltip.skill-tooltip.aura-tooltip .aura-effect-value{display:inline;margin:0;color:#9fec65;font:inherit;font-weight:800;white-space:inherit}
 .planner-tooltip.skill-tooltip.aura-tooltip .skill-tooltip-source{border-top-color:#715589;background:#21192d}
 
-body.unified-planner #hero-selector{
+body.unified-planner :is(#hero-selector,#craft-item-picker){
   border:1px solid #806037;
   border-radius:5px;
   background:linear-gradient(150deg,#1d2329,#111821 72%);
   box-shadow:0 26px 75px rgba(0,0,0,.7),inset 0 1px rgba(255,231,165,.12);
 }
-body.unified-planner #hero-selector>header{
+body.unified-planner :is(#hero-selector,#craft-item-picker)>header{
   border-bottom-color:#956d37;
   background:linear-gradient(105deg,rgba(246,193,84,.15),rgba(206,139,50,.06) 43%,transparent 82%),linear-gradient(180deg,#252a2c,#151c25);
 }
-body.unified-planner #hero-selector>header h2{
+body.unified-planner :is(#hero-selector,#craft-item-picker)>header h2{
   background:linear-gradient(180deg,#fff0b0 0%,#f9ca65 43%,#df9230 100%);
   background-clip:text;
   -webkit-background-clip:text;
@@ -2559,29 +2559,29 @@ body.unified-planner #hero-selector>header h2{
   font-style:normal;
   font-weight:900;
 }
-body.unified-planner #hero-selector>header button{color:#d6b77e}
-body.unified-planner #hero-selector>header button:hover{color:#fff1bd}
-body.unified-planner #hero-selector .hero-search{
+body.unified-planner :is(#hero-selector,#craft-item-picker)>header button{color:#d6b77e}
+body.unified-planner :is(#hero-selector,#craft-item-picker)>header button:hover{color:#fff1bd}
+body.unified-planner :is(#hero-selector,#craft-item-picker) .hero-search{
   border-color:#756044;
   background:linear-gradient(180deg,#171e27,#0c131b);
 }
-body.unified-planner #hero-selector .hero-search:focus-within{border-color:#e7b35d;box-shadow:0 0 0 2px rgba(249,202,101,.18)}
-body.unified-planner #hero-selector .hero-search span{color:#f9ca65}
-body.unified-planner #hero-selector .hero-search input{color:#f1e5cc}
-body.unified-planner #hero-selector .hero-search input::placeholder{color:#99a5af}
+body.unified-planner :is(#hero-selector,#craft-item-picker) .hero-search:focus-within{border-color:#e7b35d;box-shadow:0 0 0 2px rgba(249,202,101,.18)}
+body.unified-planner :is(#hero-selector,#craft-item-picker) .hero-search span{color:#f9ca65}
+body.unified-planner :is(#hero-selector,#craft-item-picker) .hero-search input{color:#f1e5cc}
+body.unified-planner :is(#hero-selector,#craft-item-picker) .hero-search input::placeholder{color:#99a5af}
 /* Hero selector, grouped by hero (user design 2026-12-04): a 4 x 3 grid of hero group cards, each with its loadouts as tiles side by
    side, so all twelve heroes show without scrolling at 1920 x 950 and 1440 x 900. Scoped to #hero-selector: the follower picker shares
    .hero-selector-dialog / .hero-selector-grid and keeps its own look. */
-#hero-selector{
+:is(#hero-selector,#craft-item-picker){
   --hero-tile-portrait:68px;
   width:min(1240px,calc(94vw / var(--page-zoom)));
   height:fit-content;
   max-height:calc(94vh / var(--page-zoom));
 }
-#hero-selector[open]{display:flex;flex-direction:column}
-#hero-selector>header,#hero-selector .hero-search{flex:0 0 auto}
-#hero-selector .hero-search{margin:12px 16px}
-#hero-selector .hero-selector-grid{
+:is(#hero-selector,#craft-item-picker)[open]{display:flex;flex-direction:column}
+:is(#hero-selector,#craft-item-picker)>header,:is(#hero-selector,#craft-item-picker) .hero-search{flex:0 0 auto}
+:is(#hero-selector,#craft-item-picker) .hero-search{margin:12px 16px}
+:is(#hero-selector,#craft-item-picker,.legendary-type-view) .hero-selector-grid{
   flex:1 1 auto;
   min-height:0;
   height:auto;
@@ -2590,7 +2590,7 @@ body.unified-planner #hero-selector .hero-search input::placeholder{color:#99a5a
   padding:0 16px 16px;
   overflow:auto;
 }
-#hero-selector .hero-select-group{
+:is(#hero-selector,#craft-item-picker,.legendary-type-view) .hero-select-group{
   display:flex;
   flex-direction:column;
   gap:6px;
@@ -2602,8 +2602,8 @@ body.unified-planner #hero-selector .hero-search input::placeholder{color:#99a5a
   box-shadow:inset 0 1px rgba(255,231,165,.04);
   transition:border-color .12s ease;
 }
-#hero-selector .hero-select-group:hover{border-color:#5c4d38}
-#hero-selector .hero-select-group-name{
+:is(#hero-selector,#craft-item-picker,.legendary-type-view) .hero-select-group:hover{border-color:#5c4d38}
+:is(#hero-selector,#craft-item-picker,.legendary-type-view) .hero-select-group-name{
   display:flex;
   align-items:center;
   justify-content:center;
@@ -2618,7 +2618,7 @@ body.unified-planner #hero-selector .hero-search input::placeholder{color:#99a5a
   font:900 1rem "Palatino Linotype","Book Antiqua",Georgia,serif;
   letter-spacing:.04em;
 }
-#hero-selector .hero-select-group.current .hero-select-group-name::after{
+:is(#hero-selector,#craft-item-picker,.legendary-type-view) .hero-select-group.current .hero-select-group-name::after{
   content:"";
   flex:0 0 auto;
   width:6px;
@@ -2627,8 +2627,8 @@ body.unified-planner #hero-selector .hero-search input::placeholder{color:#99a5a
   background:#f9ca65;
   box-shadow:0 0 6px rgba(249,202,101,.75);
 }
-#hero-selector .hero-select-loadouts{display:flex;justify-content:center;gap:6px}
-#hero-selector .hero-loadout-tile{
+:is(#hero-selector,#craft-item-picker,.legendary-type-view) .hero-select-loadouts{display:flex;justify-content:center;gap:6px}
+:is(#hero-selector,#craft-item-picker,.legendary-type-view) .hero-loadout-tile{
   flex:0 0 calc((100% - 12px) / 3);
   display:flex;
   flex-direction:column;
@@ -2644,15 +2644,15 @@ body.unified-planner #hero-selector .hero-search input::placeholder{color:#99a5a
   cursor:pointer;
   transition:border-color .12s ease,background .12s ease;
 }
-#hero-selector .hero-loadout-tile:hover{border-color:#c99a45;background:linear-gradient(160deg,rgba(201,154,69,.1),rgba(21,28,37,0) 80%)}
-#hero-selector .hero-loadout-tile:focus-visible{outline:2px solid #fff0b0;outline-offset:1px;border-color:#c99a45}
-#hero-selector .hero-loadout-tile.selected{
+:is(#hero-selector,#craft-item-picker,.legendary-type-view) .hero-loadout-tile:hover{border-color:#c99a45;background:linear-gradient(160deg,rgba(201,154,69,.1),rgba(21,28,37,0) 80%)}
+:is(#hero-selector,#craft-item-picker,.legendary-type-view) .hero-loadout-tile:focus-visible{outline:2px solid #fff0b0;outline-offset:1px;border-color:#c99a45}
+:is(#hero-selector,#craft-item-picker,.legendary-type-view) .hero-loadout-tile.selected{
   border-color:#f9ca65;
   background:linear-gradient(145deg,#483723,#20252b 72%);
   box-shadow:inset 0 1px rgba(255,231,165,.2),0 0 15px rgba(249,202,101,.13);
 }
-#hero-selector .hero-loadout-tile img,
-#hero-selector .hero-loadout-tile .hero-card-fallback{
+:is(#hero-selector,#craft-item-picker,.legendary-type-view) .hero-loadout-tile img,
+:is(#hero-selector,#craft-item-picker,.legendary-type-view) .hero-loadout-tile .hero-card-fallback{
   flex:0 0 auto;
   width:var(--hero-tile-portrait);
   height:var(--hero-tile-portrait);
@@ -2660,9 +2660,9 @@ body.unified-planner #hero-selector .hero-search input::placeholder{color:#99a5a
   border-radius:6px;
   object-fit:cover;
 }
-#hero-selector .hero-loadout-tile.selected img,
-#hero-selector .hero-loadout-tile.selected .hero-card-fallback{border-color:#f9ca65}
-#hero-selector .hero-loadout-tile small{
+:is(#hero-selector,#craft-item-picker,.legendary-type-view) .hero-loadout-tile.selected img,
+:is(#hero-selector,#craft-item-picker,.legendary-type-view) .hero-loadout-tile.selected .hero-card-fallback{border-color:#f9ca65}
+:is(#hero-selector,#craft-item-picker,.legendary-type-view) .hero-loadout-tile small{
   display:-webkit-box;
   -webkit-box-orient:vertical;
   -webkit-line-clamp:2;
@@ -2674,9 +2674,30 @@ body.unified-planner #hero-selector .hero-search input::placeholder{color:#99a5a
   text-align:center;
   overflow-wrap:break-word;
 }
-@media (max-height:860px){#hero-selector{--hero-tile-portrait:52px}}
-@media (max-width:1100px){#hero-selector .hero-selector-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media (max-width:800px){#hero-selector .hero-selector-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-height:860px){:is(#hero-selector,#craft-item-picker){--hero-tile-portrait:52px}}
+@media (max-width:1100px){:is(#hero-selector,#craft-item-picker,.legendary-type-view) .hero-selector-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:800px){:is(#hero-selector,#craft-item-picker,.legendary-type-view) .hero-selector-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* The Craft Rare Item dialog's Item type and Base item pickers (user request 2026-12-14), and Craft Legendary's types
+   (.legendary-type-view): the hero selector's look. Types: its group
+   cards, the weapons over two and four columns. Bases: one flat grid of wide tiles. */
+:is(#craft-item-picker,.legendary-type-view) .hero-select-loadouts{display:grid;grid-template-columns:repeat(var(--type-tiles,3),minmax(0,88px));align-content:center;flex:1 1 auto}
+:is(#craft-item-picker,.legendary-type-view) [data-type-group="accessories"]{--type-tiles:2}
+:is(#craft-item-picker,.legendary-type-view) [data-type-group="one-handed"]{--type-tiles:5;grid-column:span 2}
+:is(#craft-item-picker,.legendary-type-view) [data-type-group="two-handed"]{--type-tiles:9;grid-column:1/-1}
+:is(#craft-item-picker,.legendary-type-view) :is(.hero-loadout-tile,.craft-base-tile) img{object-fit:contain;background:#0c121a}
+#craft-item-picker .craft-base-tile{display:flex;align-items:center;gap:10px;min-width:0;padding:8px;border:1px solid #2f3b48;border-radius:7px;color:#e9edf3;background:linear-gradient(160deg,#18212b,#121a23 78%);font:inherit;text-align:left;cursor:pointer;transition:border-color .12s ease,background .12s ease}
+#craft-item-picker .craft-base-tile:hover{border-color:#c99a45;background:linear-gradient(160deg,rgba(201,154,69,.1),rgba(21,28,37,0) 80%),#151d27}
+#craft-item-picker .craft-base-tile:focus-visible{outline:2px solid #fff0b0;outline-offset:1px;border-color:#c99a45}
+#craft-item-picker .craft-base-tile.selected{border-color:#f9ca65;background:linear-gradient(145deg,#483723,#20252b 72%);box-shadow:inset 0 1px rgba(255,231,165,.2),0 0 15px rgba(249,202,101,.13)}
+#craft-item-picker .craft-base-tile img{flex:none;box-sizing:border-box;width:56px;height:56px;border:2px solid #806037;border-radius:6px}
+#craft-item-picker .craft-base-tile.selected img{border-color:#f9ca65}
+#craft-item-picker .craft-base-tile>span{display:flex;flex-direction:column;gap:1px;min-width:0;overflow-wrap:break-word}
+#craft-item-picker .craft-base-tile strong{color:#f9ca65;font-size:.8rem;line-height:1.25}
+#craft-item-picker .craft-base-tile b{color:#99a5af;font-size:.72rem;font-weight:600}
+#craft-item-picker .craft-base-tile small{color:#99a5af;font-size:.7rem;line-height:1.3}
+@media (max-width:1100px){:is(#craft-item-picker,.legendary-type-view) [data-type-group="one-handed"]{grid-column:1/-1}}
+@media (max-width:1000px){:is(#craft-item-picker,.legendary-type-view) [data-type-group="two-handed"]{--type-tiles:5}}
 
 body.unified-planner #carino-ammo-selector{
   border:1px solid #806037;
@@ -3480,6 +3501,7 @@ body.unified-planner #skill-selector .selector-preview:not(.support):not(.aura) 
 .planner-tooltip.gear-tooltip[data-rarity="common"]:not(.item-level-100) .gear-tooltip-body li>span,
 .planner-tooltip.memory-tooltip[data-rarity="normal"] .memory-affix-row>span{color:#d8dcdf}
 .equipment-preview.rarity-common:not(.item-level-100) li.corrosion-affix,
+.equipment-preview.rarity-common:not(.item-level-100) li.corrosion-affix>span,
 .planner-tooltip.gear-tooltip[data-rarity="common"]:not(.item-level-100) .gear-tooltip-body li.corrosion-affix,
 .planner-tooltip.gear-tooltip[data-rarity="common"]:not(.item-level-100) .gear-tooltip-body li.corrosion-affix>span{color:#c98cf0!important}
 .planner-tooltip.gear-tooltip[data-rarity="common"]:not(.item-level-100){--gear-name-color:#f0f2f5;box-shadow:inset 0 -3px 0 #6f777f,0 14px 38px #000b}
@@ -5388,6 +5410,14 @@ body.layout-tabs .planner-tooltip.damage-limit-tooltip .skill-tooltip-head.damag
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .item-card-crafter .craft-strip-field:focus-within{border-color:#786044}
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .item-card-crafter .craft-strip-field select,
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .item-card-crafter .craft-strip-field input{min-width:0;max-width:220px;height:28px;padding:0 6px;border:0;border-radius:3px;background:transparent;color:#e7edf4;font:inherit;font-size:.76rem;font-weight:600;letter-spacing:0;text-transform:none;text-overflow:ellipsis}
+/* The rare dialog's two picker buttons (user request 2026-12-14) sit in the strip's fields as their selects did. */
+#equipment-crafter-body .item-card-crafter .craft-strip-picker{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:250px;height:28px;padding:0 6px 0 2px;border:0;border-radius:3px;background:transparent;color:#e7edf4;font:inherit;font-size:.76rem;font-weight:600;letter-spacing:0;text-transform:none;cursor:pointer}
+#equipment-crafter-body .item-card-crafter .craft-strip-picker img{flex:none;width:22px;height:22px;object-fit:contain}
+#equipment-crafter-body .item-card-crafter .craft-strip-picker span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#equipment-crafter-body .item-card-crafter .craft-strip-picker i{flex:none;color:#f9ca65;font-style:normal}
+#equipment-crafter-body .item-card-crafter .craft-strip-picker:focus-visible{outline:1px solid #f9ca65;outline-offset:0}
+#equipment-crafter-body .item-card-crafter .craft-strip-field:has(.craft-strip-picker){cursor:pointer}
+#equipment-crafter-body .item-card-crafter .craft-strip-field:has(.craft-strip-picker):hover{border-color:#786044}
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .item-card-crafter .craft-strip-number input{width:56px;text-align:right}
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .item-card-crafter .craft-strip-level select{width:auto}
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .item-card-crafter .craft-strip-field select:focus-visible,
@@ -5429,6 +5459,8 @@ body.layout-tabs .planner-tooltip.damage-limit-tooltip .skill-tooltip-head.damag
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .craft-card-value-input{width:6ch;min-width:0;margin:0;padding:0 2px;border:0;border-bottom:1px solid transparent;border-radius:2px;background:transparent;box-shadow:none;color:#9fec65;font:inherit;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.4;text-align:right;appearance:textfield;-moz-appearance:textfield;cursor:text}
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .craft-card-value-input::-webkit-inner-spin-button,
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .craft-card-value-input::-webkit-outer-spin-button{margin:0;-webkit-appearance:none}
+/* The line's own number that such a box or slider sets (src/rolled-numbers.js), as the support tooltips' green numbers. */
+#equipment-crafter-body .craft-item-card .rolled-value{color:#9fec65;font-weight:800}
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .craft-card-value-input:hover{border-bottom-color:rgba(159,236,101,.55)}
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .craft-card-value-input:focus{outline:1px solid rgba(159,236,101,.7);outline-offset:1px;border-bottom-color:transparent;background:rgba(0,0,0,.28);box-shadow:none}
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .craft-card-row-summary>.affix-tier-badge,
@@ -5438,6 +5470,7 @@ body.layout-tabs .planner-tooltip.damage-limit-tooltip .skill-tooltip-head.damag
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .craft-card-warning{display:block;color:#ffb25b;font-size:.66rem;font-style:normal}
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .craft-card-corroded .craft-card-text{color:#d875ff}
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .craft-card-legendary-line .craft-card-text{color:#ffb15c}
+:is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .craft-card-legendary-line.craft-card-corroded .craft-card-text{color:#d875ff}
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .craft-card-replaced .craft-card-text{opacity:.6;text-decoration:line-through}
 /* The picker: the row's own controls, on a dark panel whatever the card's rarity art. */
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .craft-card-picker{display:grid;gap:8px;margin:4px 0 6px;padding:10px;border:1px solid #786044;border-radius:4px;background:linear-gradient(180deg,rgba(26,30,37,.97),rgba(14,18,24,.97));box-shadow:0 6px 18px rgba(0,0,0,.4),inset 0 1px rgba(255,231,165,.08);color:#e7edf2;font-size:.76rem}
@@ -5468,6 +5501,12 @@ body.layout-tabs .planner-tooltip.damage-limit-tooltip .skill-tooltip-head.damag
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .craft-tier-chip[aria-pressed="true"]{opacity:1;box-shadow:0 0 0 2px #f9ca65}
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .craft-tier-chip:focus-visible{outline:2px solid #fff1bd;outline-offset:2px}
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .craft-tier-chip.craft-tier-chip-kept{border-style:dashed}
+/* A slot's corroded tier (src/corroded-line.js, src/vorax-corrosion-view.js): T0+ in the corroded purple, a grafted line's forms as the legendary card's Normal / Corroded button. */
+#equipment-crafter-body .craft-tier-chip.craft-tier-chip-corroded:not(.craft-form-chip){border-color:#c65cf0;color:#f3d3ff;background:#4d1f66}
+#equipment-crafter-body .craft-tier-chip.craft-form-chip{padding:0 9px;border:1px solid #687485;border-radius:3px;color:#aeb8c5;background:rgba(0,0,0,.28);font-size:.62rem;letter-spacing:.04em;text-transform:uppercase}
+#equipment-crafter-body .craft-tier-chip.craft-form-chip.craft-tier-chip-corroded{border-color:#6888ef;color:#79a0ff}
+/* Every gear kind's corroded lines in the gear tooltip and the preview card, in the crafter card's purple (src/corroded-line.js). */
+.planner-tooltip.gear-tooltip .gear-tooltip-body li.corrosion-affix>span,.equipment-preview .item-mod-section li.corrosion-affix>span{color:#d875ff}
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .craft-card-picker-actions{display:flex;justify-content:flex-end}
 /* The memory panel's Remove: its own row under the slot's tier chips, slider and value, right-aligned, 8 px under them as the gear
    panel's picker gap puts it (user request 2026-12-04). */
@@ -5606,6 +5645,29 @@ body.layout-tabs .planner-tooltip.damage-limit-tooltip .skill-tooltip-head.damag
 #equipment-crafter-body .legendary-craft-layout{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
 #equipment-crafter-body .legendary-craft-layout>section{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;border-right:0}
 #equipment-crafter-body .legendary-craft-layout .legendary-results{flex:1 1 auto;min-height:0;max-height:none;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));align-content:start}
+/* The list by item type (user request 2026-12-14; src/legendary-list.js): the gear picker's type cards (above, with #craft-item-picker),
+   one type's tiles under its heading row, or a search's under type headings. One dialog size for the three, so typing never moves it. */
+#equipment-crafter:has(>#equipment-crafter-body>.legendary-craft-layout){width:min(1240px,calc(94vw / var(--page-zoom)));height:calc(94vh / var(--page-zoom))}
+#equipment-crafter-body .legendary-craft-layout>section{max-height:none;padding:12px 16px 8px}
+#equipment-crafter-body .legendary-craft-layout [data-legendary-count]{flex:none;margin-top:6px}
+#equipment-crafter-body .legendary-list{display:flex;flex-direction:column;flex:1 1 0;min-height:0;margin-top:10px}
+#equipment-crafter-body .legendary-type-view{--hero-tile-portrait:60px;display:flex;flex-direction:column;flex:1 1 0;min-height:0}
+#equipment-crafter-body .legendary-type-view .hero-selector-grid{align-content:start;gap:8px;padding:0}
+#equipment-crafter-body .legendary-type-view .hero-select-group{gap:4px;padding:5px 8px 6px}
+#equipment-crafter-body .legendary-type-view [data-type-group="two-handed"] .hero-select-loadouts{grid-template-columns:repeat(auto-fit,88px)}
+#equipment-crafter-body .legendary-type-view .hero-loadout-tile{gap:3px;padding:4px 3px 3px}
+#equipment-crafter-body .legendary-type-view .hero-loadout-tile small{min-height:0}
+#equipment-crafter-body .legendary-type-view .hero-loadout-tile b{margin-top:-1px;color:#99a5af;font-size:.68rem;font-weight:600;line-height:1.1}
+#equipment-crafter-body .legendary-list .legendary-results{margin:0;grid-auto-rows:max-content}
+#equipment-crafter-body .legendary-list .legendary-choice strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:1.25}
+#equipment-crafter-body .legendary-type-heading{display:flex;align-items:center;gap:10px;flex:none;margin:0 0 8px;color:#f9ca65;font:900 1rem "Palatino Linotype","Book Antiqua",Georgia,serif;letter-spacing:.04em}
+#equipment-crafter-body .legendary-type-heading small{color:#99a5af;font:600 .74rem/1 system-ui,sans-serif;letter-spacing:0}
+#equipment-crafter-body .legendary-type-heading button{height:30px;padding:0 11px;border:1px solid #756044;border-radius:4px;background:linear-gradient(180deg,#171e27,#0c131b);color:#f1e5cc;font:700 .74rem/1 system-ui,sans-serif;letter-spacing:0;cursor:pointer}
+#equipment-crafter-body .legendary-type-heading button:hover{border-color:#c99a45;color:#fff1bd}
+#equipment-crafter-body .legendary-type-heading button:focus-visible{outline:2px solid #fff0b0;outline-offset:1px}
+#equipment-crafter-body .legendary-results>.legendary-type-heading{grid-column:1/-1;margin:8px 0 0;padding-bottom:4px;border-bottom:1px solid #3a3226;font-size:.9rem}
+#equipment-crafter-body .legendary-results>.legendary-type-heading:first-child{margin-top:0}
+@media (max-height:930px){#equipment-crafter-body .legendary-type-view{--hero-tile-portrait:48px}}
 /* Craft Vorax Item's limb picker (user request 2026-12-03): no Preview aside, the 10 limbs in 5 columns (2 rows) across the full width;
    the step's dialog is only as tall as the grid and the footer. */
 #equipment-crafter-body .vorax-select-layout{display:block;min-height:0}

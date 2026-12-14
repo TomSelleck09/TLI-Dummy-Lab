@@ -215,8 +215,10 @@ export function cardTabChain(card) {
 
 export const DROP_ONLY_CHIP_TITLE = "Drop only: not craftable";
 /**
- * Tier chips for a family's tier choices: [{ tier, label, title, allowed, dropOnly }]; the chosen tier pressed. A drop-only tier (T8, T9:
- * src/craft-affix-catalog.js) is titled "Drop only: not craftable" and carries the class craft-tier-chip-drop.
+ * Tier chips for a family's tier choices: [{ tier, label, title, allowed, dropOnly, corroded, form }]; the chosen tier pressed. A drop-only
+ * tier (T8, T9: src/craft-affix-catalog.js) is titled "Drop only: not craftable" and carries the class craft-tier-chip-drop. A
+ * slot's corroded tier is drawn in the corroded colour, and a grafted line's forms (`form`) as the legendary card's Normal / Corroded
+ * button, not as tier badges (src/vorax-corrosion-view.js).
  */
 export function tierChipsMarkup(index, choices, selectedTier) {
   if (!choices?.length) return "";
@@ -225,7 +227,7 @@ export function tierChipsMarkup(index, choices, selectedTier) {
     const key = tier.toLowerCase().replace("+", "plus");
     const pressed = tier === String(selectedTier);
     const title = choice.dropOnly ? DROP_ONLY_CHIP_TITLE : choice.title;
-    return `<button type="button" class="affix-tier-badge craft-tier-chip tier-t${escapeHtml(key)}${choice.allowed === false ? " craft-tier-chip-kept" : ""}${choice.dropOnly ? " craft-tier-chip-drop" : ""}" data-craft-tier-chip="${escapeHtml(index)}" data-tier="${escapeHtml(tier)}"${choice.family ? ` data-family="${escapeHtml(choice.family)}"` : ""}${choice.dropOnly ? " data-drop-only=\"true\"" : ""} aria-pressed="${pressed}"${title ? ` title="${escapeHtml(title)}"` : ""}>${escapeHtml(choice.label || `T${tier}`)}</button>`;
+    return `<button type="button" class="${choice.form ? "craft-tier-chip craft-form-chip" : `affix-tier-badge craft-tier-chip tier-t${escapeHtml(key)}`}${choice.corroded ? " craft-tier-chip-corroded" : ""}${choice.allowed === false ? " craft-tier-chip-kept" : ""}${choice.dropOnly ? " craft-tier-chip-drop" : ""}" data-craft-tier-chip="${escapeHtml(index)}" data-tier="${escapeHtml(tier)}"${choice.family ? ` data-family="${escapeHtml(choice.family)}"` : ""}${choice.dropOnly ? " data-drop-only=\"true\"" : ""} aria-pressed="${pressed}"${title ? ` title="${escapeHtml(title)}"` : ""}>${escapeHtml(choice.label || `T${tier}`)}</button>`;
   }).join("")}</div>`;
 }
 

@@ -313,6 +313,11 @@
       <div id="equipment-crafter-body"></div>
       <footer><button class="button button-secondary" type="button" data-close-equipment-craft>Cancel</button><button class="button" type="button" data-add-crafted-equipment>Add to Inventory</button></footer>
     </dialog>
+    <dialog id="craft-item-picker" class="hero-selector-dialog" aria-labelledby="craft-item-picker-title" data-phone-full>
+      <header><h2 id="craft-item-picker-title">Select Item Type</h2><button type="button" data-close-craft-item-picker aria-label="Close">×</button></header>
+      <label class="hero-search"><span aria-hidden="true">⌕</span><input id="craft-item-picker-search" type="search" autocomplete="off"></label>
+      <div id="craft-item-picker-grid" class="hero-selector-grid"></div>
+    </dialog>
     <dialog id="inventory-item-dialog" class="equipment-crafter inventory-item-dialog" aria-labelledby="inventory-item-title" data-phone-full>
       <header><div><p class="eyebrow">Inventory item</p><h2><span id="inventory-item-title">Item</span><button type="button" class="qol-help" data-qol-help="inventoryItem" aria-label="Edit item controls" hidden>?</button></h2></div><button type="button" data-close-inventory-item aria-label="Close">×</button></header>
       <div id="inventory-item-body"></div>

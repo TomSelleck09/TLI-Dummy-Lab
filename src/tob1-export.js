@@ -50,6 +50,7 @@ import { memoryScaledBaseStat } from "./hero-memory-rules.js";
 import { statSignature } from "./game-log-import.js";
 import { voraxCraftingSs13 } from "./data/gear/vorax-crafting-ss13.generated.js";
 import { voraxLegendaryAffixPool } from "./vorax-legendary-pool.js";
+import { isCorrodedTier, isGraftTier } from "./affix-tier-eligibility.js";
 import { voraxFamilyMap, voraxGameFamily } from "./tob1-vorax.js";
 import { supportProgressionSs13 } from "./data/skills/support-progression-ss13.generated.js";
 import { kismetCatalogSs13 } from "./data/pacts/kismet-catalog-ss13.js";
@@ -468,12 +469,13 @@ function voraxCraft(item, label, skipped, idMap) {
     const at = side === "prefix" ? index : index - prefixCount;
     const text = (side === "prefix" ? item.prefixModifiers : item.suffixModifiers)?.[at];
     const tier = String(item.craftAffixTierIds?.[index] ?? "");
-    const donor = item.craftAffixLegendary?.[index] || tier === "L" ? donors.find((family) => family.id === familyId) : null;
+    const donor = item.craftAffixLegendary?.[index] || isGraftTier(tier) ? donors.find((family) => family.id === familyId) : null;
     if (donor) {
       if (donorName && donorName !== donor.donor) skipped.push({ part: "gear", item: `${label}: ${text}`, reason: `a second donor (${donor.donor}) beside ${donorName}; the format's organ names one legendary` });
       donorName = donorName || donor.donor;
       const line = tobLines(text).join(" ");
-      organLines.push({ at, side, corroded: false, text: line, resolved: [line], values: valuesFor(donor.tiers[0].template, text) || [] });
+      const form = donor.tiers.find((entry) => entry.tier === tier) || donor.tiers[0];
+      organLines.push({ at, side, corroded: isCorrodedTier(form), text: line, resolved: [line], values: valuesFor(form.template, text) || [] });
       organTexts.push(text);
       return;
     }
@@ -488,6 +490,9 @@ function voraxCraft(item, label, skipped, idMap) {
   if (unwritten) return null;
   craft.prefixes = prefixes; craft.suffixes = suffixes;
   if (organLines.length) craft.organ = { legendary: donorName, lines: organLines };
+  // A corroded Vorax item: the corroded affixes are written (a T0+ as tier "80", an organ line's `corroded`), but the format notes give no
+  // value of `corrosion` for Vorax Corrosion and no code seen has one, so the field keeps the "none" every code's Vorax item carries.
+  if ((item.craftAffixTierIds || []).some((tier) => isCorrodedTier(tier))) { skipped.push({ part: "gear", item: `${label}: Vorax Corrosion`, reason: "the format's name for a Vorax item's corrosion is not described; its corroded affixes are written with their tiers" }); }
   // A Vorax Waist can hold a belt blend: written as on a crafted belt and kept in the lines (it was left out of both).
   const blend = item.beltBlendId ? beltBlendsSs13.find((entry) => entry.id === item.beltBlendId) : null;
   const blendText = blend ? (item.modifiers || []).find((text) => valuesFor(blend.modifier, text)) || blend.modifier : null;

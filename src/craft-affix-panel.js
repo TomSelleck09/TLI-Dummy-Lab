@@ -19,7 +19,7 @@
 //   the game's list shows "+(37-180) Max Mana" on an item level 86-99 Scepter (T6 37-47 … T1 127-180). A family with only weight-0
 //   tiers eligible shows those.
 
-import { craftTierChoices, craftTierRequiredLevel, editorItemLevel, MAX_ITEM_LEVEL, VORAX_ITEM_LEVEL_BANDS, VORAX_ULTIMATE_MIN_LEVEL } from "./affix-tier-eligibility.js";
+import { craftTierChoices, craftTierRequiredLevel, editorItemLevel, isCorrodedTier, isGraftTier, MAX_ITEM_LEVEL, VORAX_ITEM_LEVEL_BANDS, VORAX_ULTIMATE_MIN_LEVEL } from "./affix-tier-eligibility.js";
 import { templateSlots } from "./craft-item-card.js";
 
 export const AFFIX_LIBRARIES = Object.freeze(["Basic Affix", "Advanced Affix", "Ultimate Affix"]);
@@ -123,15 +123,18 @@ export function familyRangeText(templates = []) {
  * item level allows none: requiredLevel then names the lowest level that does).
  */
 export function familyPanelSummary(family, itemLevel, { mode = "rare" } = {}) {
-  const allowed = craftTierChoices(family, itemLevel, { mode }).filter((choice) => choice.allowed);
+  // A Vorax family's corroded tiers (a T0+, a graft line's "LC") are not what a tick grafts: the row reads the others, unless it has none.
+  const offered = craftTierChoices(family, itemLevel, { mode }).filter((choice) => choice.allowed), plain = mode === "vorax" ? offered.filter((choice) => !isCorrodedTier(choice.tier)) : offered;
+  const allowed = plain.length ? plain : offered;
   if (!allowed.length) {
     const levels = (family?.tiers || []).map((tier) => craftTierRequiredLevel(family, tier, { mode })).filter((level) => level != null);
-    return { tier: null, rangeText: familyRangeText((family?.tiers || []).map((tier) => tier.template)), requiredLevel: levels.length ? Math.min(...levels) : null, familyId: family?.tiers?.[0]?.familyId ?? family?.id };
+    return { tier: null, rangeText: familyRangeText((family?.tiers || []).filter((tier) => !(isGraftTier(tier) && isCorrodedTier(tier))).map((tier) => tier.template)), requiredLevel: levels.length ? Math.min(...levels) : null, familyId: family?.tiers?.[0]?.familyId ?? family?.id };
   }
   // Crafting tops out at T1 (T0 / T0+ come from Affix Upgrade; user request 2026-12-03, "make the default tier T1"): the craftable tiers
   // are T1 and below with a craft weight, else T1 and below, else any weighted tier, else any allowed one.
   const belowT0 = allowed.filter((choice) => tierRank(choice.tier.tier) >= 1), weighted = (list) => list.filter((choice) => Number(choice.tier.weight) > 0);
-  // A Vorax Ultimate affix at 89 grafts at every tier (user-stated rule 2026-12-04): T1 when it has one, else its best tier, T0+ included.
+  // A Vorax Ultimate affix at 89 grafts at every tier (user-stated rule 2026-12-04): T1 when it has one, else its best tier (T0+ is its
+  // corroded form, so only a family with nothing else shows it).
   const everyTier = mode === "vorax" && family?.library === "Ultimate Affix" && !allowed.some((choice) => String(choice.tier.tier) === "1");
   const pool = everyTier ? allowed : [weighted(belowT0), belowT0, weighted(allowed), allowed].find((list) => list.length);
   const craftable = [...pool].sort((a, b) => tierRank(a.tier.tier) - tierRank(b.tier.tier));

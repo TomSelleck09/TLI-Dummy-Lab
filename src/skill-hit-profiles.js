@@ -355,6 +355,8 @@ function buildProfile(definition) {
     parabolicSplit: definition.parabolicSplit || null,
     // Thunderbolt Overload's per-Split-above-N additional damage (record 753715648; src/skill-hit-model.js).
     ...(definition.splitQuantityAdditional ? { splitQuantityAdditional: { ...definition.splitQuantityAdditional } } : {}),
+    // Blazing Bullet's additional damage per Projectile Penetration (record 777825; src/penetration-quantity.js).
+    ...(definition.penetrationAdditional ? { penetrationAdditional: { ...definition.penetrationAdditional } } : {}),
     heldProjectile: definition.heldProjectile || null,
     fervorBonus: definition.fervorBonus || null,
     // A Shadow Strike skill's own Shadow Quantity (Wilt Spike: +1 at max buff stacks; src/skill-hit-model.js shadowState).

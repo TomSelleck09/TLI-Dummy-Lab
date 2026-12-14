@@ -32,7 +32,6 @@ const ASH_DEMOLISHER = { additionalPercent: 215, text: "+215% additional Hit Dam
 // Steep Strike (Slash-Strike skills) and the Whirlwind Lv16 reference run (research/attack-weapon-tests-2026-10-12.md).
 const STEEP_NOTE = "Reference data: \"This skill +20% Steep Strike chance\"; a Steep Strike replaces the Sweep Slash on 20% of attacks (observed: the Whirlwind Lv16 run 2026-10-12 sits between the no-Steep and replacing readings; the extra-hit reading overshoots by 22%). Since 2026-10-14 the share follows the summed chance: own + supports + build-wide lines (src/skill-hit-model.js steepStrikeState).";
 const WHIRLWIND_RUN_NOTE = "Whirlwind Lv16 dummy run 2026-10-12 (Nameless Sword 130 Physical, 1.5 Attack Speed, +100% own: 3 attacks/s): recount 409 flat over 20 s, floating hit 116 = 130 × 179% × 0.5 Physical armour; the panel's Attack DPS 358 = 116.35 × 3 × 1.025 (no Steep Strikes, with crit). The model gives 428 (Steep Strike replacing 20% of sweeps).";
-const BLAZING_PENETRATION = { source: "Blazing Bullet: Projectile Penetration", text: "+7% additional damage for every 1 Projectile Penetration this skill has × the skill's own +2 Penetration = +14% (build-wide Penetration lines are not read)", value: 14 };
 const channelRelease = (note) => ({ kind: "channel-release", note });
 const channel = (note = "channel: one use per attack interval (weapon attack speed scaled); the channel is held at its max stacks (own buffs pre-built)") => ({ kind: "channel", note });
 
@@ -316,10 +315,13 @@ const DEFINITIONS = [
     components: [{ key: "arrow", label: "Blink Arrow", groupId: 710, perUse: 1, ...text("one projectile per use (it always penetrates; the game description's 2 bounces need other enemies)") }],
     notes: ["Blink Arrow: Split 524662, 1 s attack-speed use with a 1 s cooldown; the Movement Speed → Attack Speed line is read in src/skill-hit-model.js (recipe 811059904); its buff is Movement Speed only."] },
   { name: "Blazing Bullet", delivery: "attack-ranged", weaponScaling: { baseTypes: ["Physical"], restriction: restriction("Limited to Bows, Crossbows, Firearms and Cannons") },
+    // "+2 Penetration for this skill" (record 302103) and "+7% additional damage dealt by this skill for every 1 Projectile Penetration(s) this skill
+    // has" (record 777825), both constant over its levels: src/penetration-quantity.js counts every Penetration that reaches the skill.
+    penetrationAdditional: { own: 2, every: 1, percent: 7, recipe: 777825 },
     conversion: convert("Fire"),
     components: [
-      { key: "bomb", label: "Blazing Bomb", groupId: 810, perUse: 1, extraAdditional: [BLAZING_PENETRATION], ...text("one projectile per shot") },
-      { key: "explosion", label: "Blazing Explosion", groupId: 811, perUse: 1, extraAdditional: [BLAZING_PENETRATION], ...text("Reference data: projectiles and their explosion can hit the same enemy; one explosion per shot") }
+      { key: "bomb", label: "Blazing Bomb", groupId: 810, perUse: 1, ...text("one projectile per shot") },
+      { key: "explosion", label: "Blazing Explosion", groupId: 811, perUse: 1, ...text("Reference data: projectiles and their explosion can hit the same enemy; one explosion per shot") }
     ],
     notes: [CONVERSION_NOTE("Blazing Bullet", "Fire")] },
 

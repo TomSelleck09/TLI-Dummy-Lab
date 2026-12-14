@@ -38,7 +38,7 @@
 
 import { CRAFTING_SS14 } from "./data/gear/crafting-ss14.js";
 import { craftAffixesSs13 } from "./data/gear/craft-affixes-ss13.generated.js";
-import { craftTierEligibility } from "./affix-tier-eligibility.js";
+import { craftTierEligibility, isCorrodedTier, isGraftTier } from "./affix-tier-eligibility.js";
 import { solveCraftPlan } from "./crafting-blocking.js";
 
 export const FLAME_ELEMENTIUM = 100300;
@@ -327,6 +327,11 @@ const addInto = (bag, cost) => {
 
 const SIDES = ["prefix", "suffix"];
 
+// Why a corroded tier is no craft target (isCorrodedTier): corrosion raises a finished item's affixes, as the last step.
+export const GRAFT_REASON = "a Vorax legendary line is grafted, not crafted";
+export const CORRODED_TIER_REASON = "T0+ comes only from corrosion, not from Craft or Affix Upgrade";
+export const CORRODED_GRAFT_REASON = "a corroded Vorax legendary line is grafted, then raised by corrosion, not crafted";
+
 /** Reads the crafter's item into targets; see research note §10 for the fields. */
 export function readCraftTargets(item, catalog = craftAffixesSs13) {
   const ids = item?.craftAffixFamilyIds || [];
@@ -339,9 +344,9 @@ export function readCraftTargets(item, catalog = craftAffixesSs13) {
     const family = (catalog?.[item.base]?.[side] || []).find((entry) => entry.id === id);
     const storedTier = String(tiers[index] ?? "");
     const label = family?.label || id;
-    if (item?.craftAffixLegendary?.[index] || storedTier === "L") { notCraftable.push({ index, id, label, reason: "a Vorax legendary line is grafted, not crafted" }); return; }
+    if (item?.craftAffixLegendary?.[index] || isGraftTier(storedTier)) { notCraftable.push({ index, id, label, reason: isCorrodedTier(storedTier) ? CORRODED_GRAFT_REASON : GRAFT_REASON }); return; }
+    if (isCorrodedTier(storedTier)) { notCraftable.push({ index, id, label, reason: CORRODED_TIER_REASON }); return; }
     if (!family) { notCraftable.push({ index, id, label, reason: `not in the craft pool of ${item?.base}` }); return; }
-    if (storedTier === "0+") { notCraftable.push({ index, id, label, reason: "T0+ is not reachable by Craft or Affix Upgrade (corrosion only, open Q10)" }); return; }
     // T8 and T9 roll only on dropped gear (no craft weight; src/craft-affix-catalog.js): never a craft target.
     if (/^(?:[89]|1\d)$/.test(storedTier)) { notCraftable.push({ index, id, label, reason: "drop only" }); return; }
     const tierNumber = storedTier === "0" ? 0 : Number(storedTier);

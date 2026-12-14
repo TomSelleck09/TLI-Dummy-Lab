@@ -161,7 +161,7 @@ import { itemCardRarity, usesVoraxCard } from "./graft-legendaries.js";
 import { upgradeLegacyCapturedCorrosion } from "./legacy-corrosion-migration.js";
 import { corrosionEditorChoice, corrosionEntryRanges, corrosionEntryValues, corrosionPoolForItem, matchCorrosionEntry } from "./corrosion-implicit-options.js";
 import { legendaryCardEditState, legendaryCardLineEdit, legendaryItemFromCardEdit, resolveModifierRolls } from "./legendary-card-edit.js";
-import { legendariesByType, legendaryItemType, legendaryListView, legendaryTypeGroups } from "./legendary-list.js";
+import { legendariesByType, legendaryItemType, legendaryKind, legendaryListView, legendaryTypeGroups, legendaryTypePicture } from "./legendary-list.js";
 import { legendaryMatchesSearch } from "./legendary-search.js";
 import { AEMBER_MAX_LINES, AEMBER_SOURCE, FIRST_AEMBER_ID, aemberPool, aemberTransformTargets, canAddAemberLine, craftTransformedAember, isAemberItem, isFirstAember, isTransformedAember, legendaryGameBase } from "./first-aember.js";
 import { installPageScale, pageZoom, toPagePx } from "./page-scale.js";
@@ -3637,14 +3637,17 @@ function applyLegendaryChoice(body,choice){
 // all of them under type headings. Only the list is drawn again, so typing keeps the search box as it is.
 let legendaryListType="", legendaryListScroll=0, legendaryTypesScroll=0;
 const legendaryScroller=()=>$(phoneQuery?.matches?"#equipment-crafter-body":"#equipment-crafter-body [data-legendary-list] :is(.hero-selector-grid,.legendary-results)");
+// A list type's name: the game's own, else the planner's word for the merged ones (Helmet, Boots). "Armor" the stat has another Chinese word.
+const legendaryTypeName=(type)=>{ const shown=displayGameText("itemType",type); return escapeHtml(shown===type?t(type):shown); };
+const legendaryCardName=(group)=>escapeHtml(group.key==="armor"?t("Armor (gear)").replace(" (gear)",""):t(group.name));
 const legendaryTypeCards=()=>legendaryTypeGroups(legendaryGearSs13,craftItemTypes,TWO_HANDED_WEAPON_TYPES);
 function legendaryTile(entry){ return `<button type="button" class="legendary-choice${usesVoraxCard(entry)?" graft-legendary":""}" data-legendary-id="${entry.id}"><img src="${entry.icon}" alt=""><span><strong>${gameName("legendary",entry.name)}</strong><small>${gameName("itemType",legendaryItemType(entry))} · Lv.${entry.level}${entry.variant?` · ${escapeHtml(t(entry.variant))}`:""}</small></span></button>`; }
 function renderLegendaryList(scroll=0){
   const list=$("#equipment-crafter-body [data-legendary-list]"); if(!list)return;
-  const groups=legendaryTypeCards(), view=legendaryListView(equipmentSearch,legendaryListType), shown=view==="search"?legendaryGearSs13.filter((entry)=>legendaryMatchesSearch(entry,equipmentSearch,legendarySearchDeps)):view==="type"?legendaryGearSs13.filter((entry)=>legendaryItemType(entry)===legendaryListType):legendaryGearSs13;
-  const heading=(type,count,back="")=>`<h3 class="legendary-type-heading">${back}<span>${gameName("itemType",type)}</span><small>${count}</small></h3>`;
+  const groups=legendaryTypeCards(), view=legendaryListView(equipmentSearch,legendaryListType), shown=view==="search"?legendaryGearSs13.filter((entry)=>legendaryMatchesSearch(entry,equipmentSearch,legendarySearchDeps)):view==="type"?legendaryGearSs13.filter((entry)=>legendaryKind(entry)===legendaryListType):legendaryGearSs13;
+  const heading=(type,count,back="")=>`<h3 class="legendary-type-heading">${back}<span>${legendaryTypeName(type)}</span><small>${count}</small></h3>`;
   list.dataset.legendaryList=view;
-  list.innerHTML=view==="types"?`<div class="legendary-type-view"><div class="hero-selector-grid">${groups.map((group)=>`<section class="hero-select-group" data-type-group="${group.key}" role="group" aria-label="${escapeHtml(t(group.name))}"><h3 class="hero-select-group-name">${escapeHtml(t(group.name))}</h3><div class="hero-select-loadouts">${group.types.map(({type,count})=>`<button type="button" class="hero-loadout-tile" data-legendary-type="${escapeHtml(type)}"><img src="${escapeHtml(craftTypeIcon(rareBasesForType(type)))}" alt=""><small>${gameName("itemType",type)}</small><b>${count}</b></button>`).join("")}</div></section>`).join("")}</div></div>`
+  list.innerHTML=view==="types"?`<div class="legendary-type-view"><div class="hero-selector-grid">${groups.map((group)=>`<section class="hero-select-group" data-type-group="${group.key}" role="group" aria-label="${legendaryCardName(group)}"><h3 class="hero-select-group-name">${legendaryCardName(group)}</h3><div class="hero-select-loadouts">${group.types.map(({type,count})=>`<button type="button" class="hero-loadout-tile" data-legendary-type="${escapeHtml(type)}"><img src="${escapeHtml(legendaryTypePicture(legendaryGearSs13,type)?.icon||"")}" alt=""><small>${legendaryTypeName(type)}</small><b>${count}</b></button>`).join("")}</div></section>`).join("")}</div></div>`
     :view==="type"?`${heading(legendaryListType,shown.length,`<button type="button" data-legendary-types><span aria-hidden="true">‹</span> ${t("All types")}</button>`)}<div class="legendary-results">${shown.map(legendaryTile).join("")}</div>`
     :shown.length?`<div class="legendary-results">${legendariesByType(shown,groups).map((section)=>heading(section.type,section.entries.length)+section.entries.map(legendaryTile).join("")).join("")}</div>`:`<p class="hero-selector-empty">${t("No legendaries match that search.")}</p>`;
   $("#equipment-crafter-body [data-legendary-count]").textContent=t("{count} legendary gear available",{count:shown.length});
@@ -3728,7 +3731,7 @@ function legendaryCardEditFallback(item){
 function openLegendaryCardEditor(item){
   const ready=legendaryCardEditFallback(item); if(typeof ready==="string"){ if(item?.rarity==="legendary")console.info(`Legendary edit: the old editor for ${item.name}: ${ready}`); return false; }
   const {source,state}=ready, aember=isAemberItem(item);
-  editingCraftItemId=item.id; equipmentCraftMode="legendary"; equipmentSearch=""; legendaryListType=legendaryItemType(source); legendaryTypesScroll=0;
+  editingCraftItemId=item.id; equipmentCraftMode="legendary"; equipmentSearch=""; legendaryListType=legendaryKind(source); legendaryTypesScroll=0;
   selectedLegendaryIndex=legendaryGearSs13.indexOf(source); selectedLegendaryBase=defaultBaseForItem(item);
   selectedLegendaryBeltBlendId=item.beltBlendId||""; selectedLegendaryTowerSequenceId=item.towerSequenceId||"";
   selectedLegendaryCorrodedModifiers=new Set(state.corroded); selectedLegendaryPlaceholderChoices=new Map(state.placeholderChoices); selectedLegendaryTierChoices=new Map(state.tierChoices); selectedFolkloreRingOption=state.ring;

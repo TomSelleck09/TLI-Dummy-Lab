@@ -12,11 +12,13 @@ const intro = {
   requested: "Recovery tools for your saved builds. Your builds are safe."
 };
 
-// Reload without ?recover so the next load is a normal start.
-function reloadPlanner() {
+// Reload without ?recover so the next load is a normal start. The address is changed first, then loaded again: location.replace to an
+// address with a # that is otherwise the same only jumps to the # and loads nothing, so the button did nothing on "…/#gear".
+export function reloadPlanner({ location = globalThis.location, history = globalThis.history } = {}) {
   const url = new URL(location.href);
   url.searchParams.delete("recover");
-  location.replace(url.toString());
+  if (url.href !== location.href) history.replaceState(null, "", url.href);
+  location.reload();
 }
 
 export function renderRecoveryScreen({ reason = "unfinished", error = null } = {}) {

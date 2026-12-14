@@ -215,17 +215,15 @@
   #hero-selector:not(#_) .hero-select-loadouts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;justify-content:stretch}
   #hero-selector:not(#_) .hero-loadout-tile{width:100%;min-width:0}
   #equipment-crafter:not(#_) .legendary-craft-layout{display:block;height:auto;padding:0 12px 12px}
-  /* Craft Legendary's types as #craft-item-picker's above: one group a row. The dialog's body scrolls, not the list. */
+  /* Craft Legendary's types: one card a row, three tiles a line. The dialog's body scrolls, not the list. */
   #equipment-crafter:not(#_) .legendary-craft-layout>section{display:block;padding:10px 0 0}
-  #equipment-crafter:not(#_) :is(.legendary-list,.legendary-type-view){display:block}
-  #equipment-crafter:not(#_) .legendary-type-view .hero-selector-grid{grid-auto-rows:max-content;grid-template-columns:minmax(0,1fr);overflow:visible;gap:10px}
+  #equipment-crafter:not(#_) :is(.legendary-list,.legendary-type-view){display:block;container-type:normal}
+  #equipment-crafter:not(#_) .legendary-type-view .hero-selector-grid{grid-template-rows:none;grid-auto-rows:max-content;grid-template-columns:minmax(0,1fr);height:auto;overflow:visible;gap:10px}
   #equipment-crafter:not(#_) .legendary-list .legendary-results{overflow:visible;grid-template-columns:minmax(0,1fr)}
   #equipment-crafter:not(#_) .legendary-type-view .hero-select-group{grid-column:1/-1;--type-tiles:3;padding:7px 8px 9px}
-  #equipment-crafter:not(#_) .legendary-type-view .hero-select-group[data-type-group="accessories"]{--type-tiles:4}
-  #equipment-crafter:not(#_) .legendary-type-view .hero-select-group:is([data-type-group="one-handed"],[data-type-group="two-handed"]){--type-tiles:5}
-  #equipment-crafter:not(#_) .legendary-type-view .hero-select-loadouts.hero-select-loadouts{grid-template-columns:repeat(var(--type-tiles),minmax(0,88px))}
+  #equipment-crafter:not(#_) .legendary-type-view .hero-select-loadouts.hero-select-loadouts{grid-template-columns:repeat(var(--type-tiles),minmax(0,1fr));grid-template-rows:none;grid-auto-flow:row}
   #equipment-crafter:not(#_) .legendary-type-view .hero-loadout-tile{width:100%;padding:6px 1px}
-  #equipment-crafter:not(#_) .legendary-type-view .hero-loadout-tile img{width:52px;height:52px}
+  #equipment-crafter:not(#_) .legendary-type-view .hero-loadout-tile img{flex:none;width:72px;height:72px}
   #equipment-crafter:not(#_) .legendary-type-view .hero-loadout-tile :is(small,b){font-size:12px}
   #equipment-crafter:not(#_) .legendary-type-view .hero-loadout-tile small{-webkit-line-clamp:3}
   #equipment-crafter:not(#_) .legendary-type-heading button{height:44px;padding:0 14px;font-size:14px}

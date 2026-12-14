@@ -1261,6 +1261,7 @@ export const ZH_CN = Object.freeze({
   "No base items match that search.": "没有符合搜索的基底物品。",
   "No legendaries match that search.": "没有符合搜索的传奇装备。",
   "All types": "全部类型",
+  "Armor (gear)": "防具",
   "Accessories": "饰品",
   "Item level {level}": "物品等级 {level}",
   "+ Add corrosion implicit": "+ 添加侵蚀基础词缀",

@@ -1,5 +1,5 @@
 import { buildWideAilmentBlock } from "./ailment-blocks.js";
-import { shadowNumbedChance } from "./numbed-stacks.js";
+import { areaNumbed, shadowNumbedChance } from "./numbed-stacks.js";
 import { normalizePercentageText } from "./percentage-text.js";
 import { supportProgressionSs13 } from "./data/skills/support-progression-ss13.generated.js";
 import { collectAilmentTypedSources, collectDamagingAilmentChance } from "./ailment-model.js";
@@ -113,7 +113,7 @@ function dealsHitDamage(setup, type, modifierTexts, { conversion = true } = {}) 
 // `dealtBySetup` (2026-11-05, Rosa build audit gap 1): the damage types each modeled hit really deals (Map setupKey → types, the hit pass's
 // parts with damage), read in place of the tag / added-line guess for that setup: a Physical-tagged Attack with an all-Elemental weapon
 // deals Hit Fire, Cold and Lightning Damage (High Voltage, Glacial Freeze).
-export function collectEnemyAilments({ setups = [], activeNames = new Set(), modifierTexts = [], mainName = "Scorching Beam", applierNames = [], auraChance = null, minionTypes = [], ownHits = null, ownDamage = null, dealtBySetup = null, scopedLinesFor = null } = {}) {
+export function collectEnemyAilments({ cursedAilments = [], setups = [], activeNames = new Set(), modifierTexts = [], mainName = "Scorching Beam", applierNames = [], auraChance = null, minionTypes = [], ownHits = null, ownDamage = null, dealtBySetup = null, scopedLinesFor = null } = {}) {
   const deals = (setup, type) => dealtBySetup?.has?.(setup.setupKey) ? dealtBySetup.get(setup.setupKey).includes(type) : dealsHitDamage(setup, type, modifierTexts);
   const types = new Map();
   const set = createUnitBuffSet("dummy");
@@ -154,6 +154,11 @@ export function collectEnemyAilments({ setups = [], activeNames = new Set(), mod
   for (const key of ["ignite", "trauma", "wilt"]) {
     const typed = typedByKey[key];
     const buildChance = typed.chance.reduce((sum, line) => sum + line.value, 0) + genericChance + (key === "ignite" ? Number(auraChance?.ignite) || 0 : 0) + recipeValue("chance", key);
+    // A curse's chance for the dummy to be inflicted (src/curse-model.js CURSE_AILMENT_CHANCE) sits in the same roll: the base damage alone inflicts then.
+    if (cursedAilments.includes(key) && buildChance <= 0 && buildChance > -10 && mainActive && (typed.base.length || (typed.flatBase.length && hasAddedFlat) || recipeValue("base", key) > 0) && inflicters.some((setup) => skillOwn(setup, key).chance > -Infinity)) {
+      add(key[0].toUpperCase() + key.slice(1), true, typed.base[0]?.source ?? recipeSource("base", key), `Base damage, and the curse on the dummy's chance to be ${key === "ignite" ? "Ignited" : key === "trauma" ? "Traumatized" : "Wilted"}`);
+      continue;
+    }
     const flatBaseOk = typed.flatBase.length && hasAddedFlat;
     const own = inflicters.map((setup) => ({ setup, ...skillOwn(setup, key) })).filter((item) => item.chance > -Infinity && buildChance + item.chance > 0 && (typed.base.length || flatBaseOk || recipeValue("base", key) > 0 || item.base));
     const ownBest = own.find((item) => item.chance > 0 || item.base);
@@ -177,6 +182,9 @@ export function collectEnemyAilments({ setups = [], activeNames = new Set(), mod
       // Thunder Focus: Tremor (chunk 8; recipe 867336064: node 347 Numbed on hit) and Voltaic Ripple: Jolt (recipe 676191232: Numbed when Reaping, while the skill lasts).
       if (/the supported skill inflicts \d+ additional stack\(s\) of Numbed on hit/i.test(supportText(support)) && setup.enabled !== false) add("Numbed", false, `${setup.name}: ${support.name}`, `${setup.name}'s hits inflict Numbed`);
       if (/While the supported skill lasts, inflicts \d+ stack\(s\) of Numbed when Reaping/i.test(supportText(support)) && setup.enabled !== false && modifierTexts.some((line) => /\bReaps? [\d.]+ ?s\b/i.test(String(line.text)))) add("Numbed", false, `${setup.name}: ${support.name}`, "the build Reaps while the Terra lasts");
+      // Thundercloud: Thunderous Blow (Noble) (record 502121024; buff effects census item 3, 2026-12-13): your hits inflict Numbed while you stand in the cloud.
+      const cloud = areaNumbed(supportText(support));
+      if (cloud && setup.enabled !== false) add("Numbed", false, `${setup.name}: ${support.name}`, `you stand in ${setup.name}'s area (best case): your hits inflict ${cloud.stacks} stacks of Numbed every ${cloud.intervalSeconds} s (game affix 502121024)`);
       // Thunder Spike: Numb (Magnificent) (record 705160704: node 347 on each hit of the supported skill's Shadows, a chance each; Rosa bug report
       // check 2026-12-07): a Numbed source; its layers are rated by the Shadows' landings (src/planner.js resolveNumbedHeld, src/numbed-stacks.js).
       const shadowNumb = shadowNumbedChance(supportText(support));

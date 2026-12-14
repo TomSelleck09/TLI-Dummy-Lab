@@ -6,6 +6,7 @@ import { TARTARUS_SKILL_TIERS, normalizeTartarusAffixes, tartarusAffixById, tart
 import { REAP_TICK_SECONDS } from "./reaping-model.js";
 import { ailmentDefinitions } from "./ailment-model.js";
 import { followerPathMode, followerRecipe, followerRecipeMatch, followerRecipeNumber } from "./recipe-follower-layers.js";
+import { refreshTimeline } from "./blessing-layers.js";
 import { enemyBuffSet, ownCombatHeld } from "./unit-buff-set.js";
 import { MAX_RESISTANCE_DEFAULT_PERCENT } from "./game-attribute-defaults.js";
 // Your held buffs (Fervor, Hasten, Profane, Aggression) from your unit buff set (W9 step 2), else the combat pass's `buffs` (TLI_BUFF_SET=off).
@@ -521,8 +522,8 @@ export function followerRingTimeline(entries, seconds = 720) {
 //   - buff 11990 is added only at an Origin Fearless Warcry cast (Split 912661 event `fire`, 5 s × the skill's Duration factor: 6.5 s with Extended
 //     Duration), on the units its friendly search reaches (you); its value is l0 × 6% × GetEffectScale, refreshed live (RefreshValueChange on l0);
 //   - l0 = GetBuffStack(11991) on filter target [12], read as the buff's source, the follower (inferred);
-//   - counter 11991: +1 per Warcry the follower casts (affix 11557221: 1000069 on [6000040] on the follower), each its own record-literal 5.3 s
-//     (node 374, GetEffectScale × 53/10, read flat: inferred), cap 6, the oldest replaced (subtype 1, stack mode 1). Added at the fire point.
+//   - counter 11991: +1 per Warcry the follower casts (affix 11557221: 1000069 on [6000040] on the follower), each for a record-literal 5.3 s
+//     (node 374, GetEffectScale × 53/10, read flat: inferred), cap 6, each renewing every stack (its refresh rule 1, research/blessing-refresh-recheck-2026-12-13.md). Added at the fire point.
 // Your Warcries never add to it (client 0x142417e30: use events go up, never down; proven). Open question follower-fearless-warcry-counter.
 export const ORIGIN_FEARLESS_WARCRY = Object.freeze({ skill: "Origin Tartarus: Fearless Warcry", buff: 11990, counterBuff: 11991, counterAffix: 11557221, counterSeconds: 5.3, counterCap: 6, buffBaseSeconds: 5, hastyHowlModifier: 776000042, hastyHowlAffix: 2787709, hastyHowlLabel: 3100671, hastyHowlBuff: 11992, hastyHowlBuffAffix: 14233589 });
 export const HASTY_HOWL_LINE = /^This skill will grant \+(\d+(?:\.\d+)?)% Warcry Effect to allies for every time a Warcry Skill was cast recently\. Stacks up to (\d+) times$/i;
@@ -539,9 +540,9 @@ export function originFearlessTimeline(cadence, { counterSeconds = ORIGIN_FEARLE
   const buffSeconds = (durationLine(entries[index].skill) || ORIGIN_FEARLESS_WARCRY.buffBaseSeconds) * (entries[index].durationFactor || 1);
   // Fires in (t − span, t] (with a float tolerance, as the research simulation).
   const countIn = (list, t, span) => upperBound(list, t + TIMELINE_EPS) - upperBound(list, t - span + TIMELINE_EPS);
-  const stacksAt = (t) => Math.min(cap, countIn(warFires, t, counterSeconds));
+  const counter = refreshTimeline(warFires, { durationSeconds: counterSeconds, maxStacks: cap }), stacksAt = counter.stacksAt;
   const heldAt = (t) => countIn(fearFires, t, buffSeconds) > 0 ? 1 : 0;
-  const edgesIn = (from, to) => [...new Set([...warFires, ...warFires.map((at) => at + counterSeconds), ...fearFires, ...fearFires.map((at) => at + buffSeconds)].filter((at) => at > from && at < to).map((at) => Math.round(at * 1e9) / 1e9))].sort((a, b) => a - b);
+  const edgesIn = (from, to) => [...new Set([...warFires, ...counter.ends, ...fearFires, ...fearFires.map((at) => at + buffSeconds)].filter((at) => at > from && at < to).map((at) => Math.round(at * 1e9) / 1e9))].sort((a, b) => a - b);
   // A piecewise-constant level of the two: its segments over [from, to), each evaluated at its midpoint.
   const segments = (level, from, to) => { const edges = [from, ...edgesIn(from, to), to], out = []; for (let i = 1; i < edges.length; i += 1) if (edges[i] > edges[i - 1]) out.push([edges[i - 1], edges[i], level((edges[i - 1] + edges[i]) / 2)]); return out; };
   const timeAverage = (level, from = STEADY_FROM, to = STEADY_TO) => segments(level, from, to).reduce((sum, [a, b, v]) => sum + (b - a) * v, 0) / (to - from);
@@ -571,8 +572,10 @@ export function followerHastyHowl(selection, requestedConditions = {}) {
     for (let k = Math.max(0, Math.ceil((STEADY_FROM - first) / period)); first + k * period < STEADY_TO; k += 1) { sum += incrementAt(first + k * period); count += 1; }
     return count ? sum / count : 0;
   };
-  const text = `Hasty Howl (follower): +${perStackPercent}% Warcry Effect per follower Warcry in the last ${timeline.counterSeconds} s (counter 11991, up to ${cap}) while buff 11992 is up (${round(timeline.buffSeconds)} s from each Origin Fearless Warcry cast, every ${round(timeline.entry.periodSeconds)} s on the ring)`;
-  return { perStackPercent, cap, counterSeconds: timeline.counterSeconds, buffSeconds: timeline.buffSeconds, incrementAt, meanAtCasts, text };
+  const text = `Hasty Howl (follower): +${perStackPercent}% Warcry Effect per follower Warcry on counter 11991 (each renews it for ${timeline.counterSeconds} s, up to ${cap}) while buff 11992 is up (${round(timeline.buffSeconds)} s from each Origin Fearless Warcry cast, every ${round(timeline.entry.periodSeconds)} s on the ring)`;
+  // What incrementAt depends on, for a reader that keeps its results (src/demolisher-events.js).
+  const signature = JSON.stringify([perStackPercent, cap, "renewed", timeline.counterSeconds, timeline.buffSeconds, timeline.warFires, timeline.fearFires]);
+  return { perStackPercent, cap, counterSeconds: timeline.counterSeconds, buffSeconds: timeline.buffSeconds, incrementAt, meanAtCasts, text, signature };
 }
 
 // The part for one derived line: a factor (1 + 100% × level) relative to the sustained level, on `type` (null: all) and `reach`.
@@ -586,7 +589,7 @@ const durationLine = (skill) => Number(skill?.lines.join("\n").match(/^Lasts (\d
 
 // ---- Amplification: Charging Armor (a defence on you; Rosa bug report check 2026-12-07, item 4) ------------------------------------------
 // config_modifier 776000040 (record 458717): label 3100681 on the follower's skill; its Split (143981 on Shadow Dash) adds buff 12141 to you at
-// each cast after that label. config_char_buff 12141: subtype 1 (each instance its own timer), cap 5, stack mode 1 (the oldest goes), tag 5100310,
+// each cast after that label. config_char_buff 12141: subtype 1, cap 5, stack mode 1, refresh rule 1 (each add renews every instance), tag 5100310,
 // affix 101010118 = attr 5720 mod 4, −3 (each instance its own additional factor). Held instances on the ring's real cast times (followerRingTimeline),
 // one per cast at its fire point for the line's 4 s (the Split's one add per cast and the record's default duration read flat: inferred), time
 // averaged as (1 − 3%)^n over the steady window. A defence only: Effective HP reads it (src/effective-hp.js), no damage figure.
@@ -599,19 +602,48 @@ export function followerChargingArmor(selection) {
   if (index < 0 || !(entries[index].castsPerSecond > 0)) return null;
   const [, perCast, percent, seconds, cap] = clean(entries[index].skill.affixLines.find((text) => CHARGING_ARMOR_LINE.test(clean(text)))).match(CHARGING_ARMOR_LINE).map(Number);
   const fires = followerRingTimeline(entries, TIMELINE_SECONDS).filter((event) => event.index === index).map((event) => event.fire).sort((a, b) => a - b);
-  // A piecewise-constant count of instances alive: each fire adds `perCast` for `seconds`, capped (the oldest replaced).
-  const edges = [...new Set([STEADY_FROM, STEADY_TO, ...fires, ...fires.map((at) => at + seconds)].filter((at) => at >= STEADY_FROM && at <= STEADY_TO).map((at) => Math.round(at * 1e9) / 1e9))].sort((a, b) => a - b);
+  // A piecewise-constant count of instances alive: each fire adds `perCast`, capped, renewing them all for `seconds`.
+  const held = refreshTimeline(fires, { durationSeconds: seconds, maxStacks: cap, stacks: perCast });
+  const edges = [...new Set([STEADY_FROM, STEADY_TO, ...fires, ...held.ends].filter((at) => at >= STEADY_FROM && at <= STEADY_TO).map((at) => Math.round(at * 1e9) / 1e9))].sort((a, b) => a - b);
   let factorSum = 0, instanceSum = 0;
   for (let i = 1; i < edges.length; i += 1) {
     const mid = (edges[i - 1] + edges[i]) / 2, width = edges[i] - edges[i - 1];
-    const alive = Math.min(cap, perCast * (upperBound(fires, mid) - upperBound(fires, mid - seconds)));
+    const alive = held.stacksAt(mid);
     factorSum += width * (1 + percent / 100) ** alive;
     instanceSum += width * alive;
   }
   const span = STEADY_TO - STEADY_FROM, factor = factorSum / span, meanInstances = instanceSum / span;
   const name = entries[index].name;
   return { source: `Follower: ${name} (Amplification: Charging Armor)`, skill: name, perInstancePercent: percent, seconds, cap, castsPerSecond: round(entries[index].castsPerSecond), meanInstances: round(meanInstances), factor: round(factor), percent: round((factor - 1) * 100),
-    text: `${percent}% additional damage taken per instance of buff 12141 (each its own ${seconds} s, up to ${cap}): one per ${name} cast on the follower's ring (${round(entries[index].castsPerSecond)} a second), ${round(meanInstances)} held on average, ×${round(factor)} time-averaged` };
+    text: `${percent}% additional damage taken per instance of buff 12141 (each cast renews them all for ${seconds} s, up to ${cap}): one per ${name} cast on the follower's ring (${round(entries[index].castsPerSecond)} a second), ${round(meanInstances)} held on average, ×${round(factor)} time-averaged` };
+}
+
+// ---- Recovery buffs on you (buff effects census item 18, 2026-12-13) ------------------------------------------------------------------------
+// Resurrection Warcry's buff 12060 (8666277: field 2010220 Life Regain +12; 10429621: attribute 1320 Life Regain Interval mod 4, −12%) and Life Tonic's
+// 12120 (101010431: attribute 1004, +3% of Max Life a second), both × GetEffectScale (a Warcry's: the follower's Warcry Effect), for the skill's own
+// "Lasts N s" × its Duration from each cast on the ring. Read by the Life balance (src/life-balance.js lifeBalanceBuffs).
+const RECOVERY_LINES = [[/^\+(\d+(?:\.\d+)?)% Life Regain for allies$/i, "regainPercent"], [/^-(\d+(?:\.\d+)?)% additional Life Regain Interval$/i, "interval"], [/^Restores (\d+(?:\.\d+)?)% Max Life per second while the skill lasts$/i, "regenerationPercent"]];
+export function followerRecoveryBuffs(selection) {
+  const entries = [...(followerCadence(selection)?.values?.() || [])];
+  return entries.flatMap((entry, index) => {
+    const read = Object.fromEntries((entry.skill?.lines || []).flatMap((text) => RECOVERY_LINES.flatMap(([pattern, key]) => { const match = clean(text).match(pattern); return match ? [[key, Number(match[1])]] : []; })));
+    const seconds = (durationLine(entry.skill) || 0) * (entry.durationFactor || 1);
+    if (!Object.keys(read).length || !(entry.castsPerSecond > 0) || !(seconds > 0)) return [];
+    const scale = (entry.skill.tags || []).includes("Warcry") ? warcryEffectFactor(selection) + ownWarcryEffectPercent(entry) / 100 : 1;
+    const fires = followerRingTimeline(entries, TIMELINE_SECONDS).filter((event) => event.index === index).map((event) => event.fire).sort((a, b) => a - b);
+    const parts = { regainPercent: (read.regainPercent || 0) * scale, intervalFactor: 1 - (read.interval || 0) * scale / 100, regenerationPercent: (read.regenerationPercent || 0) * scale };
+    return [{ source: `Follower: ${entry.name}`, ...parts, uptime: Math.min(1, seconds * entry.castsPerSecond), heldAt: (time) => { const last = upperBound(fires, time + TIMELINE_EPS) - 1; return last >= 0 && time < fires[last] + seconds - TIMELINE_EPS; },
+      text: [parts.regainPercent ? `+${round(parts.regainPercent)}% Life Regain` : null, parts.intervalFactor !== 1 ? `${round((parts.intervalFactor - 1) * 100)}% additional Life Regain Interval` : null, parts.regenerationPercent ? `+${round(parts.regenerationPercent)}% of Max Life a second` : null].filter(Boolean).join(", ") + ` for ${round(seconds)} s a cast` }];
+  });
+}
+
+/** Those lines' badge on a build whose Life balance takes them (they read No DPS effect elsewhere: Life has no other damage reader here). */
+export function settleFollowerRecoveryBadges(lines = [], balance = null) {
+  for (const buff of balance?.settled ? balance.buffs || [] : []) for (const line of lines) {
+    if (buff.source !== `Follower: ${line.skill}` || !RECOVERY_LINES.some(([pattern]) => pattern.test(clean(line.text)))) continue;
+    line.status = "In calc";
+    line.reason = `in your Life balance: ${buff.text} (${round(buff.uptime * 100)}% of the time); your consumes and "Life lost" lines read the Life it settles at (${balance.useWeightedLifePercent}%)`;
+  }
 }
 
 // ---- Origin Ice Shot's Projectile Amplification (game records, 2026-11-11; the followerIceShot buff below) --------------------
@@ -1296,8 +1328,8 @@ export const FOLLOWER_BUFFS = [
   },
   {
     // Shadow Dash's debuff: "+10% additional damage taken. Lasts 4s. Stacks up to 5 times." Read: the stacks share one duration
-    // that each cast refreshes (Mystic Spread's keyword says when stacks keep their own durations, so a stack without that note
-    // shares one; provisional). Cast every period P ≤ 4 s: the stacks ramp to 5 (one per cast from t = 0 on the clean dummy)
+    // that each cast refreshes (buff 12140, refresh rule 1), and multiply, 1.10^stacks: the value is in the buff's first effect list, one
+    // write a stack (research/buff-stack-form-trace-2026-12-13.md, client, proven; added until then, +50% for the ×1.6105 of 5). Cast every period P ≤ 4 s: the stacks ramp to 5 (one per cast from t = 0 on the clean dummy)
     // and stay; P > 4 s: one stack for 4 s of every P.
     id: "followerShadowDash", skill: "Origin Tartarus: Shadow Dash", label: "Shadow Dash: damage taken", target: "enemy", needsNear: false, engine: "all",
     pattern: /: \+(\d+(?:\.\d+)?)% additional damage taken\. Lasts (\d+(?:\.\d+)?) ?s\. Stacks up to (\d+) times\.?$/i,
@@ -1307,12 +1339,13 @@ export const FOLLOWER_BUFFS = [
       if (!(entry?.castsPerSecond > 0)) return { inactive: "the follower never casts it" };
       if (period <= duration) {
         // R1 remainder (2026-11-22): one stack per cast from the dash's first cast on the ring (castSteps; was from t = 0).
-        return { text: `+${round(perStack * max)}% additional damage taken`, origin: "derived", parts: [stepsPart(castSteps([entry], { cap: max, value: (stacks) => perStack * stacks / 100, sustained: round(perStack * max) / 100 }))].filter(Boolean), summary: `${max} stacks × ${perStack}% = +${round(perStack * max)}% additional damage taken: ${cadenceText(entry)} refreshes the ${duration} s debuff before it ends; one stack per cast from its first cast on the clean dummy (${max} after ${round((max - 1) * period)} s more)` };
+        const valueAt = (stacks) => (1 + perStack / 100) ** stacks - 1, value = round(valueAt(max) * 100);
+        return { text: `+${value}% additional damage taken`, origin: "derived", parts: [stepsPart(castSteps([entry], { cap: max, value: valueAt, sustained: value / 100 }))].filter(Boolean), summary: `${max} stacks of +${perStack}%, multiplied = +${value}% additional damage taken: ${cadenceText(entry)} refreshes the ${duration} s debuff before it ends; one stack per cast from its first cast on the clean dummy (${max} after ${round((max - 1) * period)} s more)` };
       }
       const uptime = duration / period;
       return { text: `+${round(perStack * uptime)}% additional damage taken`, origin: "derived", parts: [{ type: null, reach: "all", percent: perStack, schedule: { kind: "periodic", durationSeconds: duration, periodSeconds: period, startSeconds: Math.max(0, Number(entry.firstUseSeconds) || 0) } }], summary: `1 stack of +${perStack}% for ${duration} s per cast, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime` };
     },
-    reason: "best case: the follower dashes through the dummy on cooldown; every damage you deal takes it (provisional: shared, refreshed stack duration)"
+    reason: "best case: the follower dashes through the dummy on cooldown; every damage you deal takes it, one factor per stack"
   },
   {
     // Scorching Pulse: "+30% Reaping Duration for the Follower and allies for each Reaping dealt recently. Stacks up to 10"
@@ -1387,7 +1420,7 @@ export const FOLLOWER_BUFFS = [
   {
     // Origin Fearless Warcry: "+6% additional Attack Damage and Ailment Damage dealt by attacks for allies for each Warcry Skill
     // cast. Stacks up to 6 times. Lasts 5s." Records (user decision 2026-12-02; research/hasty-howl-2026-12-02.md §7): buff 11990 is added only at
-    // an Origin Fearless cast (5 s × Duration), and reads the follower's counter 11991 live (+1 per follower Warcry, each its own 5.3 s, cap 6);
+    // an Origin Fearless cast (5 s × Duration), and reads the follower's counter 11991 live (+1 per follower Warcry, each renewing it for 5.3 s, cap 6);
     // so the value is the ring's time average of stacks × held (originFearlessTimeline), not min(6, rate × duration) at uptime 1, and the windows
     // and the loop read that level on the ring's own cast times. The attack-Ailment half is not read.
     id: "followerFearlessWarcryOrigin", skill: "Origin Tartarus: Fearless Warcry", label: "Origin Fearless Warcry: Attack Damage", target: "self", positionInferred: true, engine: "attack",
@@ -1401,7 +1434,7 @@ export const FOLLOWER_BUFFS = [
       const perStack = Number(match[1]) * effect, value = round(perStack * stacks);
       const schedule = { kind: "steps", points: timeline.steps((t) => perStack * timeline.ownStacksAt(t) / 100), sustained: value / 100 };
       const uptime = timeline.timeAverage(timeline.heldAt);
-      return { stepParts: [stepsPart(schedule)].filter(Boolean), text: `+${value}% additional Attack Damage`, origin: "buff", summary: `buff 11990 up ${round(uptime * 100)}% of the time (${round(timeline.buffSeconds)} s from each Origin Fearless Warcry cast, ${cadenceText(timeline.entry)}), reading the follower's Warcries in the last ${timeline.counterSeconds} s (counter 11991, each its own timer, up to ${timeline.cap}): ${round(stacks)} stacks × held on average × ${round(perStack)}% = +${value}% additional Attack Damage; its attack Ailment Damage half is not read` };
+      return { stepParts: [stepsPart(schedule)].filter(Boolean), text: `+${value}% additional Attack Damage`, origin: "buff", summary: `buff 11990 up ${round(uptime * 100)}% of the time (${round(timeline.buffSeconds)} s from each Origin Fearless Warcry cast, ${cadenceText(timeline.entry)}), reading the follower's Warcries on counter 11991 (each renews it for ${timeline.counterSeconds} s, up to ${timeline.cap}): ${round(stacks)} stacks × held on average × ${round(perStack)}% = +${value}% additional Attack Damage; its attack Ailment Damage half is not read` };
     },
     reason: `${WARCRY_AREA_REACH}; buff 11990 only from the follower's Origin Fearless casts, its counter 11991 from the follower's Warcries (5.3 s each, record literal; provisional, open question follower-fearless-warcry-counter)`
   },
@@ -2122,8 +2155,8 @@ export const AFFIX_EFFECTS = [
       if (heldBuffs(ctx?.state)?.hasHasten) return { inactive: "you already hold Hasten all the time (one Hasten whoever grants it)" };
       // Hasten's record (config_char_buff 3471: 634601920 [8], attr 4 / 6001 / 6002 mod 4) writes Movement Speed beside the two speeds, an
       // additional factor on your movement speed (reach census follow-up, 2026-11-25; the held copy: src/combat-states.js).
-      const [attack, cast, movement] = timedBody(FOLLOWER_KEYWORD_VALUES.hasten, uptime, [(v) => `+${v}% additional Attack Speed`, (v) => `+${v}% additional Cast Speed`, (v) => `+${v}% additional Movement Speed`]);
-      return { text: attack, texts: [{ text: cast, origin: "buff" }, { text: movement, origin: "buff" }], origin: "buff", summary: `Hasten (+${FOLLOWER_KEYWORD_VALUES.hasten}% additional Attack, Cast and Movement Speed, keyword 10000106, buff 3471) for ${match[1]} s per cast, ${cadenceText(cadenceOf(ctx))}: ${round(uptime * 100)}% uptime, time-averaged (your Hasten Effect lines are not folded in: provisional)` };
+      const [attack, cast, movement, mobilityCooldown] = timedBody(FOLLOWER_KEYWORD_VALUES.hasten, uptime, [(v) => `+${v}% additional Attack Speed`, (v) => `+${v}% additional Cast Speed`, (v) => `+${v}% additional Movement Speed`, (v) => `+${v}% additional Cooldown Recovery Speed for Mobility Skills`]);
+      return { text: attack, texts: [{ text: cast, origin: "buff" }, { text: movement, origin: "buff" }, { text: mobilityCooldown, origin: "buff" }], origin: "buff", summary: `Hasten (+${FOLLOWER_KEYWORD_VALUES.hasten}% additional Attack, Cast and Movement Speed, keyword 10000106, buff 3471) for ${match[1]} s per cast, ${cadenceText(cadenceOf(ctx))}: ${round(uptime * 100)}% uptime, time-averaged (your Hasten Effect lines are not folded in: provisional)` };
     },
     reason: "best case: the follower casts the skill at its cadence and you are its ally" },
   { id: "followerAffixEvilMight", label: "Evil Might: Profane", target: "self", positionInferred: true, engine: "all",
@@ -2154,8 +2187,8 @@ export const AFFIX_EFFECTS = [
       if (!(entry?.castsPerSecond > 0)) return { inactive: "the follower never casts it" };
       if (heldBuffs(ctx?.state)?.hasSpellAggression) return { inactive: "you already hold Spell Aggression all the time" };
       const casts = Number(match[2]) * entry.castsPerSecond, uptime = 1 - (1 - Number(match[1]) / 100) ** casts;
-      const [damage, speed] = timedBody(FOLLOWER_KEYWORD_VALUES.spellAggression, uptime, [(v) => `+${v}% additional Spell Damage`, (v) => `+${v}% additional Cast Speed`]);
-      return { text: damage, texts: [{ text: speed, origin: "buff" }], origin: "buff", summary: `Spell Aggression (+${FOLLOWER_KEYWORD_VALUES.spellAggression}% additional Spell Damage and Cast Speed, keyword 10000101) for ${match[2]} s at a ${match[1]}% chance per cast: ${round(casts)} casts per ${match[2]} s (${cadenceText(entry)}) → 1 − ${round(1 - Number(match[1]) / 100)}^${round(casts)} = ${round(uptime * 100)}% uptime, time-averaged` };
+      const [damage, speed, mobilityCooldown] = timedBody(FOLLOWER_KEYWORD_VALUES.spellAggression, uptime, [(v) => `+${v}% additional Spell Damage`, (v) => `+${v}% additional Cast Speed`, (v) => `+${v}% Cooldown Recovery Speed for Mobility Skills`]);
+      return { text: damage, texts: [{ text: speed, origin: "buff" }, { text: mobilityCooldown, origin: "buff" }], origin: "buff", summary: `Spell Aggression (+${FOLLOWER_KEYWORD_VALUES.spellAggression}% additional Spell Damage and Cast Speed, keyword 10000101) for ${match[2]} s at a ${match[1]}% chance per cast: ${round(casts)} casts per ${match[2]} s (${cadenceText(entry)}) → 1 − ${round(1 - Number(match[1]) / 100)}^${round(casts)} = ${round(uptime * 100)}% uptime, time-averaged` };
     },
     reason: "best case: the follower casts the skill at its cadence and you are its ally" },
   { id: "followerAffixSlashAggression", label: "Slash Aggression: Attack Aggression", target: "self", positionInferred: true, engine: "attack",

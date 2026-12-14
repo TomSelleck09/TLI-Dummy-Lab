@@ -1,3 +1,4 @@
+import { refreshLayerStats } from "./blessing-layers.js";
 import { dummyTarget, dummyTargetWord, explicitRadiusHolds, KEYWORD_RADII_METERS, DISTANT_STANDING_METERS, distantMetersOf } from "./dummy-target.js";
 import { BOSS_ENEMY_COUNT, bossCountedRecordFor } from "./boss-enemy-count.js";
 import { ailmentStateNames } from "./enemy-ailments.js";
@@ -50,16 +51,16 @@ const armorLabel = (state) => { const own = playerBuffSet(state), sources = own?
 // Your own buffs (W9 step 2, src/unit-buff-set.js): the readers below query your unit buff set (`state.playerBuffs`) once its producer
 // stage is on it; a state without one, or TLI_BUFF_SET=off, reads the old fields. Blessings: the Blessing model's held / max stacks.
 const ownBlessingStacks = (state) => { const own = playerBuffSet(state); return own?.staged("blessing") ? own.blessingStacks() : state.blessingStacks; };
-// The share of time a Blessing holds at least `stacks` (null: held at its stacks). Each gain is a layer on its own timer (blessing-layer-timers,
-// src/blessing-layers.js): a Blessing whose every gain is periodic holds each count a share of the time (its layers' steady pattern + owned
-// stacks); a Blessing with an event gain is held at its max, as before.
+// The share of time a Blessing holds at least `stacks` (null: held at its stacks). Every gain renews all its stacks (src/blessing-layers.js), so a
+// Blessing whose gains are all timed holds its max, or builds up again after each gap as long as its duration (each count a share of the time, +
+// owned stacks); a Blessing with an event gain is held at its max.
 const blessingShareAtLeast = (state, name, stacks) => {
   const layers = state.blessingLayers?.[name];
   if (layers?.reading !== "periodic") return null;
   return Object.entries(layers.shares || {}).reduce((sum, [count, share]) => sum + (Number(count) + (layers.own || 0) >= stacks - 1e-9 ? share : 0), 0);
 };
 // A Blessing condition held for a share of the time: on at that factor, off at 0.
-const blessingShareResult = (share, onText, offText) => share >= 1 - 1e-9 ? on(onText) : share > 1e-9 ? on(`${onText} ${Math.round(share * 10000) / 100}% of the time (each stack its own timer: blessing-layer-timers)`, { factor: share, timeShare: true, provisional: true }) : off(offText);
+const blessingShareResult = (share, onText, offText) => share >= 1 - 1e-9 ? on(onText) : share > 1e-9 ? on(`${onText} ${Math.round(share * 10000) / 100}% of the time (its gains come too far apart to renew it throughout)`, { factor: share, timeShare: true, provisional: true }) : off(offText);
 // A Life state held on a share of your uses (the Life balance, src/life-balance.js): on at that factor, off at 0.
 const lifeShareResult = (share, onText, offText) => share >= 1 - 1e-9 ? on(onText) : share > 1e-9 ? on(`${onText}: on ${Math.round(share * 10000) / 100}% of your uses (the Life balance; provisional)`, { factor: share, timeShare: true, provisional: true }) : off(offText);
 const ownBlessingMaxStacks = (state) => { const own = playerBuffSet(state); return own?.staged("blessing") ? own.blessingMaxStacks() : state.blessingMaxStacks; };
@@ -224,8 +225,11 @@ const LINE_RULES = [
   // "when only 1 enemies are Nearby": the dummy is the one Nearby enemy while the player stands close.
   [/^(.+?) when only 1 enem(?:y|ies) (?:is|are) Nearby$/, (m) => ({ body: m[1], key: "nearTarget" })],
   // "+6% additional Cast Speed per second when an Elite is Nearby, up to +18%": the dummy is a Boss (so an Elite) Nearby; the
-  // stacking buff is held at its cap (own buffs pre-built, user rule 2026-10-09).
-  [new RegExp(`^\\+${N}% (additional )?(.+?) per second when an Elite is (?:Nearby|in [Pp]roximity), up to \\+${N}%$`), (m) => ({ body: `+${m[4]}% ${m[2] || ""}${m[3]}`, key: "nearTarget" })],
+  // stacking buff is held at its cap (own buffs pre-built, user rule 2026-10-09). An additional value is written once per stack, so the stacks
+  // multiply: (1 + 6%)^3 = +19.1% (buffs 10000020 / 10000025, first effect list; research/buff-stack-form-trace-2026-12-13.md, client, proven).
+  // "up to +18%" only sets the number of stacks, 18 ÷ 6 (record 555742 limitStackNum; 454512's buff caps at 3 itself).
+  [new RegExp(`^\\+${N}% additional (.+?) per second when an Elite is (?:Nearby|in [Pp]roximity), up to \\+?${N}%$`), (m) => ({ body: `+${m[1]}% additional ${m[2]}`, key: "nearTarget", params: { stacks: Math.floor(num(m[3]) / num(m[1]) + 1e-9), nominalPercent: num(m[3]) } })],
+  [new RegExp(`^\\+${N}% (.+?) per second when an Elite is (?:Nearby|in [Pp]roximity), up to \\+${N}%$`), (m) => ({ body: `+${m[3]}% ${m[2]}`, key: "nearTarget" })],
   [/^(.+?) when an Elite is (?:Nearby|in [Pp]roximity)$/, (m) => ({ body: m[1], key: "nearTarget" })],
   // "+35% Aura Effect when there are at least 1 enemies Nearby" (Hanging Two-Tone Mask; gear uniques round 2): the dummy is one
   // enemy, Nearby while the player stands close; a count above 1 never holds on the dummy.
@@ -257,10 +261,11 @@ const LINE_RULES = [
   // Block thresholds (Silent Sentry Shield: "+100% Attack Damage when Attack Block Chance is greater than 60%"): the block model's
   // Attack / Spell Block Chance (src/block-model.js, capped at its maximum).
   [/^(.+?) when (Attack|Spell) Block Chance is greater than (\d+(?:\.\d+)?) ?%$/, (m) => ({ body: m[1], key: "blockChanceAbove", params: { kind: m[2].toLowerCase(), value: num(m[3]) } })],
-  // "… if you have Blocked recently" with a body the block model does not read itself (Fleeting Regret's "+48% Attack Speed"; the
-  // block model keeps "+X% damage" and "+X% Critical Strike Rating", src/block-model.js): the "Hit or blocked recently" best case
-  // with Block chance (block.recentlyActive).
-  [/^(?!\+[\d.]+\s*%\s+(?:damage|Critical Strike Rating) if you have Blocked recently$)(.+?) if you have Blocked recently$/, (m) => ({ body: m[1], key: "blockedRecently" })],
+  // "… if you have Blocked recently" (gate 611 on your blocks, 4 s: Attack Speed 163976, Critical Strike Rating 426618, damage 481674, Armor 887783;
+  // one increased write each, none with a tag, so the damage reaches everything you deal and the rating Attacks and Spells alike): the "Hit or
+  // blocked recently" best case with Block chance (block.recentlyActive). The block model kept the damage and rating bodies for itself until
+  // 2026-12-13, and only Scorching Beam, the Ignite ledger and the spell crit read its lists (Thea Groundshaker audit F4).
+  [/^(.+?) if you have Blocked recently$/, (m) => ({ body: m[1], key: "blockedRecently" })],
   // Barrier (Boor's Iron Crown, Chaotic Ending's "+75% Damage Over Time while Barrier is active"): Guard on a channeled skill keeps
   // Barrier up (user-confirmed 2026-10-10, src/barrier-sources.js); no other Barrier source is modeled.
   [/^(.+?) while Barrier is active$/, (m) => ({ body: m[1], key: "barrierActive" })],
@@ -298,8 +303,9 @@ const LINE_RULES = [
   // Damage, -15% Focus Buff Effect".
   [/^When (Focus) Skills are equipped in the Active Skill Slot: (.+)$/, (m) => ({ bodies: splitList(m[2]), key: "tagInActiveSlot", params: { tag: m[1] } })],
   // Circular Clearing (legendary audit batch 1): Meditate (reference data keyword 10131: "Multistrikes deal 10% increasing damage, -5%
-  // additional damage taken. Stacks up to 5 times and lasts for 10s"), 1 stack per second while standing still: 5 stacks held.
-  [/^Gains 1 stacks? of Meditate per second while standing still$/, () => ({ bodies: ["Multistrikes deal 50% increasing damage"], key: "standingStill", params: { outlastsBreak: true } })],
+  // additional damage taken. Stacks up to 5 times and lasts for 10s"), N stacks per second while standing still (record 422285: node 374 adds p0
+  // stacks of buff 35061 for 10 s behind a 1 s gate; 1, corroded 2): each gain renews them all, so 5 stacks are held at any N.
+  [/^Gains \d+ stacks? of Meditate per second while standing still$/, () => ({ bodies: ["Multistrikes deal 50% increasing damage"], key: "standingStill", params: { outlastsBreak: true } })],
   // Clay Doll's Broken Finger (legendary audit batch 1): a buff for N s after each Terra Skill use, time-averaged over the Main Terra
   // Skill's use rate (provisional).
   [/^(.+?) for (\d+(?:\.\d+)?) ?s after using a Terra Skill\.?$/, (m) => ({ body: m[1], key: "afterTerraUse", params: { seconds: num(m[2]) } })],
@@ -409,6 +415,8 @@ const LINE_RULES = [
   [new RegExp(`^\\+${N}% additional damage dealt to enemies in proximity for each stack of buff\\. \\+${N}% Attack Speed$`), (m) => ({ bodies: [`+${m[1]}% additional damage`, `+${m[2]}% Attack Speed`], key: "exitStandStillStacks", params: { attackSpeed: num(m[2]) } })],
   // "Recently moved" lines (Rushed): held in both movement choices (user rule 2026-10-14: "in the real game you are always
   // moving"), so they take their own best-case key instead of the Movement group.
+  // (Source Code: Power Surge's ally buff, src/module-protocols.js: the module's Minions move as you reposition, the same best case and switch.)
+  [/^(.+?) if this module's Minions have recently moved more than (\d+) m$/, (m) => ({ body: m[1], key: "movedRecently", params: { meters: num(m[2]), who: "this module's Minions" } })],
   [/^(.+?) if you have recently moved more than (\d+) m$/, (m) => ({ body: m[1], key: "movedRecently", params: { meters: num(m[2]) } })],
   // The leading form (legendary audit batch 7: Friend Nemesis "If you have recently moved more than 20 m, Spirit Magi +60 initial
   // Growth", Flying Bird "…, +35% additional damage dealt by Mobility Skills"); the Growth body in the Minion model's wording.
@@ -904,9 +912,11 @@ function resolveKey(condition, state) {
     // Empowered Channeling: the dummy is channeled at continuously (own buffs pre-built), so the stacks sit at their cap.
     case "channelSeconds": return on(`channeled continuously: ${condition.cap} × ${value}% held (own buffs pre-built; provisional)`, { appliedValue: round(value * (condition.cap ?? 1)), provisional: true });
     // Recklessness: "X% additional damage for the supported skill for every 1% Life lost, up to C%" (the Life lost the perLifeLost
-    // lines read). Life lost is missing unsealed Life; sealed Life is not Life lost (user-confirmed 2026-10-15; src/planner.js).
+    // lines read): the client's missing-Life stat, sealed Life included (user decision 2026-11-05; src/planner.js lifeLostState), whatever the Life
+    // state: 0 at Full Life with nothing sealed or drained, the balance's level where the Life balance settles. It was read at Low Life and on a
+    // settled balance only, so a build with 59.67% of its Life sealed read none (Thea Groundshaker audit F5: the panel's Attack Speed 13%).
     case "lifeLost": {
-      const lost = state.life === "low" || state.lifeBalance?.settled ? Math.max(0, state.lifeLostPercent ?? 0) : 0;
+      const lost = Math.max(0, state.lifeLostPercent ?? 0);
       const applied = Math.min(condition.cap ?? Infinity, (condition.perPercent ?? 0) * lost);
       const why = state.lifeLostReason || state.lifeReason;
       return lost > 0 ? on(`${round(lost)}% Life lost (${why}) × ${condition.perPercent}% = +${round(applied)}% (up to +${condition.cap}%)`, { appliedValue: round(applied) }) : off(`no Life lost (${why || "Full Life"})`, { appliedValue: 0 });
@@ -958,7 +968,7 @@ function resolveKey(condition, state) {
       const coreTravel = params.travel ? coreProjectileTravel(state) : null;
       if (coreTravel) return !coreTravel.distant ? on(`the Clockwork Core fires ${coreTravel.skill}'s projectiles, so their travel is measured from the Core (game recipe node 136 on the damage entity): the Core next to the dummy (Clockwork Core distance group); the full 'up to' value at point blank (provisional)`, { provisional: true, group: "coreDistance" }) : off(`the Clockwork Core fires ${coreTravel.skill}'s projectiles from ${DISTANT_STANDING_METERS} m (Clockwork Core distance group: the Core 6 m from the dummy); the Core next to the dummy is compared automatically`, { provisional: true, group: "coreDistance" });
       // Nearby (within 6 m) / Proximity (within 4 m), reference data keyword tooltips: the player stands close (best case).
-      return state.nearTarget !== false ? on(`close to the dummy (distance group, best case): inside Proximity (${KEYWORD_RADII_METERS.proximity} m) and Nearby (${KEYWORD_RADII_METERS.nearby} m), keyword radii${params.upTo ? "; the full 'up to' value at point blank (provisional)" : ""}`, { provisional: Boolean(params.upTo) }) : off(`${distantMetersOf(state)} m from the dummy (distance group: the Distant alternative): outside Proximity / Nearby (the ${KEYWORD_RADII_METERS.nearby} m boundary read as exclusive: provisional)`);
+      return state.nearTarget !== false ? on(`close to the dummy (distance group, best case): inside Proximity (${KEYWORD_RADII_METERS.proximity} m) and Nearby (${KEYWORD_RADII_METERS.nearby} m), keyword radii${params.upTo ? "; the full 'up to' value at point blank (provisional)" : ""}${params.stacks ? `; ${params.stacks} stacks held, one gained a second, each its own multiplier: the +${params.nominalPercent}% in the text only sets how many stacks fit` : ""}`, { provisional: Boolean(params.upTo), ...(params.stacks ? { power: params.stacks } : {}) }) : off(`${distantMetersOf(state)} m from the dummy (distance group: the Distant alternative): outside Proximity / Nearby (the ${KEYWORD_RADII_METERS.nearby} m boundary read as exclusive: provisional)`);
     }
     // ---- passive-line keys ----
     case "noneNear": return state.nearTarget === false ? on(`${distantMetersOf(state)} m from the dummy (distance group: the Distant alternative): no enemy Nearby (${KEYWORD_RADII_METERS.nearby} m) or in Proximity (${KEYWORD_RADII_METERS.proximity} m); the dummy is the only enemy`) : off("the dummy is Nearby (the player stands close); the Distant alternative is compared automatically");
@@ -1137,7 +1147,7 @@ function resolveKey(condition, state) {
     case "hitByEnemy": return state.hitRecently !== false ? on("hit by an enemy recently: best-case assumption (user decision 2026-10-12; the training dummy itself never attacks; condition 'Hit or blocked recently')", { provisional: true }) : off("hit recently is off (condition 'Hit or blocked recently')");
     // Recently moved (user rule 2026-10-14): you reposition between attacks, so it holds even when the Movement group chose
     // standing still; a best-case assumption switched by the movedRecently condition (src/planner.js bestCaseAssumptions).
-    case "movedRecently": return state.movedRecently !== false ? on(`moved recently${params.meters ? ` (more than ${params.meters} m)` : ""}: best case, you reposition between attacks (user rule 2026-10-14); held even while standing still`) : off("moved recently is off (condition 'Moved recently')");
+    case "movedRecently": return state.movedRecently !== false ? on(`${params.who ? `${params.who} moved` : "moved"} recently${params.meters ? ` (more than ${params.meters} m)` : ""}: best case, you reposition between attacks (user rule 2026-10-14); held even while standing still`) : off("moved recently is off (condition 'Moved recently')");
     // After using a Mobility Skill (user rule 2026-10-14: mobility skill use is constant when the build has one): active when a
     // Mobility skill is installed and enabled on the skill board, switched by the mobilitySkillUsed condition.
     // Config → "Skill use" (user decision 2026-11-29): with every Mobility skill set by the user (no Auto one holds the best case), the window
@@ -1346,7 +1356,7 @@ function resolveKey(condition, state) {
       return steps > 0 ? on(`${round(sealed)}% Life sealed ÷ ${params.every} = ${round(steps)} (sealing by a source the planner does not read is not counted: provisional)`, { factor: steps, provisional: true }) : off(`${round(sealed)}% Life sealed: none`);
     }
     case "perLifeLost": {
-      const lost = state.life === "low" || state.lifeBalance?.settled ? state.lifeLostPercent ?? 0 : 0;
+      const lost = Math.max(0, state.lifeLostPercent ?? 0); // at any Life state (the "lifeLost" case above)
       const why = state.lifeLostReason || state.lifeReason;
       // "for every N% Missing Life" (hero trait audit B2): the lost share ÷ N, linear (node 119, chunk 12).
       const every = params.every > 1 ? params.every : 1;
@@ -1404,16 +1414,20 @@ function resolveKey(condition, state) {
       const reaches = !want || want.some((type) => dealt.has?.(type) || state.hitTypes?.has?.(type)) || state.minionsCrit;
       return reaches ? on(`applies to you (game record: the same attribute without the Minion tag)${state.minionsCrit ? " and to your Minions (the Minion model reads the line)" : ""}`) : off(`the build deals no ${typed} Damage and has no modeled Minion`);
     }
-    case "blessingActive": { const stacks = ownBlessingStacks(state)?.[params.name] || 0; return stacks > 0 ? on(`${params.name} Blessing held at ${stacks} stacks (Blessing model; own buffs pre-built)`) : off(`no ${params.name} Blessing stacks (no gain source holds on the dummy)`); }
+    case "blessingActive": {
+      const stacks = ownBlessingStacks(state)?.[params.name] || 0, share = stacks > 0 ? blessingShareAtLeast(state, params.name, 1) : null;
+      if (share !== null && share < 1 - 1e-9) return blessingShareResult(share, `${params.name} Blessing held`, `no ${params.name} Blessing stacks (no gain source holds on the dummy)`);
+      return stacks > 0 ? on(`${params.name} Blessing held at ${stacks} stacks (Blessing model; own buffs pre-built)`) : off(`no ${params.name} Blessing stacks (no gain source holds on the dummy)`);
+    }
     case "blessingAtMax": {
       const stacks = ownBlessingStacks(state)?.[params.name] || 0, layers = state.blessingLayers?.[params.name];
       const share = stacks > 0 ? blessingShareAtLeast(state, params.name, (layers?.maxStacks ?? 0) + (layers?.own || 0)) : 0;
-      if (share !== null) return blessingShareResult(share, `${params.name} Blessing at its max`, stacks > 0 ? `${params.name} Blessing never reaches its max: its periodic gains leave at most ${layers?.peak ?? 0} of ${layers?.maxStacks ?? 0} layers live (each stack its own timer: blessing-layer-timers)` : `no ${params.name} Blessing stacks (no gain source holds)`);
+      if (share !== null) return blessingShareResult(share, `${params.name} Blessing at its max`, stacks > 0 ? `${params.name} Blessing never reaches its max: its gains come too far apart to renew it, so at most ${layers?.peak ?? 0} of ${layers?.maxStacks ?? 0} stacks build up before it runs out` : `no ${params.name} Blessing stacks (no gain source holds)`);
       return stacks > 0 ? on(`${params.name} Blessing held at its max (${stacks} stacks; Blessing model, own buffs pre-built)`) : off(`no ${params.name} Blessing stacks (no gain source holds)`);
     }
     case "blessingAtLeast": {
       const stacks = ownBlessingStacks(state)?.[params.name] || 0, share = stacks > 0 ? blessingShareAtLeast(state, params.name, params.stacks) : null;
-      if (share !== null) return blessingShareResult(share, `${params.name} Blessing at least ${params.stacks} stacks`, `${params.name} Blessing never holds ${params.stacks} stacks (${Math.round(stacks * 10000) / 10000} on average; each stack its own timer: blessing-layer-timers)`);
+      if (share !== null) return blessingShareResult(share, `${params.name} Blessing at least ${params.stacks} stacks`, `${params.name} Blessing never holds ${params.stacks} stacks (${Math.round(stacks * 10000) / 10000} on average)`);
       return stacks >= params.stacks ? on(`${stacks} ${params.name} Blessing stacks ≥ ${params.stacks} (Blessing model)`) : off(`${stacks} ${params.name} Blessing stacks < ${params.stacks}`);
     }
     case "anyBlessingAtLeast": { const best = Math.max(0, ...Object.values(ownBlessingStacks(state) || {})); return best >= params.stacks ? on(`a Blessing held at ${best} stacks ≥ ${params.stacks} (Blessing model)`) : off(`no Blessing reaches ${params.stacks} stacks (highest ${best})`); }
@@ -1574,8 +1588,10 @@ function resolveKey(condition, state) {
       if (!events) return { active: false, unmodeled: true, conditionText: "Not modeled: Spell Burst activations not measured yet (the planner's hit pass)" };
       const activations = Math.max(0, Number(events.activationsPerSecond) || 0), consumed = Math.max(0, Number(events.stacksPerActivation) || 0);
       if (!(activations > 0 && consumed > 0)) return off(consumed > 0 ? "no modeled skill activates Spell Burst" : "Max Spell Burst 0: no Spell Burst stack is consumed");
-      const held = Math.min(params.stacks, activations * params.seconds);
-      return on(`${round(activations)} Spell Burst activations/s (the skill-hit Spell Burst model) × ${params.seconds} s = ${round(held)} stacks held (up to ${params.stacks}, each its own timer), each worth ${consumed} stack(s) consumed (Max Spell Burst): × ${round(held * consumed)} (provisional)`, { factor: held * consumed, provisional: true });
+      // Genius Battlegear's record 510238944 (node 301): an activation adds one layer of buff 35101 per charge consumed (at most 10), each layer the
+      // line's value (101010087), 10 layers in all; every activation renews them (refresh rule 1, research/blessing-refresh-recheck-2026-12-13.md).
+      const held = refreshLayerStats([{ intervalSeconds: 1 / activations, stacks: Math.min(params.stacks, consumed) }], params.seconds, params.stacks).mean;
+      return on(`${round(activations)} Spell Burst activations/s (the skill-hit Spell Burst model), each adding ${consumed} stack(s), one per charge consumed, and renewing them all for ${params.seconds} s: ${round(held)} of ${params.stacks} stacks held (record 510238944; provisional)`, { factor: held, provisional: true });
     }
     case "maxSpellBurstPerStack": {
       const stacks = Math.max(0, state.maxSpellBurst || 0);

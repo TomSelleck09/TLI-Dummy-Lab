@@ -27,7 +27,7 @@ export function textDamageTypes(text) {
 
 // Source-side hit modifiers. This ledger is independent of any recorded town
 // spell-DPS value; unrecognized affixes stay outside the estimate.
-export function scorchingBeamHitModifiers({ modifierTexts = null, beamActive = true, recipeState = {}, typedScopes = [], blurEffects, blessings = { damageSources: [] }, aim, curses = { scorchDamagePercent: 45 }, block = { damageSources: [] }, coreTalents = { lines: [] }, enemyOnTideDamageTakenPercent = 20, tideEffectFactor = 1, waveAriaPercent = 16, idyllPerStackPercent = 1.6, heroMemories = { lines: [] }, main, talentSlate, equipment, pact, aura, heroId, conditions = {}, idyllStacks = 15, extraSources = [], intelligenceAdjustment = { extraFlat: 0, percent: 0 }, fireInfiltrationPercent = 13 } = {}) {
+export function scorchingBeamHitModifiers({ modifierTexts = null, beamActive = true, recipeState = {}, typedScopes = [], blurEffects, blessings = { damageSources: [] }, aim, curses = { scorchDamagePercent: 45 }, coreTalents = { lines: [] }, enemyOnTideDamageTakenPercent = 20, tideEffectFactor = 1, waveAriaPercent = 16, idyllPerStackPercent = 1.6, heroMemories = { lines: [] }, main, talentSlate, equipment, pact, aura, heroId, conditions = {}, idyllStacks = 15, extraSources = [], intelligenceAdjustment = { extraFlat: 0, percent: 0 }, fireInfiltrationPercent = 13 } = {}) {
   const talent = talentSlate?.candidateTalent || {};
   const slate = talentSlate?.candidateSlate || {};
   const gear = equipment?.candidate || {};
@@ -45,7 +45,6 @@ export function scorchingBeamHitModifiers({ modifierTexts = null, beamActive = t
   for (const line of blurEffects?.damageSources || []) if (line.hit) add(line.source, "additional", line.value);
   for (const line of blessings.damageSources) add(line.source, "additional", line.value);
   for (const line of blessings.increasedSources || []) add(line.source, "increased", line.value);
-  for (const line of block.damageSources) add(line.source + ": Blocked recently", "increased", line.value);
   if (conditions.targetLife !== false) {
     add("Talents: additional damage applied to Life", "additional", talent.additionalDamageToLifePercent);
     add("Slates: additional damage applied to Life", "additional", slate.additionalDamageToLifePercent);
@@ -79,6 +78,8 @@ export function scorchingBeamHitModifiers({ modifierTexts = null, beamActive = t
   add("Slates: additional Max Damage", "max", slate.additionalMaxDamagePercent);
   for (const entry of aura?.entries || []) {
     add(entry.name + " aura: Fire Damage", "additional", entry.effectiveEffects?.additionalFireDamagePercent, FIRE);
+    // An Aura's write on another type (Weapon Amplification's Physical, Erosion Amplification's …): the beam's added-damage part of it (2026-12-13).
+    for (const type of ["Physical", "Cold", "Lightning", "Erosion"]) add(`${entry.name} aura: ${type} Damage`, "additional", entry.effectiveEffects?.[`additional${type}DamagePercent`], [type]);
     if (main?.tags?.includes("Spell")) add(entry.name + " aura: Spell Damage", "additional", entry.effectiveEffects?.additionalSpellDamagePercent);
     if (main?.tags?.includes("Area")) add(entry.name + " aura: Area Damage", "additional", entry.effectiveEffects?.additionalAreaDamagePercent);
     // Precise: Domain Expansion's "at least 5 enemies within 10 m" write (record 263618880; the Boss dummy counts as 5): its own factor.

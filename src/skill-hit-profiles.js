@@ -86,11 +86,17 @@ const DEFINITIONS = [
   { name: "Scorching Pulse", delivery: "spell-area", components: [{ key: "hit", label: "Scorching Pulse", groupId: 541, perUse: 1, ...text("one area hit per cast; 5 s cooldown (game)") }],
     builtInReaping: { source: "Scorching Pulse: Reaping (built-in)", trigger: "skill use", baseDurationSeconds: 1.25, builtIn: true, note: "Reference data: Reaps 1.25 s of Damage Over Time when the skill hits; one Reap per use (cooldown-bound), Reaping Duration and Affliction scale it (assumed like other Reaps)." },
     notes: ["Scorching Pulse: with a Flame Core on the board each cast is triggered again 1 s later (2 pulses and 2 Reaps per cast; census batch 6, src/minion-sentry-batch6.js applyBatch6SentryEdits, provisional)."] },
-  { name: "Serpent Beam", delivery: "spell-combo", cycle: { useTimeSeconds: 0.65 * 2 + 0.65 / (1 - 0.33), steps: [{ seconds: 0.65, keys: ["starters"], share: 0.5 }, { seconds: 0.65, keys: ["starters"], share: 0.5 }, { seconds: 0.65 / (1 - 0.33), keys: ["finisher"] }], note: "Combo cycle: Starter 1 (0.65 s) + Starter 2 (0.65 s) + Finisher at -33% additional Cast Speed (0.65 / 0.67 = 0.97 s) = 2.27 s base, scaled by cast speed" },
+  { name: "Serpent Beam", delivery: "spell-combo", cycle: { useTimeSeconds: 0.65 * 2 + 0.65 / (1 - 0.33), steps: [{ seconds: 0.65, keys: ["starter1"] }, { seconds: 0.65, keys: ["starter2"] }, { seconds: 0.65 / (1 - 0.33), keys: ["finisher"] }], note: "Combo cycle: Starter 1 (0.65 s) + Starter 2 (0.65 s) + Finisher at -33% additional Cast Speed (0.65 / 0.67 = 0.97 s) = 2.27 s base, scaled by cast speed" },
     components: [
-      { key: "starters", label: "Combo Starters", groupId: 960, perUse: 2, ...text("two Combo Starter hits per cycle (groups 960 / 961 share the same values)") },
+      { key: "starter1", label: "Combo Starter 1", groupId: 960, perUse: 1, ...text("one Combo Starter 1 hit per cycle") },
+      { key: "starter2", label: "Combo Starter 2", groupId: 961, perUse: 1, ...text("one Combo Starter 2 hit per cycle (group 961, the same values as 960)") },
       { key: "finisher", label: "Combo Finisher", groupId: 962, perUse: 1, extraAdditional: [{ source: "Serpent Beam: Combo Finisher Amplification", text: `+30% Combo Finisher Amplification for this skill × ${CONSUMED_COMBO_POINTS} consumed Combo Points = +${finisherAmplificationPercent(30)}% additional Finisher Hit Damage (reference data value; game manual 1001013024; 1 Combo Point per Starter observed on Crescent Slash 2026-10-12, reused here, provisional)`, value: finisherAmplificationPercent(30), amplification: 30 }], ...text("one Combo Finisher hit per cycle") }
     ],
+    // Serpent Bind (config_char_buff 11310; buff effects census item 7, 2026-12-13): Starter 1's Split 158174 adds it on hit for 2 s; its affix 817163584 [30] is
+    // Spectral Slash: Mark's (attr 5720 mod 4 on the attacker tag 5000002, this skill; GetEffectScale 1). Nothing removes it: it runs out 2 s after the last
+    // Starter 1 hit, so the cast speed decides which hits of the cycle land inside it (src/skill-hit-model.js ownMark). Starter 2's Split 581245 spreads it to
+    // enemies without it (its add sits behind a "has buff 11310" test read as reversed: inferred, open question serpent-bind-cycle).
+    ownMark: { buff: 11310, name: "Serpent Bind", percent: 30, appliedBy: "starter1", seconds: 2, record: 817163584 },
     conversion: [{ from: "Physical", to: "Fire", percent: 100, source: "Reference data: Converts 100% of the skill's Physical Damage to Fire Damage" }],
     notes: ["Serpent Beam: the Physical base is dealt as Fire; both Physical and Fire modifiers apply (provisional rule). Refractions and Serpent Bind spreading need other enemies and are not modeled."] },
   { name: "Shadow Shot", delivery: "spell-projectile", components: [{ key: "hit", label: "Shadow Shot projectile", groupId: 91, perUse: 1, ...text("game description (group 91): the explosion does not hit the unit the projectile hit, so one hit per cast on a single dummy") }],
@@ -315,6 +321,10 @@ function buildProfile(definition) {
     cycle: definition.cycle || null,
     // A Combo skill's own Mark on the dummy (Spectral Slash: Mark, buff 11340; src/skill-hit-model.js ownMark).
     ownMark: definition.ownMark || null,
+    // A debuff the skill's own ground area holds on the dummy, read by its own hits and ailments (Corrosive Shot, buff 10220).
+    ...(definition.ownAreaDebuff ? { ownAreaDebuff: definition.ownAreaDebuff } : {}),
+    // A buff of yours each hit of the skill stacks, raising its own hits and ailments (Wilt Spike, buff 10420).
+    ...(definition.ownHitStacks ? { ownHitStacks: definition.ownHitStacks } : {}),
     // Slash-Strike skills (src/attack-hit-profiles.js; 2026-10-14): own Steep Strike chance and how the chance acts
     // (src/skill-hit-model.js steepStrikeState).
     steepStrike: definition.steepStrike || null,

@@ -14,6 +14,8 @@ import { compileTickLedger } from "./tick-ledger.js";
 import { blessingSeconds } from "./tick-layers.js";
 import { compileTriggerBus } from "./trigger-bus.js";
 import { runTickEngine } from "./tick-engine.js";
+// The planner's measuring pass asks it which Demolisher Charges the loop runs (src/demolisher-events.js).
+export { demolisherChargeOnLoop } from "./tick-plain-skills.js";
 import { calculateDummyRecount, summarizeRecount, windowTotals } from "./dummy-recount.js";
 import { engineBuffUptime } from "./skill-uptime.js";
 import { damageLimitSummary } from "./damage-limit.js";

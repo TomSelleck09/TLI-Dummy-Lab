@@ -237,9 +237,9 @@ export function compileTickLedger(planner, { seconds = 54, live = TICK_LAYER_KEY
   // Blessings gained only from the dummy (src/tick-layers.js onTargetBlessing) start at 0. Reading reapBlessing "held" is the recount's own
   // reading, for the checks that compare the engine with it: held from engagement, as before the on-target rule.
   const targetBlessings = readings.reapBlessing === "held" ? [] : layerContext?.targetBlessings ?? [];
-  if (readings.reapBlessing === "held" && layerContext?.prebuilt) for (const item of layerContext.targetBlessings || []) layerContext.initialBuffs.push({ buff: item.buff, stacks: item.stacks, seconds: item.seconds, layered: true });
+  if (readings.reapBlessing === "held" && layerContext?.prebuilt) for (const item of layerContext.targetBlessings || []) layerContext.initialBuffs.push({ buff: item.buff, stacks: item.stacks, seconds: item.seconds, refresh: true });
   // Aim's state on the loop (src/tick-layers.js aimLayer) enters a held Ignite or Trauma application's amount.
-  const ailmentProgram = live.length ? compileAilmentProgram(planner, { ...readings, targetBlessings }, timerField(readings), { aimBuff: layerContext?.once.has("aim") ? "aim" : null, bus, othersIgnite: layerContext?.othersIgnite ?? null, penetrationStacks: layerContext?.penetrationStacks ?? [], stateGates: layerContext ? dotStateGates(layerContext) : [], ignitedGate: layerContext?.ignitedPenetration ?? null, infiltrationGate: layerContext?.ignitedInfiltration ?? null }) : null;
+  const ailmentProgram = live.length ? compileAilmentProgram(planner, { ...readings, targetBlessings }, timerField(readings), { aimBuff: layerContext?.once.has("aim") ? "aim" : null, bus, othersIgnite: layerContext?.othersIgnite ?? null, penetrationStacks: layerContext?.penetrationStacks ?? [], stateGates: layerContext ? dotStateGates(layerContext) : [], ignitedGate: layerContext?.ignitedPenetration ?? null, infiltrationGate: layerContext?.ignitedInfiltration ?? null, curseOnDamage: layerContext?.curseOnDamage?.buff ?? null }) : null;
   const plain = live.length ? compilePlainProgram(planner, plainHits, paths, readings, ailmentProgram, layered, bus, hits.filter((hit) => hit !== core && !plainHits.includes(hit))) : null;
   if (plain) Object.assign(paths, plain.paths);
   // Main Skill triggers (Vendetta) as loop actions (src/tick-trigger-main.js; chunk 15 §10.4): the casts and the Main Skill's own uses on one
@@ -293,8 +293,8 @@ export function compileTickLedger(planner, { seconds = 54, live = TICK_LAYER_KEY
   for (const item of targetBlessings) {
     const busReap = Boolean(item.gains.reap && bus?.ownsReapBlessing(item.name));
     const onReaps = item.gains.reap && ailments?.reaps.length > 0 && (!busReap || bus.placesReapBlessing(item.name));
-    if (onReaps && !busReap) for (const reap of ailments.reaps) reap.onFire = [...(reap.onFire || []), { kind: "buff", buff: item.buff, seconds: item.seconds, stacks: 1, maxStacks: item.stacks, layered: true }];
-    if (!onReaps && !item.hitPlaced && general) general.initialBuffs.push({ buff: item.buff, stacks: item.stacks, seconds: Infinity, layered: true });
+    if (onReaps && !busReap) for (const reap of ailments.reaps) reap.onFire = [...(reap.onFire || []), { kind: "buff", buff: item.buff, seconds: item.seconds, stacks: 1, maxStacks: item.stacks, refresh: true }];
+    if (!onReaps && !item.hitPlaced && general) general.initialBuffs.push({ buff: item.buff, stacks: item.stacks, seconds: Infinity, refresh: true });
   }
   const placed0 = ailments ?? { actions: allActions, periodics: allPeriodics, triggers: allTriggers };
   // A gear curse cast by your damage (src/tick-layers.js curseLayer `curseOnDamage`): after each hit and DoT application of yours, so the run's first
@@ -310,7 +310,7 @@ export function compileTickLedger(planner, { seconds = 54, live = TICK_LAYER_KEY
     const uses = bus.useIds?.length > 0;
     assumptions.push({ id: "tick:triggerBus", value: [...bus.ids].join(","), text: `Trigger bus (${[...bus.ids].join(", ")}): ${bus.listeners.length} listener${bus.listeners.length === 1 ? "" : "s"} on your hits${bus.ids.has(1000030) ? ", your DoT ticks" : ""}${bus.ids.has(1000030) || bus.ids.has(1000032) ? " and your Reaps" : ""}${uses ? ", and your skill uses by the planner's use sources" : ""}${bus.ids.has(1000047) ? ", your Minions' hits (1000047 on you, their own ids on them)" : ""}${bus.regainPools?.length ? ", your Regains" : ""}${bus.inflictIds?.length ? ", your ailment and DoT applications" : ""}; their buffs held on the loop as expected values${bus.owned.blur ? "; Blur from 0 on its gains" : ""}${bus.owned.reapStacks?.length ? `; Reaping Duration stacks from 0 on the Reaps (${bus.owned.reapStacks.join("; ")})` : ""}${bus.owned.useBlessings?.length ? `; ${bus.owned.useBlessings.join(", ")} Blessing pre-built and renewed by your uses` : ""}${bus.owned.profane ? "; Profane from 0 on your Wilt applications" : ""} (open questions trigger-bus-hit-events${bus.ids.has(1000030) || bus.ids.has(1000032) ? ", trigger-bus-dot-events" : ""}${bus.owned.blur ? ", trigger-bus-blur-from-reaps" : ""}${bus.owned.reapStacks?.length ? ", trigger-bus-reap-stacks" : ""}${uses ? ", trigger-bus-use-events" : ""}${bus.ids.has(1000047) || bus.regainPools?.length ? ", trigger-bus-minion-regain-events" : ""}${bus.owned.profane || Object.keys(bus.owned.inflictReaps || {}).length ? ", trigger-bus-inflict-events" : ""}).` });
   }
-  const busSpec = { ...(bus ? { bus } : {}), ...(plain?.gauges.length ? { gauges: plain.gauges } : {}) };
+  const busSpec = { ...(bus ? { bus } : {}), ...(plain?.gauges.length ? { gauges: plain.gauges } : {}), ...(plain?.eventCasts.length ? { eventCasts: plain.eventCasts } : {}) };
   const dots = plain?.dots || [], ailmentLayers = ailments?.layers || [], plainProgram = Boolean(plain?.actions.length || plain?.dots.length || ailmentLayers.length || ailmentProgram?.actions.length || minions?.actions.length || general?.actions.length || general?.liveLayers.length);
   const held = [...(ailmentLayers.length ? ailmentProgram.held : []), ...(minions?.held || [])];
   const minionList = minions ? { minions: minions.minions } : {};

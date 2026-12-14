@@ -258,7 +258,7 @@ let override = null;
 // The decided readings the layers run from the bus's own listeners without the rest of the bus (user decision 2026-11-15: "model any skills
 // that have a build up time or don't have permanent uptime"; research/buildup-uptime-census-2026-11-15.md §2.6, §2.8, §2.10), each with the
 // trigger ids it hears:
-// - useBlessing (C6): a Blessing gained on a skill use is renewed by the loop's uses (each layer its own timer, user decision 2026-11-04);
+// - useBlessing (C6): a Blessing gained on a skill use is renewed by the loop's uses (a use renews every stack held);
 // - profane (C8): Profane gained on applying Wilt (190801728 on 1000150) starts at 0 at engagement and builds from your applications (user
 //   decision 2026-11-04);
 // - reapBlur (C10): Blur gained only from your Reaps (258217104 on 1000032) starts at 0 at engagement and builds from the Reaps; a Blur with a
@@ -665,7 +665,7 @@ export function compileTriggerBus(planner, { mode = undefined, blessingSeconds =
         // A Reap gain caps at the stacks the layers' Reap gain used (src/tick-ledger.js: the planner's held stacks), a hit or use gain at the max. A
         // gate-206 cooldown (record 1073837: 0.1 s) closes the row after a gain (no hit or Reap gain on a fixture has one).
         const listener = { key: `blessing:${entry.name}:${reading.id}:${row.row}:${gain.source}`, trigger: row.trigger, holder: "you", kind: "blessing", name: entry.name, source: gain.source, text, recipeId: reading.id, row: row.row, setupKey: null, tags, chance: clamp01(chance / 100), cooldownSeconds: row.cooldownSeconds > 0 ? row.cooldownSeconds : null,
-          buffKey: entry.name.toLowerCase(), accumulatorKey: `${entry.name.toLowerCase()}Blessing:${when}`, stacks, maxStacks: reap ? entry.stacks : entry.maxStacks, seconds: blessingSeconds(planner, entry.name) };
+          buffKey: entry.name.toLowerCase(), accumulatorKey: `${entry.name.toLowerCase()}Blessing:${when}`, stacks, maxStacks: reap ? entry.stacks : entry.loopCap ?? entry.maxStacks, seconds: blessingSeconds(planner, entry.name) };
         listeners.push(listener);
         // A use gain (step 3b) needs no target: the layers keep the Blessing pre-built at engagement and the bus renews it on the loop's uses. A
         // Regain or Minion gain (step 3c) renews it too; it builds the Blessing from 0 when it is every gain the Blessing has (busBuildsBlessing).
@@ -1470,7 +1470,8 @@ export function createTriggerBusRuntime(compiled, { buffExpiryFrame, fixedInterv
           stat.expected += gain;
           continue;
         }
-        // A skill's own Skill Area buff (section 14): the Blessing shape (each gain a layer on its own timer, the oldest out at the cap).
+        // A Blessing's gain renews every stack held (refresh rule 1: src/blessing-layers.js). A skill's own Skill Area buff (section 14, buff 10060) has
+        // rule 0: each gain a layer on its own timer, the oldest out at the cap.
         if (listener.kind === "blessing" || listener.kind === "ownStacks") {
           let expected;
           if (listener.tags.once) {
@@ -1495,14 +1496,14 @@ export function createTriggerBusRuntime(compiled, { buffExpiryFrame, fixedInterv
             gate.sum += expected;
           }
           stat.expected += expected;
-          // Each gain is its own layer on its own timer, the oldest out at the cap (`layered`: SS14 client, user decision 2026-11-04,
-          // blessing-layer-timers; src/tick-layers.js BASE_BLESSING_SECONDS).
-          // A Reap's gain is the layers' (src/tick-ledger.js: the Reap's onFire): its expected stacks at once, the share of the Reap that fired.
-          if (kind === "reap") { if (expected > 0) fire([{ kind: "buff", buff: listener.buffKey, seconds: listener.seconds, stacks: listener.stacks * expected, maxStacks: listener.maxStacks, layered: true }]); continue; }
+          const timers = listener.kind === "blessing" ? { refresh: true } : { layered: true };
+          // A Reap's gain is the layers' (src/tick-ledger.js: the Reap's onFire): its expected stacks at once, in the share of the Reap that fired, which
+          // renews only that share of the stacks held (src/tick-engine.js refreshBuff).
+          if (kind === "reap") { if (expected > 0) fire([{ kind: "buff", buff: listener.buffKey, seconds: listener.seconds, ...(listener.kind === "blessing" ? { stacks: listener.stacks, share: expected } : { stacks: listener.stacks * expected }), maxStacks: listener.maxStacks, ...timers }]); continue; }
           // A hit's, a DoT tick's or a use's goes through the engine's accumulator in chunks of at most 1 (the layers' rule for hit gains).
           while (expected > 1e-12) {
             const chunk = Math.min(1, expected);
-            fire([{ kind: "chance", key: listener.accumulatorKey, probability: chunk, effects: [{ kind: "buff", buff: listener.buffKey, seconds: listener.seconds, stacks: listener.stacks, maxStacks: listener.maxStacks, layered: true }] }]);
+            fire([{ kind: "chance", key: listener.accumulatorKey, probability: chunk, effects: [{ kind: "buff", buff: listener.buffKey, seconds: listener.seconds, stacks: listener.stacks, maxStacks: listener.maxStacks, ...timers }] }]);
             expected -= chunk;
           }
           continue;

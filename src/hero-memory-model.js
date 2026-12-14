@@ -1,4 +1,4 @@
-import { engineLineStatus, combineStatuses, inForceStatus, neutralStatuses, coverageContext } from "./line-coverage.js";
+import { armorLineStatus, engineLineStatus, combineStatuses, inForceStatus, neutralStatuses, coverageContext } from "./line-coverage.js";
 import { normalizePercentageText } from "./percentage-text.js";
 import { baseTraitLevelForMemory, memoryScaledBaseStat, reduceBaseTraitMemoryStat, rolledMemoryAffixText, artificialMoonGate as artificialMoonGateFor } from "./hero-memory-rules.js";
 import { heroMemoryTierAffixesSs13 } from "./data/heroes/hero-memory-tiers-ss13.js";
@@ -134,7 +134,7 @@ function baseHeroMemoryLineCoverage(model, memoryId, text, equipped = true) {
       if (!carried) return engine && neutralStatuses.has(engine) ? engine : "Not modeled";
       return engine ?? "Not modeled";
     }
-    if (!MEMORY_DAMAGE_STATS.has(line.stat)) return "Counted in stats";
+    if (!MEMORY_DAMAGE_STATS.has(line.stat)) return armorLineStatus(clause) ?? "Counted in stats";
     // A damage stat: the engine layer says whether this build reads it (In calc / Inactive / Counted in stats).
     // Without a build in the coverage context (no planner), a damage stat the intake keeps reads In calc as before.
     if (!coverageContext()) return "In calc";

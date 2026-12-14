@@ -9,7 +9,7 @@
 import {
   GENERAL_LAYERS, RECENT_SECONDS, SPELL_AGGRESSION_SECONDS, TICKS_PER_SECOND, aimLayer, ailmentTypeLayer, blessingLayer, curseLayer, finishTarget,
   followerProgram, frailLayer, frostbiteLayer, generalHeldLayers, markLayer, numbedLayer, paralysisLayer, penetrationLayer, periodicBurstLayer,
-  prepareEvery, seedWindow, spellAggressionLayer, swiftBoltLayer, tidewellLayer, timedLayer, triggerBusLayer
+  prepareEvery, repentanceLayer, seedWindow, spellAggressionLayer, swiftBoltLayer, tidewellLayer, timedLayer, triggerBusLayer
 } from "./tick-layers.js";
 
 // Forking Thunder's spear (SS14 Split 957208, shot struct 930564): 3000 units/s (forks 2600), bModifySpeedByShotSpeedAttribute on, no speed
@@ -162,7 +162,7 @@ function heldLayers(ctx) {
 }
 
 // The builders in the order sessions 2 and 3 fixed; the general ones run over every target, the Core's own on the core target.
-const ORDER = [coreSummon, aimLayer, selvesLayer, spearLayer, swiftBoltLayer, spellAggressionLayer, periodicBurstLayer, nightFeatherLayer, blessingLayer, triggerBusLayer, coreCooldownLayer, tidewellLayer, paralysisLayer, frailLayer, frostbiteLayer, numbedLayer, curseLayer, ailmentTypeLayer, markLayer, spearTravelLayer, penetrationLayer, timedLayer, followerProgram];
+const ORDER = [coreSummon, repentanceLayer, aimLayer, selvesLayer, spearLayer, swiftBoltLayer, spellAggressionLayer, periodicBurstLayer, nightFeatherLayer, blessingLayer, triggerBusLayer, coreCooldownLayer, tidewellLayer, paralysisLayer, frailLayer, frostbiteLayer, numbedLayer, curseLayer, ailmentTypeLayer, markLayer, spearTravelLayer, penetrationLayer, timedLayer, followerProgram];
 
 /**
  * The live program for the Clockwork Core's hit, on a layer context (src/tick-layers.js createLayerContext) whose first target is the Core's

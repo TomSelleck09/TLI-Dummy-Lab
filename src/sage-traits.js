@@ -57,9 +57,8 @@
 //   (a local row with no floor), read at Max Energy Shield because the dummy never hits. Its excess-restoration part and its "unable to
 //   Charge or Regain Energy Shield" label are not read. Gargoyle Horn: Block only.
 // - Each Ingredient lasts while the Elixir's effect does (its uptime; node 1005). Twinspine Flower's chance to Reap twice is an expected
-//   (1 + chance) Reaps per trigger (src/reaping-model.js). Scattered Spore stacks per cast (min(2, casts/s × 8 s × Elixir Duration)) on
-//   the dummy within 15 m; each stack read as its own timer (the record's mode field equals Numbed's and Focus Blessing's, whose
-//   timers are not settled). Defense Ingredients change no dummy figure.
+//   (1 + chance) Reaps per trigger (src/reaping-model.js). Scattered Spore: a stack per cast, up to 2, on the dummy within
+//   15 m; a cast renews every stack for 8 s × Elixir Duration (buff 82415's refresh rule 1, research/blessing-refresh-recheck-2026-12-13.md). Defense Ingredients change no dummy figure.
 // - Functional Ingredients (Pungent Stimulant Salt): Husk gains its progress per player Critical Strike at most once per 0.5 s
 //   (the measured crit hits per second; before the hit pass, one per interval when the build hits); Sword Lily Leaf per Reap at most
 //   once per 0.5 s; Tumbleweed Seed per 6 m moved at the player's movement speed while the Movement group is Moving.
@@ -73,6 +72,7 @@
 // - Scent of Ambition: time-averaged over every Elixir's casts.
 
 import { normalizePercentageText } from "./percentage-text.js";
+import { refreshLayerStats } from "./blessing-layers.js";
 import { resolveElixirs, BOTTLE_ADDITIONAL_EFFECT_LINE } from "./elixir-model.js";
 import { BASE_PLAYER_MOVE_SPEED } from "./dummy-target.js";
 
@@ -281,10 +281,10 @@ export function sageState({ heroId = "", hero = {}, modifierTexts = [], boardEli
       // Buff 82415 lists attrs 3630–3633 like an Elixir's own buff and carries tag 5100310: its 8 s takes Inflicted Elixir Duration and Skill
       // Effect Duration (the product is inferred).
       const duration = seconds * (elixirs?.durationFactor ?? 1) * skillDurationFactor;
-      const stacks = Math.min(maxStacks, (basic?.castsPerSecond || 0) * duration);
+      const stacks = basic?.castsPerSecond > 0 ? refreshLayerStats([{ intervalSeconds: 1 / basic.castsPerSecond }], duration, maxStacks).mean : 0;
       const total = round(base * ingredientScale * stacks);
       ingredientRead[name] = { base, stacks: round(stacks), value: total, active: total > 0, body: total > 0 ? `+${total}% additional damage taken` : null,
-        reason: total > 0 ? `${base}% × ${round(basic.effectFactor)} Elixir Skill Effect${ingredientFactor !== 1 ? ` × ${round(ingredientFactor)} Ingredient Effect` : ""} × ${round(stacks)} stacks (min(${maxStacks}, ${basic.castsPerSecond} casts/s × ${round(duration)} s); the dummy within 15 m) = +${total}% additional damage taken (provisional)` : `${basic?.name || "the bottle's Elixir"} is not cast on the dummy (no Charging Progress)` };
+        reason: total > 0 ? `${base}% × ${round(basic.effectFactor)} Elixir Skill Effect${ingredientFactor !== 1 ? ` × ${round(ingredientFactor)} Ingredient Effect` : ""} × ${round(stacks)} stacks (up to ${maxStacks}, ${basic.castsPerSecond} casts/s, each renewing them for ${round(duration)} s; the dummy within 15 m) = +${total}% additional damage taken (provisional)` : `${basic?.name || "the bottle's Elixir"} is not cast on the dummy (no Charging Progress)` };
     } else {
       const total = round(base * ingredientScale * basicActive);
       const gate = name === "Razor Leaf" ? critLands : hasReaping;

@@ -95,9 +95,9 @@ function empowerEntry(entry) {
   if (!entry.active) return { sustained: 0, kind, cadence: "not active", reason: String(entry.reason || entry.text || "inactive").split(";")[0] };
   const duration = Number(timing.durationSeconds), period = Number(timing.periodSeconds);
   const label = entry.kind === "debuff" ? "debuff on the dummy" : entry.kind === "warcry" ? "Warcry buff" : "buff";
-  const cadence = duration > 0 && period > 0 ? `${seconds(duration)} ${label}, recast every ${seconds(period)}` : uptime >= 1 - 1e-9 ? "held" : label;
+  const cadence = duration > 0 && period > 0 ? `${seconds(duration)} ${label}, recast every ${seconds(period)}${timing.onEvents ? " on average" : ""}` : uptime >= 1 - 1e-9 ? "held" : label;
   const how = shortTrigger(timing.cadence) || (entry.item?.source ? `triggered by ${entry.item.source}` : null);
-  const reason = duration > 0 && period > 0
+  const reason = timing.onEvents ? `cast on each Demolisher Charge gained that finds it ready, its uptime from the walk of the charges and these casts (Empower model, provisional)` : duration > 0 && period > 0
     ? `uptime min(1, ${seconds(duration)} ÷ ${seconds(period)})${how ? `; ${how}` : ""} (Empower model, provisional)`
     : entry.kind === "debuff" ? "hit debuff on the dummy (Empower model, provisional)" : "held for the fight (Empower model, provisional)";
   return { sustained: round(uptime), ...windowsOf(entry), kind, cadence, reason };
@@ -156,11 +156,12 @@ function vendettaEntry(trigger) {
 // A Defensive skill (Delayed Pain, Defensive Buffer, Frost Shield, …): its buff's modeled uptime (src/defensive-buffs.js, planner.defensiveBuffs:
 // Split duration against its trigger or press interval and cooldown; 2026-11-15); with no model entry, held while on the board.
 function defensiveModelEntry(model) {
-  if (model.held) return { sustained: 1, kind: "buff", cadence: model.cadence || "held (best case)", reason: model.reason };
+  const whose = model.holder === "minions" ? "; your Synthetic Troop Minions hold it, not you" : "";
+  if (model.held) return { sustained: 1, kind: "buff", cadence: model.cadence || "held (best case)", reason: `${model.reason}${whose}` };
   // Its windows: the buff from its first use at engagement (skills start ready), then every period (no damage figure reads it, so it is not on the loop).
   const duration = Number(model.durationSeconds), period = Number(model.periodSeconds);
   const windows = duration > 0 && period > 0 ? scheduleWindows({ kind: "periodic", durationSeconds: duration, periodSeconds: period, startSeconds: 0 }) : {};
-  return { sustained: round(clamp01(Number(model.uptime) || 0)), ...windows, kind: "buff", cadence: model.cadence, reason: `${model.reason} (Defensive buff model, provisional)` };
+  return { sustained: round(clamp01(Number(model.uptime) || 0)), ...windows, kind: "buff", cadence: model.cadence, reason: `${model.reason} (Defensive buff model, provisional)${whose}` };
 }
 function defensiveEntry(setup, input) {
   const trigger = input?.kind === "triggered" ? input.reason : null;

@@ -7,3 +7,12 @@ export function wholePercentRoll(percent) {
   const value = Math.max(0, Math.min(100, Number(percent) || 0));
   return Math.floor(value + 1e-9);
 }
+
+// A curse's chance to be Ignited / Traumatized / Wilted (src/curse-model.js curseAilmentChances) joins the attacker's chance in the same roll, so it is
+// added before the 100% cap and the cut to a whole percent. A curse up only part of the time (`share`) is two rolls, with it and without it, and the
+// steady chance their average, which is no roll itself and is never cut down again. Null without such a curse.
+export function cursedChanceRoll(rawPercent, curse) {
+  if (!(curse?.percent > 0) || !(curse.share > 0)) return null;
+  const on = wholePercentRoll((Number(rawPercent) || 0) + curse.percent), off = wholePercentRoll(rawPercent), share = Math.min(1, curse.share);
+  return { percent: share * on + (1 - share) * off, on, off, share, curse: curse.curse ?? null, bonusPercent: curse.percent, ...(curse.schedule ? { schedule: curse.schedule } : {}) };
+}

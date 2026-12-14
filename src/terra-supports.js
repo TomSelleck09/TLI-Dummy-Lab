@@ -11,11 +11,11 @@
 //   term, and a stack reached exactly at the recast counts; open question terra-cohesion-winters-bite). A Wind Rhythm recast every 0.094 s
 //   never reaches the first stack. The −20% Skill Area per stack has no DPS effect (one dummy inside the Terra).
 // - Frost Terra: Winter's Bite (Noble), game affix 118137152 (trigger 1001300 on this skill's cast: node 624 marks the next action with
-//   label 3100212 = the debuff): enemies on the Terra take +13% additional Cold Damage; each Terra Charge the cast consumes adds +P1%
-//   debuff effect (up to 4), and the charges no longer add the skill's own per-charge additional damage. Read as one additional Cold
-//   Damage taken term 13% × (1 + P1% × min(4, charges consumed per cast)) on the Terra's own Cold damage over time, with the Terra Charge
-//   line dropped (provisional: the debuff on the dummy also raises the build's other Cold damage, not counted here; open question
-//   terra-cohesion-winters-bite).
+//   label 3100212 = the debuff, buff 10203): enemies on the Terra take +13% additional Cold Damage; each Terra Charge the cast consumes adds +P1%
+//   debuff effect (up to 4), and the charges no longer add the skill's own per-charge additional damage. One additional Cold Damage taken
+//   term 13% × (1 + P1% × min(4, charges consumed per cast)), returned as `debuff`: its write (465133: attr 5121 mod 4, untagged) is the dummy's, so
+//   the planner puts it on every source of Cold damage (src/area-debuffs.js; 2026-12-13, read on the Terra's own damage alone before), with the
+//   Terra Charge line dropped (open question terra-cohesion-winters-bite).
 const EPS = 1e-9;
 const round = (value) => Math.round(value * 10000) / 10000;
 export const TERRA_LIFE_SECONDS = 6;
@@ -26,12 +26,12 @@ export const TERRA_LIFE_SECONDS = 6;
  * @param {number} p.intervalSeconds the Terra's recast interval
  * @param {number} p.chargesConsumed Terra Charges a cast consumes
  * @param {string|null} p.damageType the Terra DoT's type
- * @returns {{ lines: object[], dropsChargeLine: boolean, notes: string[] }}
+ * @returns {{ lines: object[], dropsChargeLine: boolean, notes: string[], debuff: null|{ support: string, percent: number, type: string } }}
  */
 export function terraSupportEffects(setup, { intervalSeconds = 0, chargesConsumed = 1, damageType = null } = {}) {
   const clauses = (setup?.supportEffects?.clauses || []).filter((clause) => clause.census && ["terraAgeStacks", "wintersBite"].includes(clause.condition));
   const lines = [], notes = [];
-  let dropsChargeLine = false;
+  let dropsChargeLine = false, debuff = null;
   for (const clause of clauses) {
     if (clause.condition === "terraAgeStacks") {
       const age = Math.min(TERRA_LIFE_SECONDS, Math.max(0, Number(intervalSeconds) || 0));
@@ -41,12 +41,11 @@ export function terraSupportEffects(setup, { intervalSeconds = 0, chargesConsume
       if (value > 0) lines.push({ source: clause.source, text: `+${value}% additional damage for the Terra (Cohesion: ${stacks} stacks × +${clause.value}%, one per ${clause.everySeconds} s of the Terra's ${round(age)} s life; provisional)`, value, category: "Additional damage" });
     } else if (clause.condition === "wintersBite") {
       dropsChargeLine = true;
-      if (damageType && damageType !== "Cold") { notes.push(`${clause.source}: the Terra deals ${damageType} damage, so the Cold Damage taken debuff does not reach it`); continue; }
       const charges = Math.min(clause.cap, Math.max(0, Number(chargesConsumed) || 0));
       const value = round(clause.value * (1 + clause.perCharge * charges / 100));
       notes.push(`${clause.source}: +${clause.value}% additional Cold Damage taken × (1 + ${clause.perCharge}% × ${round(charges)} Terra Charges consumed per cast, up to ${clause.cap}) = +${value}%; the charges no longer add the skill's own per-charge damage (game affix 118137152; provisional)`);
-      lines.push({ source: clause.source, text: `+${value}% additional Cold Damage taken by the dummy on the Terra (Winter's Bite debuff; provisional)`, value, category: "Additional damage" });
+      debuff = { support: clause.support || "Frost Terra: Winter's Bite (Noble)", percent: value, type: "Cold" };
     }
   }
-  return { lines, dropsChargeLine, notes };
+  return { lines, dropsChargeLine, notes, debuff };
 }

@@ -9,7 +9,8 @@ import { withoutSlateCoreName } from "./granted-core-lines.js";
 import { applyTheaCapRules } from "./thea-traits.js";
 import { slateTalentLines } from "./nether-king-authority.js";
 import { trueFlameBlessingCycle, TFI_REFILL_TEXT } from "./true-flame-blessing-cycle.js";
-import { BASE_BLESSING_SECONDS, periodicGainStream, periodicLayerStats } from "./blessing-layers.js";
+import { BASE_BLESSING_SECONDS, periodicGainStream, refreshLayerStats } from "./blessing-layers.js";
+import { BANQUET_LINE } from "./consumption-procs.js";
 
 export const blessingNames = ["Tenacity", "Focus", "Agility"];
 
@@ -81,6 +82,8 @@ export function parseBlessingModifier(text) {
   match = clean.match(/^([+-][\d.]+)% (?:additional )?(?:[A-Za-z]+ )?damage per stack of (Tenacity|Focus|Agility) Blessing(?: owned)?$/i);
   if (match) return { kind: "lineEffect", names: namesIn(`${match[2]} Blessing`), text: clean };
   if (/(?:Unable to|Cannot) gain/i.test(raw)) return null;
+  // End Night Banquet: Agility spent at its max (src/consumption-procs.js banquetState; the held stacks come back as an override).
+  if (BANQUET_LINE.test(clean)) return { kind: "lineEffect", names: namesIn("Agility Blessing"), text: clean };
   // "20% chance to gain a stack of a random Blessing when Minions deal damage" (Vorax boots; gear affix batch A, 2026-10-22): a gain
   // source of each Blessing while a modeled Minion hits (it hits far more often than a Blessing lasts; provisional).
   if (/^\+?[\d.]+% chance to gain a stack of a random Blessing when Minions deal damage$/i.test(clean)) return { kind: "gain", name: blessingNames[0], names: [...blessingNames], text: clean };
@@ -128,8 +131,8 @@ function enemyStateHolds(state, context) {
 const ENEMY_GROUP_QUALIFIER = /\ban? enem(?:y|ies) (?:with|affected by) (Elemental )?Ailments?\b/i;
 const ELEMENTAL_AILMENT_STATES = ["Ignite", "Frostbite", "Freeze", "Frozen", "Numbed"], ANY_AILMENT_STATES = [...ELEMENTAL_AILMENT_STATES, "Trauma", "Wilt"];
 export const HIT_GAIN = /after (?:taking|being) a hit|when (?:hit\b|taking damage|being hit|you are hit)|upon taking damage|on taking damage|after being hit/i;
-function gainCondition(line, context) {
-  const { canUseNonMain, barrierSources, hasReaping, block, canCrit, canHit, moving, hitRecently = true, mobilityUsed = false, tangleCasts = false } = context;
+function gainCondition(line, context, ownUse = null) {
+  const { barrierSources, hasReaping, block, canCrit, canHit, moving, hitRecently = true, mobilityUsed = false, tangleCasts = false } = context;
   const qualifier = line.match(ENEMY_STATE_QUALIFIER);
   if (qualifier && !enemyStateHolds(qualifier[1], context)) return [false, `Needs a ${qualifier[1]} enemy (not inflicted on the dummy by this build)`];
   const group = line.match(ENEMY_GROUP_QUALIFIER);
@@ -164,7 +167,9 @@ function gainCondition(line, context) {
   // to the activated-Tangle count (field 2006287), so the buff sits at max whenever a Tangle is active (the Clockwork Core's Tangles
   // counted as activated: SS14 client, research/oq-r3-r4-rea-2026-11-04.md, source 90 counts every Core Tangle); the gain then holds the Blessing at max.
   if (/when Night Feather Entanglement reaches max stacks/i.test(line)) return context.nightFeatherMax ? [true, "Night Feather Entanglement at max stacks (its stacks are added and limited to the activated Tangles; game recipes 1447677 / 5583405; provisional)"] : [false, "No Night Feather Entanglement at max stacks (needs Witch of the Night's Night Feather Entanglement and an activated Tangle)"];
-  if (/when using a Non-Main Skill/i.test(line)) return canUseNonMain ? [true, "Active non-main skill available"] : [false, "No active non-main skill"];
+  // A gain on your own use of a skill with the row's tags (trigger 1000074: "when using a Non-Main Skill", record 425305952): a skill of yours must
+  // raise it, never a triggered cast (src/planner.js ownUseOf).
+  if (ownUse) return [ownUse.available, ownUse.text];
   // Gear affix batches A / D (2026-10-22): Minion damage and Elixir casts as gain events.
   if (/when Minions deal damage/i.test(line)) return context.minionsDealDamage ? [true, "A modeled Minion hits the dummy far more often than a Blessing lasts (provisional)"] : [false, "No modeled Minion"];
   if (/when casting an Elixir Skill/i.test(line)) return context.elixirCasts ? [true, "An Elixir Skill on the skill board is cast during the fight (src/elixir-model.js; provisional)"] : [false, "No Elixir Skill on the skill board"];
@@ -198,10 +203,10 @@ const statusKeys = (text) => {
   return [...new Set([clean, clean.replace(/^\[[^\]]+\]\s*/, ""), colon > 0 ? clean.slice(colon + 2) : clean])];
 };
 
-export function calculateBlessings({ spellBurstConsumptionsPerSecond = null, dealsDot = false, mobilityUsed = false, tangleCasts = false, nightFeatherMax = false, minionsDealDamage = false, elixirCasts = false, pactState = {}, equipment, talents = [], slates = [], talentState = {}, barrierSources = [], hasReaping = false, canUseNonMain = false, block, canHit = false, canCrit = false, moving = false, enemyAilments = [], enemyBuffs = null, igniteOnTarget = false, spellHitActive = true, extraLines = [], hitRecently = true, stackUsers = new Set(), stackUserTexts = [], stackOverrides = {} , fillShare = 0, fillSource = null, capRules = null, consumptionCycle = null, durationSeconds = {} } = {}) {
+export function calculateBlessings({ ownUseOf = null, spellBurstConsumptionsPerSecond = null, dealsDot = false, mobilityUsed = false, tangleCasts = false, nightFeatherMax = false, minionsDealDamage = false, elixirCasts = false, pactState = {}, equipment, talents = [], slates = [], talentState = {}, barrierSources = [], hasReaping = false, block, canHit = false, canCrit = false, moving = false, enemyAilments = [], enemyBuffs = null, igniteOnTarget = false, spellHitActive = true, extraLines = [], hitRecently = true, stackUsers = new Set(), stackUserTexts = [], stackOverrides = {} , fillShare = 0, fillSource = null, capRules = null, consumptionCycle = null, durationSeconds = {} } = {}) {
   const result = Object.fromEntries(blessingNames.map(name => [name, { name, baseMax: 4, maxStacks: 4, stacks: 0, ownStacks: 0, ownSources: [], capSources: [], gainSources: [], effectSources: [], unsupported: [] }]));
   const replacements = [], eachMaxSources = [], perStackLines = [], capShares = [];
-  const context = { spellBurstConsumptionsPerSecond, dealsDot, canUseNonMain, barrierSources, hasReaping, block, canCrit, canHit, moving, enemyAilments, enemyBuffs, igniteOnTarget, hitRecently, mobilityUsed, tangleCasts, nightFeatherMax, minionsDealDamage, elixirCasts };
+  const context = { spellBurstConsumptionsPerSecond, dealsDot, barrierSources, hasReaping, block, canCrit, canHit, moving, enemyAilments, enemyBuffs, igniteOnTarget, hitRecently, mobilityUsed, tangleCasts, nightFeatherMax, minionsDealDamage, elixirCasts };
   const add = (text, source, multiplier = 1, phaseSeconds = undefined) => {
     if (multiplier <= 0) return;
     // Arminius Guillotine's catalog row joins its two lines ("… +8% additional damage Own 1 additional stacks of Tenacity Blessing").
@@ -234,11 +239,13 @@ export function calculateBlessings({ spellBurstConsumptionsPerSecond = null, dea
         blessing.capSources.push({ source, text: clause, value });
         continue;
       }
-      let [available, condition] = gainCondition(parsed.text, context);
+      const ownUse = ownUseOf?.(clause) ?? null;
+      let [available, condition] = gainCondition(parsed.text, context, ownUse);
       const chance = parsed.text.match(/([\d.]+)% chance/i);
       if (chance && Number(chance[1]) === 0) available = false;
       // A gain on each Spell Burst activation carries its measured rate (the layers' periodic stream, src/blessing-layers.js periodicGainStream).
-      const ratePerSecond = available && /when consuming Spell Burst/i.test(parsed.text) && spellBurstConsumptionsPerSecond > 0 ? spellBurstConsumptionsPerSecond : null;
+      // So does a gain only a use at a known interval makes (Holy Domain's recasts under Desperation).
+      const ratePerSecond = !available ? null : /when consuming Spell Burst/i.test(parsed.text) && spellBurstConsumptionsPerSecond > 0 ? spellBurstConsumptionsPerSecond : ownUse?.everySeconds > 0 ? 1 / ownUse.everySeconds : null;
       for (const name of parsed.names) result[name].gainSources.push({ source, text: clause, available, condition, movement: movementGainPattern.test(parsed.text), ...(Number.isFinite(phaseSeconds) ? { phaseSeconds } : {}), ...(ratePerSecond ? { ratePerSecond } : {}) });
     }
   };
@@ -295,19 +302,21 @@ export function calculateBlessings({ spellBurstConsumptionsPerSecond = null, dea
     const convertedGain = convert && blessing.name === convert.to && result[convert.from].gainSources.some(source => source.available);
     blessing.stacks = convert && blessing.name === convert.from ? 0 : !cannotGain && (blessing.gainSources.some(source => source.available) || convertedGain) ? blessing.maxStacks : 0;
     if (convert && blessing.name === convert.from) blessing.convertedTo = convert.to;
-    // Each gain is a layer on its own timer (user decision 2026-11-04, src/blessing-layers.js; open question blessing-layer-timers): the held stacks
-    // are min(max, gains in the last D s). When every gain the Blessing has states its interval ("every N s", Thea's cycle), the stacks are that
-    // steady time average; any other gain (an event: hits, uses, Reaps, moving, …) has no rate here and holds the max, as before, assuming it comes
-    // at max ÷ D per second or faster (the tick engine runs those gains on the loop as layers).
+    // Every gain renews all the stacks held for the Blessing's full duration D (refresh rule 1, src/blessing-layers.js; open question
+    // blessing-layer-timers): they build to the max and stay there while no gap between gains reaches D. When every gain the Blessing has states its
+    // interval ("every N s", Thea's cycle; a converted Blessing's gains are gains of this one, at its duration), the stacks are the steady time average
+    // of those streams merged: the max, or a build-up after each longer gap. Any other gain (an event: hits, uses, Reaps, moving, …) has no rate here
+    // and holds the max, assuming it comes more often than every D (the tick engine runs those gains on the loop).
     if (blessing.stacks > 0) {
       const gains = [...blessing.gainSources.filter((source) => source.available), ...(convertedGain ? result[convert.from].gainSources.filter((source) => source.available) : [])];
-      const streams = gains.map(periodicGainStream);
+      const timed = gains.map((source) => { const stream = periodicGainStream(source); return stream && { ...stream, source: source.source, text: source.text, ...(source.ratePerSecond > 0 ? { measured: true } : {}) }; });
+      const streams = timed.filter(Boolean);
       const seconds = Number(durationSeconds[blessing.name]) > 0 ? Number(durationSeconds[blessing.name]) : BASE_BLESSING_SECONDS;
-      if (streams.length && streams.every(Boolean)) {
-        const stats = periodicLayerStats(streams, seconds, blessing.maxStacks);
+      if (timed.length && timed.every(Boolean)) {
+        const stats = refreshLayerStats(streams, seconds, blessing.maxStacks);
         blessing.layers = { reading: "periodic", durationSeconds: seconds, maxStacks: blessing.maxStacks, streams, mean: stats.mean, peak: stats.peak, low: stats.low, shares: stats.shares, periodSeconds: stats.periodSeconds, reachesMax: stats.peak >= blessing.maxStacks };
         blessing.stacks = stats.mean;
-      } else blessing.layers = { reading: "event", durationSeconds: seconds, maxStacks: blessing.maxStacks, mean: blessing.maxStacks, peak: blessing.maxStacks, low: blessing.maxStacks, shares: { [blessing.maxStacks]: 1 }, reachesMax: true, note: "a gain with no modeled rate: held at max (gains assumed at max ÷ duration per second or faster)" };
+      } else blessing.layers = { reading: "event", durationSeconds: seconds, maxStacks: blessing.maxStacks, streams, mean: blessing.maxStacks, peak: blessing.maxStacks, low: blessing.maxStacks, shares: { [blessing.maxStacks]: 1 }, reachesMax: true, note: "a gain with no modeled rate: held at max (a gain assumed more often than the duration, each renewing every stack)" };
     }
     // "Own N additional stacks of <Blessing>" (Arminius Guillotine; game affix 107853: node 621 adds N stacks of the Blessing's buff
     // 340 for as long as the item is worn): held whether or not a gain source exists, on top of the gained stacks and the max
@@ -332,7 +341,7 @@ export function calculateBlessings({ spellBurstConsumptionsPerSecond = null, dea
     // Stacks a consumption core spends (core audit batch B3, src/consumption-procs.js: Thunderclap, Waiting Attack): the held
     // average it leaves (Q5 / Q14, user-confirmed 2026-10-18).
     const override = stackOverrides[blessing.name];
-    if (override && blessing.stacks > override.stacks) { blessing.heldBeforeConsumption = blessing.stacks; blessing.stacks = Math.max(0, override.stacks); blessing.consumedBy = override.reason; }
+    if (override && blessing.stacks > override.stacks) { blessing.heldBeforeConsumption = blessing.stacks; blessing.stacks = Math.max(0, override.stacks); blessing.consumedBy = override.reason; if (override.cap) blessing.loopCap = override.stacks; }
     // A named base-effect change without a parsed replacement stays unmodeled: never apply the original effect too.
     blessing.baseReplaced = Boolean(replacement) || Boolean(blessing.baseChange) || blessing.unsupported.some(source => /Changes the base effect/i.test(source.text));
     const increased = blessing.effectSources.filter(line => !line.additional).reduce((sum, line) => sum + line.value, 0);

@@ -31,6 +31,7 @@ import { craftAffixCatalog, isDropOnlyTier } from "./craft-affix-catalog.js";
 import { craftingMaterialIcon } from "./data/gear/crafting-material-icons.js";
 import { t, displayGameText, displayGameLine, displayGameTemplate, onLanguageChange } from "./i18n.js";
 import { toPagePx } from "./page-scale.js";
+import { PHONE_QUERY } from "./phone-shell.js";
 
 export const CRAFT_PRICES_STORAGE_KEY = "tli-builder:craft-prices:v1";
 
@@ -595,6 +596,7 @@ export function movableBox(panel, dialog, view = globalThis.window) {
   // Drag by the header (not its close button): pointer events, the box kept fully on screen.
   let drag = null;
   panel.addEventListener("pointerdown", (event) => {
+    if (view?.matchMedia?.(PHONE_QUERY)?.matches) return; // a phone shows the box full screen (src/mobile-dialogs.css)
     const handle = event.target?.closest?.("[data-craft-cost-drag]");
     if (!handle || event.target?.closest?.("button") || (event.button != null && event.button !== 0)) return;
     const rect = panel.getBoundingClientRect?.() || { left: 0, top: 0 };

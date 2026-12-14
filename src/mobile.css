@@ -1,0 +1,447 @@
+/* Phone and touch styles (user request 2026-12-12; research/mobile-layout-2026-12-12.md), after the planner's other style sheets.
+   html[data-pointer="touch"] is set by src/app.js: on a touch screen from the start, elsewhere at the first touch; a mouse or pen takes it
+   away before it presses, so nothing here changes for them. */
+
+/* Holding a tile opens the info sheet: no text selection, no iOS callout. The lists below follow tooltipSelector and TOUCH_ACTIONS
+   (tests/touch-sheet.test.js). */
+html[data-pointer="touch"] :is([data-damage-source],[data-kill-time],[data-damage-limit],.talent-node,.core-talent,.equipment-item,.inventory-item,.skill-setup,.support-card:not(.add-support-card),[data-skill-tooltip],[data-support-tooltip],.skill-primary-socket:not(.empty-skill-slot),[data-hero-trait-support-id],[data-hero-trait-tooltip],[data-tree-extra-row-tooltip],[data-sage-scent-tooltip],.hero-memory-socket.filled,.hero-memory-item,.pactspirit,.kismet-toggle,.micro-quantity,.slate-chip,.slate-piece,.crafted-slate-item,[data-pactspirit-name],[data-pact-node-tooltip],[data-follower-skill-tooltip],[data-follower-tooltip],[data-qol-help]),
+html[data-pointer="touch"] :is([data-card-row],[data-support-card-row],[data-aember-row],.loadout-tab,[data-follower-skill-slot].filled,.pact-tree-node[data-pact-node-allocate],[data-open-fate-slot],[data-kismet-node],.pact-slot-select[data-pactspirit-name],.pact-slot-remove,[data-memory-inventory-id],[data-memory-tier],[data-open-carino-ammo][data-support-tooltip],[data-crafted-slate-inventory],.talent-node[data-coordinate],#equipment-grid [data-blocked-equipment-slot],[data-equipment-slot],[data-equip-inventory],[data-open-catalog="skill"],[data-open-catalog="support"],[data-slate-id],[data-core-slot],[data-talent-slot],[title]){-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+html[data-pointer="touch"] :is(input,textarea,select,[contenteditable="true"]){-webkit-touch-callout:default;-webkit-user-select:text;user-select:text}
+
+/* These are dragged by a mouse only: a finger scrolls the page from them. Slate pieces and installed prisms keep touch-action:none. */
+html[data-pointer="touch"] :is(.catalogue-skill-row .skill-primary-socket,.catalogue-skill-row .skill-support-socket,#equipment-inventory .inventory-item-main,#equipment-grid .equipment-item,.pact-tree-node,.pact-tree-node[data-kismet-node],.selena-dance-pick){touch-action:manipulation}
+
+/* The info sheet: a modal dialog over the whole window, its panel at the bottom. */
+.touch-sheet{touch-action:none;box-sizing:border-box;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;background:none;color:#e8edf5;overflow:hidden}
+.touch-sheet[open]{display:flex;align-items:flex-end;justify-content:center}
+.touch-sheet::backdrop{background:rgba(3,6,10,.66)}
+.touch-sheet-panel{box-sizing:border-box;display:flex;flex-direction:column;width:100%;max-width:560px;max-height:calc(70vh / var(--page-zoom));max-height:calc(70dvh / var(--page-zoom));border:1px solid #786044;border-bottom:0;border-radius:14px 14px 0 0;background:#12171f;box-shadow:0 -18px 55px rgba(0,0,0,.7);animation:touch-sheet-up .16s ease-out}
+@keyframes touch-sheet-up{from{transform:translateY(40px)}}
+.touch-sheet-head{position:relative;flex:none;height:44px;touch-action:none}
+.touch-sheet-grab{position:absolute;top:9px;left:50%;width:44px;height:4px;margin-left:-22px;border-radius:2px;background:#786044}
+.touch-sheet-close{position:absolute;top:0;right:4px;width:44px;height:44px;padding:0;border:0;background:none;color:#f9ca65;font:400 24px/44px Arial,sans-serif;cursor:pointer}
+.touch-sheet-body{flex:1 1 auto;min-height:0;padding:0 12px 12px;overflow-y:auto;overscroll-behavior:contain;outline:none;-webkit-user-select:none;user-select:none}
+.touch-sheet-fits .touch-sheet-body{touch-action:none}
+/* The tooltip's copy: in the sheet's flow, at its width, and a quarter larger (its smallest lines are 9 to 10 px). */
+.touch-sheet .touch-sheet-body .planner-tooltip.planner-tooltip{position:static;width:auto;max-width:none;max-height:none;overflow:visible;transform:none;transition:none;clip-path:none;box-shadow:none;pointer-events:auto;zoom:1.25}
+.touch-sheet-body .planner-tooltip>span{max-height:none;overflow:visible}
+/* The details Alt shows are open in the sheet from the start, so its hint goes. */
+.touch-sheet .planner-tooltip.planner-tooltip :is(.memory-revived-hint,.keyword-roll-hint,.trait-keyword-hint,.core-slate-hint){display:none}
+.touch-sheet-reason{display:block;flex:1 0 100%;grid-column:1/-1;margin:4px 0 2px;padding:5px 8px;border-left:2px solid #f9ca65;background:rgba(249,202,101,.08);color:#e9dfcb;font:400 10px/1.45 Arial,sans-serif}
+.touch-sheet-actions{flex:none;display:grid;gap:8px;padding:10px 12px calc(12px + env(safe-area-inset-bottom));border-top:1px solid #35404d}
+.touch-sheet-actions[hidden]{display:none}
+.touch-sheet-action,.touch-sheet-stepper button{box-sizing:border-box;min-height:44px;padding:8px 14px;border:1px solid #786044;border-radius:6px;background:#1c222c;color:#f9ca65;font:700 15px/1.25 Arial,sans-serif;cursor:pointer;touch-action:manipulation}
+.touch-sheet-action.danger{border-color:#8f3b3b;background:#2a1517;color:#ff9a94}
+.touch-sheet-action:active,.touch-sheet-stepper button:active{filter:brightness(1.25)}
+.touch-sheet-stepper{display:grid;grid-template-columns:1fr 84px 1fr;align-items:center;text-align:center}
+.touch-sheet-stepper strong{color:#f1f4f7;font:700 18px/1 Arial,sans-serif;font-variant-numeric:tabular-nums}
+.touch-sheet-stepper button{font-size:22px;line-height:1}
+.touch-sheet-stepper button:disabled{opacity:.35;cursor:default}
+.touch-sheet .toast{bottom:auto;top:calc(22px + env(safe-area-inset-top));width:max-content;max-width:calc(100% - 32px)}
+
+/* The one-time hint. */
+.touch-hint{position:fixed;z-index:90;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:560px;margin:0 auto;padding:10px 10px 10px 14px;border:1px solid #786044;border-radius:8px;background:#12171f;color:#e8edf5;font-size:14px;line-height:1.4;box-shadow:0 10px 30px rgba(0,0,0,.6)}
+.touch-hint button{flex:none;min-height:40px;padding:6px 14px;border:1px solid #786044;border-radius:6px;background:#1c222c;color:#f9ca65;font:700 14px/1.2 Arial,sans-serif;cursor:pointer}
+
+@media (prefers-reduced-motion:reduce){.touch-sheet-panel{animation:none}}
+
+/* --- The phone layout's shell (research/mobile-layout-2026-12-12.md "Shell (phone)"; src/phone-shell.js) ---
+   Its own elements, in the page at every width: the header's menu and the stats card's "More stats". */
+.phone-menu-wrap,.stats-sidebar .stats-more{display:none}
+
+@media (max-width:760px){
+  /* The header: the whole logo, the open build's name and one menu button. It scrolls away; the tab row below sticks. */
+  body.layout-tabs .site-header{position:relative;top:auto;display:flex;gap:10px;height:52px;padding:0 4px 0 10px;overflow:visible;backdrop-filter:none}
+  body.layout-tabs .site-header .header-actions{display:none}
+  body.layout-tabs .site-header .header-left{flex:1 1 0;gap:10px}
+  body.layout-tabs .site-header .brand{width:128px;height:44px;overflow:visible}
+  body.layout-tabs .site-header .brand-image{position:static;width:128px}
+  body.layout-tabs .site-header .tab-row-build{display:flex;flex:1 1 0;align-items:center;min-width:0;margin:0;padding:0}
+  body.layout-tabs .site-header .tab-row-build::after,body.layout-tabs .site-header .loadout-tab::after{content:none}
+  body.layout-tabs .site-header .loadout-tab{display:flex;align-items:center;box-sizing:border-box;width:100%;min-width:0;height:44px;margin:0;padding:0 2px 0 10px;border:0;border-left:1px solid rgba(249,202,101,.35);border-radius:0;background:none;box-shadow:none;clip-path:none;cursor:pointer}
+  body.layout-tabs .site-header .loadout-tab strong{min-width:0;max-width:none;margin:0;overflow:hidden;background:none;color:#f9ca65;-webkit-text-fill-color:#f9ca65;filter:none;font:700 14px/1.3 "Segoe UI",Arial,sans-serif;letter-spacing:.02em;text-overflow:ellipsis;text-transform:none;white-space:nowrap}
+  body.layout-tabs .site-header .loadout-tab.storage-warning strong{color:#ff8a6a;-webkit-text-fill-color:#ff8a6a}
+  body.layout-tabs .site-header .loadout-tab-rename{max-width:none;height:40px;font-size:16px;font-weight:700;letter-spacing:.02em;text-transform:none}
+
+  /* The menu: a panel the width of the page under the header, over a cover that closes it. */
+  body.layout-tabs .site-header .phone-menu-wrap{position:static;display:block}
+  .phone-menu-button{display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;background:none;color:#f9ca65;cursor:pointer}
+  .phone-menu-button svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+  .phone-menu-button:focus-visible,body.layout-tabs .site-header .loadout-tab:focus-visible{outline:2px solid #f9ca65;outline-offset:-4px}
+  body.layout-tabs .site-header .phone-menu{top:100%;right:0;left:0;gap:0;min-width:0;max-height:calc(100vh - 60px);max-height:calc(100dvh - 60px);padding:4px 8px calc(8px + env(safe-area-inset-bottom));overflow-y:auto;overscroll-behavior:contain;border-width:1px 0;border-radius:0}
+  body.layout-tabs .site-header .phone-menu[hidden]{display:none}
+  body.layout-tabs .site-header .phone-menu>.phone-menu-row.phone-menu-row{display:flex;align-items:center;gap:12px;box-sizing:border-box;width:100%;min-height:44px;padding:0 8px;border:0;border-bottom:1px solid #ffffff12;border-radius:0;background:none;color:#e9dcc0;font:600 15px/1.25 "Segoe UI",Arial,sans-serif;text-align:left}
+  body.layout-tabs .site-header .phone-menu>.phone-menu-row:last-child{border-bottom:0}
+  body.layout-tabs .site-header .phone-menu>.phone-menu-row svg{width:20px;height:20px;flex:none;fill:none;stroke:#e8b660;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  body.layout-tabs .site-header .phone-menu>.phone-menu-row.danger{color:#ff9a94}
+  body.layout-tabs .site-header .phone-menu>.phone-menu-row.danger svg{stroke:#ff9a94}
+  body.layout-tabs .site-header .phone-menu>button.phone-menu-row:is(:active,:focus-visible){background:#2a2f36}
+  .phone-menu-languages>span{flex:1 1 auto}
+  .phone-menu-languages>button{min-height:40px;padding:0 14px;border:1px solid #4a4335;border-radius:4px;background:#171d25;color:#bfcbd5;font:600 14px/1.2 "Segoe UI",Arial,sans-serif;cursor:pointer}
+  .phone-menu-languages>button+button{margin-left:-6px}
+  .phone-menu-languages>button[aria-checked="true"]{border-color:#e7b35d;background:linear-gradient(180deg,#604525 0%,#3c2f20 52%,#222329 100%);color:#fff1bd}
+  .phone-menu:not([hidden])+.phone-menu-cover{position:fixed;z-index:-1;inset:0;background:rgba(3,6,10,.66);cursor:pointer}
+
+  /* The tab row: stuck to the top, the tabs scrolling sideways under its edge fades. */
+  body.layout-tabs .section-tab-row{top:0;height:44px;padding:0;background:#0d1016}
+  body.layout-tabs .section-tab-row>.section-tabs{padding:0 4px;overscroll-behavior-x:contain}
+  body.layout-tabs .section-tab-row>.section-tabs [data-section-tab]{padding:0 13px;font-size:13px;letter-spacing:.05em}
+  body.layout-tabs .tab-row-actions{display:none}
+
+  /* The stats card: today's sidebar, its blocks taken apart (display:contents) and set on one grid. Closed it shows the skill, Sustained,
+     the 60 s average and "More stats"; .stats-open (src/app.js showPhoneStats) shows the rest under them. */
+  body.layout-tabs .stats-sidebar{--sidebar-row-extra:0px!important;position:relative;top:auto;z-index:20;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto;gap:6px 8px;margin:0;padding:8px 10px;border-radius:5px;clip-path:none;box-shadow:0 6px 18px rgba(0,0,0,.35)}
+  body.layout-tabs .stats-sidebar :is(.sidebar-damage,.sidebar-damage>.dummy-recount-panel,.dummy-recount-body,.sidebar-recount-trio){display:contents}
+  body.layout-tabs .stats-sidebar .sidebar-skill-picker .sidebar-skill-body{grid-column:1/-1;padding:0}
+  body.layout-tabs .stats-sidebar .sidebar-skill-text{flex:1 1 auto;display:flex;align-items:baseline;gap:8px}
+  body.layout-tabs .stats-sidebar .sidebar-skill-text strong{font-size:15px}
+  body.layout-tabs .stats-sidebar .sidebar-skill-text small{flex:none;font-size:13px}
+  body.layout-tabs .stats-sidebar .sidebar-skill-icon{width:34px;height:34px}
+  body.layout-tabs .stats-sidebar .sidebar-skill-caret{font-size:15px}
+  body.layout-tabs .stats-sidebar .sidebar-skill-list{right:0;left:0;top:calc(100% + 4px);max-height:min(60vh,420px)}
+  body.layout-tabs .stats-sidebar .sidebar-skill-option{min-height:44px;box-sizing:border-box}
+  body.layout-tabs .stats-sidebar .dummy-recount-row.dummy-recount-row{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;min-height:42px;padding:0;border:0}
+  body.layout-tabs .stats-sidebar .dummy-recount-hero::after{content:none}
+  body.layout-tabs .stats-sidebar .dummy-recount-label.dummy-recount-label{overflow:hidden;max-width:100%;font-size:12px;letter-spacing:.03em;line-height:1.2;text-overflow:ellipsis;white-space:nowrap}
+  body.layout-tabs .stats-sidebar .dummy-recount-row .dummy-recount-value.dummy-recount-value{max-width:100%;overflow:hidden;font-size:clamp(14px,4.1vw,18px);line-height:24px;text-overflow:ellipsis;white-space:nowrap}
+  body.layout-tabs .stats-sidebar .dummy-recount-hero .dummy-recount-value.dummy-recount-value{font-size:clamp(18px,5.4vw,24px);text-shadow:none}
+  body.layout-tabs .stats-sidebar .dummy-recount-row .number-toggle[aria-expanded="true"][aria-expanded="true"]{overflow:visible;font-size:13px!important;letter-spacing:-.02em;line-height:14px;overflow-wrap:anywhere;white-space:normal}
+  body.layout-tabs .stats-sidebar .dummy-recount-row .number-toggle.number-toggle{margin-top:-17px;padding-top:17px} /* its label taps it too */
+  body.layout-tabs .stats-sidebar .stats-more{display:flex;align-items:center;gap:5px;min-height:42px;margin-right:-4px;padding:0 6px;border:0;background:none;color:#f9ca65;font:600 13px/1.2 "Segoe UI",Arial,sans-serif;text-align:right;cursor:pointer}
+  body.layout-tabs .stats-sidebar .stats-more>span{width:min-content;color:inherit;word-break:keep-all}
+  .stats-more>b{font-size:20px;line-height:1;transition:transform .15s}
+  .stats-more[aria-expanded="true"]>b{transform:rotate(180deg)}
+  .stats-more:focus-visible{outline:2px solid #f9ca65;outline-offset:-2px}
+  body.layout-tabs .stats-sidebar .dummy-recount-head{display:none}
+  body.layout-tabs .stats-sidebar:not(.stats-open) :is(.sidebar-recount-trio>.dummy-recount-row+.dummy-recount-row,.sidebar-stat-sections){display:none}
+  body.layout-tabs .stats-sidebar.stats-open .dummy-recount-row{order:1}
+  body.layout-tabs .stats-sidebar.stats-open .stats-more{order:1}
+  body.layout-tabs .stats-sidebar.stats-open .sidebar-recount-trio>.dummy-recount-row+.dummy-recount-row{order:2}
+  body.layout-tabs .stats-sidebar.stats-open .sidebar-recount-trio>.dummy-recount-row:last-child{grid-column:2/-1}
+  body.layout-tabs .stats-sidebar.stats-open .killtime-head{display:flex;order:3;grid-column:1/-1;align-items:center;gap:8px;padding:6px 0 0;border:0;border-top:1px solid #ffffff1c;background:none}
+  .stats-sidebar .killtime-head::before{content:attr(data-phone-label);color:#a9bac8;font:700 12px/1.2 "Segoe UI",Arial,sans-serif;letter-spacing:.03em;text-transform:uppercase}
+  body.layout-tabs .stats-sidebar .killtime-head>.dummy-recount-tab{display:none}
+  body.layout-tabs .stats-sidebar .killtime-button{height:40px;padding:0 10px;font-size:14px}
+  body.layout-tabs .stats-sidebar .killtime-option{min-height:40px;align-items:center}
+  body.layout-tabs .stats-sidebar .killtime-map-switch{min-height:40px;font-size:13px}
+  body.layout-tabs .stats-sidebar.stats-open .sidebar-stat-sections{order:4;grid-column:1/-1;gap:6px}
+  body.layout-tabs .stats-sidebar .sidebar-section-head{min-height:40px;align-items:center}
+  body.layout-tabs .stats-sidebar .sidebar-section-tab{font-size:13px}
+  body.layout-tabs .stats-sidebar .stat-sheet-row{padding:5px 0;font-size:14px}
+  body.layout-tabs .stats-sidebar .stat-row-value small{font-size:12px}
+  body.layout-tabs .stats-sidebar .sidebar-resistances span{font-size:13px}
+  body.layout-tabs .stats-sidebar .sidebar-not-modeled{grid-column:1/-1}
+
+  /* Calculating: the figures dim and a bar sweeps the card's top edge. Only opacity and transform move, so it keeps going while the
+     calculation holds the page; a short one shows nothing. */
+  body.layout-tabs .stats-sidebar .dummy-recount-value{transition:opacity .12s}
+  body.layout-tabs .stats-sidebar.stats-busy{overflow:clip}
+  body.layout-tabs .stats-sidebar.stats-busy .dummy-recount-value{opacity:.45;transition-delay:.15s}
+  .stats-sidebar.stats-busy::after{content:"";position:absolute;top:0;right:0;left:0;height:3px;background:linear-gradient(90deg,transparent,#f9ca65,transparent);will-change:transform;animation:stats-busy 1.1s .15s linear infinite both}
+
+  /* The page's picture is 320 KB behind an almost opaque gradient: a phone gets the gradient's colour. */
+  body.layout-tabs.layout-tabs::before{background:linear-gradient(180deg,#0d141d,#0a0f15)}
+}
+@keyframes stats-busy{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+@media (prefers-reduced-motion:reduce){.stats-sidebar.stats-busy::after{animation:none}.stats-more>b{transition:none}}
+
+/* --- The tabs on a phone (research/mobile-layout-2026-12-12.md "Tabs (phone)") ---
+   One column everywhere, text of 12 px or more, controls of 40 px or more. A small control keeps its look and takes the rest of its 40 px
+   from an invisible ::after. */
+@media (max-width:760px){
+  body.layout-tabs .qol-help.qol-help{position:relative;width:24px;height:24px;font-size:13px}
+  body.layout-tabs .qol-help.qol-help::after{content:"";position:absolute;inset:-9px}
+  body.layout-tabs .site-disclaimer{display:block;margin:8px 0 0!important;padding:10px 6px!important;font-size:12px;line-height:1.5;overflow:visible;text-overflow:clip;white-space:normal}
+
+  /* The planner search's chip (Ctrl + F, its highlights on the page) sits in the header's hidden button row: here it floats at the bottom. */
+  body.layout-tabs .site-header .header-actions:has(>.planner-search-chip:not([hidden])){display:contents}
+  body.layout-tabs .site-header .header-actions:has(>.planner-search-chip:not([hidden]))>:not(.planner-search-chip){display:none}
+  body.layout-tabs .site-header .header-actions>.planner-search-chip:not([hidden]){position:fixed;z-index:60;bottom:calc(12px + env(safe-area-inset-bottom));left:50%;max-width:calc(100vw - 24px);font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.6);transform:translateX(-50%)}
+  body.layout-tabs .site-header .header-actions .planner-search-chip button{height:44px}
+  body.layout-tabs .site-header .header-actions .planner-search-chip .planner-search-chip-clear{width:48px;font-size:22px}
+
+  /* Overview: Skills, Gear, Hero Trait, Talent with the slates, Pact, Follower. The desktop's wrappers are taken out of the way. */
+  body.layout-tabs .overview-board{display:flex;flex-direction:column;align-items:stretch;gap:10px;--ov-trait:60px}
+  body.layout-tabs :is(.overview-middle,.overview-pair){display:contents}
+  body.layout-tabs .overview-middle>.overview-block{order:1}
+  body.layout-tabs .overview-gear-block{order:2;height:auto;min-height:0}
+  body.layout-tabs .overview-pair>.overview-hero-block{order:3}
+  body.layout-tabs .overview-pair:last-child>.overview-block:not(.overview-hero-block){order:4}
+  body.layout-tabs .overview-pair:not(:last-child)>.overview-block:first-child{order:5}
+  body.layout-tabs .overview-pair:not(:last-child)>.overview-block:last-child{order:6}
+  body.layout-tabs .overview-block-head{padding:0 8px 0 12px}
+  body.layout-tabs .overview-block-head h2{font-size:14px}
+  body.layout-tabs .overview-open{position:relative;width:30px;height:30px}
+  body.layout-tabs .overview-open::after{content:"";position:absolute;inset:-6px}
+  body.layout-tabs .overview-skills{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));justify-items:center;gap:10px 6px}
+  body.layout-tabs .overview-skill-divider{grid-column:1/-1;justify-self:stretch;width:auto;height:1px;margin:0;opacity:.6}
+  body.layout-tabs .overview-gear-grid{grid-auto-flow:column;grid-template-rows:repeat(2,auto);grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}
+  body.unified-planner.layout-tabs #overview-gear .equipment-item,body.layout-tabs .overview-gear-empty{position:relative;width:100%;height:auto;padding:0;aspect-ratio:1}
+  body.unified-planner.layout-tabs #overview-gear .equipment-item b{position:absolute;inset:7%;width:auto;height:auto}
+  body.unified-planner.layout-tabs #overview-gear .equipment-item b img{position:absolute;inset:0;width:100%;height:100%}
+  body.layout-tabs .overview-trait-level{font-size:12px}
+  body.layout-tabs .overview-trait-lv{font-size:12px;line-height:16px;letter-spacing:0}
+  /* Bing's two picks per level: one over the other, as wide as the single picks. */
+  body.layout-tabs .overview-trait-grid:has(.overview-trait+.overview-trait) .overview-trait-icons{flex-direction:column;height:126px}
+  body.layout-tabs .overview-trait-grid:has(.overview-trait+.overview-trait) .overview-trait{flex:0 0 60px;width:60px}
+  body.layout-tabs .overview-talent-layout{display:grid;gap:14px}
+  body.layout-tabs .overview-tree-rows{width:auto;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 10px}
+  body.layout-tabs .overview-tree-row{height:44px}
+  body.layout-tabs .overview-tree-art{width:44px;height:44px}
+  body.layout-tabs .overview-tree-art .art-frame{width:44px!important;height:44px!important}
+  body.layout-tabs .overview-core-link{width:10px}
+  body.layout-tabs .overview-slates{--ov-slate-scale:.68}
+  body.layout-tabs .overview-pacts{justify-content:space-around;gap:12px;padding:6px 0 0}
+  body.layout-tabs .overview-follower{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:6px 14px;height:auto}
+  body.layout-tabs .overview-follower-portrait{grid-row:1/3;width:92px;height:92px}
+  body.layout-tabs .overview-follower-text{max-width:none;white-space:normal}
+  body.layout-tabs .overview-follower-text small{font-size:12px}
+  body.layout-tabs .overview-follower-skills{grid-column:2}
+
+  /* Hero / Follower: the portrait beside the name in one frame, the traits two to a row, one follower skill to a row. */
+  body.layout-tabs .section-panel-title{font-size:14px}
+  body.layout-tabs .hero-follower-panels :is(#hero-panel-hero,#follower-panel):not([hidden]){padding:8px;gap:10px}
+  body.unified-planner.layout-tabs .hero-follower-panels .hero-showcase{display:grid;grid-template-rows:auto;grid-template-columns:132px minmax(0,1fr);border:1px solid #303b49;border-radius:9px;background:linear-gradient(100deg,rgba(22,29,41,.98),rgba(12,17,25,.98))}
+  body.unified-planner.layout-tabs .hero-follower-panels .hero-showcase .hero-portrait{height:auto;min-height:132px;border:0;border-radius:0;box-shadow:none}
+  body.unified-planner.layout-tabs .hero-follower-panels .hero-showcase .hero-identity{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-width:0;padding:12px;border:0;border-left:1px solid rgba(184,149,82,.45);border-radius:0;background:none;box-shadow:none}
+  body.unified-planner.layout-tabs .hero-identity>strong{overflow-wrap:anywhere}
+  body.layout-tabs #selected-hero-name{font-size:12px}
+  body.layout-tabs .change-hero-button.change-hero-button{min-height:40px;font-size:13px}
+  body.layout-tabs #hero-trait-tree.hero-trait-columns{gap:8px}
+  body.layout-tabs #hero-trait-tree .hero-choice-name{font-size:12px}
+  body.layout-tabs #hero-trait-tree .dual-trait-tier .hero-trait-choice-group{gap:6px 4px}
+  body.layout-tabs #hero-trait-tree .dual-trait-tier .hero-choice{width:calc(50% - 2px)}
+  body.layout-tabs #hero-trait-tree :is(.hero-choice-level,.hero-memory-enh){font-size:12px;letter-spacing:.02em}
+  body.layout-tabs #hero-trait-tree .hero-col-memory small{font-size:12px;letter-spacing:.06em}
+  body.layout-tabs #hero-trait-tree.hero-trait-columns>.hero-trait-col:last-child:nth-child(odd){grid-column:1/-1}
+  body.layout-tabs #hero-trait-tree .tree-extra-row-chip{font-size:12px}
+  body.layout-tabs #hero-trait-tree .carino-ammo-slot{width:40px;height:40px}
+  body.layout-tabs .hero-detail-tabs{margin:0 0 8px}
+  body.layout-tabs .hero-detail-tabs button{min-height:44px;font-size:13px}
+  body.layout-tabs .selena-dance-tree>header :is(span,strong){font-size:12px}
+  body.layout-tabs .selena-dance-node span{padding:0 4px;font-size:12px;line-height:15px}
+  body.layout-tabs #hero-trait-tree .hero-col-head .tier-level-max small{font-size:12px}
+  body.layout-tabs #hero-trait-tree .hero-traits-pending span,body.layout-tabs #hero-trait-tree [data-change-hero]{font-size:13px}
+  body.layout-tabs #hero-trait-tree [data-change-hero]{min-height:40px}
+  /* Sage's bottles: the Elixir, then its Ingredients beside each other. */
+  body.unified-planner.layout-tabs .hero-follower-panels .sage-scent-panel.sage-scent-panel{grid-template-columns:repeat(6,minmax(0,1fr));grid-template-rows:none;justify-content:stretch;gap:8px;padding:8px}
+  body.unified-planner.layout-tabs .hero-follower-panels .sage-scent-panel.sage-scent-panel>:is(.sage-basic-scent,.sage-scent-divider){grid-column:1/-1;grid-row:auto}
+  body.unified-planner.layout-tabs .hero-follower-panels .sage-scent-panel.sage-scent-panel>.sage-ingredient-slot{grid-column:span 2;grid-row:auto;padding:10px 4px;font-size:13px}
+  body.unified-planner.layout-tabs .hero-follower-panels .sage-scent-panel.sage-scent-panel>.sage-ingredient-slot.sage-special{grid-column:span 3}
+  body.unified-planner.layout-tabs .hero-follower-panels .sage-scent-panel :is(.sage-scent-divider,small){font-size:12px}
+  body.layout-tabs #follower-panel .follower-skill-slots{grid-template-columns:minmax(0,1fr)}
+  body.layout-tabs #follower-panel .follower-skill-card .follower-skill-info small,body.layout-tabs #follower-panel .follower-skill-tier{font-size:12px;letter-spacing:.06em}
+  body.layout-tabs #follower-panel .follower-skill-card .follower-skill-info strong{font-size:17px}
+  body.layout-tabs #follower-panel .follower-skill-affix b{font-size:13px}
+  body.layout-tabs #follower-panel .follower-skill-affix span{font-size:13px;line-height:1.4}
+
+  /* Skills and Auras: the skill with its whole name, level and Energy, its five sockets across the row under them. */
+  body.layout-tabs.unified-planner #skills-view>.panel{border-width:1px 0 0;clip-path:none;box-shadow:none}
+  body.layout-tabs.unified-planner #skills-view>.compact-energy-panel{padding:10px 12px 12px;border-top:0}
+  body.layout-tabs.unified-planner #skills-view .catalogue-skill-panel{margin:0;padding:2px 8px 10px}
+  body.layout-tabs.unified-planner #skills-view .catalogue-tabs{gap:0;margin:0 0 8px}
+  body.layout-tabs.unified-planner #skills-view .catalogue-tabs button{flex:1 1 0;min-height:44px;font-size:14px}
+  body.layout-tabs.unified-planner #skills-view .skill-energy-scale{display:none}
+  body.layout-tabs.unified-planner #skills-view .catalogue-skill-rows{padding:0;background:none}
+  body.layout-tabs.unified-planner #skills-view .catalogue-skill-row{display:grid!important;grid-template-columns:52px minmax(0,1fr) auto!important;align-items:center;gap:10px 12px;min-height:0!important;padding:10px 12px!important}
+  body.layout-tabs.unified-planner #skills-view .catalogue-skill-row .skill-primary-socket{width:52px;height:52px}
+  body.layout-tabs.unified-planner #skills-view .skill-row-name{min-width:0;padding:0}
+  body.layout-tabs.unified-planner #skills-view .skill-row-name strong{font-size:16px;line-height:1.25}
+  body.layout-tabs.unified-planner #skills-view .skill-row-name :is(small,.skill-level-bonus){font-size:13px}
+  body.layout-tabs.unified-planner #skills-view .skill-row-energy{grid-column:3;grid-row:1;font-size:17px}
+  body.layout-tabs.unified-planner #skills-view .skill-support-sockets{display:flex!important;grid-column:1/-1;grid-row:2;justify-content:space-between;gap:0}
+  body.layout-tabs.unified-planner #skills-view .skill-support-socket{flex:none;width:48px;height:48px;padding:0}
+  body.layout-tabs.unified-planner #skills-view .skill-support-socket .lane-support-art{width:44px!important;height:44px!important;margin:0}
+  body.layout-tabs.unified-planner #skills-view .catalogue-skill-panel>footer{padding:0!important;border:0;background:none}
+  body.layout-tabs.unified-planner #skills-view .catalogue-skill-panel>footer [data-reset-skills]{min-height:40px;font-size:13px}
+  body.layout-tabs #aura-reservation-summary:not([hidden]){margin:8px 0 0;padding:0}
+  body.layout-tabs .aura-resource-card>small{font-size:13px}
+
+  /* Gear: the ten slots two to a row, the inventory under them at full width; an item's two tools are a row under it. */
+  body.layout-tabs.unified-planner #equipment-view>.talent-page-heading{margin-bottom:0}
+  body.layout-tabs.unified-planner #equipment-view .gear-workbench{grid-template-columns:minmax(0,1fr)!important;justify-self:stretch;width:auto;margin:0;padding:10px 8px!important;row-gap:12px;border:0;clip-path:none;box-shadow:none}
+  body.layout-tabs.unified-planner #equipment-view #equipment-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important;grid-auto-rows:100px!important}
+  body.layout-tabs.unified-planner #equipment-grid .equipment-item{width:100%!important;min-height:0!important;height:100px!important;aspect-ratio:auto}
+  body.layout-tabs.unified-planner #equipment-grid .equipment-item>span{font-size:12px}
+  body.layout-tabs.unified-planner main #equipment-view:not([hidden]){width:auto;max-width:none}
+  body.layout-tabs.unified-planner #equipment-view #equipment-grid .equipment-item.disabled{display:grid;grid-template-rows:auto auto auto;align-content:center;justify-content:center;justify-items:center;gap:5px;padding:6px;text-align:center}
+  body.layout-tabs.unified-planner #equipment-view #equipment-grid .equipment-item.disabled>b{width:36px;height:30px;min-height:0;margin:0 auto}
+  body.layout-tabs.unified-planner #equipment-view #equipment-grid .equipment-item.disabled>strong{margin:0;font-size:12px;line-height:1.2}
+  body.layout-tabs.unified-planner #equipment-view .gear-empty{display:grid;align-content:center;gap:6px;min-height:0;padding:20px 8px;text-align:center}
+  body.layout-tabs.unified-planner #equipment-view .gear-empty span{margin:0}
+  body.layout-tabs.unified-planner #equipment-view .gear-inventory{padding-top:12px}
+  body.layout-tabs.unified-planner #equipment-view .gear-inventory>header{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:0 0 12px}
+  body.layout-tabs.unified-planner #equipment-view .gear-inventory>header>div{display:contents}
+  body.layout-tabs.unified-planner #equipment-view .gear-inventory>header .button{order:1;width:100%;min-height:44px;margin:0;padding:4px 6px;font-size:13px;letter-spacing:.01em}
+  body.layout-tabs.unified-planner #equipment-view .gear-inventory>header .gear-reset{order:2}
+  body.layout-tabs.unified-planner #equipment-view .gear-inventory-grid{grid-template-columns:repeat(auto-fill,minmax(max(90px,min(120px,(100% - 16px) / 3)),1fr))!important;gap:8px!important;width:auto;margin-top:12px;padding:0}
+  body.layout-tabs.unified-planner #equipment-view .gear-inventory .inventory-item{display:flex!important;flex-direction:column;width:auto!important;height:auto!important;aspect-ratio:auto;border-radius:5px;overflow:hidden}
+  body.layout-tabs.unified-planner #equipment-view .gear-inventory .inventory-item-main{flex:1 1 auto;grid-template-rows:58px minmax(30px,auto);width:100%;height:auto;padding:22px 4px 6px;gap:4px}
+  body.layout-tabs.unified-planner #equipment-view .gear-inventory .inventory-item strong{width:auto;font-size:12px;line-height:1.25}
+  body.layout-tabs.unified-planner #equipment-view #equipment-inventory .inventory-item>.equipment-status{top:4px;left:4px;font-size:12px;letter-spacing:0;line-height:1;text-transform:none}
+  body.layout-tabs.unified-planner #equipment-view .gear-inventory .inventory-item-tools{position:relative;top:auto;right:auto;z-index:2;flex:none;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px}
+  body.layout-tabs.unified-planner #equipment-view .gear-inventory .inventory-item-tools button{width:100%;height:40px;border-radius:0;color:#d8dfe8;background:rgba(14,19,27,.86);font-size:18px}
+
+  /* Talents: the trees two to a row, the cores beside each other, the whole tree in the width of the page. Nodes and lines share the
+     stage's seven columns, so they scale together; the prism's fixed sizes follow the smaller nodes. */
+  body.layout-tabs.unified-planner main #talents-view>.talent-board-tabs{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:0 8px 8px}
+  body.layout-tabs.unified-planner main #talents-view>.talent-board-tabs::before{display:none!important}
+  body.layout-tabs.unified-planner main #talents-view>.talent-board-tabs>.eyebrow{margin:0 -8px 2px}
+  body.layout-tabs.unified-planner #talents-view :is(.talent-tree-slot,.talent-divinity-link,.talent-slot-total){box-sizing:border-box;min-height:60px;height:auto;margin:0;padding:6px 8px}
+  body.layout-tabs.unified-planner #talents-view .talent-tree-slot{grid-template-columns:44px minmax(0,1fr);gap:10px}
+  body.layout-tabs.unified-planner #talents-view .talent-tree-slot .talent-panel-art{width:44px!important;height:44px!important}
+  body.layout-tabs.unified-planner #talents-view .talent-tree-slot .talent-panel-art img{opacity:1;filter:url(#overview-emblem-alpha) brightness(0) saturate(100%) var(--talent-color-filter) drop-shadow(0 0 0 var(--talent-emblem)) drop-shadow(0 3px 2px #05080c)}
+  body.layout-tabs.unified-planner #talents-view .talent-tree-slot strong{margin:0;font-size:14px;line-height:1.2}
+  body.layout-tabs.unified-planner #talents-view .talent-tree-slot em{font-size:12px}
+  body.layout-tabs.unified-planner #talents-view .talent-divinity-link{display:grid;grid-template-columns:44px minmax(0,1fr);align-items:center;gap:10px}
+  body.layout-tabs.unified-planner #talents-view .talent-divinity-link>strong{font-size:14px}
+  body.layout-tabs.unified-planner #talents-view .talent-slot-total{display:flex;flex-direction:column;justify-content:center;gap:2px}
+  body.layout-tabs.unified-planner #talents-view .talent-slot-total small{font-size:12px}
+  body.layout-tabs.unified-planner #talents-view .talent-slot-total strong{font-size:17px}
+  body.layout-tabs.unified-planner #talents-view .talent-tree-panel{min-height:0;padding:14px 8px 10px}
+  body.layout-tabs.unified-planner #talents-view .talent-board-heading{display:block;margin:-14px -8px 10px;padding:10px 12px}
+  body.layout-tabs.unified-planner #talents-view .talent-board-heading>div:first-child{padding-right:40px}
+  body.layout-tabs.unified-planner #talents-view .talent-board-header-side{display:block;margin-top:10px}
+  body.layout-tabs.unified-planner #talents-view .talent-board-actions{display:flex;flex-wrap:nowrap;gap:8px}
+  body.layout-tabs.unified-planner #talents-view .talent-board-actions .talent-action{flex:1 1 0;min-height:40px;padding:4px 6px;font-size:13px}
+  body.layout-tabs.unified-planner #talents-view .talent-board-actions .qol-help{position:absolute;top:14px;right:14px}
+  body.layout-tabs.unified-planner #talents-view .core-talents{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0 0 4px}
+  body.layout-tabs.unified-planner #talents-view .core-talent{min-height:56px;padding:6px 8px;gap:8px}
+  body.layout-tabs.unified-planner #talents-view .core-talents:has(>.prism),body.layout-tabs.unified-planner #talents-view .core-talents:has(>:only-child){grid-template-columns:minmax(0,1fr)}
+  body.layout-tabs.unified-planner #talents-view .core-talent .core-art{flex-basis:40px;width:40px;height:40px}
+  body.layout-tabs.unified-planner #talents-view .core-talent .empty-core-art{display:grid;flex:none;place-items:center;box-sizing:border-box;width:40px;height:40px;font-size:20px;line-height:1}
+  body.layout-tabs.unified-planner #talents-view .core-talent>div>span{font-size:12px;letter-spacing:0;text-transform:none}
+  body.layout-tabs.unified-planner #talents-view .core-talent>div>strong{margin-top:2px;font-size:14px;line-height:1.2}
+  body.layout-tabs.unified-planner #talents-view .prism-placement-prompt button{min-height:40px}
+  body.layout-tabs.unified-planner #talents-view .talent-stage-wrap{padding:0;overflow:visible}
+  body.layout-tabs.unified-planner #talents-view .talent-thresholds{width:100%;min-width:0;grid-template-columns:repeat(7,minmax(0,1fr));padding:0;font-size:13px}
+  body.layout-tabs.unified-planner main #talents-view #talent-stage{width:100%;min-width:0;min-height:0;grid-template-columns:repeat(7,minmax(0,1fr));grid-template-rows:repeat(5,60px);padding:6px 0;border-width:1px 0}
+  body.layout-tabs.unified-planner #talent-stage .talent-node{width:40px;height:40px}
+  body.layout-tabs.unified-planner #talent-stage .talent-node:not(.installed-prism-node) .talent-node-art{width:33px;height:33px}
+  body.layout-tabs.unified-planner #talent-stage .talent-node.installed-prism-node::before{width:46px;height:46px}
+  body.layout-tabs.unified-planner #talent-stage .talent-node.installed-prism-node .talent-node-art{width:58px;height:58px}
+  body.layout-tabs.unified-planner #talent-stage .node-rank{right:-5px;bottom:-9px;padding:2px 4px;font-size:12px;line-height:1.1}
+  body.layout-tabs.unified-planner #talent-stage .talent-connections{inset:6px 0;width:100%;height:calc(100% - 12px)}
+
+  /* Slates: the board fills the width; --cell is what its pieces, their art and the drag all measure in. A parked slate lies in the strip
+     under the board, whatever place beside a desktop's board it was saved with. */
+  #talents-view.showing-slates .slate-board-panel,#talents-view.showing-slates #slate-board{height:auto;min-height:0}
+  #talents-view.showing-slates #slate-board{display:flex;flex-direction:column;gap:8px;padding:10px 8px;overflow:visible}
+  #talents-view.showing-slates #slate-board .slate-stage{--cell:min(calc((100vw - 38px) / 6),72px);display:flex;flex-wrap:wrap;align-content:flex-start;gap:8px;width:calc(var(--cell)*6);min-width:0;height:auto;min-height:calc(var(--cell)*7);margin:0 auto}
+  #talents-view.showing-slates #slate-board .divinity-board{--cell:inherit;position:relative;top:auto;left:auto;flex:none;margin:0;transform:none}
+  #talents-view.showing-slates #slate-board .slate-piece-art{width:calc(var(--slate-base-width)*var(--cell));height:calc(var(--slate-base-height)*var(--cell))}
+  #talents-view.showing-slates #slate-board .parked-slate{position:relative;top:auto;left:auto;flex:none}
+  #talents-view.showing-slates #slate-board .slate-board-toolbar{order:1;justify-content:center;gap:20px}
+  body.unified-planner #talents-view #slate-board .slate-board-toolbar [data-slate-inventory]{flex:1 1 auto;min-height:44px;font-size:14px}
+
+  /* Pacts: the name whole on the first line, the nodes six to a row with their line behind them, then the count and the level. */
+  body.unified-planner #pacts-view .pactspirit-grid{margin:8px;gap:8px}
+  body.layout-tabs .pact-slot{grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;padding:10px}
+  body.layout-tabs .pact-slot>.pact-slot-select{grid-column:1/-1;padding-right:44px}
+  body.layout-tabs .pact-slot-select :is(strong,small){max-width:none;overflow:visible;white-space:normal}
+  body.layout-tabs .pact-slot-select strong{font-size:16px;line-height:1.25}
+  body.layout-tabs .pact-slot-select small{margin-top:2px;font-size:13px}
+  body.layout-tabs .pact-slot>.pact-slot-remove{top:6px;right:6px;width:40px;height:40px}
+  body.layout-tabs .pact-slot>.pact-tree{grid-column:1/-1;grid-row:2;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));align-items:center;justify-items:center;gap:10px 0;padding:8px 0 2px;overflow:visible;isolation:isolate;container-type:inline-size}
+  body.layout-tabs .pact-tree-node.pact-tree-node{z-index:auto;width:44px;height:44px}
+  body.layout-tabs .pact-tree-node.pact-tree-inner{width:40px;height:40px}
+  body.layout-tabs .pact-tree-node:not(:first-child)::before{left:calc(50% - 100cqw/6);width:calc(100cqw/6)}
+  body.layout-tabs .pact-tree-node:nth-child(6n+1)::before{content:none}
+  body.layout-tabs .pact-slot>.pact-node-count{grid-column:1;grid-row:3;align-self:center;justify-self:start;font-size:13px}
+  body.layout-tabs .pact-slot>label{grid-column:2;grid-row:3;display:flex;align-items:center;gap:10px;width:auto;font-size:13px}
+  body.layout-tabs .pact-slot>label select{width:72px;min-height:40px;font-size:16px}
+  body.layout-tabs .pact-kismet-summary{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0 8px 8px}
+  body.layout-tabs .pact-kismet-group{justify-content:center;min-height:0;padding:8px 4px;text-align:center}
+  body.layout-tabs .pact-kismet-group h3{font-size:12px;line-height:1.3;white-space:normal}
+  body.layout-tabs .pact-kismet-group h3 strong{display:block;margin-top:2px;font-size:16px}
+
+  /* Calculations: the choices full width, a value whole on its line, the wide tables in their own scroll box. */
+  body.layout-tabs #character-view .stats-panel-options{gap:8px;margin:0 0 10px}
+  body.layout-tabs #character-view .stats-panel-options button{flex:1 1 0;min-height:44px}
+  body.layout-tabs #character-view .stat-sheet-controls{flex-wrap:wrap;gap:8px 10px;font-size:14px}
+  body.layout-tabs #character-view .stat-sheet-controls select{flex:1 1 180px;min-width:0;min-height:40px;font-size:16px}
+  body.layout-tabs #character-view .stat-sheet-controls .stat-sheet-report{min-height:40px}
+  body.layout-tabs #character-view .stat-row-value{display:flex;flex-direction:column;align-items:flex-end;text-align:right}
+  body.layout-tabs #character-view .stat-row-value small{font-weight:400;color:#8ea0ad}
+  body.layout-tabs #character-view .damage-path-panel .stat-row-value{flex:1 1 55%}
+  body.layout-tabs #character-view .stat-panel .stat-row-value{flex:none;max-width:60%;overflow-wrap:break-word}
+  body.layout-tabs #character-view .stat-panel-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 8px;padding:0 10px}
+  body.layout-tabs #character-view :is(.damage-path-panel,.damage-path-view,.damage-path-section,.damage-path-stages){grid-template-columns:minmax(0,1fr)}
+  body.layout-tabs #character-view .damage-path-tabs .damage-path-tab-group{display:contents}
+  body.layout-tabs #character-view .stat-panel-tabs button{justify-content:center;align-items:center;min-height:44px;padding:4px 2px;font-size:12px;letter-spacing:.03em}
+  body.layout-tabs #character-view .ehp-main{overflow-x:auto}
+
+  /* Config: every row's control is a full 40 px, a choice's two sides the width of the card. */
+  body.layout-tabs #configuration-view .config-banner .config-best-case-button{min-height:40px;margin-left:0;font-size:13px}
+  body.layout-tabs #configuration-view .stat-section>summary{min-height:40px;box-sizing:border-box}
+  body.layout-tabs #configuration-view .config-segmented button{min-height:40px;font-size:13px}
+  body.layout-tabs #configuration-view .config-banner .toggle-row{min-height:44px}
+  body.layout-tabs #configuration-view .config-banner .toggle-row strong,body.layout-tabs .config-choice strong{font-size:14px}
+  body.layout-tabs #configuration-view .config-banner .toggle-row small,body.layout-tabs .config-choice small{font-size:12px;line-height:1.4;overflow-wrap:anywhere}
+  body.layout-tabs #configuration-view .config-projectile-control input{min-height:40px;font-size:16px}
+  body.layout-tabs #configuration-view .config-banner .combat-number-controls span{font-size:13px}
+  body.layout-tabs #configuration-view .combat-number-controls input{min-height:40px;font-size:16px}
+
+  /* Builds: the four library buttons two to a row, a build's own buttons under its name. */
+  body.layout-tabs .builds-page{padding:4px 0 0}
+  body.layout-tabs .builds-page .builds-back-link{display:flex;align-items:center;min-height:40px;margin:0;font-size:13px}
+  body.layout-tabs .builds-page .builds-heading-bar{flex-direction:row;align-items:center;padding:8px 12px}
+  body.layout-tabs .builds-page .builds-heading-bar .builds-page-header-actions>[data-new-build]{min-height:40px;font-size:13px}
+  body.layout-tabs .builds-page .build-collection-head{min-height:0;margin:0;padding:10px}
+  body.layout-tabs .builds-page .build-collection .build-collection-head .build-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%}
+  body.layout-tabs .builds-page .build-collection .build-actions button{width:100%;min-height:44px;padding:4px 6px;font-size:13px;letter-spacing:0}
+  body.layout-tabs .builds-page .build-library-layout>.panel{padding:0}
+  body.layout-tabs .builds-page .build-library-layout>.build-details-panel{border-left-width:1px}
+  body.layout-tabs .builds-page .build-list{padding:10px}
+  body.layout-tabs .builds-page .build-list-card{grid-template-columns:minmax(0,1fr)}
+  body.layout-tabs .builds-page .build-card-copy small{font-size:12px}
+  body.layout-tabs .builds-page .build-card-copy strong{font-size:16px;white-space:normal;overflow:visible;overflow-wrap:anywhere}
+  body.layout-tabs .builds-page .build-card-copy em{font-size:13px;white-space:normal;overflow:visible}
+  body.layout-tabs .builds-page .build-card-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:0 10px 10px}
+  body.layout-tabs .builds-page .build-card-actions button{min-height:40px;font-size:13px}
+  body.layout-tabs .builds-page .build-details-panel .panel-heading{min-height:0;padding:10px 12px}
+  body.layout-tabs .builds-page .build-details-panel .eyebrow{font-size:12px}
+  body.layout-tabs .builds-page #build-editor{padding:10px}
+  body.layout-tabs .builds-page #build-editor label{font-size:13px}
+  body.layout-tabs .builds-page #build-editor input{min-height:44px;box-sizing:border-box;font-size:16px}
+  body.layout-tabs .builds-page .build-editor-actions [data-save-build-meta]{width:100%;min-height:44px;font-size:13px}
+  body.layout-tabs .builds-page .build-active-summary :is(small,em){font-size:13px}
+
+  body.layout-tabs #character-view .ehp-types{font-size:13px}
+  body.layout-tabs #character-view .ehp-types thead th{font-size:12px;letter-spacing:0;text-transform:none}
+  body.layout-tabs #character-view .ehp-types :is(th,td){padding:6px 3px;letter-spacing:0}
+  body.layout-tabs #character-view .ehp-types tbody th{font-size:12px}
+  body.layout-tabs #character-view .ehp-types td.ehp-dot{white-space:normal}
+  body.layout-tabs #character-view :is(.ehp-dot-ailment,.ehp-mark,.ehp-check-status,.ehp-check small,.ehp-check-name em,.ehp-layer>span){font-size:12px}
+  body.layout-tabs #character-view :is(.ehp-check,.ehp-layer){font-size:13px}
+  body.layout-tabs #character-view :is(.dummy-recount-tab,.dummy-recount-duration,.dummy-recount-duration strong){font-size:13px;letter-spacing:.03em}
+  body.layout-tabs #character-view :is(.dummy-recount-label,.dummy-recount-secondary>span,.dummy-recount-foot>span,.dummy-recount-magnitude small,.damage-bucket-footnote,.stat-sheet-banner h2 small,.stat-panel-head p,.stat-panel-tabs small,.stat-row-value small,.stat-drill p,.stat-drill-group-head,.calc-coverage){font-size:12px}
+  body.layout-tabs #character-view :is(.dummy-recount-mix li,.dummy-recount-mix b,.dummy-recount-sources,.dummy-recount-sources :is(th,td),.stat-drill-group li li){font-size:13px}
+  body.layout-tabs #character-view .dummy-recount-chart-area>span,body.layout-tabs #character-view :is(.dummy-recount-chart-key li,.dummy-recount-details small,.stat-sheet-banner strong small,.damage-stage-after span,.damage-stage-after-detail,.open-questions-intro){font-size:12px}
+  body.layout-tabs #character-view details:not(.stat-section):not(.stat-sheet-row-drill)>summary:not(.damage-stage>summary){display:flex;align-items:center;min-height:40px;font-size:14px}
+  body.layout-tabs #character-view .stat-section>summary{min-height:40px;box-sizing:border-box}
+  body.layout-tabs #character-view button.dummy-recount-tab{min-height:40px}
+  body.layout-tabs #character-view .dummy-recount-chart-table.dummy-recount-chart-table>summary{display:list-item!important;line-height:40px}
+  body.layout-tabs #character-view .damage-path-windows>div{align-content:start}
+  body.layout-tabs #character-view .stat-panel-tabs small{flex:none;white-space:nowrap}
+  body.layout-tabs .stat-section-count.stat-section-count{font-size:12px!important}
+  body.layout-tabs #character-view .stat-sheet-row{align-items:baseline;padding:6px 0;font-size:14px}
+  body.layout-tabs #character-view .stat-sheet-row-drill{padding:0}
+  body.layout-tabs #character-view .stat-sheet-row-drill>summary{align-items:center;min-height:40px;padding:0}
+  body.layout-tabs #character-view .number-toggle{position:relative}
+  body.layout-tabs #character-view .number-toggle::after{content:"";position:absolute;inset:-12px 0}
+  body.layout-tabs #character-view :is(.damage-chain-stage span,.damage-chain-stage small,.damage-path-hero-label,.damage-path-hero-note,.damage-path-windows dt,.damage-path-windows dd small,.damage-path-assumed>span,.damage-path-assumed li,.damage-stage-assumptions li,.damage-stage-step,.damage-stage-kind,.damage-stage-rule,.damage-feed-tag,.damage-feed small,.damage-stage-math,.damage-stage-origins,.damage-path-summary h2 small,.open-questions-note,.open-question-source){font-size:12px}
+  body.layout-tabs #character-view :is(.damage-feed-name,.damage-feed-value,.open-question-title,.open-question p,.open-question strong,.open-questions-intro p,.ehp-layer>strong){font-size:13px}
+  body.layout-tabs #character-view .open-questions .button{min-height:40px;font-size:13px}
+  body.layout-tabs #configuration-view .config-banner h2 small,body.layout-tabs #configuration-view .config-segmented em{flex:none;font-size:12px;letter-spacing:.02em;white-space:nowrap}
+
+  body.layout-tabs.unified-planner #equipment-view>.gear-workbench.panel{margin:0!important}
+  body.layout-tabs.unified-planner #equipment-view .gear-workbench::before{content:none}
+  body.layout-tabs.unified-planner #equipment-view .gear-inventory>#equipment-inventory{flex:none}
+  body.layout-tabs.unified-planner #equipment-view .gear-inventory .inventory-item strong{-webkit-line-clamp:3}
+  body.unified-planner.layout-tabs .follower-identity .follower-special-effect.follower-special-effect,body.layout-tabs .follower-rarity.follower-rarity{font-size:12px}
+  body.layout-tabs #follower-panel .follower-skill-card.empty .follower-skill-info small{font-size:12px}
+  body.layout-tabs .pact-slot-empty{font-size:13px}
+  body.layout-tabs .pact-tree-node .pact-node-status{font-size:12px}
+  body.layout-tabs #talents-view>.talent-layout{--slate-panel-height:auto!important}
+}

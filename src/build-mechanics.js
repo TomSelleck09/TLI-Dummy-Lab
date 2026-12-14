@@ -25,6 +25,7 @@ import { intakeMode, createLineIntake, reportLateShadow, noteLateFallback } from
 import { beamMaxChanneledStacksReadings } from "./channeled-stack-lines.js";
 import { statAt } from "./stat-pool.js";
 import { beamExplosionCadence } from "./scorching-beam-explosions.js";
+import { lineGameIds } from "./recipe-interpreter.js";
 
 // Build-wide mechanics that every damage path shares: support bonuses for the
 // main skill, channeled-stack scaling, curses triggered by gear, Torment, Focus
@@ -39,7 +40,7 @@ import { beamExplosionCadence } from "./scorching-beam-explosions.js";
 //   Entangled Pain — "+39% additional Damage Over Time taken by Cursed enemies" (Lv.20; the skill
 //                   record's databaseLevel20 in selena-complete-skill-loadout-ss13.js)
 //   Ominous       — "Cursed enemies can gain Ill Omen" (modeled in src/ill-omen.js: the training dummy is immune to Ill Omen, user-confirmed 2026-12-03, so left out)
-//   Torment       — "+5% additional Damage Over Time per stack for 4 s, up to 3 stacks"
+//   Torment       — "+5% additional Damage Over Time per stack for 4 s, up to 3 stacks" (the stacks multiply)
 //   Precise: Acuteness Focus Buff (Lv20) — 15.6% additional Physical Damage,
 //                   +15% chance to inflict Trauma, Adds 5 - 5 Base Trauma Damage
 //   Haunting Abomination: Feud (Magnificent) — "+(16–18)% additional damage taken by the
@@ -56,6 +57,21 @@ const BASE_MAX_CHANNELED_STACKS = 5;
 const BASE_MIN_CHANNELED_STACKS = 1;
 // Torment (game hyperlink 10000108; reference data keyword Torment, 2026-10-21): +5% additional Damage Over Time per stack, up to 3 stacks.
 export const TORMENT_STACKS = 3, TORMENT_PER_STACK_PERCENT = 5;
+// An additional value in a buff's first effect list, or one a line adds to the buff (node 629), is written once per stack, so the stacks multiply
+// (research/buff-stack-form-trace-2026-12-13.md, client, proven). Any Effect line is inside each copy.
+const perStackWrites = (perStackPercent, effectPercent, stacks = TORMENT_STACKS) => ((1 + perStackPercent * (1 + effectPercent / 100) / 100) ** stacks - 1) * 100;
+/** Torment's additional Damage Over Time in percent at 3 stacks: (1 + 5% × (1 + Torment Effect))^3 (buff 3491, affix 200000403). */
+export const tormentDamagePercent = (effectPercent = 0) => perStackWrites(TORMENT_PER_STACK_PERCENT, effectPercent);
+// "Torment gains an additional effect: +X% additional Reaping Recovery Speed" has one text and two records. The revived roll 6414413 is a write of
+// its own, X × Torment's stack count: one term. The fixed rolls add affix 4110 to Torment itself: one write per stack. Only the record tells
+// them apart, and no catalog line has a fixed roll's (2026-12-13: no config_modifier row names them), so a line with neither id is the revived one.
+export const TORMENT_ADDED_PER_STACK_RECORDS = Object.freeze([4060149, 5152821, 6852269]);
+const TORMENT_ADDED_REVIVED_RECORD = 6414413;
+/** Torment's added Reaping Recovery Speed at 3 stacks, by the line's game records: { percent, multiplied }. */
+export function tormentAddedRecoveryAt(perStackPercent, effectPercent = 0, recordIds = []) {
+  const multiplied = !recordIds.includes(TORMENT_ADDED_REVIVED_RECORD) && TORMENT_ADDED_PER_STACK_RECORDS.some((id) => recordIds.includes(id));
+  return { multiplied, percent: multiplied ? perStackWrites(perStackPercent, effectPercent) : perStackPercent * TORMENT_STACKS * (1 + effectPercent / 100) };
+}
 // Level-20 Entangled Pain, reused from the skill record (reference data Lv.20 text matches: +39%).
 // Level-20 Scorch ("+39% additional Fire Damage taken", the skill record; gear affix batch D: a gear-triggered Scorch).
 const SCORCH_LEVEL20_FIRE_TAKEN = selenaCompleteSkillLoadoutSs13.setups.find((setup) => setup.name === "Scorch")?.databaseLevel20?.cursedEnemyAdditionalFireDamageTakenPercent ?? 39;
@@ -163,7 +179,7 @@ function intelligenceFromSheetReading(line, intelligence, mark) {
   if (read) { intelligence.sources.push({ source: line.source, text: line.text }); mark(line, "Intelligence (main-stat damage; the stat sheet's reading)"); }
 }
 
-export function collectBuildMechanics({ main, setups = [], activeNames = new Set(), modifierTexts = [], specialSupportConfigs = {}, castsPerSecond = 0, curseLimitMaximum = 1, skillCurses = [], heroMemories = { lines: [] }, targetLife = true, auraAilmentChance = null, minionsDealDamage = false, twoHandedWeapon = false, grantedSupportLevelBonus = () => 0, triggeredSkillLevel = null, minionAilmentTypes = [], eventSources = null, tenacityGain = null, dealtTypesBySetup = null, statReader = null, otherCurse = false } = {}) {
+export function collectBuildMechanics({ cursedAilments = [], main, setups = [], activeNames = new Set(), modifierTexts = [], specialSupportConfigs = {}, castsPerSecond = 0, curseLimitMaximum = 1, skillCurses = [], heroMemories = { lines: [] }, targetLife = true, auraAilmentChance = null, minionsDealDamage = false, twoHandedWeapon = false, grantedSupportLevelBonus = () => 0, triggeredSkillLevel = null, minionAilmentTypes = [], eventSources = null, tenacityGain = null, dealtTypesBySetup = null, statReader = null, otherCurse = false } = {}) {
   const recognized = new Map();
   // A curse an item or a talent casts (node 2320 at the level parameter: "Triggers Lv. N X Curse …", Fiery Oath, Dual Kismet: Spindle, the Minion
   // and Nearby Sentries triggers) takes the build's skill level lines from its printed level (user decision 2026-11-16; src/planner.js
@@ -362,7 +378,7 @@ export function collectBuildMechanics({ main, setups = [], activeNames = new Set
   const igniteBlocked = buildWideAilmentBlock(modifierTexts, "Ignite");
   for (const line of modifierTexts) if (blockedAilmentsOf(line.text).length) mark(line, `Cannot inflict ${blockedAilmentsOf(line.text).join(", ")} (every skill; src/ailment-blocks.js)`);
   // A re-collect sees the buff's lines already pushed into modifierTexts (src/planner.js): they count once.
-  const enemyAilments = collectEnemyAilments({ setups, activeNames, modifierTexts: [...modifierTexts.filter((line) => !line.focusBuff), ...allScopedAilmentLines, ...focusLines.lines], mainName: main?.name, applierNames, auraChance: auraAilmentChance, minionTypes: minionAilmentTypes, ownHits: eventSources ? Boolean(eventSources.hit) : null, ownDamage: eventSources ? Boolean(eventSources.hit || eventSources.dot) : null, dealtBySetup: dealtTypesBySetup, scopedLinesFor: collectSkillScopedAilmentLines });
+  const enemyAilments = collectEnemyAilments({ cursedAilments, setups, activeNames, modifierTexts: [...modifierTexts.filter((line) => !line.focusBuff), ...allScopedAilmentLines, ...focusLines.lines], mainName: main?.name, applierNames, auraChance: auraAilmentChance, minionTypes: minionAilmentTypes, ownHits: eventSources ? Boolean(eventSources.hit) : null, ownDamage: eventSources ? Boolean(eventSources.hit || eventSources.dot) : null, dealtBySetup: dealtTypesBySetup, scopedLinesFor: collectSkillScopedAilmentLines });
   for (const line of modifierTexts) {
     // "to Elites" reads like "against Elites" (Ethereal Prism Crushing Blast "+30% additional damage to Elites", game affix
     // 200000062: All Damage additional 30 with the Elite condition; core audit batch B1).
@@ -541,11 +557,11 @@ export function collectBuildMechanics({ main, setups = [], activeNames = new Set
       else mark(line, `Inactive: the build gains no Tenacity Blessing stacks in the fight (game trigger 1000110 on gaining Tenacity Blessing${tenacityGain?.reason ? `; ${tenacityGain.reason}` : ""})`);
       continue;
     }
-    if (/^Gains a stack of Torment when dealing Damage Over Time$/i.test(text)) { tormentLines++; mark(line, "Torment · 3 stacks × 5% additional DoT"); continue; }
+    if (/^Gains a stack of Torment when dealing Damage Over Time$/i.test(text)) { tormentLines++; mark(line, "Torment · 3 stacks of +5% additional DoT, multiplied"); continue; }
     // "Gains a stack of Torment when Reaping" (residual batch A-3): a Reaping source refreshes Torment more often than its
     // 4 s duration (the same held 3 stacks; Torment does not stack across sources). Without a Reap source it never fires.
     if (/^Gains a stack of Torment when Reaping$/i.test(text)) {
-      if (collectAllReapingSources(modifierTexts).length) { tormentLines++; mark(line, "Torment · 3 stacks × 5% additional DoT"); }
+      if (collectAllReapingSources(modifierTexts).length) { tormentLines++; mark(line, "Torment · 3 stacks of +5% additional DoT, multiplied"); }
       else mark(line, "Inactive: no Reaping source");
       continue;
     }
@@ -603,23 +619,23 @@ export function collectBuildMechanics({ main, setups = [], activeNames = new Set
   // buff's value, (1 + Σ%) like the planner's other "Effect" pools (frost-terra audit 2026-10-13; before, it was not read).
   const tormentEffectLines = tormentLines ? modifierTexts.filter((line) => /^\+(\d+(?:\.\d+)?)% Torment Effect$/i.test(normalizePercentageText(String(line.text)).trim())) : [];
   const tormentEffectPercent = tormentEffectLines.reduce((sum, line) => sum + number(normalizePercentageText(String(line.text)).trim().match(/^\+(\d+(?:\.\d+)?)%/)[1]) * (line.multiplier ?? 1), 0);
-  for (const line of tormentEffectLines) mark(line, `Torment Effect: Torment's +15% additional DoT × (1 + ${tormentEffectPercent}%)`);
+  for (const line of tormentEffectLines) mark(line, `Torment Effect: each Torment stack's +5% additional DoT × (1 + ${tormentEffectPercent}%)`);
   // Torment (game hyperlink 10000108, language table 2026-10-18, and reference data keyword Torment, fetched 2026-10-21: "Each stack of Torment
   // additionally increases Damage Over Time dealt by 5% for 4s. Stacks up to 3 times"): held at 3 stacks while the build deals damage
-  // over time (refreshed long before 4 s), one +15% additional term. It goes into the shared combat ledger, which every damage over
+  // over time (refreshed long before 4 s), each stack its own factor (tormentDamagePercent: +15.7625%; one +15% term until 2026-12-13). It goes into the shared combat ledger, which every damage over
   // time reads once: the Ignite paths (beam and generic), Trauma, Wilt, the skills' own DoTs, and so the Reaps that settle them.
   // Before 2026-10-21 it was added only when Scorching Beam was active, so other DoT builds never got it.
-  const tormentValue = Math.round(TORMENT_STACKS * TORMENT_PER_STACK_PERCENT * (1 + tormentEffectPercent / 100) * 10000) / 10000;
-  if (tormentLines) igniteCombatAdditional.push({ source: `Torment (3 stacks${tormentEffectPercent ? `, +${tormentEffectPercent}% Torment Effect` : ""})`, text: `Each stack: +5% additional Damage Over Time for 4 s, up to 3 stacks${tormentEffectPercent ? ` × (1 + ${tormentEffectPercent}% Torment Effect)` : ""}`, value: tormentValue, category: "Additional damage", condition: "dealing damage over time" });
+  const tormentValue = Math.round(tormentDamagePercent(tormentEffectPercent) * 10000) / 10000;
+  if (tormentLines) igniteCombatAdditional.push({ source: `Torment (3 stacks${tormentEffectPercent ? `, +${tormentEffectPercent}% Torment Effect` : ""})`, text: `Each stack: +5% additional Damage Over Time for 4 s, up to 3 stacks, multiplied${tormentEffectPercent ? `; each × (1 + ${tormentEffectPercent}% Torment Effect)` : ""}`, value: tormentValue, category: "Additional damage", condition: "dealing damage over time" });
   // "Torment gains an additional effect: +X% additional Reaping Recovery Speed" (the revived Torment family, game affix 6414413; also
-  // the fixed-value rolls 4060149 / 5152821 / 6852269): one "+X% additional Reaping Recovery Speed" multiplier of X × Torment stacks
-  // held × (1 + Torment Effect), while the build gains Torment and has a Reap source. Game recipe 6414413 (config_affix_effect):
+  // the fixed-value rolls 4060149 / 5152821 / 6852269): "+X% additional Reaping Recovery Speed" at Torment's stacks held and its Effect
+  // (tormentAddedRecoveryAt), while the build gains Torment and has a Reap source. Game recipe 6414413 (config_affix_effect):
   // attr 6009 (additional Reaping Recovery Speed, bucket 4) = "p0 GetBuffStack(3491,1,0) * GetAttr(3401,[5200079],[],0,0,0,0) *",
   // buff 3491 = Torment, attr 3401 tag 5200079 = Torment Effect ("+X% Torment Effect" is recipe 96987824: attr 3401 bucket 3, tag
   // 5200079). GetAttr(3401, tag) is 1 + the Effect bonus: config_attributes gives 3401 default 1, every panel Effect row reads
   // "[A3401#tag]*100-100", and recipes that want the bonus alone subtract 1 ("GetAttr(3401,[5100311]) 1 -", 332316). So no Torment
-  // Effect keeps X per stack. The fixed rolls inject affix 4110 ("p0 scale *") into the Torment buff (node 629), the same form as
-  // Torment's own +5% per stack (buff 3491 level 0: affix 200000403 "p0 scale *"), so they read the same. The game recipe overrides
+  // Effect keeps X per stack: one term, X × stacks. The fixed rolls inject affix 4110 ("p0 scale *") into the Torment buff (node 629), the same
+  // form as Torment's own +5% per stack (buff 3491 level 0: affix 200000403 "p0 scale *"), so those multiply. The game recipe overrides
   // the user-approved Google AI Mode answer of 2026-10-26 (flat X, not scaled by Torment Effect); before that, X × (1 + Torment
   // Effect) without the stacks. A derived line for the multi-source Reaping model and `additionalReapingRecovery` for the Ignite
   // path's Reaping (src/theoretical-sources.js). Without a Reap source it changes nothing. Revived affix census 2026-10-21.
@@ -637,11 +653,12 @@ export function collectBuildMechanics({ main, setups = [], activeNames = new Set
     if (!tormentLines) { mark(line, "Inactive: no Torment source (\"Gains a stack of Torment when …\")"); continue; }
     if (!reapSourceCount) { mark(line, "Inactive: no Reaping source"); continue; }
     const perStack = number(match[1]) * (line.multiplier ?? 1);
-    const value = Math.round(perStack * TORMENT_STACKS * (1 + tormentEffectPercent / 100) * 10000) / 10000;
-    const how = `${round(perStack)}% × ${TORMENT_STACKS} Torment stacks${tormentEffectPercent ? ` × (1 + ${tormentEffectPercent}% Torment Effect)` : ""}`;
-    tormentAddedRecovery.push({ source: `Torment: added effect (${line.source})`, text: `+${value}% additional Reaping Recovery Speed (${how}; game recipe 6414413)`, value });
+    const added = tormentAddedRecoveryAt(perStack, tormentEffectPercent, lineGameIds(line)?.ids);
+    const value = Math.round(added.percent * 10000) / 10000;
+    const how = `${round(perStack)}%${added.multiplied && tormentEffectPercent ? ` × (1 + ${tormentEffectPercent}% Torment Effect)` : ""} × ${TORMENT_STACKS} Torment stacks${added.multiplied ? ", multiplied" : tormentEffectPercent ? ` × (1 + ${tormentEffectPercent}% Torment Effect)` : ""}`;
+    tormentAddedRecovery.push({ source: `Torment: added effect (${line.source})`, text: `+${value}% additional Reaping Recovery Speed (${how}; game recipe ${added.multiplied ? "4110 on buff 3491" : TORMENT_ADDED_REVIVED_RECORD})`, value });
     synthetic.push({ text: `+${value}% additional Reaping Recovery Speed`, source: `Torment: added effect (${line.source})`, origin: "derived", multiplier: 1 });
-    mark(line, `Torment's added effect: +${value}% additional Reaping Recovery Speed (${how}; game recipe 6414413)`);
+    mark(line, `Torment's added effect: +${value}% additional Reaping Recovery Speed (${how}; game recipe ${added.multiplied ? "4110 on buff 3491" : TORMENT_ADDED_REVIVED_RECORD})`);
   }
 
   // The Focus buffs (read above, collectFocusBuffs; values from their game records, src/focus-buffs.js): the item-granted Precise
@@ -660,11 +677,17 @@ export function collectBuildMechanics({ main, setups = [], activeNames = new Set
   // src/scorching-beam-hit.js). The derived line is planner-made, so the beam ledger's recipe placement never adds it (src/recipe-hit-aggregates.js
   // patchBeamHitLedger: a fallback line keeps this entry); the skill hits read the derived line itself, not this list.
   if (activeNames.has("Scorching Beam")) {
-    for (const line of focusLines.lines) {
-      const match = String(line.text).match(/^\+([\d.]+)% additional (Physical|Fire|Cold|Lightning|Erosion) Damage$/i);
-      if (!match) continue;
-      const type = match[2][0].toUpperCase() + match[2].slice(1).toLowerCase();
-      hit.push({ source: line.source, bucket: "additional", percent: number(match[1]), text: line.text, types: [type] });
+    // So does every other line the planner makes for a held state, buff or Aura (Profane's and Repentance's 319376192 on attr 5402, Cage,
+    // Laceration, a "… while moving" body, Precise: Weapon Amplification's Physical; 2026-12-13): the recipe placement leaves planner-made lines
+    // out, and the generic reader below takes Fire, Elemental and untyped ones only, so a non-Fire type never reached the beam's part of it.
+    const types = { tags: new Set([...(setups.find((setup) => setup.name === "Scorching Beam")?.tags || (main?.name === "Scorching Beam" ? main.tags : null) || []), "Channeled"]), listed: new Set(focusLines.lines.map((line) => `${line.source}|${line.text}`)) };
+    const made = modifierTexts.filter((line) => (line.origin === "derived" || line.lineEffect) && !types.listed.has(`${line.source}|${line.text}`));
+    for (const line of [...focusLines.lines, ...made]) {
+      const parsed = classifyHitLine(line.text), reach = parsed?.scope?.damageTypes ? [...parsed.scope.damageTypes] : [];
+      if (parsed?.kind !== "damage" || !["additional", "increased"].includes(parsed.layer) || parsed.condition || !reach.length) continue;
+      if (!types.listed.has(`${line.source}|${line.text}`) && reach.includes("Fire")) continue;
+      if (!scopeApplies(parsed.scope, { damageTypes: reach, skillTags: types.tags })) continue;
+      hit.push({ source: line.source, bucket: parsed.layer, percent: parsed.value * (line.multiplier ?? 1), text: line.text, types: reach, ...(line.rotation ? { rotation: line.rotation } : {}) });
     }
   }
 
@@ -1037,13 +1060,18 @@ export function addLateDamageTakenLine(mechanics, line, activeNames, { intake = 
  *   ledger's damage-taken list (the beam's and the generic Ignite) and the beam's Fire hits, as a Fire debuff from the collect does.
  * - Burning Shot: Ignition (Noble), affix 729697600: a node 306 buff on the target writing attr 5720 mod 4 with the Ignite state 5100003 on
  *   the attacker's side: Ignite damage only, so the Ignite ledger's damage-taken list and never a hit.
- * Another type (Wilting Beam: Dispirit's Erosion) is left to the typed readers. Trauma, Wilt and skill DoTs leave a Fire / Ignite line out of
+ * Another type (Wilting Beam: Dispirit's Erosion, Frost Terra: Winter's Bite's Cold) joins the beam's hits of the type here (its added-damage part) and is left to the
+ * typed readers elsewhere. Trauma, Wilt and skill DoTs leave a Fire / Ignite line out of
  * this list (src/ailment-shared.js `isFireOnlyLedgerLine`, src/skill-dot-model.js `keepForSkillDot`), so nothing counts it twice.
  */
 export function addLateTypedTakenLine(mechanics, line, activeNames) {
-  const match = String(line?.text ?? "").match(/^\+(\d+(?:\.\d+)?)% additional (Fire|Ignite) Damage taken$/i);
+  const match = String(line?.text ?? "").match(/^([+-]\d+(?:\.\d+)?)% additional (Fire|Ignite|Physical|Cold|Lightning|Erosion) Damage taken$/i);
   const value = match ? number(match[1]) * (line?.multiplier ?? 1) : 0;
   if (!value) return null;
+  if (!/^(?:Fire|Ignite)$/i.test(match[2])) {
+    if (activeNames?.has?.("Scorching Beam")) mechanics.hit.push({ source: line.source, bucket: "additional", percent: value, text: `${line.text} (enemy debuff)`, types: [match[2][0].toUpperCase() + match[2].slice(1).toLowerCase()] });
+    return null;
+  }
   const fire = match[2].toLowerCase() === "fire";
   const entry = { source: line.source, text: line.text, value, category: "Additional damage taken", condition: `the supported skill's ${fire ? "Fire" : "Ignite"} debuff on the dummy (uptime 1, provisional)` };
   mechanics.ignite.combatTaken.push(entry);
@@ -1087,9 +1115,10 @@ const ELEMENTAL_TYPES = ["Cold", "Fire", "Lightning"];
 const typeNames = (types) => (types == null ? null : [...(types instanceof Set || Array.isArray(types) ? types : Object.keys(types))].map(String).sort());
 const sameTypes = (types, expected) => { const names = typeNames(types); return Boolean(names) && names.length === expected.length && names.every((name, index) => name === [...expected].sort()[index]); };
 const lateRounded = (number, line) => Math.round(number * (line.multiplier ?? 1) * 10000) / 10000;
+// (Either sign: Modularization: Sever's T2 rolls -6 to -2%, record 11991501; a "+"-only reader dropped it on the ailments and the beam, 2026-12-13.)
 export function lateMechanicsLegacy(line) {
-  const value = Math.round((Number(String(line.text).match(/^\+([\d.]+)%/)?.[1]) || 0) * (line.multiplier ?? 1) * 10000) / 10000;
-  const bucket = /^\+[\d.]+% additional damage$/i.test(line.text) ? "additional" : /^\+[\d.]+% Elemental Damage$/i.test(line.text) ? "increased" : null;
+  const value = Math.round((Number(String(line.text).match(/^([+-][\d.]+)%/)?.[1]) || 0) * (line.multiplier ?? 1) * 10000) / 10000;
+  const bucket = /^[+-][\d.]+% additional damage$/i.test(line.text) ? "additional" : /^[+-][\d.]+% Elemental Damage$/i.test(line.text) ? "increased" : null;
   return { value, bucket };
 }
 function lateMechanicsPass(line, intake) {

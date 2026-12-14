@@ -26,15 +26,14 @@
 //
 // Provisional readings (src/open-questions.js, shown only for Thea):
 // - Q-H3 (recommended): a Divine Blessing every 2 s in the order Focus → Agility → Tenacity, so each type gains a stack every 6 s
-//   (Focus at 0, Agility at 2 s, Tenacity at 4 s of each 6 s). Each gain is a layer on its own 10 s timer (× Blessing Duration) and
-//   refreshes nothing, the oldest out at the cap (user decision 2026-11-04, SS14 client, research/oq-blessing-refresh-2026-11-04.md;
-//   open question blessing-layer-timers; src/blessing-layers.js): a type holds min(max, its gains in the last D s), so at base 2 stacks
-//   for 4 s and 1 for 2 s of every 6 s, 1.67 on average, never its max of 4 from the cycle alone (the steady pattern with own buffs
-//   built). "At max stacks" conditions are met only when ⌈D ÷ 6 s⌉ reaches the max, or another gain source holds the Blessing.
-//   God's Boon fires at max Focus (when the cycle can reach it) and consumes every Focus stack: its cadence and the Focus it leaves
-//   come from a frame simulation of the layers (godsBoonCycle; another Focus gain source in the build refills it at once: Focus held at
-//   max, P = the cooldown). The God's Boon buffs last 10 s. The 5 s / 20 s windows cast God's Boon at t = 0 with own buffs built (Focus
-//   pre-built), else at the first max Focus.
+//   (Focus at 0, Agility at 2 s, Tenacity at 4 s of each 6 s). Each gain renews every stack of its type for the full 10 s (× Blessing
+//   Duration; refresh rule 1, SS14 client, research/blessing-refresh-recheck-2026-12-13.md, proven; src/blessing-layers.js), and 6 s is
+//   below it, so each type builds to its max and stays there ("at max stacks" conditions hold). The Divine Realm's conversion removes
+//   the source Blessing's stacks and makes as many ordinary gains of the other one, at that one's duration (0x141f1dba0, record 740318).
+//   God's Boon fires at max Focus and consumes every Focus stack: its cadence and the Focus it leaves come from a frame walk of the gains
+//   (godsBoonCycle: from the cycle alone every max(cooldown, Max Focus × 6 s); another Focus gain source at a measured rate joins the
+//   walk, one with no rate holds Focus at max, P = the cooldown). The God's Boon buffs last 10 s. The 5 s / 20 s windows cast God's
+//   Boon at t = 0 with own buffs built (Focus pre-built), else at the first max Focus.
 // - The Place of Oracle's "+2% additional damage" is per stack of Tenacity and Agility Blessing, scaled by each Blessing's Effect;
 //   Prophecy of Purity's extra stack raises the per-Focus buffs' stack limits (Predicted Reincarnation, Farewell Prophecy, the
 //   moon's Skill Area); Prophecy of Punishment's Lucky Damage and Max Damage hold for the share of time Focus equals Agility
@@ -48,9 +47,9 @@
 // - Q-H9 (recommended): the dummy never loses Life (0% lost) except where a line deems it at Low Life: Incarnation deems it for
 //   6.5 s of every 10 s from the first hit (share 0.65), read by "enemies at Low Life" lines (src/line-conditions.js enemyLowLife).
 // - Desecration (Blasphemer): applied on every Blessing gain (every 2 s, the trait skill ignores its cooldown) or, with no gain, on
-//   the 5 s cooldown when the Trait Skill switch is on; each application inflicts ⌈max ÷ 3⌉ stacks; the dummy starts clean. Each stack
-//   keeps its own 5 s from its own application and a new one refreshes none; at the cap the oldest is replaced (SS14 client, buff 82127
-//   subtype 2 layers, research/oq-aeterna-stack-modes-2026-11-04.md R7; before 2026-11-04 every application refreshed every stack).
+//   the 5 s cooldown when the Trait Skill switch is on; each application inflicts ⌈max ÷ 3⌉ stacks; the dummy starts clean. An
+//   application renews every stack for 5 s, at the cap too (buff 82127's refresh rule 1, research/blessing-refresh-recheck-2026-12-13.md;
+//   from 2026-11-04 each stack was read on its own 5 s).
 //   "+15% additional Erosion Damage taken (multiplies)" per stack: one line, (1.15^n − 1). Blasphemer turns every increase to Max
 //   Blessing Stacks into a decrease and +1 Max Desecration Stack each (up to 4 per Blessing type); Extreme Desecration converts
 //   the rest once every Blessing's max is 0, up to 25. Sacrificial Pawn (the dummy alone) is a crowd control type on the dummy;
@@ -60,14 +59,15 @@
 //
 // Chunk 1 audit (2026-11-01, research/hero-thea-chunk1-2026-11-01.md), each loadout on its own, from the game files:
 // - Split 879174 (stone 403002): Focus, then Agility 2 s later, then Tenacity 2 s later, the loop every 6 s, each stack 10 s. So Q-H3's
-//   cycle is proven. (Corrected 2026-11-04: manual 1002010220 is the Agility Blessing entry, Tenacity 1002010120, Focus 1002010320; all
-//   three say a gain refreshes all stacks, but the client's add path gives each gain its own layer and timer, 0x141d02810 / 0x141d15bc0,
-//   and the user adopted the code's reading: research/oq-blessing-refresh-2026-11-04.md.)
+//   cycle is proven. (Manual 1002010220 is the Agility Blessing entry, Tenacity 1002010120, Focus 1002010320; all three say a gain
+//   refreshes all stacks, and the client does: the 2026-11-04 reading, each stack its own timer, missed the refresh the add queues.)
 // - God's Boon: Split 349699, cooldown 15 s ÷ the skill's Cooldown Recovery Speed (general lines too, the routine reads attr 6007 with the
 //   skill's tags). Its own hit: row 90020, Spell Physical (src/thea-gods-boon.js). Buffs 82113, 82114, 82115 carry tag 5100310: Skill
 //   Effect Duration reaches their 10 s. 82113 and 82114 pile up to 30 stacks; their lines read p2, or p2 × 2 with Prophecy of Purity's
 //   label 3050347. Both are subtype 2 (each layer its own timer): the held stacks are the time average of the layers alive (ownTimerLayerMean;
-//   4 T Thea audit G5, 2026-11-23), not the read cap; the +52% (82115) has no stack reference, so its extra stack changes nothing.
+//   4 T Thea audit G5, 2026-11-23), not the read cap. The +52% (82115: subtype 2, cap 1, 2 with Prophecy of Purity) is
+//   in the buff's first effect list, one write per layer, so two layers alive are two factors (boonLayerState;
+//   research/buff-stack-form-trace-2026-12-13.md, client, proven).
 // - Desecration: buffs 82142 / 82143 on you, trigger 1000031, attr 5402 "additional Erosion Damage": your own damage, not the enemy's
 //   Damage taken, so Minions and the follower take none. Split 246040: cooldown 2 s (the text prints 5 s). Split 944929: Divine Realm
 //   cooldown 4 s (the text prints 8 s), its 8 s area on tag 5100310.
@@ -75,7 +75,7 @@
 
 import { normalizePercentageText } from "./percentage-text.js";
 import { classifyDoubleDamageLine } from "./double-damage.js";
-import { BASE_BLESSING_SECONDS, layerStacksAt } from "./blessing-layers.js";
+import { BASE_BLESSING_SECONDS, periodicGainStream, refreshConsume, refreshGain, refreshHeld, refreshLayerPattern, refreshLayerStats, refreshRenews } from "./blessing-layers.js";
 import { prophecyReplacementsFor } from "./prophecy-of-revelation.js";
 
 export const WISDOM = "thea-wisdom-of-the-gods";
@@ -271,43 +271,32 @@ function realmBasics(lines, requestedConditions = {}, facts = {}) {
   return { cast: Boolean(cast), pressed, prepares, active, durationSeconds, cooldownSeconds, uptime, inside, outside: !inside };
 }
 
-/** Focus stacks after a God's Boon at b: 0 for 6 s, then +1 per 6 s up to max, held at max until the next God's Boon. */
-export function focusAfterBoon(sinceBoon, { maxStacks, periodSeconds, refillSeconds = 6 }) {
-  if (!(maxStacks > 0)) return 0;
-  const s = ((sinceBoon % periodSeconds) + periodSeconds) % periodSeconds;
-  return Math.min(maxStacks, Math.floor(s / refillSeconds + EPS));
-}
-
 /**
- * The Focus the cycle's layers can reach: ⌈D ÷ 6 s⌉ gains live at once at most (each its own D s from its own gain). God's Boon at max Focus is
- * reachable from the cycle alone only when that reaches the max.
+ * The Focus the cycle alone reaches: the max while its 6 s between gains is below Focus's duration (each gain renews every stack), else one stack
+ * (it runs out before the next). God's Boon at max Focus is reachable from the cycle alone only when that is the max.
  */
-export const cycleFocusPeak = (durationSeconds = BASE_BLESSING_SECONDS, perStackSeconds = 6) => Math.max(0, Math.ceil(durationSeconds / perStackSeconds - EPS));
+export const cycleFocusPeak = (durationSeconds = BASE_BLESSING_SECONDS, maxStacks = Infinity, perStackSeconds = 6) => refreshRenews(perStackSeconds, durationSeconds) ? maxStacks : Math.min(1, maxStacks);
 
-// The God's Boon cycle on whole frames with layered Focus (each gain its own D s; the oldest out at the cap): a Focus gain every 6 s; God's Boon
-// fires on the first frame Focus is at max and its cooldown is ready (the auto-cast or the Trait Skill best case), consumes every layer and starts
-// its cooldown. Own buffs built: the steady layers at t = 0 (gains at −6 s, −12 s, … still live). The long-run figures read the second half of a
-// 600 s run.
+// The God's Boon cycle on whole frames (src/blessing-layers.js, refresh-all): a Focus gain every 6 s, beside a second stream's, each renewing every
+// stack; God's Boon fires on the first frame Focus is at max and its cooldown is ready (the auto-cast or the Trait Skill best case), consumes every
+// stack and starts its cooldown. Own buffs built: what the gains before t = 0 hold with no God's Boon yet. The long-run figures read the second half
+// of a 600 s run. Null when it never fires twice (Focus never reaches its max).
 const SIM_FPS = 30, SIM_SECONDS = 600;
-function layeredBoonCycle({ F, cooldownSeconds, prebuilt, buffSeconds, perStackSeconds, durationSeconds, cycleGains = true, extraEverySeconds = null }) {
+function boonCycle({ F, cooldownSeconds, prebuilt, buffSeconds, perStackSeconds, durationSeconds, cycleGains = true, extraEverySeconds = null }) {
   const total = SIM_SECONDS * SIM_FPS, every = Math.max(1, Math.round(perStackSeconds * SIM_FPS)), life = Math.max(1, Math.ceil(durationSeconds * SIM_FPS - EPS)), cooldown = Math.max(1, Math.round(cooldownSeconds * SIM_FPS));
   // A second gain stream (another source at a measured rate): a gain on the first frame at or after each k × its interval, from 0.
   const extra = Number(extraEverySeconds) > 0 ? Number(extraEverySeconds) * SIM_FPS : null;
   const gainsOn = (frame) => (cycleGains && frame % every === 0 ? 1 : 0) + (extra ? Math.floor(frame / extra + EPS) - Math.floor((frame - 1) / extra + EPS) : 0);
-  let layers = [];
-  if (prebuilt) {
-    // Own buffs built: the layers of the gains before engagement that are still alive (the latest F).
-    const before = [];
-    for (let frame = -1; frame > -life; frame--) for (let n = gainsOn(frame); n > 0; n--) before.push(frame + life);
-    layers = before.slice(0, F).sort((a, b) => a - b);
-  }
+  // (The engine's frames as the time unit: a stack lasts `life` frames from the last gain.)
+  let held = null;
+  const gain = (frame) => { const stacks = gainsOn(frame); if (stacks > 0) held = refreshGain(held, frame, { stacks, durationSeconds: life, maxStacks: F }); };
+  if (prebuilt) for (let frame = -Math.ceil(F * (cycleGains ? every : extra) + life); frame < 0; frame++) gain(frame);
   const focus = new Uint8Array(total), boons = [];
   let ready = 0;
   for (let frame = 0; frame < total; frame++) {
-    layers = layers.filter((end) => frame < end);
-    for (let n = gainsOn(frame); n > 0; n--) { if (layers.length >= F) layers.shift(); layers.push(frame + life); }
-    if (layers.length >= F && frame >= ready) { boons.push(frame); layers = []; ready = frame + cooldown; }
-    focus[frame] = layers.length;
+    gain(frame);
+    if (refreshHeld(held, frame) >= F && frame >= ready) { boons.push(frame); held = refreshConsume(held, frame); ready = frame + cooldown; }
+    focus[frame] = refreshHeld(held, frame);
   }
   if (boons.length < 2) return null;
   // The steady window: whole God's Boon periods in the second half of the run (from its first God's Boon to its last).
@@ -329,7 +318,7 @@ function layeredBoonCycle({ F, cooldownSeconds, prebuilt, buffSeconds, perStackS
   const steadyShare = (test) => { let hits = 0; for (let frame = half; frame < end; frame++) if (test(focus[frame], (frame + 0.5) / SIM_FPS)) hits++; return hits / span; };
   const steadyMean = (fn) => { let value = 0; for (let frame = half; frame < end; frame++) value += fn(focus[frame], (frame + 0.5) / SIM_FPS); return value / span; };
   return { maxFocus: F, cooldownSeconds: round(cooldownSeconds), refillSeconds: perStackSeconds * F, periodSeconds: round(periodSeconds), averageFocus: sum / span, firstBoonSeconds: round(boons[0] / SIM_FPS),
-    uptime: buffed / span, buffSeconds, instantRefill: false, prebuilt, focusAt, times, layered: true, durationSeconds, steadyShare, steadyMean };
+    uptime: buffed / span, buffSeconds, instantRefill: false, prebuilt, focusAt, times, durationSeconds, steadyShare, steadyMean };
 }
 
 /**
@@ -340,35 +329,28 @@ function layeredBoonCycle({ F, cooldownSeconds, prebuilt, buffSeconds, perStackS
  * @param {boolean} p.instantRefill another Focus gain source holds Focus at max
  * @param {boolean} p.prebuilt own buffs built before engaging
  * @param {number} p.buffSeconds the God's Boon buffs' duration
- * @param {number} p.durationSeconds Focus Blessing's duration (its layers' timer; 10 s × Blessing Duration)
- * @param {boolean} p.layered each Focus gain its own layer and timer (default; user decision 2026-11-04). false: the game manual's
- *   refresh-all reading (every gain refreshes every stack), kept for comparison
- * @returns {object|null} null when God's Boon never fires: no max Focus, or the cycle's layers never reach it (layered)
+ * @param {number} p.durationSeconds Focus Blessing's duration (10 s × Blessing Duration), which every gain renews for every stack
+ * @returns {object|null} null when God's Boon never fires: no max Focus, or the cycle never reaches it (its gap as long as the duration)
  */
-export function godsBoonCycle({ maxFocus, cooldownSeconds, instantRefill = false, otherGainPerSecond = null, cycleGains = true, prebuilt = true, buffSeconds = KEYWORDS.godsBoon.buffSeconds, perStackSeconds = 6, durationSeconds = BASE_BLESSING_SECONDS, layered = true } = {}) {
+export function godsBoonCycle({ maxFocus, cooldownSeconds, instantRefill = false, otherGainPerSecond = null, cycleGains = true, prebuilt = true, buffSeconds = KEYWORDS.godsBoon.buffSeconds, perStackSeconds = 6, durationSeconds = BASE_BLESSING_SECONDS } = {}) {
   const F = Math.max(0, Math.floor(maxFocus || 0));
   if (!F) return null;
-  // Another gain source at a measured rate (Magister's Focus on each Spell Burst activation): God's Boon consumes every layer and that
-  // stream refills them one gain at a time, beside the cycle's 6 s gains, each its own D s (4 T Thea audit G7, 2026-11-23; was an instant
-  // refill, Focus held at max). The same frame walk as the cycle alone, with the stream's gains added.
-  if (layered && instantRefill && Number(otherGainPerSecond) > 0) {
-    const walked = layeredBoonCycle({ F, cooldownSeconds, prebuilt, buffSeconds, perStackSeconds, durationSeconds, cycleGains, extraEverySeconds: 1 / Number(otherGainPerSecond) });
+  // Another gain source at a measured rate (Magister's Focus on each Spell Burst activation): God's Boon consumes every stack and that
+  // stream refills them one gain at a time, beside the cycle's 6 s gains (4 T Thea audit G7, 2026-11-23; was an instant refill, Focus held
+  // at max). The same frame walk as the cycle alone, with the stream's gains added.
+  if (instantRefill && Number(otherGainPerSecond) > 0) {
+    const walked = boonCycle({ F, cooldownSeconds, prebuilt, buffSeconds, perStackSeconds, durationSeconds, cycleGains, extraEverySeconds: 1 / Number(otherGainPerSecond) });
     // The refill time: F gains at the two streams' combined rate (what the cooldown is compared with).
     if (walked) return { ...walked, eventRefill: Number(otherGainPerSecond), refillSeconds: round(F / (Number(otherGainPerSecond) + (cycleGains ? 1 / perStackSeconds : 0))) };
   }
-  if (layered && !instantRefill) return cycleFocusPeak(durationSeconds, perStackSeconds) >= F ? layeredBoonCycle({ F, cooldownSeconds, prebuilt, buffSeconds, perStackSeconds, durationSeconds }) : null;
-  const refillSeconds = instantRefill ? 0 : perStackSeconds * F;
-  const periodSeconds = Math.max(cooldownSeconds, refillSeconds, EPS);
-  const averageFocus = instantRefill ? F : (3 * F * (F - 1) + F * (periodSeconds - perStackSeconds * F)) / periodSeconds;
-  const firstBoonSeconds = prebuilt || instantRefill ? 0 : perStackSeconds * (F - 1);
+  if (!instantRefill) return boonCycle({ F, cooldownSeconds, prebuilt, buffSeconds, perStackSeconds, durationSeconds });
+  // A source with no rate refills Focus at once: held at the max, God's Boon on its cooldown.
+  const periodSeconds = Math.max(cooldownSeconds, EPS);
   const uptime = Math.min(1, buffSeconds / periodSeconds);
-  // Focus over the windows: before the first God's Boon (own buffs not built) Focus ramps from 1 at t = 0.
-  const focusAt = (t) => instantRefill ? F : t < firstBoonSeconds - EPS ? Math.min(F, 1 + Math.floor(t / perStackSeconds + EPS)) : focusAfterBoon(t - firstBoonSeconds, { maxStacks: F, periodSeconds, refillSeconds: perStackSeconds });
   const edges = new Set([0]);
-  for (let t = 0; t < HORIZON_SECONDS; t += perStackSeconds) edges.add(round(t));
-  for (let b = firstBoonSeconds; b < HORIZON_SECONDS; b += periodSeconds) { edges.add(round(b)); for (let k = 1; k <= F; k++) edges.add(round(b + k * perStackSeconds)); edges.add(round(b + buffSeconds)); }
+  for (let b = 0; b < HORIZON_SECONDS; b += periodSeconds) { edges.add(round(b)); edges.add(round(b + buffSeconds)); }
   const times = [...edges].filter((time) => time >= 0 && time < HORIZON_SECONDS).sort((a, b) => a - b);
-  return { maxFocus: F, cooldownSeconds: round(cooldownSeconds), refillSeconds, periodSeconds: round(periodSeconds), averageFocus, firstBoonSeconds, uptime, buffSeconds, instantRefill, prebuilt, focusAt, times };
+  return { maxFocus: F, cooldownSeconds: round(cooldownSeconds), refillSeconds: 0, periodSeconds: round(periodSeconds), averageFocus: F, firstBoonSeconds: 0, uptime, buffSeconds, instantRefill: true, prebuilt, focusAt: () => F, times };
 }
 
 // Buffs 82113 (Predicted Reincarnation) and 82114 (Farewell Prophecy): config_char_buff subtype 2, cap 30, mode 1.
@@ -378,17 +360,35 @@ export const GODS_BOON_BUFF_CAP = 30;
  * The stacks a buff of own-timer layers holds when a cast adds `perCast` layers every `periodSeconds`, each lasting `durationSeconds`
  * (subtype 2: a layer keeps its own timer, the oldest goes at the header cap), read through min(stacks, readCap). τ after a cast, the
  * casts still alive are n(τ) = #{k ≥ 1: τ < D − (k − 1) P}; L_k = clamp(D − (k − 1) P, 0, P) is the share of the period with at least k.
+ * `worthOf(read stacks)` is what is averaged (the stacks themselves by default; a value that multiplies per stack averages as that value).
  * @returns {{ meanWhileUp: number, mean: number, upShare: number, peak: number, peakRead: number }} the read stacks averaged over the time
  *   the buff is up (× the uptime gives the period average), the period average, the up share, the most layers alive and their read value
  */
-export function ownTimerLayerMean({ perCast, periodSeconds, durationSeconds, readCap = Infinity, headerCap = Infinity }) {
+export function ownTimerLayerMean({ perCast, periodSeconds, durationSeconds, readCap = Infinity, headerCap = Infinity, worthOf = (stacks) => stacks }) {
   const P = Math.max(EPS, Number(periodSeconds) || 0), D = Math.max(0, Number(durationSeconds) || 0), n = Math.max(0, Number(perCast) || 0);
   const L = (k) => Math.max(0, Math.min(P, D - (k - 1) * P));
   const read = (alive) => Math.min(readCap, Math.min(headerCap, n * alive));
   let total = 0, k = 1;
-  while (L(k) > EPS) { total += (L(k) - L(k + 1)) * read(k); k++; }
+  while (L(k) > EPS) { total += (L(k) - L(k + 1)) * worthOf(read(k)); k++; }
   const peakAlive = k - 1, up = L(1);
   return { meanWhileUp: up > EPS ? total / up : 0, mean: total / P, upShare: up / P, peak: Math.min(headerCap, n * peakAlive), peakRead: read(peakAlive) };
+}
+
+/**
+ * God's Boon's own +X% (buff 82115) with Prophecy of Purity's raised cap, while its casts overlap: each cast's layer lasts the buff's duration and is
+ * its own factor, (1 + X)^layers alive, up to 1 + the line's extra stacks (the oldest goes at the cap). Null when no second layer ever lands.
+ * `sustained` is the time average of that value (a fraction), `points` its steps from the first God's Boon on.
+ */
+export function boonLayerState({ percent, extraStacks, cycle }) {
+  if (!(percent > 0) || !(extraStacks > 0) || !cycle || !(cycle.periodSeconds < cycle.buffSeconds - EPS)) return null;
+  const max = 1 + extraStacks, worthOf = (layers) => (1 + percent / 100) ** layers - 1;
+  const spec = { perCast: 1, periodSeconds: cycle.periodSeconds, durationSeconds: cycle.buffSeconds, headerCap: max };
+  const times = [];
+  for (let cast = cycle.firstBoonSeconds; cast < HORIZON_SECONDS; cast += cycle.periodSeconds) times.push(cast);
+  const alive = (t) => Math.min(max, times.filter((cast) => cast <= t + EPS && t < cast + cycle.buffSeconds - EPS).length);
+  const points = [];
+  for (const t of [...times, ...times.map((cast) => cast + cycle.buffSeconds)].filter((at) => at < HORIZON_SECONDS).sort((a, b) => a - b)) { const value = worthOf(alive(t)); if (!points.length || points[points.length - 1][1] !== value) points.push([t, value]); }
+  return { max, layers: round(ownTimerLayerMean(spec).mean), sustained: ownTimerLayerMean({ ...spec, worthOf }).mean, points };
 }
 
 /** A piecewise-constant schedule ("steps", src/timed-effects.js) of `levelAt` over the given edge times. */
@@ -407,33 +407,22 @@ export function stepsFrom(levelAt, times) {
 function focusShare(cycle, test) {
   if (!cycle) return 0;
   if (cycle.instantRefill) return test(cycle.maxFocus) ? 1 : 0;
-  if (cycle.steadyShare) return cycle.steadyShare((focus) => test(focus));
-  const steps = 2000;
-  let hits = 0;
-  for (let index = 0; index < steps; index++) if (test(focusAfterBoon((index + 0.5) / steps * cycle.periodSeconds, { maxStacks: cycle.maxFocus, periodSeconds: cycle.periodSeconds }))) hits++;
-  return hits / steps;
+  return cycle.steadyShare((focus) => test(focus));
 }
 
 /**
- * Desecration stacks on the clean dummy t s after engagement: ⌈max ÷ 3⌉ per application, every `interval` s from t = 0. Each layer keeps
- * its own duration from its own application (buff 82127, subtype 2: layers on their own timers, no refresh; SS14 client), so the held
- * stacks are the applications in (t − duration, t], capped at max (the oldest replaced).
+ * Desecration stacks on the clean dummy t s after engagement: ⌈max ÷ 3⌉ per application, every `interval` s from t = 0, each application renewing
+ * them all (buff 82127, refresh rule 1): every application so far, up to max, while they come within the duration; else the last one's.
  */
 export function desecrationStacksAt(t, { maxStacks, perApplication, intervalSeconds, durationSeconds = KEYWORDS.desecration.durationSeconds }) {
   if (!(t >= -EPS) || !(maxStacks > 0) || !(intervalSeconds > 0)) return 0;
   const last = Math.floor(t / intervalSeconds + EPS);
-  let applications = 0;
-  for (let k = last; k >= 0 && t - k * intervalSeconds < durationSeconds - EPS; k -= 1) applications += 1;
-  return Math.min(maxStacks, perApplication * applications);
+  if (refreshRenews(intervalSeconds, durationSeconds)) return Math.min(maxStacks, perApplication * (last + 1));
+  return t - last * intervalSeconds < durationSeconds - EPS ? Math.min(maxStacks, perApplication) : 0;
 }
 
-/** The steady mean of `f(stacks)` over one application period, past the first duration (own-timer layers). */
-function desecrationSteadyMean(spec, f, durationSeconds = KEYWORDS.desecration.durationSeconds) {
-  const start = Math.ceil(durationSeconds / spec.intervalSeconds + 1) * spec.intervalSeconds, steps = 2000;
-  let total = 0;
-  for (let index = 0; index < steps; index++) total += f(desecrationStacksAt(start + (index + 0.5) / steps * spec.intervalSeconds, spec, durationSeconds));
-  return total / steps;
-}
+/** The steady mean of `f(stacks)`. */
+const desecrationSteadyMean = (spec, f) => refreshLayerStats([{ intervalSeconds: spec.intervalSeconds, stacks: spec.perApplication }], KEYWORDS.desecration.durationSeconds, spec.maxStacks, f).mean;
 
 // The stacks per second the Blessing's gain sources other than the Divine Blessing cycle give, when every available one carries a measured
 // rate (src/blessing-model.js ratePerSecond: "Gains N stack(s) … when consuming Spell Burst" at the hit pass's activations); null when one has
@@ -441,7 +430,7 @@ function desecrationSteadyMean(spec, f, durationSeconds = KEYWORDS.desecration.d
 function otherGainRate(entry) {
   const others = (entry?.gainSources || []).filter((source) => source.available && source.source !== CYCLE_SOURCE);
   if (!others.length || others.some((source) => !(Number(source.ratePerSecond) > 0))) return null;
-  return others.reduce((total, source) => total + Number(source.ratePerSecond) * (Number(String(source.text).match(/Gains? (d+) stacks? of/i)?.[1]) || 1), 0);
+  return others.reduce((total, source) => total + Number(source.ratePerSecond) * (periodicGainStream(source)?.stacks ?? 1), 0);
 }
 
 /**
@@ -473,15 +462,15 @@ export function theaState({ heroId = "", modifierTexts = [], requestedConditions
   return state;
 }
 
-// A type's layers (src/blessing-model.js entry.layers, blessing-layer-timers): its duration, its stacks over time in the steady cycle (every gain
-// periodic: the layers of its streams, + its owned stacks), else held at its stacks; its peak.
+// A type's stacks (src/blessing-model.js entry.layers): its duration, its stacks over time in the steady cycle (every gain timed: its streams merged,
+// each gain renewing every stack, + its owned stacks), else held at its stacks; its peak.
 function layerFields(entry) {
   const layers = entry?.layers;
   const durationSeconds = layers?.durationSeconds ?? BASE_BLESSING_SECONDS;
   if (!entry || entry.convertedTo || !(entry.stacks > 0)) return { durationSeconds, layered: layers?.reading || null, peak: 0, low: 0, stacksAt: () => 0 };
   if (layers?.reading === "periodic" && !entry.consumedBy) {
-    const own = entry.ownStacks || 0;
-    return { durationSeconds, layered: "periodic", peak: layers.peak + own, low: layers.low + own, stacksAt: (t) => layerStacksAt(t, layers.streams, durationSeconds, layers.maxStacks) + own };
+    const own = entry.ownStacks || 0, pattern = refreshLayerPattern(layers.streams, durationSeconds, layers.maxStacks);
+    return { durationSeconds, layered: "periodic", peak: layers.peak + own, low: layers.low + own, stacksAt: (t) => pattern.stateAt(t).stacks + own };
   }
   const held = entry.stacks;
   return { durationSeconds, layered: layers?.reading || null, peak: held, low: held, stacksAt: () => held };
@@ -508,9 +497,9 @@ function revelationReplacedLines(modifierTexts = []) {
   }
   return count;
 }
-// A "+N to Max <Blessing> Blessing Stacks" line changes the stacks only where they reach above the max without it: the Divine Blessing cycle's
-// own layers (each type one per 6 s for its duration) hold its peak, so a raised max the peak never meets changes nothing. `raise` is the line's
-// N on that Blessing (twice N on Agility where Tenacity's max change is also applied to it).
+// A "+N to Max <Blessing> Blessing Stacks" line changes the stacks only where they reach above the max without it (a Blessing the Divine Blessing
+// cycle renews builds to any max; one whose gains come further apart than its duration never passes its first stack). `raise` is the line's N on
+// that Blessing (twice N on Agility where Tenacity's max change is also applied to it).
 const capBinds = (B, raise) => B.stacks > 0 && Number(B.peak) > Number(B.maxStacks) - raise + EPS;
 
 function wisdomState(lines, state, facts) {
@@ -523,16 +512,15 @@ function wisdomState(lines, state, facts) {
   const focus = state.blessings.Focus;
   // God's Boon is cast at max Focus by its own auto-cast (or by the Trait Skill best case: pressed at max Focus).
   const cast = Boolean(base) && (Boolean(auto) || state.traitPressed) && focus.maxStacks > 0 && (state.cycle || focus.otherGain);
-  // Each Focus stack keeps its own timer (blessing-layer-timers): from the cycle alone Focus reaches at most ⌈D ÷ 6 s⌉, so God's Boon at max Focus
-  // fires only when that reaches the max (or another gain source holds Focus).
-  const peak = cycleFocusPeak(focus.durationSeconds);
-  const unreachable = cast && !focus.otherGain && peak < focus.maxStacks ? `Focus Blessing never reaches its max (${focus.maxStacks}) from the Divine Blessing cycle: each stack keeps its own ${round(focus.durationSeconds)} s from its own gain, so at most ⌈${round(focus.durationSeconds)} s ÷ 6 s⌉ = ${peak} are held (layers on their own timers, SS14 client; open question blessing-layer-timers)` : null;
+  // Every gain renews all of Focus's stacks, so the cycle alone builds it to its max, unless its 6 s between gains is as long as Focus's duration.
+  const peak = cycleFocusPeak(focus.durationSeconds, focus.maxStacks);
+  const unreachable = cast && !focus.otherGain && peak < focus.maxStacks ? `Focus Blessing never reaches its max (${focus.maxStacks}) from the Divine Blessing cycle: its ${round(focus.durationSeconds)} s run out before the next stack comes, 6 s later` : null;
   // Buffs 82113, 82114 and 82115 carry tag 5100310: Skill Effect Duration reaches their 10 s.
   const cycle = cast ? godsBoonCycle({ maxFocus: focus.maxStacks, cooldownSeconds, instantRefill: focus.otherGain, otherGainPerSecond: focus.otherGainPerSecond, cycleGains: state.cycle, prebuilt: state.prebuilt, buffSeconds: (maxLine ? Number(maxLine.match[2]) : KEYWORDS.godsBoon.buffSeconds) * skillDurationOf(facts), durationSeconds: focus.durationSeconds }) : null;
   const purity = firstOf(lines, P.purity);
   const consumed = cycle ? cycle.maxFocus : 0;
   // Each God's Boon adds min(Focus consumed, p2) layers to buff 82113 / 82114 (headers: subtype 2, cap 30, mode 1: each layer its own
-  // timer, the oldest out at the cap; SS14 client 0x141d01450 / 0x141d02810, research/oq-blessing-refresh-2026-11-04.md), and the line
+  // timer, refresh rule 0, the oldest out at the cap; SS14 client 0x141d01450 / 0x141d02810), and the line
   // reads min(stacks, p2); Prophecy of Purity (label 3050347) reads p2 × 2. So the held stacks are the time average of the layers alive
   // (ownTimerLayerMean): a God's Boon whose buff ends as the next lands holds one cast's layers, not the read cap (4 T Thea audit G5,
   // 2026-11-23: Farewell Prophecy 7 for 8); only casts that overlap for part of the period pile above one cast's layers.
@@ -547,6 +535,7 @@ function wisdomState(lines, state, facts) {
     return { per, seconds, cap, capWithPurity: readCap, perCast, stacks, peak: layers?.peak ?? perCast, percent: round(per * stacks), purityRaises: Boolean(purity) && Boolean(layers) && layers.peakRead > cap, source: found.line.source };
   };
   const reincarnation = stackBuff(P.reincarnation), farewell = stackBuff(P.farewell);
+  const boonLayers = boonLayerState({ percent: maxLine ? Number(maxLine.match[1]) : 0, extraStacks: purity ? Number(purity.match[1]) : 0, cycle });
   const area = (() => { const found = firstOf(lines, P.boonArea); return found ? { per: Number(found.match[1]), cap: Number(found.match[3]), stacks: Math.min(Number(found.match[3]), consumed) } : null; })();
   const oracle = (() => {
     const found = firstOf(lines, P.oracle);
@@ -559,7 +548,7 @@ function wisdomState(lines, state, facts) {
     const found = firstOf(lines, P.revelation);
     if (!found) return null;
     const others = state.blessings.Agility.stacks > 0 && state.blessings.Tenacity.stacks > 0;
-    // All three held at once, over time (each type on its own layers; Focus from the God's Boon cycle when it fires).
+    // All three held at once, over time (Focus from the God's Boon cycle when it fires).
     const A = state.blessings.Agility.stacksAt, T = state.blessings.Tenacity.stacksAt;
     const share = !others ? 0 : cycle?.steadyShare ? cycle.steadyShare((f, t) => f > 0 && A(t) > 0 && T(t) > 0) : cycle ? focusShare(cycle, (f) => f > 0) * timeMean((t) => A(t) > 0 && T(t) > 0 ? 1 : 0) : timeMean((t) => focus.stacksAt(t) > 0 && A(t) > 0 && T(t) > 0 ? 1 : 0);
     return { percent: Number(found.match[1]), share: round(share), others, source: found.line.source };
@@ -567,7 +556,7 @@ function wisdomState(lines, state, facts) {
   const punishment = (() => {
     const found = firstOf(lines, P.punishment);
     if (!found) return null;
-    // Focus and Agility each on their own layers (blessing-layer-timers): the share of time they are equal, and the Agility held then.
+    // The share of time Focus and Agility hold the same count, and the Agility held then.
     const A = state.blessings.Agility.stacksAt;
     const equal = (f, t) => (Math.abs(f - A(t)) < EPS ? 1 : 0);
     const share = cycle?.steadyShare ? cycle.steadyShare((f, t) => equal(f, t) === 1) : cycle ? timeMean((t) => equal(cycle.maxFocus, t)) : timeMean((t) => equal(focus.stacksAt(t), t));
@@ -581,7 +570,7 @@ function wisdomState(lines, state, facts) {
   const doubleDamageChancePercent = round(otherChance + (farewell && cycle ? farewell.percent * cycle.uptime : 0));
   return {
     base: Boolean(base), auto: Boolean(auto), cast, unreachable, focusPeak: peak, baseCooldown, cdr, cooldownSeconds: round(cooldownSeconds), cycle,
-    boonPercent: maxLine ? Number(maxLine.match[1]) : 0, consumedMax: Boolean(cycle), purity: Boolean(purity), overlaps,
+    boonPercent: maxLine ? Number(maxLine.match[1]) : 0, consumedMax: Boolean(cycle), purity: Boolean(purity), overlaps, ...(boonLayers ? { boonLayers } : {}),
     cooldownBinds: Boolean(cycle) && cooldownSeconds > cycle.refillSeconds + EPS,
     reincarnation, farewell, area, oracle, revelation, punishment, quadruple: Boolean(quadruple), doubleDamageChancePercent,
     justice: state.thea?.shared || null, revelationReplaced: revelationReplacedLines(facts.modifierTexts)
@@ -601,8 +590,7 @@ function incarnationState(lines, state, requestedConditions, facts) {
   const tenacious = tenaciousLine ? (() => {
     const [, at, flat, upper, per, cap] = tenaciousLine.match.map(Number);
     const stacks = round(B.Tenacity.stacks);
-    // The thresholds read the stacks held at each moment: each stack its own layer (blessing-layer-timers), so a cycle-only Tenacity holds
-    // a share of the time at each count; the effect is the time average.
+    // The thresholds read the stacks held at each moment (stacksAt); the effect is the time average.
     const T = B.Tenacity.stacksAt;
     const lowShare = timeMean((t) => (T(t) >= upper - EPS ? 1 : 0)), flatShare = timeMean((t) => (T(t) >= at - EPS && T(t) < upper - EPS ? 1 : 0));
     const lowSum = timeMean((t) => (T(t) >= upper - EPS ? per * Math.min(cap, T(t)) : 0));
@@ -614,7 +602,7 @@ function incarnationState(lines, state, requestedConditions, facts) {
   const agile = agileLine ? (() => {
     const [, at, speed, upper, per, cap] = agileLine.match.map(Number);
     const stacks = round(B.Agility.stacks);
-    // As Tenacious Divinity: the thresholds at each moment, time-averaged (blessing-layer-timers).
+    // As Tenacious Divinity: the thresholds at each moment, time-averaged.
     const A = B.Agility.stacksAt;
     const lowShare = timeMean((t) => (A(t) >= upper - EPS ? 1 : 0)), speedShare = timeMean((t) => (A(t) >= at - EPS && A(t) < upper - EPS ? 1 : 0));
     const lowSum = timeMean((t) => (A(t) >= upper - EPS ? per * Math.min(cap, A(t)) : 0));
@@ -645,7 +633,7 @@ function blasphemerState(lines, state, facts) {
   const active = Boolean(click) && intervalSeconds !== null && state.anyDamage && maxStacks > 0;
   const spec = { maxStacks, perApplication, intervalSeconds: intervalSeconds || 0 };
   const factorAt = (n) => (1 + KEYWORDS.desecration.perStackPercent / 100) ** n;
-  // Own timers (2026-11-04): the steady stacks and factor are the time means over one application period (each stack its own 5 s).
+  // The steady stacks and factor: their time means.
   const stacks = active ? round(desecrationSteadyMean(spec, (n) => n)) : 0;
   const takenPercent = active ? round((desecrationSteadyMean(spec, factorAt) - 1) * 100) : 0;
   const times = [];
@@ -718,13 +706,13 @@ function cycleRead(state) {
   const B = state.blessings;
   const list = CYCLE.order.map((name) => `${name} ${round(B[name].stacks)} of ${B[name].maxStacks}`).join(", ");
   const used = CYCLE.order.some((name) => B[name].stacks > 0 && B[name].perStackDamage > 0) || B.Agility.stacks > 0;
-  return used ? inCalc(`a Divine Blessing every 2 s (Focus → Agility → Tenacity, one stack of each type every 6 s, game file Split 879174), each stack its own layer on its own ${round(B.Focus.durationSeconds ?? BASE_BLESSING_SECONDS)} s timer, refreshing none (SS14 client; open question blessing-layer-timers), so each type holds its gains of the last ${round(B.Focus.durationSeconds ?? BASE_BLESSING_SECONDS)} s, on average (own buffs built): ${list}`) : inactive(`no Blessing holds a stack (${list})`);
+  return used ? inCalc(`a Divine Blessing every 2 s (Focus → Agility → Tenacity, one stack of each type every 6 s, game file Split 879174), each gain renewing every stack of its type for ${round(B.Focus.durationSeconds ?? BASE_BLESSING_SECONDS)} s (the game manual and the SS14 client), so each type builds up and holds (own buffs built): ${list}`) : inactive(`no Blessing holds a stack (${list})`);
 }
 
 function wisdomRead(key, text, state) {
   const w = state.wisdom, c = w?.cycle;
   const noBoon = !w?.base ? "God's Boon's line is not in the build" : !c ? (state.blessings.Focus.maxStacks <= 0 ? "Focus Blessing has no max stacks" : w.unreachable ? w.unreachable : "God's Boon is never cast (no auto-cast line and the Trait Skill switch is off)") : "";
-  const cadence = c ? `God's Boon every ${c.periodSeconds} s (${c.instantRefill ? `its ${w.cooldownSeconds} s cooldown; Focus held at max by another gain source` : c.eventRefill ? `its ${w.cooldownSeconds} s cooldown; Focus refilled one layer at a time by another gain source at ${round(c.eventRefill)}/s beside the cycle's 6 s gains (${c.refillSeconds} s to max), each layer its own ${round(c.durationSeconds ?? BASE_BLESSING_SECONDS)} s` : `the first frame Focus is at max (${c.maxFocus}, one Focus layer per 6 s, each its own ${round(c.durationSeconds ?? BASE_BLESSING_SECONDS)} s) with the ${w.cooldownSeconds} s cooldown ready`}; Q-H3, provisional)` : "";
+  const cadence = c ? `God's Boon every ${c.periodSeconds} s (${c.instantRefill ? `its ${w.cooldownSeconds} s cooldown; Focus held at max by another gain source` : c.eventRefill ? `its ${w.cooldownSeconds} s cooldown; Focus refilled one stack at a time by another gain source at ${round(c.eventRefill)}/s beside the cycle's 6 s gains (${c.refillSeconds} s to max)` : `the first frame Focus is at max (${c.maxFocus}, one stack per 6 s, each gain renewing them all for ${round(c.durationSeconds)} s) with the ${w.cooldownSeconds} s cooldown ready`}; Q-H3, provisional)` : "";
   const boonPeriodic = c ? { kind: "periodic", durationSeconds: c.buffSeconds, periodSeconds: c.periodSeconds, startSeconds: c.firstBoonSeconds } : null;
   const boonTimed = (id, label, percent, reach = "all") => c && percent ? [{ id, label, target: "self", toggle: false, enabled: true, active: true, parts: [{ type: null, reach, percent, schedule: boonPeriodic }] }] : [];
   const uptimeText = c ? `up ${pct(c.uptime)}% of the time (${c.buffSeconds} s every ${c.periodSeconds} s)` : "";
@@ -734,14 +722,20 @@ function wisdomRead(key, text, state) {
       if (!c || base.status !== "In calc") return base;
       const F = state.blessings.Focus;
       const percent = round(F.perStackDamage * F.effect);
-      // (A refill by a measured gain stream: the loop's own Blessing layers place those dips; no timed part, or the windows count them twice.)
+      // (A refill by a measured gain stream: the loop's own Focus places those dips; no timed part, or the windows count them twice. The cycle
+      // alone keeps its steps for what the loop's Focus does not reach, the DoTs: src/tick-layers.js blessingLayer.)
       const timed = percent && !c.instantRefill && !c.eventRefill ? [{ id: "theaFocus", label: "Focus Blessing (God's Boon consumes it)", target: "self", toggle: false, enabled: true, active: true, parts: [{ type: null, reach: "all", percent, schedule: { kind: "steps", points: stepsFrom(c.focusAt, c.times), sustained: c.averageFocus } }] }] : [];
-      return inCalc(`${base.reason}; God's Boon consumes Focus: ${c.averageFocus} Focus stacks on average (one layer per 6 s after each God's Boon)`, { timed });
+      return inCalc(`${base.reason}; God's Boon consumes Focus: ${c.averageFocus} Focus stacks on average (${c.eventRefill ? "refilled" : "one stack per 6 s"} after each God's Boon)`, { timed });
     }
     case "boonClick": return neutral(w?.auto ? "the auto-cast at max Focus (\"Automatically try to use God's Boon\") already casts it; a press before max Focus would consume fewer stacks" : "God's Boon is pressed at max Focus (Trait Skill best case)");
     case "boonBase": return c ? inCalc(`${cadence}: it consumes all ${c.maxFocus} Focus stacks each time${w.cooldownBinds ? " (the cooldown binds)" : ""}`) : inactive(noBoon);
     case "boonMax": {
       if (!c) return inactive(noBoon);
+      const layers = w.boonLayers;
+      if (layers) {
+        const body = `+${round(layers.sustained * 100)}% additional damage`;
+        return inCalc(`God's Boon always consumes max Focus (auto-cast at max): +${w.boonPercent}% additional damage for ${c.buffSeconds} s each, every ${c.periodSeconds} s, so up to ${layers.max} at once (Prophecy of Purity), ${layers.layers} on average, each its own multiplier = ${body} on average (game data buff 82115; Q-H3, provisional)`, { bodies: [body], timed: [{ id: "theaGodsBoon", label: "God's Boon", target: "self", toggle: false, enabled: true, active: true, parts: [{ type: null, reach: "all", percent: 100, schedule: { kind: "steps", points: layers.points, sustained: layers.sustained } }] }] });
+      }
       const value = round(w.boonPercent * c.uptime), body = `+${value}% additional damage`;
       return inCalc(`God's Boon always consumes max Focus (auto-cast at max): +${w.boonPercent}% additional damage ${uptimeText} = ${body} (game data buff 82115; Q-H3, provisional)`, { bodies: value ? [body] : [], timed: boonTimed("theaGodsBoon", "God's Boon", w.boonPercent) });
     }
@@ -787,7 +781,8 @@ function wisdomRead(key, text, state) {
     }
     case "purity": {
       const raised = [w?.reincarnation, w?.farewell].filter((item) => item?.purityRaises);
-      return raised.length ? inCalc(`a second God's Boon lands inside the first one's ${c.buffSeconds} s, so the buffs add up to twice their limit (recipe label 3050347): ${raised.map((item) => `${item.stacks} of ${item.capWithPurity}`).join(", ")}`) : !c ? inactive(noBoon) : !w.reincarnation && !w.farewell ? neutral("no stacking God's Boon buff in the build; God's Boon's own damage line has no stack reference") : inactive(`God's Boon comes every ${c.periodSeconds} s and its buffs last ${c.buffSeconds} s: they never overlap, so the doubled limit is not reached`);
+      const parts = [w?.boonLayers ? `God's Boon's own +${w.boonPercent}% holds ${w.boonLayers.layers} of ${w.boonLayers.max} stacks on average, each its own multiplier` : "", raised.length ? `the per-Focus buffs add up to twice their limit (recipe label 3050347): ${raised.map((item) => `${item.stacks} of ${item.capWithPurity}`).join(", ")}` : ""].filter(Boolean);
+      return parts.length ? inCalc(`a second God's Boon lands inside the first one's ${c.buffSeconds} s: ${parts.join("; ")}`) : !c ? inactive(noBoon) : inactive(`God's Boon comes every ${c.periodSeconds} s and its buffs last ${c.buffSeconds} s: they never overlap, so the doubled limit is not reached`);
     }
     case "oracle": {
       const o = w?.oracle;
@@ -804,9 +799,9 @@ function wisdomRead(key, text, state) {
       // Raised max stacks count only where the stacks reach above the max without the line (capBinds), or for Focus where God's Boon's
       // cycle (it fires at max Focus) depends on the max; Predicted Justice also applies Agility's / Tenacity's raise to Focus.
       const raise = Number(match[1]), focus = state.blessings.Focus;
-      const focusBinds = (B2) => capBinds(B2, raise) || Boolean(w?.cycle) || cycleFocusPeak(B2.durationSeconds) >= B2.maxStacks - raise;
+      const focusBinds = (B2) => capBinds(B2, raise) || Boolean(w?.cycle) || cycleFocusPeak(B2.durationSeconds, B2.maxStacks) >= B2.maxStacks - raise;
       const binds = name === "Focus" ? focusBinds(B) : capBinds(B, raise) || (Boolean(state.thea?.shared?.value) && focusBinds(focus));
-      if (B.stacks > 0 && used && !binds) return neutral(`${name} Blessing max ${B.maxStacks}: the Divine Blessing cycle's stacks peak at ${round(B.peak)}, below the max without this line, so it changes no stack count`);
+      if (B.stacks > 0 && used && !binds) return neutral(`${name} Blessing max ${B.maxStacks}: its stacks peak at ${round(B.peak)}, below the max without this line, so it changes no stack count`);
       return B.stacks > 0 && used ? inCalc(`${name} Blessing max ${B.maxStacks} (held by the Divine Blessing cycle${name === "Focus" && w?.cycle ? `; God's Boon consumes ${w.cycle.maxFocus}` : ""})`) : B.stacks > 0 ? neutral(`${name} Blessing's stacks change no damage figure in this build`) : inactive(`${name} Blessing holds no stack`);
     }
     default: return notModeled("this Wisdom of The Gods clause is not read");
@@ -847,14 +842,14 @@ function incarnationRead(key, text, state) {
     case "tenacious": {
       const t = n.tenacious;
       if (!t || t.mode === "none") return inactive(`Tenacity Blessing ${round(t?.stacks ?? B.Tenacity.stacks)} stacks: below ${t?.at ?? 6}${realm.inside ? "" : " (outside the Divine Realm Tenacity converts to Agility)"}`);
-      if (t.mode === "flat") return inCalc(`Tenacity Blessing at least ${t.at} for ${pct(t.flatShare)}% of the time (${t.stacks} on average; each stack its own timer): +${t.flat}% × ${t.flatShare} = +${t.percent}% additional damage`, { bodies: t.percent ? [`+${t.percent}% additional damage`] : [] });
+      if (t.mode === "flat") return inCalc(`Tenacity Blessing at least ${t.at} for ${pct(t.flatShare)}% of the time (${t.stacks} on average): +${t.flat}% × ${t.flatShare} = +${t.percent}% additional damage`, { bodies: t.percent ? [`+${t.percent}% additional damage`] : [] });
       const body = `+${t.percent}% additional damage`;
       return t.percent ? inCalc(`Tenacity Blessing ${t.stacks} ≥ ${t.upper}: +${t.per}% × ${Math.min(t.cap, t.stacks)} = +${t.lowLifePercent}% against enemies at Low Life; the dummy is deemed at Low Life ${pct(t.lowLifeShare)}% of the time (Incarnation; Q-H9) = ${body}`, { bodies: [body], timed: n.deem ? [{ id: "theaLowLifeTenacious", label: "Tenacious Divinity: the dummy deemed at Low Life", target: "enemy", toggle: false, enabled: true, active: true, parts: [{ type: null, reach: "all", percent: round(t.lowLifePercent * (t.upperShare ?? 1)), schedule: { kind: "periodic", durationSeconds: n.deem.seconds, periodSeconds: n.deem.cooldownSeconds, startSeconds: 0 } }] }] : [] }) : inactive(`Tenacity Blessing ${t.stacks} ≥ ${t.upper}: the bonus needs an enemy at Low Life, and the dummy never loses Life (Q-H9; Incarnation would deem it)`);
     }
     case "agile": {
       const a = n.agile;
       if (!a || a.mode === "none") return inactive(`Agility Blessing ${round(a?.stacks ?? B.Agility.stacks)} stacks: below ${a?.at ?? 6}${realm.inside ? " (inside the Divine Realm Agility converts to Tenacity)" : ""}`);
-      if (a.mode === "speed") { const body = `+${a.speedPercent}% additional Attack and Cast Speed`; return inCalc(`Agility Blessing at least ${a.at} for ${pct(a.speedShare)}% of the time (${a.stacks} on average; each stack its own timer): +${a.speed}% × ${a.speedShare} = ${body}`, { bodies: a.speedPercent ? [body] : [] }); }
+      if (a.mode === "speed") { const body = `+${a.speedPercent}% additional Attack and Cast Speed`; return inCalc(`Agility Blessing at least ${a.at} for ${pct(a.speedShare)}% of the time (${a.stacks} on average): +${a.speed}% × ${a.speedShare} = ${body}`, { bodies: a.speedPercent ? [body] : [] }); }
       const body = `+${a.damagePercent}% additional damage`;
       return a.damagePercent ? inCalc(`Agility Blessing ${a.stacks} ≥ ${a.upper} and you are at Low Life: +${a.per}% × ${Math.min(a.cap, a.stacks)} = ${body}`, { bodies: [body], group: "life" }) : inactive(`Agility Blessing ${a.stacks} ≥ ${a.upper}: the effect needs you at Low Life (the Life group compares Low Life)`, { group: "life" });
     }
@@ -888,7 +883,7 @@ function incarnationRead(key, text, state) {
       if (realm.inside) return inactive(where);
       const raise = Number(cleanThea(text).match(THEA_PATTERNS.crossing)[1]);
       const binds = CYCLE.order.some((name) => capBinds(B[name], raise * (name === "Agility" && n.transfer ? 2 : 1)));
-      if (!binds) return neutral(`outside the Divine Realm: +${raise} to max stacks of every Blessing (Focus ${B.Focus.maxStacks}, Agility ${B.Agility.maxStacks}, Tenacity ${B.Tenacity.maxStacks}), but the Divine Blessing cycle's stacks peak below the max without it (Focus ${round(B.Focus.peak)}, Agility ${round(B.Agility.peak)}, Tenacity ${round(B.Tenacity.peak)}), so it changes no stack count`, { group: "theaRealm" });
+      if (!binds) return neutral(`outside the Divine Realm: +${raise} to max stacks of every Blessing (Focus ${B.Focus.maxStacks}, Agility ${B.Agility.maxStacks}, Tenacity ${B.Tenacity.maxStacks}), but the stacks peak below the max without it (Focus ${round(B.Focus.peak)}, Agility ${round(B.Agility.peak)}, Tenacity ${round(B.Tenacity.peak)}), so it changes no stack count`, { group: "theaRealm" });
       return inCalc(`outside the Divine Realm: +${cleanThea(text).match(THEA_PATTERNS.crossing)[1]} to max stacks of every Blessing (Tenacity's also reaches Agility): Focus ${B.Focus.maxStacks}, Agility ${B.Agility.maxStacks}, Tenacity ${B.Tenacity.maxStacks}`, { group: "theaRealm" });
     }
     default: return notModeled(outsideOnly || "this Incarnation of the Gods clause is not read");

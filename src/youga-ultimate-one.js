@@ -63,15 +63,17 @@
 //   `traitSkillOnCooldown`, the Iris Nourishment switch's rule). Uptime = min(1, duration ÷ cooldown); Skill Effect Duration
 //   raises "Lasts" and Cooldown Recovery Speed shortens the cooldown; the Core's crit cooldown reduction shortens every cooldown
 //   by 0.1 s per crit event (at most 5 per second): cooldown ÷ (1 + 0.1 × crit events per second).
-// - Stacks (Governance, Centralization): each stack on its own 4 s timer, held = min(max, gains per second × 4 s). Governance
-//   needs the dummy linked by Chains of Enslavement (Supreme Descent on cooldown; the link duration is unpublished, read as held
-//   while Supreme Descent is recast) and comes from every hit the build lands on it (the dummy is an Elite).
+// - Stacks: Centralization's (buff 81615, refresh rule 0) each on its own 4 s timer, held = min(max, gains per second × 4 s); Governance's
+//   (81616, rule 1) all renewed for 4 s by every gain (research/blessing-refresh-recheck-2026-12-13.md). Governance needs
+//   the dummy linked by Chains of Enslavement (Supreme Descent on cooldown; the link duration is unpublished, read as held while
+//   Supreme Descent is recast) and comes from every hit the build lands on it (the dummy is an Elite).
 // - I Am the Measure of All Time: the extended cooldown is 16 s × (1 + increased CDR) × Π(1 + additional CDR), capped at 24 s;
 //   "+X% effect for Selves of All Realms" multiplies each Alternate Spacetime value and its cap.
 // - Windows: the trait skills are cast at t = 0 (own buffs built before engaging) and then on cooldown; the 5 s / 20 s windows
 //   follow that schedule (src/timed-effects.js steps on the supported skill's hits).
 import { normalizePercentageText } from "./percentage-text.js";
 import { refdataSkillCatalogSs13 } from "./data/catalogs/refdata-ss13.js";
+import { refreshLayerStats } from "./blessing-layers.js";
 import { BASE_MAX_TANGLE_QUANTITY, HIGHEST_MAX_TANGLE_QUANTITY, TANGLE_SUPPORTS } from "./tangle-model.js";
 import { recalledProjectilesPerUse } from "./skill-hit-model.js";
 import { skillAilmentChance, textGlobalChanceSources } from "./ailment-applications.js";
@@ -83,7 +85,10 @@ export const CLOCKWORK = Object.freeze({ durationSeconds: 8, critCooldownSeconds
 export const STASIS_VAULT = Object.freeze({ name: "Stasis Vault", durationSeconds: 8, cooldownSeconds: 16, radiusMeters: 10, source: "Stasis_Vault" });
 export const SELVES = Object.freeze({ name: "Selves of All Realms", durationSeconds: 7, cooldownSeconds: 16, maxCooldownSeconds: 24, source: "Selves_of_All_Realms" });
 export const SUPREME_DESCENT = Object.freeze({ name: "Supreme Descent", cooldownSeconds: 3.3, minCooldownSeconds: 0.2, links: 4, linkMeters: 20, source: "Supreme_Descent" });
-export const GOVERNANCE = Object.freeze({ perStackPercent: 1, durationSeconds: 4, source: "Keyword Governance (80076)" });
+// mobilityCooldownPerStackPercent: buff 81616's record 10369301 also writes +2% Cooldown Recovery Speed on the Mobility tag a stack (attr 6007 mod 3;
+// src/mobility-cooldown.js), read at the stacks the measuring pass holds (src/planner.js).
+export const GOVERNANCE = Object.freeze({ perStackPercent: 1, mobilityCooldownPerStackPercent: 2, durationSeconds: 4, source: "Keyword Governance (80076)" });
+const refreshedGovernance = ({ gain, maxStacks }, hitsPerSecond) => (hitsPerSecond > 0 && gain > 0 ? refreshLayerStats([{ intervalSeconds: 1 / hitsPerSecond, stacks: gain }], GOVERNANCE.durationSeconds, maxStacks).mean : 0);
 export const CENTRALIZATION = Object.freeze({ perStackPercent: 1, projectileSpeedPerStackPercent: 0.5, durationSeconds: 4, source: "Keyword Centralization (80074)" });
 // User-supplied (2026-10-18): a projectile Recalls once per trajectory (base Max Recall Count 1).
 export const BASE_MAX_RECALL_COUNT = 1;
@@ -668,12 +673,12 @@ export function resolveYougaUltimateOne({ state, hits = [], target = {} } = {}) 
   // Centralization: held while Recalls come (the Vault), and 4 s after it ends.
   const centralUptime = !s.vault ? 0 : s.vault.permanent ? 1 : uptimeOf(s.vault.duration + CENTRALIZATION.durationSeconds, s.vault.cooldown);
   const governanceHits = (mainHit ? s.usesPerSecond * (hitsPerUse0 + s.recallHitsPerUse) : 0) + otherHitsPerSecond;
-  const governanceStacks = state.governance && descentOn ? Math.min(state.governance.maxStacks, Math.floor(state.governance.gain * governanceHits * GOVERNANCE.durationSeconds + EPS)) : 0;
+  const governanceStacks = state.governance && descentOn ? Math.floor(refreshedGovernance(state.governance, governanceHits) + EPS) : 0;
 
   // Effects on the supported skill: sustained (uptime-averaged) and per state (for the windows).
   const coreLines = (at) => {
     const lines = [...staticCoreLines(state)];
-    if (governanceStacks > 0) lines.push({ source: `${state.governance.source} (Governance)`, text: `+${governanceStacks}% additional damage (Clockwork Core: Governance ${governanceStacks} stacks × +${GOVERNANCE.perStackPercent}%; the dummy, an Elite, is linked by Chains of Enslavement while Supreme Descent is pressed on cooldown; ${state.governance.gain} stacks per hit × ${round(governanceHits)} hits/s × ${GOVERNANCE.durationSeconds} s, up to ${state.governance.maxStacks}; provisional)`, value: governanceStacks });
+    if (governanceStacks > 0) lines.push({ source: `${state.governance.source} (Governance)`, text: `+${governanceStacks}% additional damage (Clockwork Core: Governance ${governanceStacks} stacks × +${GOVERNANCE.perStackPercent}%; the dummy, an Elite, is linked by Chains of Enslavement while Supreme Descent is pressed on cooldown; ${state.governance.gain} stacks per hit, ${round(governanceHits)} hits/s, each renewing every stack for ${GOVERNANCE.durationSeconds} s, up to ${state.governance.maxStacks}; provisional)`, value: governanceStacks });
     const central = s.central * at.central;
     if (central > 0) lines.push({ source: `${state.centralization.source} (Centralization)`, text: `+${round(central)}% additional damage (Clockwork Core: Centralization ${s.central} stacks × +${CENTRALIZATION.perStackPercent}%${at.central < 1 ? ` × ${round(at.central * 100)}% uptime` : ""}; ${state.centralization.gain} stacks per Recall × ${round(s.recallRate)} Recalls/s × ${CENTRALIZATION.durationSeconds} s, up to ${state.centralization.maxStacks}; provisional)`, value: central });
     const lift = state.lift ? state.lift.percent * at.after : 0;

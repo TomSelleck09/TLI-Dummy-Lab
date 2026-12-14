@@ -1,3 +1,4 @@
+import { chanceRefreshStats, mergedRefreshStats, randomRefreshStats, refreshLayerStats } from "./blessing-layers.js";
 import { maxSpellBurstTotal } from "./max-spell-burst.js";
 import { EFFECT_PATTERNS, effectLineReadings } from "./effect-lines.js";
 import { wholePercentRoll } from "./whole-percent-roll.js";
@@ -5,7 +6,7 @@ import { normalizePercentageText } from "./percentage-text.js";
 import { recipeCrowdControl, crowdControlEventRate, crowdControlLocalChance, refusesEqualReapplication, refusedRenewalShare } from "./crowd-control-recipes.js";
 import { explicitRadiusHolds, KEYWORD_RADII_METERS, DISTANT_STANDING_METERS, distantMetersOf } from "./dummy-target.js";
 import { sustainedLevel } from "./timed-effects.js";
-import { iceCageSchedule, ICE_CAGE_PULSES, ICE_CAGE_STACK_INTERVAL_SECONDS, ICE_CAGE_COOLDOWN_SECONDS } from "./ice-cage-ramp.js";
+import { iceCageSchedule, iceCageValueSchedule, ICE_CAGE_PULSES, ICE_CAGE_STACK_INTERVAL_SECONDS, ICE_CAGE_COOLDOWN_SECONDS } from "./ice-cage-ramp.js";
 import { resolveRegain } from "./regain-model.js";
 import { level85DummyDefenses } from "./target-hit-mitigation.js";
 import { AFFLICTION_DAMAGE_PER_POINT } from "./game-attribute-defaults.js";
@@ -19,6 +20,9 @@ import { DEFLECTION_SOURCES } from "./carino-traits.js";
 import { ELIXIR_PROGRESS_LINE, ELIXIR_EFFECT_LINE, ELIXIR_ADDITIONAL_EFFECT_LINE, TAILORED_REMEDY_LINE, ELIXIR_DURATION_LINE, RESTORATION_KEPT_LINE, MIRACULOUS_GAIN_LINE, resolveElixirs, elixirSetupText, miraculousGainState } from "./elixir-model.js";
 import { deteriorationDurationBucket } from "./deterioration-duration.js";
 import { resolveSoldierArena, isArenaLine, arenaLineKey } from "./soldier-arena.js";
+import { barrierGainHold, BARRIER_SECONDS } from "./barrier-sources.js";
+import { BANQUET, BANQUET_LINE } from "./consumption-procs.js";
+import { REPENTANCE_PATTERNS, REPENTANCE_SOURCE, repentanceOpening } from "./repentance.js";
 
 // Your Blessings from your unit buff set (W9 step 2: the early Blessing pass, src/planner.js), else the state's fields (TLI_BUFF_SET=off).
 const ownBlessingStacks = (state) => { const own = playerBuffSet(state); return own?.staged("blessing") ? own.blessingStacks() : state.blessingStacks; };
@@ -68,10 +72,10 @@ export const BUFF_VALUES = Object.freeze({
   // per stack: +10% Movement Speed, +10% Skill Area, +0.5 Projectile Quantity on Projectile Skills (field 2006108, tag 6001110), and a
   // node-403 effect "percent 2" the readable tables do not name).
   ferocity: { percent: 10, source: "Ferocity (game keyword 10000118)" },
-  godOfWar: { projectileQuantityPerStack: 0.5, source: "God of War's Blessing (game buff 3, affix 200000139)" },
+  godOfWar: { movementSpeedPerStack: 10, skillAreaPerStack: 10, projectileQuantityPerStack: 0.5, source: "God of War's Blessing (game buff 3, affix 200000139)" },
   fervorPerPoint: 2, fervorMax: 100,
   fortitudeBaseMax: 3,
-  frail: 15, infiltration: 13, paralysis: 15, paralysisDurationSeconds: 4, thrillBarrier: 20,
+  frail: 15, infiltration: 13, paralysis: 15, paralysisDurationSeconds: 4, thrillBarrier: 20, hardenedBarrier: 20,
   frostbiteBaseRating: 10, frostbiteMaxRating: 120, frostbiteFreezeAt: 100, frostbiteTakenPerRating: 1,
   // Condensed Frost (affix 3166437 on buff 81233): 0.35% per point over 120, +28% at most before its Effect (80 points).
   condensedFrostPerPoint: 0.35, condensedFrostMaxPoints: 80,
@@ -130,7 +134,8 @@ const scaleLeadingNumber = (body, factor) => {
 const AFFLICTION_PERCENT_PER_POINT = AFFLICTION_DAMAGE_PER_POINT * 100;
 const JUGGERNAUT_DUMMY_PHYSICAL_ARMOUR_PERCENT = level85DummyDefenses.armourPercent;
 // Feline Stimulant (Kitty Express: Assassin Cat Snack; line sweep 2026-11-24). Buff 11360's header (config_char_buff "maoyongxingfenji"): subtype
-// 2, stack mode 1, cap 3, 9 s, tags [5200081] (no Skill Effect Duration tag 5100310): each layer its own 9 s, the oldest out at the cap.
+// 2, stack mode 1, cap 3, 9 s, refresh rule 1 (a gain renews every stack: research/blessing-refresh-recheck-2026-12-13.md), tags [5200081] (no Skill
+// Effect Duration tag 5100310).
 export const FELINE_STIMULANT_SECONDS = 9;
 // P(min(cap, N) = k) for k = 0 … cap, N ~ Poisson(mean).
 function cappedPoissonShares(mean, cap) {
@@ -141,30 +146,33 @@ function cappedPoissonShares(mean, cap) {
   return shares;
 }
 /**
- * Feline Stimulant's held layers at `rate` triggered Main Skill uses per second: S = min(cap, N), N ~ Poisson(rate × 9 s). `stackFactor` E[1.05^S]
+ * Feline Stimulant's held stacks at `rate` triggered Main Skill uses per second, read as random (src/blessing-layers.js randomRefreshStats). `stackFactor` E[1.05^S]
  * (5% per stack, multiplies), `anyShare` P(S ≥ 1) ("+X% additional Attack Damage when having Feline Stimulant", 798760960 on state 4015366),
  * `atCap` P(S = cap) (Attack Aggression, 86855680's gate 185). No rate yet (the measuring pass): the cap, held.
  */
 export function felineStimulantHold(maxStacks, rate) {
   const cap = Math.max(0, Math.round(Number(maxStacks) || 0));
   if (!(Number(rate) > 0)) return { rate: 0, cap, meanStacks: cap, stackFactor: 1.05 ** cap, anyShare: cap > 0 ? 1 : 0, atCap: 1 };
-  const shares = cappedPoissonShares(rate * FELINE_STIMULANT_SECONDS, cap);
+  const held = randomRefreshStats(rate, FELINE_STIMULANT_SECONDS, cap).shares, shares = Array.from({ length: cap + 1 }, (_, k) => held[k] ?? 0);
   return { rate, cap, meanStacks: shares.reduce((total, share, k) => total + share * k, 0), stackFactor: shares.reduce((total, share, k) => total + share * 1.05 ** k, 0), anyShare: 1 - shares[0], atCap: shares[cap] };
 }
 /**
  * The opening of Feline Stimulant's lines (src/timed-effects.js steps, one point per 1/30 s frame until the layers are steady): the triggered uses
- * start with the fight, the first at `first` s, so at t the layers are min(cap, N(t)), N(t) ~ Poisson(rate × min(t − first, 9 s)). One part per
+ * start with the fight, the first at `first` s, so at t the stacks are min(cap, N(t)), N(t) ~ Poisson(rate × (t − first)), every use so far, up to
+ * the held expectation. One part per
  * line, each its expectation over the line's full value (sustained: the held expectation, so the sustained figure does not move), reaching the
  * hits whose ledgers hold the line (scopeSource, src/planner.js followerTimedPart).
  */
 export function felineStimulantParts({ maxStacks, rate, first, havingPercent = 0, aggressionPercent = 0, felineSource, aggressionSource }) {
   const cap = Math.max(0, Math.round(Number(maxStacks) || 0)), full = 1.05 ** cap - 1;
   if (!(rate > 0) || !(cap > 0)) return [];
-  const at = (time) => cappedPoissonShares(rate * Math.max(0, Math.min(FELINE_STIMULANT_SECONDS, time - first)), cap);
-  const steady = at(first + FELINE_STIMULANT_SECONDS);
-  const frames = [];
-  for (let frame = 0; frame / 30 <= first + FELINE_STIMULANT_SECONDS + 1e-9; frame++) frames.push(frame / 30);
-  const series = (level) => ({ kind: "steps", points: frames.map((time) => [time, level(at(time))]), sustained: level(steady) });
+  const at = (time) => cappedPoissonShares(rate * Math.max(0, time - first), cap);
+  const held = randomRefreshStats(rate, FELINE_STIMULANT_SECONDS, cap).shares, steady = Array.from({ length: cap + 1 }, (_, k) => held[k] ?? 0);
+  const series = (level) => {
+    const sustained = level(steady), points = [];
+    for (let frame = 0; !points.length || (points.at(-1)[1] < sustained && frame < 120 * 30); frame++) points.push([frame / 30, Math.min(sustained, level(at(frame / 30)))]);
+    return { kind: "steps", points, sustained };
+  };
   const stackLevel = (shares) => (shares.reduce((total, share, k) => total + share * 1.05 ** k, 0) - 1) / full;
   return [
     { type: null, reach: "all", percent: full * 100, schedule: series(stackLevel), scopeSource: felineSource },
@@ -342,6 +350,9 @@ const PATTERNS = {
   // "+20% chance to gain a 4 s Thrill Barrier upon inflicting Elemental Ailments" (reference data keyword: Thrill Barrier +20% additional
   // Elemental Damage).
   thrillBarrier: /^\+(\d+(?:\.\d+)?)% chance to gain a (\d+(?:\.\d+)?) ?s Thrill Barrier upon inflicting Elemental Ailments$/i,
+  banquet: BANQUET_LINE,
+  // Illusory Chimera's roll (record 7588029): both Barriers' buffs for N s at each Barrier gained (src/barrier-sources.js barrierGainHold).
+  bothBarriers: /^Gains Thrill Barrier and Hardened Barrier simultaneously for (\d+(?:\.\d+)?) ?s when gaining Barrier$/i,
   ashGain: /^Every (\d+) time\(s\) a Fire Skill is cast, gains Ash for (\d+(?:\.\d+)?) ?s$/i,
   shadowHitSpeed: /^(\d+(?:\.\d+)?)% chance to gain \+(\d+(?:\.\d+)?)% Attack Speed for (\d+(?:\.\d+)?) ?s when Shadows hit enemies$/i,
   // Decimal chances read too (2026-10-15): a Judgment-linked slate scales "+25%" to "+35%" (+40%), and other values to decimals.
@@ -403,6 +414,9 @@ const PATTERNS = {
   mainSkillManaConsume: /^Consumes (\d+(?:\.\d+)?)% of current Mana when casting a Main Skill(?:\. Interval: (\d+(?:\.\d+)?) ?s)?$/i,
   attackLifeConsume: /^Consumes (\d+(?:\.\d+)?)% of current Life when you use Attack Skills$/i,
   skillUseLifeConsume: /^Consumes (\d+(?:\.\d+)?)% of current Life on skill use$/i,
+  repentanceGain: REPENTANCE_PATTERNS.gain,
+  repentanceMax: REPENTANCE_PATTERNS.max,
+  repentanceErosionResistance: REPENTANCE_PATTERNS.erosionResistance,
   valkyrieGain: /^Gains 1 stack of Valkyrie's Hymn for every (\d+(?:\.\d+)?)% Max Mana consumed$/i,
   valkyrieMax: /^\+(\d+) Max Valkyrie's Hymn Stacks$/i,
   valkyriePerStack: /^\+(\d+(?:\.\d+)?)% Elemental Damage for every stack of Valkyrie's Hymn$/i,
@@ -767,10 +781,9 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // mainTriggerPossible; before 2026-11-15 any Main Skill use, so a never-triggered Main Skill measured its rates with Attack Aggression).
   const mainTriggered = Number.isFinite(state.mainTriggeredUsesPerSecond) ? state.mainTriggeredUsesPerSecond > 0 : Number(state.mainUsesPerSecond) > 0 && state.mainTriggerPossible !== false;
   const felineOn = find(PATTERNS.felineGain).length > 0 && conditionOn("felineStimulant") && mainTriggered;
-  // Feline Stimulant's held layers (line sweep 2026-11-24): buff 11360 is subtype 2, stack mode 1 (each layer its own 9 s, the oldest out at the
-  // cap; config_char_buff header), cap 3 + "+N to Max Feline Stimulant stacks" (86855680 / 540910080), one layer per triggered Main Skill use
-  // (715628480: 1000060 on [Main 6020000]). Gains at the measured triggered rate λ hold S = min(cap, N), N ~ Poisson(λ × 9 s) (the own-timer
-  // mean, src/blessing-layers.js poissonLayerMean), not the cap at any rate; before the rate is measured, the cap.
+  // Feline Stimulant's held stacks (line sweep 2026-11-24): buff 11360 lasts 9 s, a gain renewing every stack (refresh rule 1, 2026-12-13), cap 3 +
+  // "+N to Max Feline Stimulant stacks" (86855680 / 540910080), one per triggered Main Skill use (715628480: 1000060 on [Main 6020000]). At the
+  // measured triggered rate (felineStimulantHold) not the cap at any rate; before the rate is measured, the cap.
   const felineHold = felineOn ? felineStimulantHold(3 + sum(find(PATTERNS.felineMax).map((line) => num(line.clean.match(PATTERNS.felineMax)[1]) * (line.multiplier ?? 1))), state.mainTriggeredUsesPerSecond) : null;
   // "Gains Attack / Spell Aggression when Minions land a (Spell) Critical Strike": the Minion holds it, not you. Raw affixes 77639088 and 817133056: row 1 hands
   // row 2 to the Minions ([3]), and row 2's buff filter is [1], that row's own holder; a line that reaches you says so (Command's 9338664 writes on [4]). The
@@ -826,6 +839,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     const value = round(BUFF_VALUES.spellAggression.percent * (1 + (aggressionEffect("spell") + perCastEffect) / 100));
     derive(`+${value}% additional Spell Damage`, BUFF_VALUES.spellAggression.source, "Spell Aggression held");
     derive(`+${value}% additional Cast Speed`, BUFF_VALUES.spellAggression.source, "Spell Aggression held");
+    derive(`+${value}% Cooldown Recovery Speed for Mobility Skills`, BUFF_VALUES.spellAggression.source, "Spell Aggression held (buff 3421, affix 101010055; src/mobility-cooldown.js)");
   }
   for (const line of find(PATTERNS.aggressionEffect)) entry(line, line.clean.includes("Attack") ? hasAttackAggression : hasSpellAggression, "scales the Aggression buff");
   const hastenSources = [
@@ -845,6 +859,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     // conditionalMovementSpeed `additionalFactor`, src/planner.js playerMoveSpeed), not the increased sum the Mobility attacks' 75% share reads
     // (record 811059904, node 114 fromMod 3). Reach census gap 2026-11-25.
     derive(`+${value}% additional Movement Speed`, BUFF_VALUES.hasten.source, "Hasten held (buff 3471, affix 634601920)");
+    derive(`+${value}% additional Cooldown Recovery Speed for Mobility Skills`, BUFF_VALUES.hasten.source, "Hasten held (buff 3471, affix 577532; src/mobility-cooldown.js)");
   }
   // "Minions have Hasten": the buff's own value on the Minions (the player's "Hasten Effect" lines scale the player's Hasten only;
   // provisional), read by src/minion-damage-model.js as Minion Attack and Cast Speed. "Gains Hasten when Minions land a Critical Strike" is the same buff on
@@ -882,12 +897,15 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   for (const line of ferocityLines) entry(line, hasFerocity, hasFerocity ? "the build deals Physical Damage on the dummy: Ferocity (4 s) refreshed (uptime 1; provisional); its -3% damage taken is defence and \"Physical Damage cannot be converted\" is not modeled" : "the build deals no Physical Damage", { provisional: true, bodies: [ferocityBody] });
   if (hasFerocity) derive(ferocityBody, BUFF_VALUES.ferocity.source, "Ferocity held", true);
   // "Gains N stack(s) of God of War's Blessing" (game affix 11688589: buff 3, permanent stacks): +0.5 Projectile Quantity per stack on
-  // Projectile Skills, read as whole projectiles (rounded down; provisional); Movement Speed and Skill Area have no DPS effect on one
-  // dummy; the fourth effect is unidentified (Partly modeled).
+  // Projectile Skills, read as whole projectiles (rounded down; provisional); +10% Movement Speed and +10% Skill Area a stack (record 200000139: node 101
+  // attrs 4 and 6201 mod 3, untagged, no effect scale; census item 14, 2026-12-13) join the combat Movement Speed and the combat Skill Area pool; the
+  // fourth effect is unidentified (Partly modeled).
   const godOfWarLines = find(PATTERNS.godOfWarBlessing);
   const godOfWarStacks = godOfWarLines.reduce((total, line) => total + num(line.clean.match(PATTERNS.godOfWarBlessing)[1]) * (line.multiplier ?? 1), 0);
   const godOfWarQuantity = Math.floor(godOfWarStacks * BUFF_VALUES.godOfWar.projectileQuantityPerStack + 1e-9);
-  for (const line of godOfWarLines) entry(line, true, `${godOfWarStacks} permanent stack(s): +${godOfWarQuantity} Projectile Quantity on Projectile Skills (0.5 per stack, whole projectiles; provisional); +10% Movement Speed and +10% Skill Area per stack have no DPS effect; the buff's fourth effect (game node 403, "percent 2" per stack) is not identified`, { provisional: true, status: "Partly modeled", bodies: godOfWarQuantity ? [`+${godOfWarQuantity} Projectile Quantity`] : [] });
+  for (const line of godOfWarLines) entry(line, true, `${godOfWarStacks} permanent stack(s): +${godOfWarQuantity} Projectile Quantity on Projectile Skills (0.5 per stack, whole projectiles; provisional), +${round(godOfWarStacks * BUFF_VALUES.godOfWar.movementSpeedPerStack)}% Movement Speed and +${round(godOfWarStacks * BUFF_VALUES.godOfWar.skillAreaPerStack)}% Skill Area (+10% of each per stack); the buff's fourth effect (game node 403, "percent 2" per stack) is not identified`, { provisional: true, status: "Partly modeled", bodies: godOfWarQuantity ? [`+${godOfWarQuantity} Projectile Quantity`] : [] });
+  if (godOfWarStacks > 0) derive(`+${round(godOfWarStacks * BUFF_VALUES.godOfWar.movementSpeedPerStack)}% Movement Speed`, BUFF_VALUES.godOfWar.source, `${godOfWarStacks} permanent stacks × 10%`);
+  const godOfWarSkillArea = godOfWarStacks > 0 ? [{ source: BUFF_VALUES.godOfWar.source, value: round(godOfWarStacks * BUFF_VALUES.godOfWar.skillAreaPerStack), text: `+${round(godOfWarStacks * BUFF_VALUES.godOfWar.skillAreaPerStack)}% Skill Area (${godOfWarStacks} permanent stacks × 10%)` }] : [];
   if (godOfWarQuantity) derive(`+${godOfWarQuantity} Projectile Quantity`, BUFF_VALUES.godOfWar.source, `${godOfWarStacks} stacks × 0.5`, true);
   if (minionsProfane) derive(`+${BUFF_VALUES.profane.percent}% additional Minion Erosion Damage`, BUFF_VALUES.profane.source, "Minions have Profane", true);
 
@@ -896,13 +914,34 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // early use rate: a lower bound for builds whose hits inflict several; provisional). Value: reference data keyword +20% additional
   // Elemental Damage.
   const elementalOnDummy = buffs ? buffs.holds("ElementalAilment") : (state.enemyAilments || []).some((name) => ["Ignite", "Frostbite", "Frozen", "Freeze", "Numbed", "Shock"].includes(name));
+  // Both buffs are one buff each whoever gives them, and need a Barrier up (tag 4011900): Guard's is held (user-confirmed 2026-10-10), another source's runs its
+  // 10 s and waits for the next gain (barrierGainHold).
+  const barrierUp = state.barrier ? 1 : barrierGainHold(state.barrierGains, BARRIER_SECONDS).held;
+  let thrillOff = 1;
+  const bothLines = find(PATTERNS.bothBarriers), bothHold = bothLines.map((line) => barrierGainHold(state.barrierGains, num(line.clean.match(PATTERNS.bothBarriers)[1])));
+  if (bothLines.length) {
+    const best = bothHold.reduce((top, hold, index) => (hold.share > bothHold[top].share ? index : top), 0), hold = bothHold[best], line = bothLines[best], seconds = num(line.clean.match(PATTERNS.bothBarriers)[1]);
+    const why = hold.cycleSeconds ? `${seconds} s of every ${round(hold.cycleSeconds)} s: a Barrier lasts ${BARRIER_SECONDS} s, no other is gained while it is held, then the next gain` : state.barrierGains?.burst ? "each Barrier Burst is cast with the Barrier it spends, its automatic casts at the Barrier's share of the time" : "each gain renews the Barrier and both buffs";
+    const elemental = round(BUFF_VALUES.thrillBarrier * hold.share), physical = round(BUFF_VALUES.hardenedBarrier * hold.share);
+    bothLines.forEach((item, index) => entry(item, hold.share > 0 && index === best, hold.share > 0 ? index === best ? `Thrill Barrier (+20% additional Elemental Damage) and Hardened Barrier (+20% additional Physical Damage), ${round(hold.share * 100)}% of the time: ${why} (provisional, open question barrier-buff-uptime)` : `the same two buffs as ${line.source}'s` : "no Barrier gain with a modeled rate on the build", { provisional: true, bodies: [`+${elemental}% additional Elemental Damage`, `+${physical}% additional Physical Damage`] }));
+    if (hold.share > 0) {
+      const sources = { Elemental: "Thrill Barrier", Physical: "Hardened Barrier" };
+      for (const [type, value] of [["Elemental", elemental], ["Physical", physical]]) if (value > 0) derive(`+${value}% additional ${type} Damage`, `${line.source}: ${sources[type]}`, `${sources[type]} ${round(hold.share * 100)}% of the time`, true);
+      if (hold.cycleSeconds) timedEffects.push({ id: "barrierBuffs", label: "Thrill Barrier and Hardened Barrier", source: line.source, text: line.clean, target: "self", toggle: false, provisional: true, enabled: true, active: true,
+        parts: Object.values(sources).map((name) => ({ type: null, reach: "all", percent: 20, schedule: { kind: "periodic", durationSeconds: Math.min(seconds, BARRIER_SECONDS), periodSeconds: hold.cycleSeconds, startSeconds: state.prebuiltSelfBuffs === false ? hold.cycleSeconds - BARRIER_SECONDS : 0 }, scopeSource: `${line.source}: ${name}` })) });
+      thrillOff = 1 - hold.share;
+    }
+  }
   for (const line of find(PATTERNS.thrillBarrier)) {
     const match = line.clean.match(PATTERNS.thrillBarrier);
     const chance = Math.min(1, num(match[1]) * (line.multiplier ?? 1) / 100), seconds = num(match[2]);
     const rate = Math.max(0, Number(state.mainUsesPerSecond) || 0);
-    const uptime = elementalOnDummy && rate > 0 ? 1 - (1 - chance) ** (rate * seconds) : 0;
+    const gained = elementalOnDummy && rate > 0 ? 1 - (1 - chance) ** (rate * seconds) : 0;
+    // One Thrill Barrier: what the Barrier line above already holds is not added again.
+    const uptime = gained * barrierUp * thrillOff;
+    thrillOff *= 1 - gained * barrierUp;
     const value = round(BUFF_VALUES.thrillBarrier * uptime);
-    entry(line, uptime > 0, uptime > 0 ? `Thrill Barrier uptime ${round(uptime * 100)}% (${round(chance * 100)}% per infliction, ${round(rate)} inflictions/s from the main skill's use rate, ${seconds} s; provisional)` : elementalOnDummy ? "no main-skill use rate" : "the build inflicts no Elemental Ailment", { provisional: true, bodies: [`+${value}% additional Elemental Damage`] });
+    entry(line, uptime > 0, uptime > 0 ? `Thrill Barrier uptime ${round(uptime * 100)}% (${round(chance * 100)}% per infliction, ${round(rate)} inflictions/s from the main skill's use rate, ${seconds} s; provisional)` : elementalOnDummy ? barrierUp > 0 ? "no main-skill use rate" : "no Barrier source on the build: Thrill Barrier needs a Barrier up" : "the build inflicts no Elemental Ailment", { provisional: true, bodies: [`+${value}% additional Elemental Damage`] });
     if (value > 0) derive(`+${value}% additional Elemental Damage`, line.source, `Thrill Barrier at ${round(uptime * 100)}% uptime`, true);
   }
 
@@ -948,13 +987,13 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   const meleeUses = Number.isFinite(state.meleeManualUsesPerSecond) ? state.meleeManualUsesPerSecond : null;
   const hasFortitude = fortitudeGain.length > 0 && state.castsMelee && fortitudeChance > 0 && meleeUses !== 0;
   const fortitudeMax = BUFF_VALUES.fortitudeBaseMax + sum(find(PATTERNS.fortitudeExtra).map((line) => { const match = line.clean.match(PATTERNS.fortitudeExtra); return num(match[1] || match[2]) * (line.multiplier ?? 1); }));
-  // A guaranteed gain on every use holds the max (pre-built). A chance gain holds min(max, chance × Melee uses/s × 10 s): each stack read
-  // as its own 10 s (keyword 10000107), provisional (open question fortitude-chance-stacks).
-  const fortitudeStacks = !hasFortitude ? 0 : fortitudeChance >= 1 || meleeUses === null ? fortitudeMax : Math.min(fortitudeMax, fortitudeChance * meleeUses * 10);
+  // A guaranteed gain on every use holds the max (pre-built). A chance gain renews every stack for 10 s (buff 3481's refresh rule 1,
+  // research/blessing-refresh-recheck-2026-12-13.md): a try per Melee use (src/blessing-layers.js chanceRefreshStats; open question fortitude-chance-stacks).
+  const fortitudeStacks = !hasFortitude ? 0 : fortitudeChance >= 1 || meleeUses === null ? fortitudeMax : round(chanceRefreshStats({ intervalSeconds: 1 / meleeUses, chance: fortitudeChance }, 10, fortitudeMax).mean);
   // The stacks are damage where a "+X% additional damage per N stack(s) of Fortitude" line reads them (badge movement probe
   // 2026-10-27: Automatic Upgrade's gain line moved Hammer of Ash while it read No DPS effect).
   const fortitudeRead = hasFortitude && find(PATTERNS.fortitudeDamage).length > 0;
-  for (const line of fortitudeGain) entry(line, hasFortitude, hasFortitude ? `${round(fortitudeStacks)} Fortitude stacks held${fortitudeChance < 1 && meleeUses !== null ? ` (${round(fortitudeChance * 100)}% chance × ${round(meleeUses)} Melee uses/s × 10 s, up to ${fortitudeMax}; provisional)` : ""} (defence: -5% Hit Damage taken each${fortitudeRead ? "; read by the per-stack damage line" : ""})` : meleeUses === 0 ? "no Melee skill you use yourself (its uses are all triggered; trigger 1000074)" : "no active Melee skill", { status: hasFortitude ? (fortitudeRead ? "In calc" : "No DPS effect") : "Inactive" });
+  for (const line of fortitudeGain) entry(line, hasFortitude, hasFortitude ? `${round(fortitudeStacks)} Fortitude stacks held${fortitudeChance < 1 && meleeUses !== null ? ` (${round(fortitudeChance * 100)}% chance on ${round(meleeUses)} Melee uses/s, each gain renewing them all for 10 s, up to ${fortitudeMax}; provisional)` : ""} (defence: -5% Hit Damage taken each${fortitudeRead ? "; read by the per-stack damage line" : ""})` : meleeUses === 0 ? "no Melee skill you use yourself (its uses are all triggered; trigger 1000074)" : "no active Melee skill", { status: hasFortitude ? (fortitudeRead ? "In calc" : "No DPS effect") : "Inactive" });
   for (const line of find(PATTERNS.fortitudeExtra)) entry(line, hasFortitude, "Fortitude stack cap", { status: hasFortitude ? (fortitudeRead ? "In calc" : "No DPS effect") : "Inactive" });
   for (const line of find(PATTERNS.fortitudeDamage)) {
     const match = line.clean.match(PATTERNS.fortitudeDamage);
@@ -1278,9 +1317,12 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   }
   for (const line of find(PATTERNS.cageOnFrostbite)) {
     const interval = num(line.clean.match(PATTERNS.cageOnFrostbite)[1]);
-    const stacks = frostbitten ? Math.min(4, Math.floor(5 / Math.max(1e-9, interval))) : 0;
-    const value = round(((1 + 14 / 100) ** stacks - 1) * 100);
-    entry(line, stacks > 0, stacks > 0 ? `Frostbite inflicted on every hit: a Cage stack every ${interval} s, each lasting 5 s: ${stacks} stacks held (max 4), +14% additional Cold Damage each (multiplies; own buff pre-built, provisional)` : "the build inflicts no Frostbite", { provisional: true, bodies: stacks ? [`+${value}% additional Cold Damage`] : [] });
+    // A gain renews every stack for 5 s (buff 35081's refresh rule 1, research/blessing-refresh-recheck-2026-12-13.md): 4 while one comes within 5 s,
+    // else one stack for 5 s of every interval (no such roll in the catalog).
+    const cage = refreshLayerStats([{ intervalSeconds: interval }], 5, 4, (count) => 1.14 ** count);
+    const stacks = frostbitten ? cage.peak : 0, share = cage.low > 0 ? 1 : 5 / interval;
+    const value = frostbitten ? round((cage.mean - 1) * 100) : 0;
+    entry(line, stacks > 0, stacks > 0 ? `Frostbite inflicted on every hit: a Cage stack every ${interval} s, each renewing them all for 5 s: ${stacks} stacks held (max 4)${share < 1 ? ` ${round(share * 100)}% of the time` : ""}, +14% additional Cold Damage each (multiplies; provisional)` : "the build inflicts no Frostbite", { provisional: true, bodies: stacks ? [`+${value}% additional Cold Damage`] : [] });
     if (stacks > 0) derive(`+${value}% additional Cold Damage`, line.source, `${stacks} Cage stacks`, true);
     // Census C4 (user decision 2026-11-15: a stack gained only from the dummy starts at 0): record 178747 gains Cage on 1000150 (inflicting an
     // ailment) with Frostbite (buff 112) and its gate 206, so in the 5 s / 20 s windows and the 60 s recount the stacks come one per interval from
@@ -1288,8 +1330,14 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     if (stacks > 0) {
       const first = Number.isFinite(state.ccEventRates?.firstHitSeconds) ? state.ccEventRates.firstHitSeconds : 0;
       timedEffects.push({ id: `cage:${line.source}`, label: "Cage stacks (from the first Frostbite)", source: line.source, text: line.clean, target: "self", toggle: false, provisional: true, enabled: true, active: true,
-        parts: Array.from({ length: stacks }, (_, index) => ({ type: "Cold", reach: "all", percent: 14, schedule: { kind: "steps", points: [[first + index * interval, 1]], sustained: 1 } })) });
+        parts: Array.from({ length: stacks }, (_, index) => ({ type: "Cold", reach: "all", percent: 14, schedule: { kind: "steps", points: [[first + index * interval, share]], sustained: share } })) });
     }
+  }
+  // ---- Banquet (End Night Banquet; src/consumption-procs.js banquetState) ----
+  for (const [index, line] of find(PATTERNS.banquet).entries()) {
+    const banquet = state.consumption?.banquet, up = banquet?.active ? banquet.uptime : 0, value = round(BANQUET.armorPenetration * up);
+    entry(line, up > 0 && index === 0, banquet ? `${banquet.reason}${up > 0 ? `. While it is up: +30% Armor DMG Mitigation Penetration, -30% additional Regain Interval, Armor fixed at 0 (provisional, open question banquet-agility-cycle)` : ""}` : "no Agility Blessing source in the build", { provisional: true, bodies: [`+${value}% Armor DMG Mitigation Penetration`] });
+    if (value > 0 && index === 0) derive(`+${value}% Armor DMG Mitigation Penetration`, `${line.source}: Banquet`, `Banquet ${round(up * 100)}% of the time`, true);
   }
   for (const line of find(PATTERNS.throneAtMaxChannel)) {
     const cap = num(line.clean.match(PATTERNS.throneAtMaxChannel)[2]);
@@ -1337,27 +1385,27 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     entry(line, active, !wiltInflicted ? "the build inflicts no Wilt" : stacks == null ? "the Wilt stacks on the dummy are not measured" : active ? `${round(stacks)} Wilt stacks < ${need} (steady): the duration bonus holds; its feedback on the stacks is not iterated (provisional)` : `${round(stacks)} Wilt stacks ≥ ${need}`, { provisional: true, bodies: active ? [`+${line.clean.match(PATTERNS.wiltDurationBelowStacks)[1]}% additional Wilt Duration`] : [] });
     if (active) derive(`+${line.clean.match(PATTERNS.wiltDurationBelowStacks)[1]}% additional Wilt Duration`, line.source, `${round(stacks)} Wilt stacks < ${need}`, true);
   }
-  // Laceration: stacks = min(30, Trauma stacks inflicted per second × 5 s) (the cap until the Trauma model measures the rate); each
-  // +8% additional Physical Damage, summed (provisional), × (1 + Laceration Effect: +X% per Trauma stack on the dummy). Its self-damage
+  // Laceration (record 11240125: trigger 1000150 with Trauma, node 301 adds buff 35116 for 5 s, cap 30, refresh rule 1: each Trauma landed renews
+  // every stack; research/blessing-refresh-recheck-2026-12-13.md §6.3): the stacks go together only when no Trauma lands for 5 s, so the mean is
+  // src/blessing-layers.js mergedRefreshStats over the Trauma appliers (the cap until the Trauma model measures the rate); each +8% additional Physical Damage, summed (provisional), × (1 + Laceration Effect: +X% per Trauma stack on the dummy). Its self-damage
   // (50 True Damage per second, Mana and Energy Shield removal) is defence.
   for (const line of find(PATTERNS.lacerationOnTrauma)) {
     const inflicted = traumaInflicted;
     const rate = Number(state.trauma?.stackRate);
-    const stacks = !inflicted ? 0 : Number.isFinite(rate) && rate > 0 ? Math.min(30, rate * 5) : 30;
+    const sources = state.trauma?.landingSources;
+    const stacks = !inflicted ? 0 : Number.isFinite(rate) && rate > 0 ? mergedRefreshStats(sources?.length ? sources.map((item) => ({ ratePerSecond: item.attemptsPerSecond, chance: item.chance })) : [{ ratePerSecond: rate }], 5, 30).mean : 30;
     const traumaStacks = !inflicted ? 0 : Number.isFinite(state.trauma?.steadyActiveStacks) ? state.trauma.steadyActiveStacks : Math.max(1, Number(state.trauma?.stackLimit) || 1);
     const effect = sum(find(PATTERNS.lacerationEffectPerTrauma).map((item) => num(item.clean.match(PATTERNS.lacerationEffectPerTrauma)[1]) * (item.multiplier ?? 1))) * traumaStacks;
     const value = round(8 * stacks * (1 + effect / 100));
-    entry(line, value > 0, !inflicted ? "the build inflicts no Trauma" : `${round(stacks)} Laceration stacks (Trauma inflicted ${Number.isFinite(rate) && rate > 0 ? `${round(rate)}/s × 5 s` : "often enough to hold the cap"}, max 30) × 8% additional Physical Damage${effect ? ` × (1 + ${round(effect)}% Laceration Effect from ${round(traumaStacks)} Trauma stacks)` : ""} (summed; provisional)`, { provisional: true, bodies: value > 0 ? [`+${value}% additional Physical Damage`] : [] });
+    entry(line, value > 0, !inflicted ? "the build inflicts no Trauma" : `${round(stacks)} Laceration stacks (Trauma inflicted ${Number.isFinite(rate) && rate > 0 ? `${round(rate)}/s, each renewing them all for 5 s` : "often enough to hold the cap"}, max 30) × 8% additional Physical Damage${effect ? ` × (1 + ${round(effect)}% Laceration Effect from ${round(traumaStacks)} Trauma stacks)` : ""} (summed; provisional)`, { provisional: true, bodies: value > 0 ? [`+${value}% additional Physical Damage`] : [] });
     if (value > 0) derive(`+${value}% additional Physical Damage`, line.source, `${round(stacks)} Laceration stacks`, true);
     // R2 of research/remediation-held-buffs-2026-11-21.md (2026-11-22): Laceration is gained only by landing Trauma on the dummy (record 11240125
-    // row 1: trigger 1000150 with Trauma, node 301 buff 35116, 1 layer of 5 s, mode 1: each layer its own timer), so in the windows and the 60 s
-    // recount it builds from each applier's first use: L(t) = min(30, Σ share × rate × min(5 s, t − first)), the steady min(30, rate × 5 s) over
-    // time (each layer its own 5 s; provisional, open question laceration-build-up). One part, the summed +8% × (1 + Effect) per stack.
-    const sources = state.trauma?.landingSources;
+    // row 1), so in the windows and the 60 s recount it builds from each applier's first use: every Trauma so far, L(t) = Σ share × rate × (t − first),
+    // up to the stacks held (open question laceration-build-up). One part, the summed +8% × (1 + Effect) per stack.
     if (value > 0 && sources?.length && Number.isFinite(rate) && rate > 0) {
-      const perStack = 8 * (1 + effect / 100), at = (time) => Math.min(30, sources.reduce((total, item) => total + item.share * rate * Math.max(0, Math.min(5, time - item.firstSeconds)), 0));
-      const end = Math.max(...sources.map((item) => item.firstSeconds)) + 5, points = [];
-      for (let frame = 0; frame / 30 <= end + 1e-9; frame++) points.push([frame / 30, at(frame / 30)]);
+      const perStack = 8 * (1 + effect / 100), at = (time) => Math.min(stacks, sources.reduce((total, item) => total + item.share * rate * Math.max(0, time - item.firstSeconds), 0));
+      const points = [[0, at(0)]];
+      for (let frame = 1; points.at(-1)[1] < stacks; frame++) points.push([frame / 30, at(frame / 30)]);
       timedEffects.push({ id: `laceration:${line.source}`, label: "Laceration stacks (from the first Trauma)", source: line.source, text: line.clean, target: "self", toggle: false, provisional: true, enabled: true, active: true,
         parts: [{ type: "Physical", reach: "all", percent: perStack, schedule: { kind: "steps", points, sustained: stacks } }] });
     }
@@ -1788,14 +1836,13 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // Cold Damage, up to 4 stacks, for 6s. Cooldown: 10s". Sourced: the value per stack (Lv1–5 10%, Lv6 13%), 4 stacks, 6 s per
   // debuff, the 10 s cooldown, Frostbitten enemies only; the in-game tooltip at Ice Puppet Lv2 (user, 2026-10-13) confirms them.
   // The affix is a text row; the skill is stone 80030 (server affix 19058 on the spirit's outer position, config_gen_contract_servant; chunk 13), Split 552980: cooldown 10 s, a
-  // prison that stands 6 s and pulses 6 times 1 s apart, each pulse +1 layer of buff 100020 (7 + 3 × level, 6 s). Buff 100020 is subtype 2, cap 4,
-  // stack mode 1, with no self-refresh: each stack is its own 6 s layer, the oldest replaced at the cap (proven: the record and the SS14 client's
-  // layer add, src/ice-cage-ramp.js; research/remediation-cap-census-2026-11-21.md row 1, 2026-11-22). A new stack refreshes nothing, so a cast
-  // holds 1, 2, 3, 4, 4, 4, 4, 4, 3, 2 stacks over its 10 s and every later cast 2, 2, 3, 4, 4, 4, 4, 4, 3, 2: 3.2 on average (the earlier
-  // reading, a new stack refreshing the others as Focus Blessing once was, held 4). When the spirit casts stays a best case (open question
-  // pact-spirit-skill-timing). Best case (condition icePrison): cast next to the player, who stands close to the dummy; the stacks add into one
-  // multiplier (X% × stacks additional Cold Damage taken, as stacked buffs write p0 × stacks), the sustained figure at the long-run 3.2 stacks;
-  // the windows and the recount walk the same layers from t = 0 (src/ice-cage-ramp.js iceCageSchedule).
+  // prison that stands 6 s and pulses 6 times 1 s apart, each pulse +1 stack of buff 100020 (7 + 3 × level, 6 s), cap 4, refresh rule 1: a pulse
+  // renews every stack (src/ice-cage-ramp.js; research/blessing-refresh-recheck-2026-12-13.md), so the first cast builds 1, 2, 3, 4 and they hold
+  // from then on (from 2026-11-22 each stack was read on its own 6 s, 3.2 on average). When the spirit casts stays a best case (open question
+  // pact-spirit-skill-timing). Best case (condition icePrison): cast next to the player, who stands close to the dummy. The stacks multiply, (1 + X%)^stacks:
+  // the value is in the buff's first effect list, one write a stack (research/buff-stack-form-trace-2026-12-13.md, client, proven; they were
+  // added until then). The sustained figure holds the long-run average of that value; the windows and the recount walk the same stacks from
+  // t = 0 (src/ice-cage-ramp.js iceCageValueSchedule).
   // `iceCage` keeps the per-prison summary the Ice Cage tests and the assumption text read.
   const iceCage = [];
   for (const line of find(PATTERNS.icePrison)) {
@@ -1804,19 +1851,19 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     const cooldownLine = sameSource(PATTERNS.spiritCooldown, line);
     const timing = { stacks, layerSeconds: num(match[3]), pulses: ICE_CAGE_PULSES, pulseIntervalSeconds: ICE_CAGE_STACK_INTERVAL_SECONDS, cooldownSeconds: cooldownLine ? num(cooldownLine.clean.match(PATTERNS.spiritCooldown)[1]) : ICE_CAGE_COOLDOWN_SECONDS };
     const schedule = iceCageSchedule(timing), heldStacks = round(sustainedLevel(schedule));
-    const value = round(perStack * heldStacks);
+    const valueSchedule = iceCageValueSchedule(timing, perStack), value = round(sustainedLevel(valueSchedule) * 100);
     const near = state.nearTarget !== false;
     const allowed = state.icePrison !== false && conditionOn("icePrison");
     const active = frostbitten && near && allowed;
     const reason = !frostbitten ? "the build inflicts no Frostbite (the prison debuffs Frostbitten enemies only)"
       : !allowed ? "the icePrison condition is off: the prison is left out"
       : !near ? `the Distant alternative stands ${DISTANT_STANDING_METERS} m away: the dummy is not inside the prison Near you`
-      : `best case: cast on its ${timing.cooldownSeconds} s cooldown next to you, the Frostbitten dummy inside; each of its ${timing.pulses} pulses adds a stack of its own ${timing.layerSeconds} s (buff 100020: subtype 2, cap ${stacks}, the oldest replaced, no refresh), ${heldStacks} of +${perStack}% on average in sustained figures; the 5 s / 20 s windows walk the same layers on the clean dummy from a cast at t = 0 (cast timing provisional)`;
+      : `best case: cast on its ${timing.cooldownSeconds} s cooldown next to you, the Frostbitten dummy inside; each of its ${timing.pulses} pulses adds a stack, up to ${stacks}, and renews them all for ${timing.layerSeconds} s (buff 100020), ${heldStacks} of +${perStack}% held in sustained figures, one factor per stack (+${value}%); the 5 s / 20 s windows walk the same stacks on the clean dummy from a cast at t = 0 (cast timing provisional)`;
     iceCage.push({ source: line.source, perStackPercent: perStack, stacks, heldStacks, layerSeconds: timing.layerSeconds, pulses: timing.pulses, pulseIntervalSeconds: timing.pulseIntervalSeconds, cooldownSeconds: timing.cooldownSeconds, valuePercent: value, enabled: allowed, active, reason });
-    addTimed({ id: "icePrison", label: "Ice Cage", target: "enemy", enabled: allowed, active, reason, summary: `up to ${stacks} × +${perStack}% additional Cold Damage taken on a Frostbitten dummy, each stack its own ${timing.layerSeconds} s (${heldStacks} on average)`,
-      parts: active ? [{ type: "Cold", reach: "all", percent: perStack, schedule }] : [],
-      bodies: [`+${value}% additional Cold Damage taken`], derived: [[`+${value}% additional Cold Damage taken`, `${heldStacks} prison stacks on average on the Frostbitten dummy (each its own ${timing.layerSeconds} s; best case, provisional)`]],
-      derivedSource: `${line.source}: Ice Cage (${heldStacks} × +${perStack}% additional Cold Damage taken)` }, line, [cooldownLine]);
+    addTimed({ id: "icePrison", label: "Ice Cage", target: "enemy", enabled: allowed, active, reason, summary: `up to ${stacks} × +${perStack}% additional Cold Damage taken on a Frostbitten dummy, each pulse renewing them for ${timing.layerSeconds} s (${heldStacks} held, multiplied)`,
+      parts: active ? [{ type: "Cold", reach: "all", percent: 100, schedule: valueSchedule }] : [],
+      bodies: [`+${value}% additional Cold Damage taken`], derived: [[`+${value}% additional Cold Damage taken`, `${heldStacks} prison stacks on the Frostbitten dummy (each pulse renews them for ${timing.layerSeconds} s; best case, provisional)`]],
+      derivedSource: `${line.source}: Ice Cage (${heldStacks} stacks of +${perStack}% additional Cold Damage taken, multiplied)` }, line, [cooldownLine]);
   }
 
   // Melting Flames: Burning Heart (game affix 257943, a text row; the skill is stone 80020, Split 370958, cooldown 5 s, buff 100010: 17 + 9 × level; chunk 13): "Covers targets within a 5m radius with
@@ -2210,6 +2257,22 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
       line, [...find(PATTERNS.valkyrieMax), ...find(PATTERNS.valkyriePerStack), ...find(PATTERNS.valkyrieAtMax)]);
   }
 
+  // Portrait of a Fallen Saintess. Repentance (buff 11210; src/repentance.js holds the records): +4% additional Erosion Damage a stack, the stacks
+  // multiply (affix 319376192, attr 5402 mod 4, untagged, on you), and the pact's "+N% Erosion Resistance per stack". Held from the Blessings' own gain
+  // events; gained only from the dummy it starts at 0 in the windows and the recount, as those Blessings do.
+  if (state.repentance) {
+    const held = state.repentance, lines11210 = [...find(PATTERNS.repentanceGain), ...find(PATTERNS.repentanceMax)], active = held.stacks > 0;
+    const erosion = Boolean(state.hitErosion) || (state.dealtTypes?.has?.("Erosion") ?? false) || inflictedAilments.includes("Wilt");
+    const reason = `${held.reason}${active ? `: +${held.factorPercent}% additional Erosion Damage (4% per stack, multiplies)${erosion ? "" : "; the build deals no Erosion Damage"}` : ""}`;
+    const resistance = round(sum(values(PATTERNS.repentanceErosionResistance)) * held.stacks);
+    for (const line of lines11210) entry(line, active, reason, { provisional: active && erosion, ...(active && !erosion ? { status: "No DPS effect" } : {}), bodies: [`+${held.factorPercent}% additional Erosion Damage`] });
+    for (const line of find(PATTERNS.repentanceErosionResistance)) entry(line, active, `${held.reason}: +${resistance}% Erosion Resistance`, { ...(active ? { status: "No DPS effect" } : {}), bodies: [`+${resistance}% Erosion Resistance`] });
+    if (active) derive(`+${held.factorPercent}% additional Erosion Damage`, REPENTANCE_SOURCE, `${held.stacks} Repentance stacks`, true);
+    if (active && resistance) derive(`+${resistance}% Erosion Resistance`, `${REPENTANCE_SOURCE}: Erosion Resistance per stack`, `${held.stacks} Repentance stacks`, true);
+    const opening = active ? repentanceOpening(held, cappedPoissonShares) : null;
+    if (opening) timedEffects.push({ id: "repentance", label: "Repentance", source: REPENTANCE_SOURCE, target: "self", toggle: false, enabled: true, active: true, parts: [{ type: "Erosion", reach: "all", percent: held.factorPercent, schedule: opening }] });
+  }
+
   // "Consumes X% of current Mana when casting a Main Skill" (Arcanist; record 266457104, node 500 + node 122 type 2; 2026-11-05 build
   // audit gap 1): Mana consumed for the "per Mana consumed" readers (src/resource-consumption.js mainSkillManaConsumption). In calc where
   // such a reader is on the build (a node 612 collector on data type 10000010 / 10000011, or Utmost Devotion's Mercury Pts); else no
@@ -2246,20 +2309,25 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     }
   }
 
-  // Icemirror: Stage in the Mirror. Mirrored Shade (buff 11750) every 1 s while standing on a Terra Skill: "+X% additional Terra
-  // Skill Damage while having Mirrored Shade" and "+1 Max Terra Charge Stacks when Mirrored Shade reaches max stacks" (the max
-  // is 3 in buff 11750's record). Best case (condition mirroredShade): the player stands on the Main Terra Skill; own buff, so the
-  // stacks are full from t = 0 when pre-built; otherwise the damage starts after the first interval and the cap is assumed
-  // reached (provisional). The Terra Charge line reaches src/selena-dance.js through src/planner.js (icemirrorTerraChargeLines).
+  // Icemirror: Stage in the Mirror. Mirrored Shade (buff 11750), one stack every N s while standing on a Terra Skill (record 451602112), each
+  // gain renewing them all for 2 s; the max is 3 in buff 11750's record plus the "+N to Max Mirrored Shade Stacks" lines (MIRRORED_SHADE). Its
+  // own write is in the buff's second list, held once (746885632 [4]: attr 5719 mod 4 = 4% × GetBuffStack on the Terra tag): one factor
+  // +4% × stacks additional Terra Skill Damage (buff effects census item 6, 2026-12-13; nothing read it, the gain line's badge read In calc).
+  // Beside it the item's "+X% additional Terra Skill Damage while having Mirrored Shade" and "+1 Max Terra Charge Stacks when Mirrored Shade
+  // reaches max stacks". Best case (condition mirroredShade): the player stands on the Main Terra Skill; an own buff, full from t = 0 when
+  // pre-built, else one stack an interval. The Terra Charge line reaches src/selena-dance.js through src/planner.js (icemirrorTerraChargeLines).
   for (const line of find(PATTERNS.mirroredGain)) {
-    const interval = num(line.clean.match(PATTERNS.mirroredGain)[1]);
-    const damage = sum(values(PATTERNS.mirroredDamage)), charge = sum(values(PATTERNS.mirroredCharge));
+    const interval = num(line.clean.match(PATTERNS.mirroredGain)[1]), maxStacks = MIRRORED_SHADE.cap + sum(values(PATTERNS.mirroredMax));
+    const held = mirroredShadeHold(interval, maxStacks);
+    const charge = held.reachesMax ? sum(values(PATTERNS.mirroredCharge)) : 0, buff = round(MIRRORED_SHADE.damagePerStack * held.stacks), damage = round(sum(values(PATTERNS.mirroredDamage)) * held.anyShare);
     const allowed = conditionOn("mirroredShade"), active = allowed && Boolean(state.mainIsTerra);
-    const reason = !allowed ? offReason("mirroredShade") : !state.mainIsTerra ? "no Main Terra Skill to stand on" : `best case: the player stands on the Main Terra Skill, Mirrored Shade every ${interval} s${prebuilt ? " (own buff, pre-built: full from t = 0)" : ` (from ${interval} s in the windows)`}${damage ? `: +${damage}% additional Terra Skill Damage` : ""}${charge ? `; max stacks reached: +${charge} Max Terra Charge Stacks` : ""} (provisional: the max stacks and duration are not in the saved data)`;
-    addTimed({ id: "mirroredShade", label: "Mirrored Shade (Icemirror)", target: "self", enabled: allowed, active, reason, summary: `standing on the Main Terra Skill, Mirrored Shade held${damage ? `: +${damage}% additional Terra Skill Damage` : ""}`,
-      parts: active && damage && !prebuilt ? [{ type: null, reach: "all", percent: damage, schedule: { kind: "ramp", maxStacks: 1, intervalSeconds: interval, startStacks: 0 } }] : [],
-      bodies: damage ? [`+${damage}% additional Terra Skill Damage`] : [], derived: damage ? [[`+${damage}% additional Terra Skill Damage`, "Mirrored Shade held (best case)"]] : [] },
+    const label = "Mirrored Shade (Icemirror)", buffSource = `${line.source}: ${label}, its own stacks`;
+    const reason = !allowed ? offReason("mirroredShade") : !state.mainIsTerra ? "no Main Terra Skill to stand on" : `best case: the player stands on the Main Terra Skill, one Mirrored Shade every ${interval} s, each renewing them all for ${MIRRORED_SHADE.seconds} s: ${round(held.stacks)} of ${maxStacks} stacks held${prebuilt ? " (own buff, pre-built: full from t = 0)" : ` (from ${interval} s in the windows)`}: +${buff}% additional Terra Skill Damage (${MIRRORED_SHADE.damagePerStack}% × stacks, one factor)${damage ? `, +${damage}% while having it` : ""}${charge ? `; max stacks reached: +${charge} Max Terra Charge Stacks` : ""}`;
+    addTimed({ id: "mirroredShade", label, target: "self", enabled: allowed, active, reason, summary: `standing on the Main Terra Skill, ${round(held.stacks)} Mirrored Shade held: +${buff}%${damage ? ` and +${damage}%` : ""} additional Terra Skill Damage`,
+      parts: active && !prebuilt ? [{ type: null, reach: "all", percent: buff, schedule: { kind: "ramp", maxStacks: Math.max(1, Math.round(held.peak)), intervalSeconds: interval, startStacks: 0 }, scopeSource: buffSource }, ...(damage ? [{ type: null, reach: "all", percent: damage, schedule: { kind: "ramp", maxStacks: 1, intervalSeconds: interval, startStacks: 0 }, scopeSource: `${line.source}: ${label}` }] : [])] : [],
+      bodies: [`+${buff}% additional Terra Skill Damage`, ...(damage ? [`+${damage}% additional Terra Skill Damage`] : [])], derived: damage ? [[`+${damage}% additional Terra Skill Damage`, "Mirrored Shade held (best case)"]] : [] },
       line, [...find(PATTERNS.mirroredMax), ...find(PATTERNS.mirroredDamage), ...find(PATTERNS.mirroredCharge)]);
+    if (active) derive(`+${buff}% additional Terra Skill Damage`, buffSource, `${round(held.stacks)} Mirrored Shade stacks`, true);
   }
 
   // Kitty Express: Assassin Cat Snack. Feline Stimulant (buff 11360; keyword 2000014 "X% additional Attack Damage for each stack
@@ -2273,11 +2341,11 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     const hold = felineHold || felineStimulantHold(maxStacks, null);
     const buff = round((hold.stackFactor - 1) * 100), having = round(havingFull * hold.anyShare);
     const allowed = conditionOn("felineStimulant"), active = felineOn;
-    const holdText = hold.rate > 0 ? `${round(hold.rate)} triggered Main Skill uses/s × ${FELINE_STIMULANT_SECONDS} s (buff 11360: each layer its own timer, cap ${maxStacks}): ${round(hold.meanStacks)} stacks on average${hold.atCap < 1 ? `, at the cap ${round(hold.atCap * 100)}% of the time` : ""}` : `${maxStacks} Feline Stimulant stacks held (the rate not measured yet)`;
-    const reason = !allowed ? offReason("felineStimulant") : !active ? (Number(state.mainUsesPerSecond) > 0 ? "the Main Skill is never triggered (trigger 1000060: a triggered use, not one you cast yourself)" : "no Main Skill in use") : `${holdText}: +${buff}% additional Attack Damage (5% per stack, multiplies; E[1.05^stacks])${having ? `, +${having}% additional Attack Damage while having it` : ""}${find(PATTERNS.felineAggression).length ? ", Attack Aggression at max stacks" : ""}; the 5 s / 20 s windows and the 60 s recount build the layers from 0 from the first triggered use (line sweep 2026-11-24; provisional, open question feline-stimulant-build-up)`;
+    const holdText = hold.rate > 0 ? `${round(hold.rate)} triggered Main Skill uses/s, ${FELINE_STIMULANT_SECONDS} s (buff 11360: each use renews every stack, cap ${maxStacks}): ${round(hold.meanStacks)} stacks on average${hold.atCap < 1 ? `, at the cap ${round(hold.atCap * 100)}% of the time` : ""}` : `${maxStacks} Feline Stimulant stacks held (the rate not measured yet)`;
+    const reason = !allowed ? offReason("felineStimulant") : !active ? (Number(state.mainUsesPerSecond) > 0 ? "the Main Skill is never triggered (trigger 1000060: a triggered use, not one you cast yourself)" : "no Main Skill in use") : `${holdText}: +${buff}% additional Attack Damage (5% per stack, multiplies; E[1.05^stacks])${having ? `, +${having}% additional Attack Damage while having it` : ""}${find(PATTERNS.felineAggression).length ? ", Attack Aggression at max stacks" : ""}; the 5 s / 20 s windows and the 60 s recount build the stacks from 0 from the first triggered use (line sweep 2026-11-24; provisional, open question feline-stimulant-build-up)`;
     const derivedLines = [[`+${buff}% additional Attack Damage`, `${round(hold.meanStacks)} Feline Stimulant stacks`], ...(having ? [[`+${having}% additional Attack Damage`, "having Feline Stimulant"]] : [])];
     // The opening (line sweep 2026-11-24): the triggered uses start with the fight (the first one at the measured first triggered use), so the
-    // layers build from 0: at t s in, N(t) ~ Poisson(λ × min(t − first, 9 s)). One part per derived line, each the line's expectation at t over
+    // stacks build from 0: at t s in, N(t) ~ Poisson(λ × (t − first)). One part per derived line, each the line's expectation at t over
     // its full value, sustained the held expectation, so the sustained figure does not move; each reaches the hits whose ledgers hold the line
     // (scopeSource). Attack Aggression's damage at P(N(t) ≥ cap) when Feline Stimulant alone holds it (its +5% Attack Speed stays held: no live speed).
     const first = Number.isFinite(state.mainTriggeredFirstSeconds) ? Math.max(0, state.mainTriggeredFirstSeconds) : null;
@@ -2627,7 +2695,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     for (const type of ["Fire", "Cold", "Lightning"]) if (!infiltrationHeld(type)) derive(`+${round(BUFF_VALUES.infiltration * setup.uptime)}% additional ${type} Damage taken`, `${setup.name}: ${type} Infiltration`, `${setup.name} up ${setup.uptime} of the time, a Spell hit inflicts ${type} Infiltration (time-averaged; provisional)`, true, setup.uptime);
   }
   // Legendary Soldier Spectacles: the Arena, Renown and Notoriety (src/soldier-arena.js; user request 2026-12-05): Renown's Attack crit
-  // lines on you and Giantism's -5% additional Physical Damage taken on the dummy while a Mobility skill is pressed for the Arena; the
+  // lines and its additional damage on you and Giantism's -5% additional Physical Damage taken on the dummy while a Mobility skill is pressed for the Arena; the
   // "at least 4 stack(s) of Renown" lines Inactive at Renown's cap of 3. Absent from the result on a build without the item.
   const arena = resolveSoldierArena(lines.filter((line) => !sageOwnedLine(state.heroId, line)), { ...(state.soldierArena || {}), mobility: Boolean(state.hasMobilitySkill), used: state.mobilitySkillUsed !== false, mobilityNames: state.mobilitySkillNames || [] });
   if (arena) {
@@ -2637,7 +2705,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // The Infiltrations' inflicters, settled from the pass's entries (a follower affix's is the follower's).
   const ownInfiltration = new Set(ownInfiltrationTypes(entries));
   for (const hold of passSet.list) if (/ Infiltration$/.test(hold.name)) hold.inflictedBy = ownInfiltration.has(hold.label) ? "you" : "follower";
-  return withDummyHolds({ supportCrowdControl: supportCrowdControlStatus, crowdControl: [...ccSchedules.keys()], ownCrowdControl: [...ccSchedules.keys()].filter((type) => ownCcTypes.has(type)), crowdControlShares: Object.fromEntries([...ccSchedules].map(([type, schedule]) => [type, round(Math.min(1, sustainedLevel(schedule)))])), crowdControlReaders, ailmentReaders, centralize, regain, warcry: stormCommand, elixir: elixirs, numbedRevived: revivedNumbed, entries,derived, buffs: { fervorRating, fervorLive, fervorEffectPercent: fervorEffect, fervorAttackAilment, fervorSkillArea, triggeredSkillAdditional, hasAttackAggression, hasSpellAggression, attackAggressionEffectPercent: hasAttackAggression ? aggressionEffect("attack") : 0, spellAggressionEffectPercent: hasSpellAggression ? aggressionEffect("spell") + perCastEffect : 0, hasHasten, hasProfane, fortitudeStacks }, debuffs: { ...debuffs, infiltration: [...debuffs.infiltration], ownInfiltration: ownInfiltrationTypes(entries), followerInfiltration: [...debuffs.infiltration].filter(followerOnlyInfiltration) }, lucky, enemyDebuffCores: { selfDelusion, juggernaut, openWounds, escalatingAffliction }, iceCage, timedEffects, ...(arena ? { arena: { window: arena.window, renown: arena.renown, giantism: arena.giantism } } : {}), chanceParalysis, deemedRerun }, passSet.list, Object.fromEntries(ccForeignBy), { crowdControl: Object.fromEntries([...ccSchedules.keys()].map((type) => [type, { schedule: ccSchedules.get(type), scripted: ccScripted.get(type) ?? null, recipe: ccRecipeHolds.get(type) || [] }])), counters: busCounters, intimidated: busIntimidated, paralysis: busParalysis,
+  return withDummyHolds({ supportCrowdControl: supportCrowdControlStatus, crowdControl: [...ccSchedules.keys()], ownCrowdControl: [...ccSchedules.keys()].filter((type) => ownCcTypes.has(type)), crowdControlShares: Object.fromEntries([...ccSchedules].map(([type, schedule]) => [type, round(Math.min(1, sustainedLevel(schedule)))])), crowdControlReaders, ailmentReaders, centralize, regain, warcry: stormCommand, elixir: elixirs, numbedRevived: revivedNumbed, entries,derived, buffs: { fervorRating, fervorLive, fervorEffectPercent: fervorEffect, fervorAttackAilment, fervorSkillArea, ...(godOfWarSkillArea.length ? { godOfWarSkillArea } : {}), triggeredSkillAdditional, hasAttackAggression, hasSpellAggression, attackAggressionEffectPercent: hasAttackAggression ? aggressionEffect("attack") : 0, spellAggressionEffectPercent: hasSpellAggression ? aggressionEffect("spell") + perCastEffect : 0, hasHasten, hasProfane, fortitudeStacks }, debuffs: { ...debuffs, infiltration: [...debuffs.infiltration], ownInfiltration: ownInfiltrationTypes(entries), followerInfiltration: [...debuffs.infiltration].filter(followerOnlyInfiltration) }, lucky, enemyDebuffCores: { selfDelusion, juggernaut, openWounds, escalatingAffliction }, iceCage, timedEffects, ...(arena ? { arena: { window: arena.window, renown: arena.renown, giantism: arena.giantism } } : {}), chanceParalysis, deemedRerun }, passSet.list, Object.fromEntries(ccForeignBy), { crowdControl: Object.fromEntries([...ccSchedules.keys()].map((type) => [type, { schedule: ccSchedules.get(type), scripted: ccScripted.get(type) ?? null, recipe: ccRecipeHolds.get(type) || [] }])), counters: busCounters, intimidated: busIntimidated, paralysis: busParalysis,
     // First Flake of Strange Snow's deemed rating (W10 step 2): the types it counted, its per-type value and cap, and the rating it gave.
     deemedFrostbite: deemedFrostbite ? { ...deemedFrostbite, types: [...deemedFrostbite.types], rating: debuffs.frostbiteRating } : null });
 }
@@ -2755,6 +2823,14 @@ export function deteriorationFrom(modifierTexts = [], state = {}, entries = [], 
   return active ? { chancePercent: Math.min(100, chancePercent), rawChancePercent: chancePercent, extraStacks, increasedPercent, additionalPercents, takenPerStack, tickFactor, obliterateEverySeconds: obliterateOnly ? num(obliterate.match[1]) : null, obliterate: obliterate ? { everySeconds: num(obliterate.match[1]), only: obliterateOnly, conversionPercent: 100, chanceBonusPercent: 10000, holderChancePercent, enhancedChancePercent, otherChancePercent, source: obliterate.line.source } : null, share: DETERIORATION_SHARE, durationSeconds, heldSeconds, maxInstances: DETERIORATION_MAX_INSTANCES, source: "Deterioration (manual rule 1002030520)" } : null;
 }
 
+// Mirrored Shade (config_char_buff 11750): cap 3 (+ attribute 3442, the Max lines), 2 s, refresh rule 1, second-list affix 746885632 [4].
+export const MIRRORED_SHADE = Object.freeze({ buff: 11750, cap: 3, seconds: 2, damagePerStack: 4 });
+/** The stacks one gain every `interval` s holds: { stacks (mean), anyShare, peak, reachesMax }. */
+function mirroredShadeHold(interval, maxStacks) {
+  const stats = refreshLayerStats([{ intervalSeconds: interval }], MIRRORED_SHADE.seconds, maxStacks);
+  return { stacks: stats.mean, anyShare: 1 - (stats.shares[0] || 0), peak: stats.peak, reachesMax: stats.peak >= maxStacks };
+}
+
 /**
  * Icemirror's "+N to Max Terra Charge Stacks when Mirrored Shade reaches max stacks" as a Terra Charge line for
  * src/selena-dance.js (the Terra Charge model resolves before the line effects): with the Mirrored Shade gain line, a Main
@@ -2763,7 +2839,8 @@ export function deteriorationFrom(modifierTexts = [], state = {}, entries = [], 
 export function mirroredShadeTerraChargeLines(modifierTexts = [], { mainIsTerra = false, requestedConditions = {} } = {}) {
   if (!mainIsTerra || requestedConditions.mirroredShade === false) return [];
   const clean = (line) => normalizePercentageText(String(line.text ?? "")).replace(/\s+/g, " ").trim();
-  const gain = modifierTexts.filter((line) => line.origin !== "derived" && PATTERNS.mirroredGain.test(clean(line)));
+  // (A gain every 2 s or more lets each stack lapse before the next, so the max is never reached.)
+  const gain = modifierTexts.filter((line) => line.origin !== "derived" && PATTERNS.mirroredGain.test(clean(line)) && mirroredShadeHold(Number(clean(line).match(PATTERNS.mirroredGain)[1]), MIRRORED_SHADE.cap + modifierTexts.reduce((sum, other) => sum + (Number(clean(other).match(PATTERNS.mirroredMax)?.[1]) || 0) * (other.multiplier ?? 1), 0)).reachesMax);
   return gain.flatMap((line) => modifierTexts.filter((other) => other.source === line.source && PATTERNS.mirroredCharge.test(clean(other)))
     .map((other) => ({ source: `${other.source}: Mirrored Shade at max stacks`, text: `Max Terra Charge Stacks +${Number(clean(other).match(PATTERNS.mirroredCharge)[1]) * (other.multiplier ?? 1)}` })));
 }

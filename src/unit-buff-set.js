@@ -449,7 +449,7 @@ export function putBlessings(set, blessings) {
     if (!key) continue;
     set.add({ name: key, label: key, stage: "blessing", kind: "blessing", share: entry.stacks > 0 ? 1 : 0, stacks: entry.stacks, maxStacks: entry.maxStacks, effect: entry.effectMultiplier ?? 1,
       divineGrace: Boolean(blessings.divineGrace), additionalDamagePercent: entry.additionalDamagePercent || 0, attackAndCastSpeedPercent: entry.attackAndCastSpeedPercent || 0,
-      gainSources: entry.gainSources || [], consumptionCycle: entry.consumptionCycle ?? null, heldBeforeConsumption: entry.heldBeforeConsumption ?? null, layers: entry.layers ?? null, source: "Blessing model (src/blessing-model.js)" });
+      gainSources: entry.gainSources || [], consumptionCycle: entry.consumptionCycle ?? null, heldBeforeConsumption: entry.heldBeforeConsumption ?? null, ...(entry.loopCap !== undefined ? { loopCap: entry.loopCap } : {}), layers: entry.layers ?? null, source: "Blessing model (src/blessing-model.js)" });
   }
   return set.markStaged("blessing");
 }
@@ -541,6 +541,7 @@ export function putDefensiveBuffs(set, entries = []) {
   if (!(set instanceof UnitBuffSet)) return set;
   set.removeWhere((entry) => entry.stage === "defensive");
   for (const item of entries || []) {
+    if (item.holder) continue; // your Minions' buff (Prayer), not yours
     const share = clamp01(Number(item.uptime));
     const record = ownBuffRecordOf(item.name);
     set.add({ name: item.name, stage: "defensive", kind: "defensive", share, uptime: share, ...(item.name !== "Aegis of Fire" && item.buff != null ? { buff: item.buff } : {}), ...(record ? { tags: record.tags } : {}), source: `${item.name} (Defensive Skill: ${item.cadence || "held"})` });

@@ -33,7 +33,7 @@ import { buffTiming } from "./empower-buffs.js";
 import { TERRAIN_AREA_SECONDS, TERRAIN_COOLDOWN_SECONDS, terrainDurationFactor, terrainDurationLines } from "./terrain-curse.js";
 import { skillTimingSs13 } from "./data/skills/skill-timing-ss13.generated.js";
 import { setupBoardTab } from "./magus-active-slot.js";
-import { BASE_BLESSING_SECONDS } from "./blessing-layers.js";
+import { BASE_BLESSING_SECONDS, longestRefreshGap } from "./blessing-layers.js";
 import { classifyHitLine } from "./skill-hit-lines.js";
 import { skillTagsWithSupportChanges } from "./support-compatibility.js";
 
@@ -151,14 +151,15 @@ export function skillUseText(name, choice) {
  * The buff windows a Mobility skill that is not the Main Skill feeds (user decision 2026-11-08: it is pressed when a buff it feeds needs
  * renewing, not nonstop). Each window { kind, source, seconds, label } is the longest gap between two presses that keeps that buff renewed:
  *   - "line": an "after / when using Mobility Skills" line (mobilityNeeds: its N s, "recently" 4 s);
- *   - "blessing": a Blessing gained when using Mobility Skills (mobilityNeeds): duration × stacks per gain ÷ max stacks, which holds the
- *     max with each layer on its own timer (user decision 2026-11-04);
+ *   - "blessing": a Blessing gained when using Mobility Skills (mobilityNeeds): a use renews every stack held, so its duration, less the frame
+ *     that would be too late (blessingUseWindow);
  *   - "periodic": Periodic Burst on this skill (src/periodic-burst.js): a stack every max(6 s, cooldown), its period;
  *   - "pureHeart": Pure Heart on an Attack Mobility skill (src/pure-heart.js holdIntervalSeconds): duration × stacks per use ÷ max stacks;
  *   - "itemTrigger": an item's active "Triggers … when using a Mobility Skill. Interval: N s": N s;
  *   - "arena": Legendary Soldier Spectacles' Arena (src/soldier-arena.js, from `needs`): the longest press gap that keeps Renown at its cap;
  *   - "blessing" from `setupNeeds` (the damage-window rule): a Blessing held at max by an event gain, every gain a skill use this skill's
- *     press raises (by the gain line's trigger row: Kismet: Pale Fox's Focus "when using a Non-Main Skill"), as above less the other uses;
+ *     press raises (by the gain line's trigger row: Kismet: Pale Fox's Focus "when using a Non-Main Skill"), as above, none when the other
+ *     skills' uses renew it already;
  *   - "counter": a line counting Mobility uses ("for every Mobility Skill cast recently … Stacks up to N", mobilityNeeds with `counters`):
  *     each use a stack on its own "recently" 4 s, so a use every 4 s ÷ N holds the max.
  * collectPressInputs adds an Empower's own buff (kind "buff").
@@ -241,8 +242,8 @@ export function mobilityWindowMovesDamage(window, setup, ctx = {}) {
       if (ctx.pureHeartDamage === false) return "its Attack Damage does not reach the dummy (not Nearby)";
       return !ctx.attackReaders || named(ctx.attackReaders(self)).length ? null : `no Attack hit but ${setup.name}'s own takes its Attack Damage`;
     case "itemTrigger": return window.damage === false ? (window.damageReason || "the triggered skill deals and boosts no damage") : null;
-    // Legendary Soldier Spectacles' Arena (src/soldier-arena.js): Renown's Attack Critical Strike Rating and Damage on your Attack hits.
-    case "arena": return !ctx.attackReaders || named(ctx.attackReaders(self)).length ? null : `no Attack hit but ${setup.name}'s own takes Renown's Attack Critical Strike Rating and Damage`;
+    // Legendary Soldier Spectacles' Arena (src/soldier-arena.js): Renown's additional damage reaches all your damage (its crit lines Attack hits).
+    case "arena": return !ctx.damageReaders || named(ctx.damageReaders(self)).length ? null : `no damage but ${setup.name}'s own takes Renown's bonuses`;
     default: return null;
   }
 }
@@ -274,6 +275,14 @@ export function mobilityPressInterval(windows = [], cooldownSeconds = 0) {
     ? `${round(period.seconds / intervalSeconds)} presses per ${round(period.seconds)} s keep Periodic Burst's stack on its period and the shortest window renewed: every ${round(intervalSeconds)} s (windows: ${list}${cooldown > 0 ? `; cooldown ${round(cooldown)} s` : ""})`
     : `every ${round(intervalSeconds)} s (${intervalSeconds > shortest.seconds + 1e-9 ? `its ${round(cooldown)} s cooldown is longer than the shortest window` : "the shortest window"}; windows: ${list})`;
   return { intervalSeconds, shortest, aligned, text };
+}
+
+// Which of Pure Heart's extra-stack chance and duration lines set a Mobility skill's press interval: without the line its window is shorter
+// (`holdWithout`, src/pure-heart.js) and the skill would be pressed more often, so the line moves the presses' time. Read by the lines' badges.
+function pureHeartPressLines(windows, cooldownSeconds, cadence, pureHeart) {
+  if (!windows.some((window) => window.kind === "pureHeart")) return {};
+  const kinds = Object.entries(pureHeart?.holdWithout || {}).filter(([, seconds]) => Math.abs(mobilityPressInterval(windows.map((window) => window.kind === "pureHeart" ? { ...window, seconds } : window), cooldownSeconds).intervalSeconds - cadence.intervalSeconds) > 1e-9).map(([kind]) => kind);
+  return kinds.length ? { pureHeartLines: kinds } : {};
 }
 
 /** The Split header use time of a skill without a hit model, Cast Speed-scaled for a Cast Speed skill. */
@@ -310,7 +319,10 @@ export function collectPressInputs(inputs = {}) {
     const pressSeconds = useSeconds;
     const useNote = `${round(useSeconds)} s use time`;
     const baseCooldown = Number(skillTimingSs13[name]?.cooldown) || 0;
-    const cooldownOnly = () => buffTiming({ name, clauses, modifierTexts, durationSeconds: 0, cooldownSeconds: baseCooldown }).cooldownSeconds || 0;
+    // A skill with a modeled hit is ready on its hit's own cooldown (its whole pool, the Mobility-scoped and Movement Speed shares included: src/skill-hit-model.js),
+    // so a press and its buff read one cooldown (2026-12-13).
+    const withHitCooldown = (timing) => { const own = Number(hit?.rate?.effectiveCooldownSeconds) || 0; return timing && own > 0 ? { ...timing, cooldownSeconds: own } : timing; };
+    const cooldownOnly = () => buffTiming({ name, clauses, modifierTexts, durationSeconds: 0, cooldownSeconds: baseCooldown, mobility: hasTag(setup, "Mobility") }).cooldownSeconds || 0;
     const pressed = (intervalSeconds, reason) => intervalSeconds > 0 ? skills.push({ key, name, kind: "pressed", intervalSeconds, pressSeconds, useNote, reason }) : skills.push({ key, name, kind: "notNeeded", reason: `${reason}, but no interval is derived` });
     const other = (kind, reason) => skills.push({ key, name, kind, reason });
     // The buff windows a Mobility skill feeds (user decision 2026-11-08): it is pressed for them, not nonstop.
@@ -347,7 +359,7 @@ export function collectPressInputs(inputs = {}) {
       if (empower) {
         // A Mobility Empower (Speed Phantom): its own buff is one more window when it moves damage (idleBuff: the skill badge's rule).
         const idle = empower.active === false ? (empower.reason || empower.text || empower.status || "inactive") : idleBuff(name);
-        const timing = empower.euphoria;
+        const timing = withHitCooldown(empower.euphoria);
         const idleText = idle ? `its buff does nothing here (${String(idle).replace(/^[^:]*: /, "").replace(/\.$/, "")})` : null;
         const own = !idle && timing.durationSeconds > 0 && timing.durationSeconds < 3600 ? { kind: "buff", source: name, seconds: timing.durationSeconds, label: `its buff (${round(timing.durationSeconds)} s)` } : null;
         if (!damage.length) {
@@ -367,11 +379,11 @@ export function collectPressInputs(inputs = {}) {
         // Its hits follow the press interval (`cadence`: pressRotation hands it to the hit model as pressEverySeconds).
         const cadence = mobilityPressInterval(damage, hitCooldown);
         const intervalSeconds = Math.max(cadence.intervalSeconds, 1 / manualRate);
-        skills.push({ key, name, kind: "pressed", cadence: true, intervalSeconds, pressSeconds, useNote, reason: `a Mobility skill pressed for its buffs, not nonstop (user decision 2026-11-08), and only for the damage windows it keeps, not for its own hits (user decision 2026-11-23): ${cadence.text}${droppedText}`, windows: windowList(damage), ...(split.dropped.length ? { droppedWindows: windowList(split.dropped) } : {}) });
+        skills.push({ key, name, kind: "pressed", cadence: true, intervalSeconds, pressSeconds, useNote, reason: `a Mobility skill pressed for its buffs, not nonstop (user decision 2026-11-08), and only for the damage windows it keeps, not for its own hits (user decision 2026-11-23): ${cadence.text}${droppedText}`, windows: windowList(damage), ...pureHeartPressLines(damage, hitCooldown, cadence, pureHeart), ...(split.dropped.length ? { droppedWindows: windowList(split.dropped) } : {}) });
         continue;
       }
       const cadence = mobilityPressInterval(damage, cooldownOnly());
-      skills.push({ key, name, kind: "pressed", intervalSeconds: cadence.intervalSeconds, pressSeconds, useNote, reason: `for its buffs, ${cadence.text}${droppedText}`, ...(split.dropped.length ? { droppedWindows: windowList(split.dropped) } : {}) });
+      skills.push({ key, name, kind: "pressed", intervalSeconds: cadence.intervalSeconds, pressSeconds, useNote, reason: `for its buffs, ${cadence.text}${droppedText}`, ...pureHeartPressLines(damage, cooldownOnly(), cadence, pureHeart), ...(split.dropped.length ? { droppedWindows: windowList(split.dropped) } : {}) });
       continue;
     }
     if (hit && hit.rate?.demolisherEverySeconds > 0 && hitCooldown <= (hit.rate.effectiveUseTimeSeconds || 0) + 1e-9) {
@@ -410,7 +422,7 @@ export function collectPressInputs(inputs = {}) {
       // dash beside a channeled Main Skill) is not pressed; its own hit, if any, keeps its model's rate as with the switch off.
       const idle = empower.active === false ? (empower.reason || empower.text || empower.status || "inactive") : idleBuff(name);
       if (idle) { other("notNeeded", `its buff does nothing here (${String(idle).replace(/^[^:]*: /, "").replace(/\.$/, "")})`); continue; }
-      const timing = empower.euphoria;
+      const timing = withHitCooldown(empower.euphoria);
       if ((timing.durationSeconds || 0) >= 3600) { other("held", "its buff has no timer: one press holds it"); continue; }
       // A Mobility Empower (Speed Phantom) also renews the Mobility windows it feeds; its own buff is one more window (user decision 2026-11-08).
       const cadence = windows.length && timing.durationSeconds > 0 ? mobilityPressInterval([{ kind: "buff", source: name, seconds: timing.durationSeconds, label: `its buff (${round(timing.durationSeconds)} s)` }, ...windows], timing.cooldownSeconds || 0) : null;
@@ -470,7 +482,7 @@ export function collectPressInputs(inputs = {}) {
       const useSeconds = Number(timedHit?.rate?.effectiveUseTimeSeconds) > 0 ? timedHit.rate.effectiveUseTimeSeconds : header.seconds;
       const pressSeconds = useSeconds;
       const useNote = `${round(useSeconds)} s use time`;
-      const cooldown = Number(hit?.rate?.effectiveCooldownSeconds) || buffTiming({ name, clauses: setup.supportEffects?.clauses || [], modifierTexts, durationSeconds: 0, cooldownSeconds: Number(skillTimingSs13[name]?.cooldown) || 0 }).cooldownSeconds || 0;
+      const cooldown = Number(hit?.rate?.effectiveCooldownSeconds) || buffTiming({ name, clauses: setup.supportEffects?.clauses || [], modifierTexts, durationSeconds: 0, cooldownSeconds: Number(skillTimingSs13[name]?.cooldown) || 0, mobility: hasTag(setup, "Mobility") }).cooldownSeconds || 0;
       const manualRate = Number(hit?.rate?.fullManualUsesPerSecond) || 0;
       // A press cannot come before the last one ends: the interval is at least the press time.
       const intervalSeconds = Math.max(choice.seconds, cooldown, manualRate > 0 ? 1 / manualRate : 0, pressSeconds);
@@ -482,10 +494,27 @@ export function collectPressInputs(inputs = {}) {
 }
 
 /**
+ * The longest gap between presses of a skill whose uses gain a Blessing that keeps its stacks, beside `otherUses` a second of other skills' uses
+ * with the same gain: every gain renews all the stacks held (src/blessing-layers.js), so the Blessing's duration less the frame that would be too
+ * late; at X% chance the mean gap between gains is held to that (X% of it). Null when the other uses renew it already. A Blessing the build
+ * spends (`spent`, src/planner.js: a consumption core, a Regain, God's Boon, True Flame Immolation) loses its stacks to that, not to time: its
+ * presses keep refilling it, max stacks over one duration, as before 2026-12-13 (provisional, open question mobility-buff-cadence).
+ */
+export function blessingUseWindow(blessing, gainText, otherUses = 0) {
+  const text = String(gainText || ""), chance = text.match(/([\d.]+)% chance/i);
+  const durationSeconds = Number(blessing.layers?.durationSeconds) > 0 ? Number(blessing.layers.durationSeconds) : BASE_BLESSING_SECONDS;
+  const maxStacks = Number(blessing.layers?.maxStacks ?? blessing.maxStacks) || 0;
+  const p = chance ? Math.min(1, Number(chance[1]) / 100) : 1, stacks = Number((text.match(/\b(\d+) stack(?:\(s\)|s)?\b/i) || [])[1]) || 1;
+  if (!(maxStacks > 0) || !(p > 0)) return null;
+  const spent = Boolean(blessing.spent), gap = spent ? durationSeconds * stacks * p / maxStacks : longestRefreshGap(durationSeconds) * p;
+  if (otherUses >= 1 / gap - 1e-9) return null;
+  const how = spent ? `${round(durationSeconds)} s, ${round(stacks * p)} per use, refilled as the build spends them` : `each use renews them all for ${round(durationSeconds)} s${p < 1 ? `, at ${round(p * 100)}% chance` : ""}`;
+  return { seconds: spent ? 1 / (1 / gap - otherUses) : gap, label: `${blessing.name} Blessing held at ${maxStacks} stacks (${how}` };
+}
+
+/**
  * The windows the build's Mobility lines need: an active "after using Mobility Skills" line its N s ("recently" 4 s; kind "line"); a held
- * Blessing gained when using Mobility Skills the gap that keeps it at its max, duration × stacks per gain ÷ max stacks (kind "blessing"; each
- * gain a layer on its own timer, user decision 2026-11-04; "X% chance" counts X ÷ 100 stacks; before 2026-11-08 the gain line's own "N s",
- * else 4 s). A line that feeds nothing is no need (badge movement probe 2026-11-15: Deceiver's Might's "+1 to Max Agility Blessing Stacks if you
+ * Blessing gained when using Mobility Skills the gap that keeps its stacks (kind "blessing"; blessingUseWindow: its duration). A line that feeds nothing is no need (badge movement probe 2026-11-15: Deceiver's Might's "+1 to Max Agility Blessing Stacks if you
  * have used a Mobility Skill in the last 8s" with no Agility held, and Dual Kismet: Sky Piercer's Attack Horizontal Projectile Damage with no such
  * skill, had Shadow Dash pressed every 8 s / 5 s for nothing): a "+N to Max <Blessing> Blessing Stacks" body needs that Blessing held, a
  * skill-tag-scoped damage body (src/skill-hit-lines.js classifyHitLine) an active setup with every tag. `setups` / `activeNames` omitted: the
@@ -515,16 +544,10 @@ export function mobilityNeeds(lines = [], blessings = [], { setups = null, activ
   }
   for (const blessing of blessings) {
     if (!(blessing.stacks > 0)) continue;
-    const durationSeconds = Number(blessing.layers?.durationSeconds) > 0 ? Number(blessing.layers.durationSeconds) : BASE_BLESSING_SECONDS;
-    const maxStacks = Number(blessing.layers?.maxStacks ?? blessing.maxStacks) || 0;
     for (const source of blessing.gainSources || []) {
       const text = String(source.text || "");
-      if (!/Mobility Skill/i.test(text) || source.available === false || !(maxStacks > 0)) continue;
-      const chance = text.match(/([\d.]+)% chance/i);
-      const stacks = (Number((text.match(/\b(\d+) stacks?\b/i) || [])[1]) || 1) * (chance ? Number(chance[1]) / 100 : 1);
-      if (!(stacks > 0)) continue;
-      const seconds = durationSeconds * stacks / maxStacks;
-      needs.push({ kind: "blessing", source: source.source, seconds, label: `${blessing.name} Blessing held at ${maxStacks} stacks (${round(durationSeconds)} s each, ${round(stacks)} per use; ${source.source}): ${round(seconds)} s`, blessing: blessing.name, gainText: text });
+      const window = /Mobility Skill/i.test(text) && source.available !== false ? blessingUseWindow(blessing, text) : null;
+      if (window) needs.push({ kind: "blessing", source: source.source, seconds: window.seconds, label: `${window.label}; ${source.source}): ${round(window.seconds)} s`, blessing: blessing.name, gainText: text });
     }
   }
   return needs;

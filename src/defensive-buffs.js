@@ -35,7 +35,9 @@ export const DEFENSIVE_BUFF_SPLITS = Object.freeze({
   "Delayed Pain": { buff: 10430, seconds: 5, split: 586324, struct: 428666 },
   "Defensive Buffer": { buff: 10300, seconds: 5, split: 639252, struct: 428666 },
   "Brisk Wind": { buff: 10290, seconds: 5, split: 811743, struct: 428666 },
-  "Prayer": { buff: 10560, seconds: 6, split: 451765, struct: 428666 },
+  // Prayer's Split searches an area for units tagged Synthetic Troop (struct 265239, tag 6000320) and adds the buff to them, where the others add
+  // theirs to the caster: your Minions hold it, not you ("Synthetic Troop Minions restore …"; 2026-12-13).
+  "Prayer": { buff: 10560, seconds: 6, split: 451765, struct: 428666, holder: "minions" },
   "Reform": { buff: 16140, seconds: 6, split: 507248, struct: 428666 }
 });
 
@@ -47,7 +49,9 @@ const RATE_KINDS = new Set(["interval", "target", "maxMultistrike"]);
  * The Defensive skills on the board and each one's buff uptime.
  * @param {object} p { setups, activeNames, modifierTexts, pressInputs (hitRateFacts.pressInputs.skills), amEvents (hitRateFacts.amEvents),
  *   multistrikeEventsPerSecond }
- * @returns {Array<{ name, setupKey, buff, uptime, held, durationSeconds, cooldownSeconds, intervalSeconds, periodSeconds, cadence, reason, trigger }>}
+ * An entry with `holder` "minions" is a buff your Synthetic Troop Minions hold: it never joins your own buffs (src/unit-buff-set.js, Multi-Coupling
+ * Equation's Defensive count) or your Effective HP.
+ * @returns {Array<{ name, setupKey, buff, uptime, held, holder?, durationSeconds, cooldownSeconds, intervalSeconds, periodSeconds, cadence, reason, trigger }>}
  */
 export function resolveDefensiveBuffs({ setups = [], activeNames = new Set(), modifierTexts = [], pressInputs = [], amEvents = null, multistrikeEventsPerSecond = null } = {}) {
   const out = [];
@@ -59,7 +63,7 @@ export function resolveDefensiveBuffs({ setups = [], activeNames = new Set(), mo
     if (!split || out.some((item) => item.name === setup.name)) continue;
     const clauses = setup.supportEffects?.clauses || [];
     const trigger = clauses.find((clause) => clause.family === "trigger" && clause.kind && clause.kind !== "eventSource" && clause.kind !== "eventDetail") || null;
-    const base = { name: setup.name, setupKey: setup.setupKey, buff: split.buff, split: split.split };
+    const base = { name: setup.name, setupKey: setup.setupKey, buff: split.buff, split: split.split, ...(split.holder ? { holder: split.holder } : {}) };
     const cooldownSeconds = Number(skillTimingSs13[setup.name]?.cooldown) || 0;
     // Unknown trigger kinds (a player state, movement, an unparsed event): no rate, so the old reading stays (held, best case).
     if (trigger && !RATE_KINDS.has(trigger.kind) && trigger.kind !== "amEvent") {
@@ -116,6 +120,7 @@ export function settleDefensiveDurationBadges(entries = [], setups = []) {
     const setup = (setups || []).find((item) => item?.setupKey === entry.setupKey);
     for (const clause of setup?.supportEffects?.clauses || []) {
       if (clause.family !== "duration" || !Number.isFinite(clause.value) || clause.status === "In calc") continue;
+      if (entry.holder) { Object.assign(clause, { status: "No DPS effect", reason: `${entry.name}'s buff lasts ${seconds(entry.durationSeconds)} (${entry.cadence}) on your Synthetic Troop Minions: it restores their Life, which is not modeled` }); continue; }
       Object.assign(clause, { status: "In calc", reason: `read by src/defensive-buffs.js: ${entry.name}'s buff lasts ${seconds(entry.durationSeconds)} (${entry.cadence}), uptime ${round(entry.uptime * 100)}%; Effective HP reads it`, consumers: [...new Set([...(clause.consumers || []), "defensive-buffs"])] });
     }
   }

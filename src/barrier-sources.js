@@ -105,7 +105,7 @@ export function barrierGainRate({ modifierTexts = [], guardSources = [], moving 
  * Burst activates only at a cast that finds the charge full (gate 0x142081b20; the charge caps at full; the Spell Burst step's only caller is
  * the cast routine), so on these same cast frames an activation is the first cast at least ceil(30 T) frames after the previous one
  * (`activationsPerSecond`; null without it).
- * @returns {{ castsPerSecond: number, gainsPerSecond: number, lostPerSecond: number, activationsPerSecond: number|null }}
+ * @returns {{ heldShare: number (the Barrier's share of the time), castsPerSecond: number, gainsPerSecond: number, lostPerSecond: number, activationsPerSecond: number|null }}
  */
 export function barrierBurstCastRate({ sources = [], cooldownSeconds = 0, damageEverySeconds = 1 / 30, removalSeconds = 0.1, seconds = 60, spellBurstFillSeconds = null } = {}) {
   const FPS = 30, frames = Math.round(seconds * FPS), runFrames = 2 * frames;
@@ -118,7 +118,7 @@ export function barrierBurstCastRate({ sources = [], cooldownSeconds = 0, damage
   const free = periodic.filter((source) => !source.fixedPhase);
   // Phase combinations: each free source steps through up to 30 offsets in its period (offsets of several free sources move together).
   const steps = free.length ? Math.max(1, Math.min(30, Math.round(Math.max(...free.map((source) => source.period))))) : 1;
-  let casts = 0, gains = 0, lost = 0, activations = 0;
+  let casts = 0, gains = 0, lost = 0, activations = 0, heldFrames = 0;
   for (let step = 0; step < steps; step++) {
     const schedule = periodic.map((source) => ({ period: source.period, next: source.fixedPhase ? source.period : source.period * step / steps }));
     let held = false, removeAt = -1, lastCast = -Infinity, lastActivation = -Infinity;
@@ -136,12 +136,41 @@ export function barrierBurstCastRate({ sources = [], cooldownSeconds = 0, damage
         if (fillFrames && frame - lastActivation >= fillFrames) { if (counted) activations++; lastActivation = frame; }
         lastCast = frame; removeAt = frame + removalFrames; if (removalFrames === 0) { held = false; removeAt = -1; }
       }
+      if (held && counted) heldFrames++;
     }
   }
   const total = steps * frames / FPS;
-  return { castsPerSecond: casts / total, gainsPerSecond: gains / total, lostPerSecond: lost / total, activationsPerSecond: fillFrames ? activations / total : null };
+  return { heldShare: heldFrames / (steps * frames), castsPerSecond: casts / total, gainsPerSecond: gains / total, lostPerSecond: lost / total, activationsPerSecond: fillFrames ? activations / total : null };
 }
 
+// Thrill Barrier (buff 35034, affix 83499: +20% additional Elemental Damage) and Hardened Barrier (35035, 991760: +20% additional Physical Damage): both writes
+// hold only while you have a Barrier (tag 4011900). Illusory Chimera's line (record 7588029) gives both for P1 s each time a Barrier is gained: trigger 1000110
+// on the Barrier tag 5100203, a layer added. The Barrier (buff 350) lasts 10 s and is refused while one is held (a refused add raises nothing), so a gain comes
+// once a Barrier has ended, not at the offered rate (buff effects census item 8, 2026-12-13). "Refreshes Barrier when gaining Barrier" (713248064: trigger
+// 1000112, before the cap check) removes the held one, so every offer is a gain.
+export const BARRIER_SECONDS = 10;
+export const BARRIER_REFRESH_LINE = /^Refreshes Barrier when gaining Barrier$/i;
+/**
+ * How long buffs given for `seconds` at each Barrier gain hold, with the Barrier they need. The dummy never hits you, so a Barrier runs its 10 s.
+ * The wait after it ends is the first of the sources' offers: Guard counts its 5 uses from then on (record 668782592), a chance per metre is memoryless,
+ * a timer runs on (its phase uniform).
+ * @param {object} gains { sources (barrierGainRate's active ones), refreshes, burst: null|{ heldShare, autoShare } (Barrier Burst spends each Barrier) }
+ * @returns {{ share: number, held: number, cycleSeconds: number|null }} the buffs' share of the time, the Barrier's, and the time between two gains
+ */
+export function barrierGainHold(gains, seconds) {
+  const sources = (gains?.sources || []).filter((item) => item.perSecond > 0);
+  if (!sources.length) return { share: 0, held: 0, cycleSeconds: null };
+  // Barrier Burst is cast with the Barrier it spends: its casts read the buffs, its Spell Burst's automatic ones at the Barrier's share of the time.
+  if (gains.burst) return { share: 1 - gains.burst.autoShare * (1 - gains.burst.heldShare), held: gains.burst.heldShare, cycleSeconds: null };
+  if (gains.refreshes) { const union = (life) => 1 - sources.reduce((off, item) => off * (1 - Math.min(1, life * item.perSecond)), 1); return { share: union(Math.min(seconds, BARRIER_SECONDS)), held: union(BARRIER_SECONDS), cycleSeconds: null }; }
+  const late = (item, time) => /^Guard support/.test(item.source || "") ? (time * item.perSecond < 1 ? 1 : 0)
+    : /^\+?(?!100%)[\d.]+% chance to gain a Barrier for every/i.test(item.text || "") ? Math.exp(-item.perSecond * time) : Math.max(0, 1 - time * item.perSecond);
+  const longest = Math.max(...sources.map((item) => 10 / item.perSecond)), steps = 2000;
+  let wait = 0;
+  for (let step = 0; step < steps; step++) wait += sources.reduce((product, item) => product * late(item, (step + 0.5) * longest / steps), 1) * longest / steps;
+  const cycleSeconds = BARRIER_SECONDS + wait;
+  return { share: Math.min(seconds, BARRIER_SECONDS) / cycleSeconds, held: BARRIER_SECONDS / cycleSeconds, cycleSeconds };
+}
 
 /** The shortest "Takes N True Damage every X s" interval among the lines (record 969115264's form), or null. */
 export function selfDamageIntervalSeconds(modifierTexts = []) {

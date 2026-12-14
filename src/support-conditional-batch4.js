@@ -20,6 +20,7 @@ import { dummyTarget, explicitRadiusHolds, DISTANT_STANDING_METERS } from "./dum
 import { WEAPON_WORDS, RECENTLY_SECONDS } from "./line-conditions.js";
 import { allSkillEffectsSs13 } from "./data/skills/all-skill-effects-ss13.generated.js";
 import { AFFIX_RECIPES } from "./data/game/affix-recipes.generated.js";
+import { mergedRefreshStats, refreshLayerStats } from "./blessing-layers.js";
 // Your Fervor Rating on your unit buff set (W9 step 2: a level), else the support state's field (TLI_BUFF_SET=off).
 const ownFervorRating = (state) => Number(ownCombatHeld(state)?.fervorRating ?? state?.fervorRating) || 0;
 
@@ -117,9 +118,9 @@ export const BATCH4_SUPPORT_RULES = [
   // ---- Recent uses and hits (the hit pass's rates; "recently" = 4 s, game hyperlink 103) ----
   // Lightning Beam: Relentless (Magnificent; recipe 670705280: a 2 s stack per use (1000074), up to P2; attr 5719 additional × stacks).
   rule(new RegExp(`^For ${N}\\s*s, ${N}% additional damage for the supported skill every time it is used\\. Stacks up to (\\d+) time\\(s\\)$`, "i"), (m) => ({ value: num(m[2]), seconds: num(m[1]), cap: num(m[3]), condition: "usesRecently", recipe: 670705280 })),
-  // Moon's Dawn: Resplendence (Magnificent; recipe 801932480: once per use on hit (1000033) a 4 s stack of buff 12100 on the enemy; on a
+  // Moon's Dawn: Resplendence (Magnificent; recipe 801932480: once per use on hit (1000033) a 4 s stack of buff 12100 on the enemy, renewing every stack (its refresh rule 1); on a
   // trigger 1000031, no Hit tag: attr 5719 additional × stacks on this skill's damage, up to P2).
-  rule(new RegExp(`^Enemies take ${N}% additional damage from the supported skill each time they were hit by the supported skill recently\\. Stacks up to (\\d+) time\\(s\\)$`, "i"), (m) => ({ value: num(m[1]), seconds: RECENTLY_SECONDS, cap: num(m[2]), condition: "usesRecently", recipe: 801932480 })),
+  rule(new RegExp(`^Enemies take ${N}% additional damage from the supported skill each time they were hit by the supported skill recently\\. Stacks up to (\\d+) time\\(s\\)$`, "i"), (m) => ({ value: num(m[1]), seconds: RECENTLY_SECONDS, cap: num(m[2]), condition: "usesRecently", renews: true, recipe: 801932480 })),
   // Shadow Swamp: Overlapping Waves (Noble; recipe 169621872: each Shadow Shot hit (tag 6101307) adds a 4 s stack of buff 10131 on the
   // target, up to 66; this skill's damage (1000031, no Hit tag) takes attr 5719 additional × stacks).
   rule(new RegExp(`^For every time the enemy has been hit by Shadow Shot recently, the supported skill deals ${N}% additional damage to it\\. Stacks up to (\\d+) times$`, "i"), (m) => ({ value: num(m[1]), seconds: RECENTLY_SECONDS, cap: num(m[2]), skill: "Shadow Shot", condition: "otherSkillHitsRecently", recipe: 169621872 })),
@@ -143,8 +144,7 @@ export const BATCH4_SUPPORT_RULES = [
   // node 612 collects the damage you take (data type 10000021, in % of Max Life + Max Energy Shield) and runs row 2 once per P1% (activeAffixType
   // 2: floor(total ÷ P1) runs, the remainder carried), adding P3 stack(s) of buff 11762 for P4 s; row 3 on each Reap of yours (trigger 1000032)
   // against an Elite (gate 10, tag 5001990) inside this skill's Terra (gate 184, buff 371) adds one at P2% (gate 188). Buff 11762
-  // (s_jisidimian_huagui; header subtype 2, cap 10, stack mode 1, as the Blessings' records whose layers keep their own duration: inferred
-  // alike) carries 943068736 [1]: attr 5902 (damage over time) mod 4 = 1 × GetEffectScale on the skill, one write per layer, so the layers
+  // (s_jisidimian_huagui; header subtype 2, cap 10, stack mode 1, refresh rule 1: every gain renews all its stacks, as a Blessing's) carries 943068736 [1]: attr 5902 (damage over time) mod 4 = 1 × GetEffectScale on the skill, one write per layer, so the layers
   // multiply; 852783808 [P1] adds (P1 − 1) × 100% additional effect to the buffs tagged [this skill, 5100330]: 1% × P1 per layer, the clause's
   // printed value. The damage you take is your Terra's own True Damage (Thornfield's buff 11761: 435840128 [20]; Thornfield: Retribution's
   // 575469120 while you stand inside the Terra), (Life + Energy Shield) × P% a second: P ÷ P1 stacks a second whatever the pools.
@@ -206,7 +206,9 @@ export const BATCH4_NEUTRAL_RULES = [
  * Thornfield: Sacrifice's held stacks (record 778012032; 8 T Thornfield audit G2): its gains from this setup's clauses and the skill's own text.
  * `clauseTexts` the setup's support clause texts, `skillName` the supported skill, `inside` you stand inside its Terra (Distance group Nearby),
  * `reapsPerSecond` your Reaps a second (null: not measured). Stacks gained a second: Σ self True Damage % ÷ P1 × P3 + Reaps × P2% × P3; held
- * min(cap, gains × lifetime) (each layer its own lifetime: inferred). Null when the support's clauses are not all there.
+ * at the cap while gains come within the lifetime, each renewing them all (buff 11762's refresh rule 1; src/blessing-layers.js): the self True Damage gives
+ * one every P1 ÷ its % seconds (the collector carries the remainder, so evenly), the Reaps one at random. `selfHolds`: the self damage alone renews
+ * them. `meanOf(f)` the steady mean of f(stacks). Null when the support's clauses are not all there.
  */
 export function sacrificeState({ clauseTexts = [], skillName = null, inside = true, reapsPerSecond = null } = {}) {
   const tidy = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
@@ -229,8 +231,10 @@ export function sacrificeState({ clauseTexts = [], skillName = null, inside = tr
   // Row 3's gates: the Reaped enemy is an Elite (the training dummy is a Boss, so an Elite: src/dummy-target.js) inside the Terra (the dummy
   // stands in it whenever the Terra's DoT reaches it).
   const reapStacksPerSecond = reap && dummyTarget.elite && Number.isFinite(reapsPerSecond) ? reapsPerSecond * reap.chance / 100 * reap.stacks : 0;
-  const steadyStacks = Math.min(lifetime.cap, (lifeStacksPerSecond + reapStacksPerSecond) * lifetime.seconds);
-  return { selfSources, selfPercent, every: lifeLost.every, lifeStacksPerSecond, reapChance: reap?.chance ?? 0, reapsPerSecond: Number.isFinite(reapsPerSecond) ? reapsPerSecond : null, reapStacksPerSecond, durationSeconds: lifetime.seconds, cap: lifetime.cap, steadyStacks };
+  const gains = [{ ratePerSecond: lifeStacksPerSecond, chance: 1 }, { ratePerSecond: reapStacksPerSecond }];
+  const meanOf = (f) => mergedRefreshStats(gains, lifetime.seconds, lifetime.cap, 1, f).mean;
+  const steadyStacks = meanOf((stacks) => stacks), selfHolds = mergedRefreshStats(gains.slice(0, 1), lifetime.seconds, lifetime.cap).low === lifetime.cap;
+  return { meanOf, selfHolds, selfSources, selfPercent, every: lifeLost.every, lifeStacksPerSecond, reapChance: reap?.chance ?? 0, reapsPerSecond: Number.isFinite(reapsPerSecond) ? reapsPerSecond : null, reapStacksPerSecond, durationSeconds: lifetime.seconds, cap: lifetime.cap, steadyStacks };
 }
 
 export const BATCH4_RULES = [...BATCH4_SUPPORT_RULES, ...BATCH4_COMBO_RULES, ...BATCH4_MINION_RULES, ...BATCH4_NEUTRAL_RULES];
@@ -451,12 +455,12 @@ export function resolveBatch4Condition(clause, full, siblings = [], setupKey = n
       const sacrifice = sacrificeState({ clauseTexts: full.setupClauseTexts?.() || siblings, skillName: full.skillName, inside: state.nearTarget !== false, reapsPerSecond: state.reapsPerSecond });
       if (!sacrifice) return off("the support's stack gains are not readable");
       if (!(sacrifice.steadyStacks > 0)) return off(`no stack gain: no damage taken from the Terra's self True Damage${sacrifice.reapsPerSecond === 0 ? " and no Reap of yours" : ""}`);
-      const factor = (1 + clause.value / 100) ** sacrifice.steadyStacks;
+      const { meanOf, ...held } = sacrifice, factor = meanOf((stacks) => (1 + clause.value / 100) ** stacks);
       const gains = [
         sacrifice.selfSources.length ? `${sacrifice.selfSources.map((item) => `${item.percent}% (${item.source}${item.held ? "" : `: not held, standing ${DISTANT_STANDING_METERS} m away (Distance group: Distant) is read as outside the Terra`})`).join(" + ")} of Max Life and Energy Shield a second taken as True Damage ÷ ${sacrifice.every}% = ${round(sacrifice.lifeStacksPerSecond)} stacks/s (the True Damage read as skipping your damage-taken modifiers, record field skipIncr: inferred)` : null,
         sacrifice.reapsPerSecond == null ? "the Reaps not measured yet on this pass" : `${round(sacrifice.reapsPerSecond)} Reaps/s × ${sacrifice.reapChance}% = ${round(sacrifice.reapStacksPerSecond)} stacks/s (an Elite inside the Terra)`
       ].filter(Boolean).join(" + ");
-      return apply((factor - 1) * 100, `${gains}; each stack ${sacrifice.durationSeconds} s, up to ${sacrifice.cap}: ${round(sacrifice.steadyStacks)} held; ×(1 + ${clause.value}%)^${round(sacrifice.steadyStacks)} = ×${round(factor)} on the skill's damage over time (buff 11762, attr 5902, layers multiplying; ${recipe} and 778012032; the self-damage stacks pre-built with own buffs, the Reap stacks from 0 on the clean dummy in the windows; provisional)`, { provisional: true, sacrifice: { ...sacrifice, perStackPercent: clause.value } });
+      return apply((factor - 1) * 100, `${gains}; each gain renews every stack for ${sacrifice.durationSeconds} s, up to ${sacrifice.cap}: ${round(sacrifice.steadyStacks)} held; (1 + ${clause.value}%) per stack, multiplied = ×${round(factor)} on the skill's damage over time (buff 11762, attr 5902, layers multiplying; ${recipe} and 778012032; ${sacrifice.selfHolds ? "pre-built with own buffs: the self damage alone holds them" : "built from the Reaps on the clean dummy in the windows"}; provisional)`, { provisional: true, sacrifice: { ...held, factor, perStackPercent: clause.value } });
     }
     case "withinOwnTerra": {
       if (state.nearTarget === false) return off(`standing ${DISTANT_STANDING_METERS} m away (Distance group: Distant): read as outside the skill's Terra under the dummy`);
@@ -554,14 +558,15 @@ export function resolveBatch4Condition(clause, full, siblings = [], setupKey = n
       return applied > 0 ? apply(applied, `${round(sealedPercent)}% of ${round(maxMana)} Max Mana sealed (the Aura seals + this support's own ${clause.ownSeal}%${compensation ? ` ÷ (1 + ${round(compensation)}% Sealed Mana Compensation) = ${round(ownSeal)}%` : ""}${inBucket ? ", in the sealed Mana bucket" : ""}) = ${round(amount)} Mana ÷ ${clause.every} = ${steps} × ${clause.value}% = +${round(applied)}% (up to +${clause.cap}%; ${recipe}; provisional: whole steps)`, { provisional: true }) : off(`${round(amount)} Mana sealed, under ${clause.every}`);
     }
     case "lifeLostPer": {
-      const lost = state.life === "low" || state.lifeBalance?.settled ? Math.max(0, Number(state.lifeLostPercent) || 0) : 0;
+      const lost = Math.max(0, Number(state.lifeLostPercent) || 0); // at any Life state, as src/line-conditions.js lifeLost
       const applied = Math.min(clause.cap, clause.value * lost / clause.every);
       const why = state.lifeLostReason || state.lifeReason || "Full Life";
       return applied > 0 ? apply(applied, `${round(lost)}% Life lost (${why}) ÷ ${clause.every} × ${clause.value}% = +${round(applied)}% (up to +${clause.cap}%; ${recipe})`) : off(`no Life lost (${why})`);
     }
     case "usesRecently": {
-      const stacks = usesRate == null ? clause.cap : Math.min(clause.cap, usesRate * clause.seconds);
-      return stacks > 0 ? apply(clause.value * stacks, `${usesRate == null ? "use rate not measured yet: held at the cap" : `${round(usesRate)} uses/s × ${clause.seconds} s`} = ${round(stacks)} stacks (up to ${clause.cap}): +${clause.value}% × ${round(stacks)} (${recipe}${clause.hitOnly ? "; on the skill's hits" : ""}; provisional)`, { provisional: true }) : off("the supported skill is not used");
+      // `renews`: the buff's own refresh rule 1 (a gain renews every stack); else a node-306 stack, each on its own timer.
+      const stacks = usesRate == null ? clause.cap : !(usesRate > 0) ? 0 : clause.renews ? refreshLayerStats([{ intervalSeconds: 1 / usesRate }], clause.seconds, clause.cap).mean : Math.min(clause.cap, usesRate * clause.seconds);
+      return stacks > 0 ? apply(clause.value * stacks, `${usesRate == null ? "use rate not measured yet: held at the cap" : clause.renews ? `${round(usesRate)} uses/s, each renewing every stack for ${clause.seconds} s` : `${round(usesRate)} uses/s × ${clause.seconds} s`} = ${round(stacks)} stacks (up to ${clause.cap}): +${clause.value}% × ${round(stacks)} (${recipe}${clause.hitOnly ? "; on the skill's hits" : ""}; provisional)`, { provisional: true }) : off("the supported skill is not used");
     }
     case "otherSkillHitsRecently": {
       if (!hits) return off("the supported skill deals no hits");

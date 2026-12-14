@@ -1,4 +1,5 @@
 import { escapeHtml } from "./html.js";
+import { t } from "./i18n.js";
 
 // Hidden quality-of-life controls per planner section, shown by the small "?" button in each
 // section header (hover, keyboard focus or a click / tap). All help text lives in this file;
@@ -193,4 +194,65 @@ export function qolHelpTooltipHtml(key) {
   const section = SECTION_HELP[key];
   if (!section) return "";
   return `<strong>Controls · ${escapeHtml(section.title)}</strong>${listHtml(section.items)}${section.note ? `<small class="qol-help-note">${escapeHtml(section.note)}</small>` : ""}${section.noFooter ? "" : `<small class="qol-help-footer">${escapeHtml(FOOTER)}</small>`}`;
+}
+
+// The same sections by touch (user request 2026-12-12; the touch model in src/app.js, src/touch-sheet.js TOUCH_ACTIONS): what a tap, a
+// hold and the two drags left do. Shown in the info sheet.
+export const TOUCH_HELP = {
+  hero: [
+    { action: "Tap", text: "a trait to pick it, or a memory slot to choose its memory." },
+    { action: "Hold", text: "a trait or a memory for its details; a memory has Equip or Unequip there, a support Remove." },
+  ],
+  follower: [
+    { action: "Tap", text: "Change Follower to pick a follower and its rarity; the rarity sets the skill slots." },
+    { action: "Tap", text: "a skill slot to pick a Tartarus Skill." },
+    { action: "Hold", text: "a skill for its text and to clear the slot." },
+  ],
+  talents: [
+    { action: "Tap", text: "a node to add a point." },
+    { action: "Hold", text: "a node for its details, with buttons to add or remove a point or to fill it to max points." },
+    { action: "Hold", text: "a Prism's node, a core talent slot or a tree slot for its details and to remove it." },
+    { action: "Drag", text: "a Prism to another node in the same tree to move it." },
+  ],
+  slates: [
+    { action: "Drag", text: "a placed or parked slate to move it on the grid, or beside the grid to park it." },
+    { action: "Tap", text: "a placed or parked slate to rotate, flip or edit it, or to take it off the board." },
+    { action: "Hold", text: "a crafted slate in the list for its details and to place it on the board." },
+  ],
+  skills: [
+    { action: "Tap", text: "a skill or a support slot to choose what goes in it." },
+    { action: "Hold", text: "a skill or a support for its details and to remove it." },
+  ],
+  gear: [
+    { action: "Tap", text: "an item to open it, or an empty slot to choose an item for it." },
+    { action: "Hold", text: "an item for its details and to equip or unequip it." },
+  ],
+  pacts: [
+    { action: "Tap", text: "a pact slot to choose a Pactspirit, or a node to craft a Kismet or pick Fates." },
+    { action: "Tap", text: "a node, in slot mode, to allocate or refund it." },
+    { action: "Hold", text: "a Pactspirit, Kismet or Fate node for its details and to remove it; in slot mode, to choose its Kismet or Fates." },
+  ],
+  recount: [
+    { action: "Tap", text: "a legend item or bar to leave that source out; tap again to bring it back." },
+    { action: "Tap", text: "a shortened number for the full figure." },
+  ],
+  stats: [
+    { action: "Tap", text: "a row to open the lines behind it." },
+    { action: "Tap", text: "a source row in the Damage path view for its breakdown." },
+  ],
+  craftGear: [{ action: "Hold", text: "a filled row to remove it." }],
+  craftLegendary: [{ action: "Hold", text: "a filled Corrosion, Belt Blend or TOWER row to remove it." }],
+  inventoryItem: [{ action: "Tap", text: "a number box to type its value." }],
+  memoryCraft: [{ action: "Hold", text: "a filled row to remove it." }],
+  prismCraft: [{ action: "Hold", text: "a filled row to remove it." }],
+  slateCraft: [{ action: "Hold", text: "a filled row to remove it (a copy direction always keeps one)." }],
+  supportCraft: [{ action: "Hold", text: "an optional Activation Medium line to remove its affix." }],
+  builds: [{ action: "Hold", text: "the build's name above the tabs to rename the build." }],
+};
+
+/** The info sheet's body for a section's "?" on a touch screen. */
+export function touchHelpTooltipHtml(key) {
+  const section = SECTION_HELP[key], items = TOUCH_HELP[key];
+  if (!section || !items) return "";
+  return `<strong>${escapeHtml(t("Controls · {title}", { title: t(section.title) }))}</strong>${listHtml(items.map((item) => ({ action: t(item.action), text: t(item.text) })))}`;
 }

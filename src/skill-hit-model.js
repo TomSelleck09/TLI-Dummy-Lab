@@ -1,3 +1,4 @@
+import { mobilityCooldownLines } from "./mobility-cooldown.js";
 import { enemyBuffSet } from "./unit-buff-set.js";
 import { maxChargeCount } from "./max-charges.js";
 import { activationMediumUsesSkill } from "./activation-medium-use.js";
@@ -24,7 +25,8 @@ import { level85DummyDefenses, armourMitigationPercent } from "./target-hit-miti
 import { classifyHitLine, splitHitLineText, scopeApplies, scopeLabel, ELEMENTAL_TYPES } from "./skill-hit-lines.js";
 import { skillHitBaseAtLevel, skillHitTiming } from "./skill-hit-profiles.js";
 import { castSpeedScaledTriggerInterval } from "./trigger-interval.js";
-import { demolisherChargeStates } from "./demolisher-charge-walk.js";
+import { demolisherChargeStates, demolisherReadyFrames } from "./demolisher-charge-walk.js";
+import { demolisherShareOf, walkDemolisherCharges } from "./demolisher-events.js";
 import { SOLID_RIVER_DAMAGE_LINE } from "./activation-medium-events.js";
 import { frameSnap as snapToFrames } from "./frame-snapping.js";
 import { BASE_CRITICAL_DAMAGE_PERCENT } from "./game-attribute-defaults.js";
@@ -188,7 +190,8 @@ const heldWeaponTypes = (weapon) => [weapon?.mainHand?.weapon ? weapon.mainHand.
 // +500% Restoration Speed); one frame, the loop's delay (inferred; any value from 1 frame to the cast gap gives the same counts at 15 and 30 frames).
 const COLLAPSE_JOIN_FRAMES = 1;
 /** The build's "+X% Demolisher Charge Restoration Speed" lines a Demolisher skill reads: [{ source, text, value }]. `hammer`: a hammer is held.
- * A buff's line (Raging Warcry) also carries `timed` { fullPercent, uptime, skill }: `value` is its time average, the charge reads its on and off states. */
+ * A buff's line (Raging Warcry) also carries `timed` { fullPercent, uptime, skill, event }: `value` is its time average, the charge reads its on and off
+ * states, or with `event` (an Activation Medium: Demolisher casts it) the walk of the charges and its casts together (src/demolisher-events.js). */
 export function demolisherRecoveryLines(modifierTexts = [], { hammer = false } = {}) {
   const out = [];
   for (const line of modifierTexts) {
@@ -726,7 +729,7 @@ export function movementFocusProfile(profile, moveSpeed) {
   return { ...profile, focus: { ...profile.focus, pointsPerSecond }, useModel: { ...profile.useModel, usesPerSecond, firstUseSeconds: pointsPerSecond > 0 ? perUse / pointsPerSecond : Infinity, note } };
 }
 
-export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luckyDamageRolls = 1, luckyState = null, deterioration = null, setup, profile, modifierTexts = [], castSpeed = { factor: 1, sources: [] }, attackSpeed = null, weapon = null, crit = {}, auraEntries = [], aim = null, intelligenceAdditionalPercent = 0, intelligenceSource = null, mainStatPoints = null, target = {}, targetCursed = false, targetCurseCount = 0, enemyAilments = null, extraTaken = [], windows = [5, 20], nearTarget = true, multistrikeEffects = null, extraCritOnly = [], movedRecently = true, multistrikeEventsPerSecond = null, heroEffects = null, triggeredSkillAdditional = [], tangleSkill = false, extraTriggeredUses = null, takenConversion = null, frameSnap = false, damageToLife = null, burstChargeTrigger = null, recipeState = null, boardSkillNames = null, movementSpeedPercent = 0, moveSpeed = null, projectileQuantityFixed = false, tagSpeedLines = [], attributePool = null, measuredDealtTypes = null, spellTagOnAttack = false, rotation = null, projectileHits = null, isMainSkill = null, spellBurstUseStreams = null, deteriorationShared = null, attackSpeedToChargePool = null, steepStrikeTrigger = null, steepTriggerOtherCasts = null, comboShared = null, demolisherChargeGains = null, standingStill = null, lineIntake = null, statPool = null, statReader = null, speedPool = null, blurHeldShare = null } = {}) {
+export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = null, prebuiltSelfBuffs = true, luckyDamageRolls = 1, luckyState = null, deterioration = null, setup, profile, modifierTexts = [], castSpeed = { factor: 1, sources: [] }, attackSpeed = null, weapon = null, crit = {}, auraEntries = [], aim = null, intelligenceAdditionalPercent = 0, intelligenceSource = null, mainStatPoints = null, target = {}, targetCursed = false, targetCurseCount = 0, enemyAilments = null, extraTaken = [], windows = [5, 20], nearTarget = true, multistrikeEffects = null, extraCritOnly = [], movedRecently = true, multistrikeEventsPerSecond = null, heroEffects = null, triggeredSkillAdditional = [], tangleSkill = false, extraTriggeredUses = null, takenConversion = null, frameSnap = false, damageToLife = null, burstChargeTrigger = null, recipeState = null, boardSkillNames = null, movementSpeedPercent = 0, moveSpeed = null, projectileQuantityFixed = false, tagSpeedLines = [], attributePool = null, measuredDealtTypes = null, spellTagOnAttack = false, rotation = null, projectileHits = null, isMainSkill = null, spellBurstUseStreams = null, deteriorationShared = null, attackSpeedToChargePool = null, steepStrikeTrigger = null, steepTriggerOtherCasts = null, comboShared = null, demolisherChargeGains = null, demolisherEvents = null, demolisherWalk = false, standingStill = null, lineIntake = null, statPool = null, statReader = null, speedPool = null, blurHeldShare = null } = {}) {
   // A Focus skill that gains its Focus Pts per metre moved (Thunder Focus) at the player's movement speed (user decision 2026-11-10).
   profile = movementFocusProfile(profile, moveSpeed);
   // The Main Skill is the planner's Main Skill (isMainSkill, from src/planner.js resolvedMain; 2026-11-15): every active-slot skill of a
@@ -1080,6 +1083,8 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
     if (cooldownShare) supports.cooldown.push({ source: line.source, text, value, additional: false });
     else if (speedType === "attack-speed" || speedType === "cast-speed") supports.castSpeed.push(markHitLevelOne({ source: line.source, text, value, additional: false }, "line"));
   }
+  // Cooldown Recovery Speed on the Mobility tag: gear lines, and what Hasten, Spell Aggression and Governance hold (src/mobility-cooldown.js).
+  if (skillTags.has("Mobility")) supports.cooldown.push(...mobilityCooldownLines(modifierTexts));
   if (speedType === "attack-speed" && MOVEMENT_ATTACK_SPEED_SKILLS.has(profile.name) && movementSpeedPercent > 0) {
     const value = round(Math.min(MOVEMENT_ATTACK_SPEED.capPercent, movementSpeedPercent * MOVEMENT_ATTACK_SPEED.sharePercent / 100));
     supports.castSpeed.push(markHitLevelOne({ source: `${profile.name}: Movement Speed share`, text: `+${value}% additional Attack Speed for this skill: ${MOVEMENT_ATTACK_SPEED.sharePercent}% of +${round(movementSpeedPercent)}% Movement Speed, up to +${MOVEMENT_ATTACK_SPEED.capPercent}% (game recipe 811059904)`, value, additional: true }, "model"));
@@ -1780,11 +1785,24 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
     ...[heroTriggerUsesPerSecond, outsideTriggerUsesPerSecond, bingUsesPerSecond, mainSpellRepeat?.usesPerSecond, steepRetrigger?.usesPerSecond].filter((rate) => rate > 0).map((rate) => ({ intervalFrames: 30 / rate }))
   ].filter((stream) => stream.intervalFrames > 0 && Number.isFinite(stream.intervalFrames)) : [];
   const collapseLinger = (profile.components || []).map((component) => component.perUse?.collapse).find(Boolean);
-  const demolisherCharge = profile.demolisher && intervalSeconds > 0 && ownUsesPerSecond > 0 ? demolisherChargeStates({
+  const demolisherGainStreams = demolisherEventGains.map((gain) => ({ gateFrames: Math.round(gain.gateSeconds * 30), intervals: gain.streams.filter((stream) => stream.usesPerSecond > 0).map((stream) => 30 / stream.usesPerSecond) }));
+  const demolisherLinger = collapseLinger ? { lifeFrames: Math.ceil(collapseLinger.lingerSeconds * 30 - 1e-6), joinFrames: COLLAPSE_JOIN_FRAMES } : null;
+  // What the joint walk of the build's Demolisher Charges reads of this skill (src/demolisher-events.js), where an Activation Medium: Demolisher listens.
+  const demolisherWalkSkill = profile.demolisher && intervalSeconds > 0 && ownUsesPerSecond > 0 && !demolisherInstant ? { key: setup?.setupKey, baseSeconds: profile.demolisher.everySeconds, staticPercent: demolisherStaticPercent, streams: demolisherStreams, gains: demolisherGainStreams, linger: demolisherLinger, opensCharged: prebuiltSelfBuffs } : null;
+  // A Restoration Speed buff this very charge casts (Raging Warcry on Activation Medium: Demolisher; Thea Groundshaker audit F6, 2026-12-13): the share, the
+  // charges a second and the lingering entities from the walk of both.
+  const demolisherOnEvents = demolisherWalkSkill && demolisherEvents?.skills?.length && demolisherTimed.some((line) => line.event) ? (() => {
+    const known = demolisherEvents.skills.find((item) => item.key === demolisherWalkSkill.key);
+    const own = { ...demolisherWalkSkill, ...(Number.isFinite(known?.firstUseSeconds) ? { firstUseSeconds: known.firstUseSeconds } : {}) };
+    const runs = walkDemolisherCharges({ skills: known ? demolisherEvents.skills.map((item) => item === known ? { ...item, ...own } : item) : [own, ...demolisherEvents.skills], feedback: demolisherEvents.feedback || [] });
+    const boost = demolisherTimed.filter((line) => line.event), full = boost.reduce((total, line) => total + line.fullPercent, 0), up = boost[0].uptime;
+    const states = [{ weight: up, percent: own.staticPercent + full }, { weight: 1 - up, percent: own.staticPercent }].filter((state) => state.weight > 1e-9).map((state) => ({ ...state, readyFrames: demolisherReadyFrames(own.baseSeconds, state.percent) }));
+    return { ...demolisherShareOf(runs, own), readyFrames: 1 / states.reduce((total, state) => total + state.weight / state.readyFrames, 0), states };
+  })() : null;
+  const demolisherCharge = demolisherOnEvents ?? (profile.demolisher && intervalSeconds > 0 && ownUsesPerSecond > 0 ? demolisherChargeStates({
     baseSeconds: demolisherInstant ? 1e-9 : profile.demolisher.everySeconds, staticPercent: demolisherStaticPercent, timed: demolisherTimed, streams: demolisherStreams,
-    gains: demolisherEventGains.map((gain) => ({ gateFrames: Math.round(gain.gateSeconds * 30), intervals: gain.streams.filter((stream) => stream.usesPerSecond > 0).map((stream) => 30 / stream.usesPerSecond) })),
-    linger: collapseLinger ? { lifeFrames: Math.ceil(collapseLinger.lingerSeconds * 30 - 1e-6), joinFrames: COLLAPSE_JOIN_FRAMES } : null
-  }) : null;
+    gains: demolisherGainStreams, linger: demolisherLinger
+  }) : null);
   // A proc pressed once per Charge (src/press-schedule.js) and cast by nothing else waits for it: every press finds one.
   const demolisherOnPress = Boolean(rotation?.onCharge) && demolisherStreams.length === 1 && !castBurst;
   // Charge Reduction (`instant`) gives every release its charge back.
@@ -2294,9 +2312,35 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
   // Finisher's slash and Clones) take it: one damage-taken term on those parts. The skill's own ailments take it while it is on the dummy:
   // from Starter 1's hit to the cycle's end, (cycle − Starter 1's step) ÷ cycle (the Clones after the last Finisher can only lengthen it;
   // provisional, open question spectral-slash-mark). On the loop each step's hits carry it, so the dummy starts clean with the first Starter 1.
+  // Serpent Bind (Serpent Beam, buff 11310, the same affix; `seconds`): it runs out 2 s after Starter 1's hit and nothing removes it, so each step's hit takes it
+  // when it lands less than 2 s after the last Starter 1 hit, at the cycle's own timing (each step's hit at its step's end): a fast cycle's next Starter 1 too.
   const ownMark = profile.ownMark && profile.cycle?.steps?.length ? (() => {
     const mark = profile.ownMark;
     const steps = cycleStepList || profile.cycle.steps;
+    if (mark.seconds > 0) {
+      const scale = cycleTriggerSteps ? 0 : baseUseTime > 0 && intervalSeconds > 0 ? intervalSeconds / baseUseTime : 1;
+      const times = steps.map((step, index) => cycleTriggerSteps ? triggerStepSeconds : (cycleStepSeconds?.[index] ?? step.seconds) * scale);
+      const cycle = times.reduce((sum, value) => sum + value, 0), from = steps.findIndex((step) => step.keys.includes(mark.appliedBy));
+      if (from < 0 || !(cycle > 0)) return null;
+      // Seconds from the last Starter 1 hit to each step's own (its own one cycle later); the tick its 2 s end it is gone before that tick's hits.
+      const since = steps.map((_, index) => { let time = 0; for (let k = 1; k <= ((index - from + steps.length) % steps.length || steps.length); k += 1) time += times[(from + k) % steps.length]; return time; });
+      const marks = since.map((time) => time < mark.seconds - 1e-9);
+      let marked = 0;
+      for (const component of components) {
+        const key = String(component.componentKey ?? component.key ?? "").split(/[+>:]/)[0], own = steps.map((step, index) => (step.keys.includes(key) ? index : -1)).filter((index) => index >= 0);
+        // A component of several steps (the Finisher cast twice) takes it at the share of its steps inside; one Finisher instance at its own step.
+        const mine = component.finisherCharge && own.length === component.finisherCharge.of ? [own[component.finisherCharge.index - 1]] : own;
+        const share = mine.length ? mine.filter((index) => marks[index]).length / mine.length : 0;
+        if (!(share > 0)) continue;
+        component.extraTaken = [...(component.extraTaken || []), { source: `${mark.name} (config_char_buff ${mark.buff})`, text: `+${mark.percent}% additional damage taken from this skill for ${mark.seconds} s after ${profile.name}'s Combo Starter 1 hit${share < 1 ? ` (${round(share * 100)}% of these hits)` : ""} (game affix ${mark.record}: attribute 5720 mod 4 on the attacker's own skill)`, value: mark.percent * share, layer: "additional", category: "Additional damage taken" }];
+        marked += 1;
+      }
+      const timeShare = Math.min(1, mark.seconds / cycle);
+      notes.push(`${profile.name}: ${mark.name} (buff ${mark.buff}, game affix ${mark.record}: +${mark.percent}% additional damage taken from this skill, its own factor) for ${mark.seconds} s after each Combo Starter 1 hit, a cycle every ${round(cycle)} s: ${steps.map((step, index) => `${profile.components.find((item) => step.keys.includes(item.key))?.label ?? step.keys[0]} ${round(since[index])} s after it${marks[index] ? "" : " (out)"}`).join(", ")}; the skill's own ailments take it ${round(timeShare * 100)}% of the time (provisional, open question serpent-bind-cycle).`);
+      // Marked from the second Starter 1 on only: the first one finds a clean dummy (`cleanUntil`, its own hit; src/planner.js puts it on the windows and the loop).
+      const firstHit = (cycleTriggerSteps ? (triggerLine?.startsReady ? 0 : triggerInterval) - triggerStepSeconds : 0) + times.slice(0, from + 1).reduce((sum, value) => sum + value, 0);
+      return marked ? { buff: mark.buff, name: mark.name, percent: mark.percent, timeShare, seconds: mark.seconds, markedKeys: [...new Set(steps.flatMap((step, index) => (marks[index] ? step.keys : [])))], ...(marks[from] ? { cleanUntil: Math.max(0, firstHit) } : {}) } : null;
+    }
     const seconds = cycleTriggerSteps ? steps.map(() => 1) : cycleStepSeconds || steps.map((step) => step.seconds);
     const cycle = seconds.reduce((sum, value) => sum + value, 0);
     const appliedAt = steps.findIndex((step) => step.keys.includes(mark.appliedBy));
@@ -2310,6 +2354,32 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
     }
     notes.push(`${profile.name}: ${mark.name} (buff ${mark.buff}, game affix ${mark.record}: +${mark.percent}% additional damage taken from this skill, its own factor; GetEffectScale 1: the record's only tag 5100310 has no Effect writer, so Mark Effect does not scale it, and it is not the Mark keyword the build's Mark lines read): Combo Starter 1's own hit lands before it, the ${profile.components.filter((item) => mark.markedKeys.includes(item.key)).map((item) => item.label).join(" and ")} hits take it (every Finisher of the sequence; removed after the last one); the skill's own ailments take it ${round(timeShare * 100)}% of the time (from Starter 1's hit to the cycle's end; provisional, open question spectral-slash-mark).`);
     return marked ? { buff: mark.buff, name: mark.name, percent: mark.percent, timeShare, markedKeys: [...mark.markedKeys] } : null;
+  })() : null;
+  // A debuff the skill's own ground area holds on the dummy standing in it (profile.ownAreaDebuff; Corrosive Shot's Corrosion Terra, buff 10220): additional
+  // damage taken from this skill, so its hits take it when they land before the last use's area ends (an area a use, its life × Skill Effect Duration), and the
+  // ailments it inflicts. The area is laid by the shot's own hit, so each hit reads the one before it: the first finds a clean dummy (`cleanUntil`).
+  // Impale's stacks on the dummy (src/support-hit-count-batch5.js IMPALE): a cast's Small Fang reads the stacks the casts before it left (its own comes after: each
+  // row answers the hit being taken, the stack the hit landed), and the Massive Fang every N casts removes them, so the Small Fangs average 1.08 ^ min(5, casts
+  // since it) over the cycle; with Volley they stay at 5. From 0 on the dummy: the first cycle is walked cast by cast on the windows and the loop.
+  const impale = profile.impale && usesPerSecond > 0 && 1 / usesPerSecond < profile.impale.seconds - 1e-9 ? (() => {
+    const { name = "Impale", smallPercent, massivePercent, massiveApplies, cap, buff, record } = profile.impale;
+    const of = (key) => components.filter((component) => String(component.componentKey ?? component.key ?? "").split(/[+>:]/)[0] === key);
+    const massiveHits = of("massive").reduce((most, component) => Math.max(most, component.hitsPerUse), 0), cycle = massiveHits > 0 ? Math.max(1, Math.round(1 / massiveHits)) : null;
+    const at = (stacks) => (1 + smallPercent / 100) ** Math.min(cap, stacks), full = at(cap);
+    const mean = cycle ? Array.from({ length: cycle }, (_, index) => at(index)).reduce((sum, value) => sum + value, 0) / cycle : full;
+    const source = `Impale (config_char_buff ${buff})`, line = (value, text) => ({ source, text, value: (value - 1) * 100 });
+    for (const component of [...of("small"), ...of("volley")]) component.extraAdditional = [...(component.extraAdditional || []), line(mean, `+${smallPercent}% additional Small Fang damage per Impale stack on the enemy (multiplies; game affix ${record}): ${cycle ? `0 to ${cap} stacks over the ${cycle} casts between two Massive Fangs, which remove them` : `${cap} stacks held`}`)];
+    if (massiveApplies) for (const component of of("massive")) component.extraAdditional = [...(component.extraAdditional || []), line((1 + massivePercent / 100) ** Math.min(cap, cycle), `+${massivePercent}% additional Massive Fang damage per Impale stack it removes`)];
+    notes.push(`${profile.name}: Impale: the Small Fangs at x${round(mean)}${cycle ? ` (average over ${cycle} casts; the Massive Fang removes the stacks)` : ""} (provisional, open question impale-massive-fang).`);
+    return { buff, cycle, mean, at, first: Math.max(0, firstUseSeconds || 0) };
+  })() : null;
+  const ownAreaDebuff = profile.ownAreaDebuff && usesPerSecond > 0 ? (() => {
+    const area = profile.ownAreaDebuff, life = area.lifeSeconds * Math.max(0, 1 + (Number(skillEffectDurationPercent) || 0) / 100), interval = 1 / usesPerSecond;
+    if (!(interval < life - 1e-9)) { notes.push(`${profile.name}: ${area.name} (${round(life)} s) ends before the next use (${round(interval)} s), so no hit lands on it.`); return null; }
+    const line = { source: `${area.name} (config_char_buff ${area.buff})`, text: `+${area.percent}% additional damage taken from this skill on its ${area.name} (game affix ${area.record}: attribute 5720 mod 4 on the attacker's own skill; the area stands ${round(life)} s, a use every ${round(interval)} s)`, value: area.percent, layer: "additional", category: "Additional damage taken" };
+    for (const component of components) component.extraTaken = [...(component.extraTaken || []), line];
+    notes.push(`${profile.name}: ${area.name}'s debuff (buff ${area.buff}, +${area.percent}% additional damage taken from this skill) is on the dummy when every shot but the first lands: its hits and the ailments it inflicts take it.`);
+    return { buff: area.buff, name: area.name, percent: area.percent, lifeSeconds: round(life), cleanUntil: Math.max(0, firstUseSeconds || 0) };
   })() : null;
   // "+X% additional damage when this skill hits an enemy with at least N Frostbite Rating" (Frost Spike, record 559611328: trigger 1000031
   // on this skill, attr 5719 mod 4 = p1 while the target's rating >= p0): one additional factor on every hit part while the dummy holds the
@@ -2491,7 +2561,16 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
   }
   // Shadows (shadowState): each use's hits again × (1 + 30% × (Shadows − 1)) as the Shadows' own hits, with the Shadow-only lines;
   // added flat damage is already on the parts, so the copies carry it (added-only parts included).
-  const shadows = skillTags.has("Shadow Strike") ? shadowState({ profile, modifierTexts, supportClauses: supports.effects.clauses }) : null;
+  // A buff each use of the skill stacks for itself (profile.ownHitStacks; Wilt Spike's buff 10420): every use renews all its stacks, so they hold at the cap
+  // while a use comes before they end, and a slower use finds none. Its own line on the skill's damage of the type, before the Shadows copy the parts.
+  const ownHitStacks = profile.ownHitStacks && usesPerSecond > 0 && 1 / usesPerSecond < profile.ownHitStacks.seconds - 1e-9 ? profile.ownHitStacks : null;
+  if (ownHitStacks) {
+    const { name, perStackPercent, cap, type, seconds, buff, record } = ownHitStacks, value = ((1 + perStackPercent / 100) ** cap - 1) * 100;
+    const line = { source: name, text: `+${perStackPercent}% additional ${type} Damage (multiplies) per buff stack, ${cap} stacks held (one a use, each renewing them all for ${seconds} s; buff ${buff}, game affix ${record}): ${1 + perStackPercent / 100}^${cap} = +${round(value)}%; built from 0 by its first ${cap} uses`, value };
+    for (const component of components) if (component.type === type) component.extraAdditional = [...(component.extraAdditional || []), line];
+  } else if (profile.ownHitStacks) notes.push(`${profile.name}: a use every ${usesPerSecond > 0 ? round(1 / usesPerSecond) : "never"} s lets its ${profile.ownHitStacks.seconds} s stacks run out: none held.`);
+  const shadowProfile = profile.ownHitStacks && !ownHitStacks ? { ...profile, ownShadowQuantity: null } : profile;
+  const shadows = skillTags.has("Shadow Strike") ? shadowState({ profile: shadowProfile, modifierTexts, supportClauses: supports.effects.clauses }) : null;
   // Double Thrusts: Recourse (Noble) (G4): its detonation as an expected additional term on the Shadows' hits.
   if (shadows?.weight > 0) for (const clause of supports.effects.clauses.filter((item) => item.family === "recourse" && ["In calc", "Provisional"].includes(item.status))) {
     const line = recourseShadowLine(clause, shadows.expectedCount);
@@ -2918,6 +2997,20 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
     const readiness = [...groups.map((group) => `${group.items.map((item) => item.entry.source).join(" + ")} ${round(timerReady(group.interval) * 100)}% of bursts${obliteratePeriod != null && samePeriod(group.interval, obliteratePeriod) ? " (in phase with Obliterate)" : ""}`), ...(chargeLive ? [`the charge ${round(fD * 100)}% of bursts`] : [])].join(", ");
     return { line: { source: `${castBurst.source}: same-cast effects`, text: `${names} on the burst's first cast (${round(castBurst.size)} casts per burst, ${round(castBurst.perSecond)} bursts/s; this part is that cast ${round(leadChance * 100)}% of the time; ${readiness}${gated && chargeLive ? `; a part only a consuming cast deals lands on ${round(leadChance * fD * 100)}% of this case's uses` : ""}): ×${round(factor)} on the averaged lines (10 T Hammer of Ash audit G14; provisional, open question same-cast-burst-effects)`, value: (factor - 1) * 100, category: "Additional damage", origin: "skill" } };
   };
+  // A buff the Demolisher Charges cast (Raging Warcry on Activation Medium: Demolisher; src/demolisher-events.js): it raises the restoration, so the uses
+  // that find a charge find it up more often than the others. Its line holds its average over every use; a part only a consuming use deals takes the buff
+  // at those uses (the re-activated entities at theirs, weighed by how many stand), and a charge-consumed bonus (`chargeFull`) its share of them: one
+  // combat factor per part, new ÷ old. On the loop both are live, so the engine takes the factor out (src/tick-plain-skills.js demolisherLayer).
+  const eventBuffLines = demolisherShare > 0 && !demolisherInstant ? modifierTexts.filter((line) => line?.eventLevels?.[setup?.setupKey]).map((line) => ({ source: line.source, text: String(line.text ?? ""), full: line.eventFull, levels: line.eventLevels[setup.setupKey] })) : [];
+  const chargeCovariance = (component, additional) => {
+    const held = eventBuffLines.length ? additional.map((entry) => eventBuffLines.find((line) => line.source === entry.source && line.text === entry.text)).filter(Boolean) : [];
+    if (!held.length) return null;
+    const at = (name) => held.reduce((factor, line) => factor * (1 + line.full * line.levels[name] / 100), 1), everyUse = at("uses");
+    const charged = additional.filter((entry) => Number.isFinite(entry.chargeFull)), bonus = charged.reduce((factor, entry) => factor * (1 + entry.value / 100), 1) - 1;
+    const factor = profileComponentOf(component).lingerReactivation ? at("reactivated") / everyUse : component.demolisher?.gated ? at("charged") / everyUse : bonus ? (everyUse + bonus * at("charged")) / (everyUse * (1 + bonus)) : 1;
+    if (!(factor > 0) || Math.abs(factor - 1) < 1e-9) return null;
+    return { source: `${profile.name}: Demolisher Charge`, text: `${held.map((line) => line.source.split(" (")[0]).join(", ")} raises the charge's own restoration, so it is up more often on a use that finds one: ×${round(factor)} on this part against its average over every use (the charges' walk, src/demolisher-events.js)`, value: (factor - 1) * 100, category: "Additional damage", origin: "skill", chargeCovariance: true };
+  };
   // Per component. A part Obliterate converted keeps its `obliterateShare` (10 T Hammer of Ash audit G1, 2026-12-04): the Deterioration below
   // tells the converted parts (each already holding s × the use's amount) from the skill's own, so the share is counted once.
   const perType = components.map((component) => {
@@ -2970,6 +3063,8 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
     const combatAdditional = [...combatLines];
     const sameCast = sameCastCorrection(component, additional);
     if (sameCast) combatAdditional.push(sameCast.line);
+    const covariance = chargeCovariance(component, additional);
+    if (covariance) combatAdditional.push(covariance);
     const takenRead = hitPool ? hitPool.taken(additionalTypes) : null, maxRead = hitPool ? hitPool.max(types) : null, minRead = hitPool ? hitPool.min(types) : null, penetrationRead = hitPool ? hitPool.penetration(component.type) : null;
     // A part's own damage-taken terms (a Combo skill's own Mark, ownMark above): additional, each its own factor, after the build's.
     const componentTaken = component.extraTaken || [];
@@ -3156,18 +3251,20 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
   // charge and one that does not inflict, the re-activated hits (their own part) left out; read by the loop's live charge (src/tick-plain-skills.js).
   const deteriorationByCharge = deteriorationPerUse > 0 && demolisherShare > 0 && !demolisherInstant && !castBurst ? (() => {
     const weight = (component) => !obliterateDeterioration ? 1 : component.obliterateShare ? obliterateDeterioration.enhancedChance : obliterateDeterioration.share * obliterateDeterioration.enhancedChance + (1 - obliterateDeterioration.share) * obliterateDeterioration.otherChance;
-    let average = 0, held = 0, none = 0;
+    let average = 0, held = 0, none = 0, reactivated = 0, reactivatedAverage = 0;
     for (const component of perType) {
-      if (component.type !== "Erosion" || component.lingerReactivation) continue;
-      const amount = weight(component) * component.perHit * component.hitsPerUse;
-      average += amount;
+      if (component.type !== "Erosion") continue;
+      // `raw`: at the buffs' average over every use (the factor of chargeCovariance out), what the loop's live buff multiplies.
+      const all = weight(component) * component.perHit * component.hitsPerUse, amount = (component.combatAdditional || []).reduce((value, entry) => entry.chargeCovariance ? value / (1 + entry.value / 100) : value, all);
+      if (component.lingerReactivation) { reactivatedAverage += all; reactivated += amount / demolisherShare; continue; }
+      average += all;
       if (component.demolisherGated) { held += amount / demolisherShare; continue; }
       const charged = (component.additional || []).filter((entry) => Number.isFinite(entry.chargeFull));
       const without = amount / charged.reduce((factor, entry) => factor * (1 + entry.value / 100), 1);
       none += without;
       held += without * charged.reduce((factor, entry) => factor * (1 + entry.chargeFull / 100), 1);
     }
-    return average > 0 ? { held: held / average, none: none / average } : null;
+    return average > 0 ? { held: held / average, none: none / average, ...(reactivatedAverage > 0 ? { reactivated: reactivated / reactivatedAverage } : {}) } : null;
   })() : null;
   // Spell Ripple (Ethereal Prism core; game affix 864131584): on a hit (trigger 1000030, tags Hit 5000003 + Spell 6001100 + Main
   // Skill 6020000) a P1% chance (node 188) to cast the Pulse (node 1035, skill stone 210150), at most once per 0.03 s (node 206).
@@ -3290,6 +3387,26 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
   // Panel readout without the crit expectation: the Flame Jet Lv16 panel showed 170 against 175.0 with crit and 170.7
   // without (one observation; the DoT panel figures never carry crit either).
   const townPerUseNoCrit = handCrits ? perType.reduce((total, component) => total + component.townPerHitNoCrit * townHits(component), 0) : townCritFactor > 0 ? townPerUse / townCritFactor : townPerUse;
+  // The stacks from 0: use n reads min(cap, n − 1) of them, and the Shadow they give at the cap is missing until then. Each use's share of the held figure as a
+  // level for the windows and the recount (src/planner.js), with the same levels of the stacks alone for the ailments the skill inflicts.
+  const ownHitStacksOpening = ownHitStacks ? (() => {
+    const { perStackPercent, cap } = ownHitStacks, factorOf = (stacks) => (1 + perStackPercent / 100) ** stacks, interval = 1 / usesPerSecond, first = Math.max(0, firstUseSeconds || 0);
+    const shadowed = perType.filter((component) => /:shadow\b/.test(String(component.key))).reduce((total, component) => total + component.perHit * component.hitsPerUse, 0), thrust = perUse - shadowed;
+    const before = shadows?.weight > 0 && profile.ownShadowQuantity ? shadowState({ profile: { ...profile, ownShadowQuantity: null }, modifierTexts, supportClauses: supports.effects.clauses }).weight / shadows.weight : 1;
+    const full = factorOf(cap) * (perUse > 0 ? perUse / Math.max(1e-12, thrust + shadowed * before) : 1);
+    const points = (percent, value) => [[0, 0], ...Array.from({ length: cap }, (_, index) => [first + (index + 0.5) * interval, percent > 0 ? (value(index + 1) - 1) / (percent / 100) : 1])];
+    const hitPercent = (full - 1) * 100, ailmentPercent = (factorOf(cap) - 1) * 100;
+    return { buff: ownHitStacks.buff, name: ownHitStacks.name, stacks: cap, ailments: ownHitStacks.ailments,
+      hit: { percent: hitPercent, schedule: { kind: "steps", points: points(hitPercent, (stacks) => (stacks >= cap ? full : factorOf(stacks))), sustained: 1 } },
+      ailment: { percent: ailmentPercent, schedule: { kind: "steps", points: points(ailmentPercent, factorOf), sustained: 1 } } };
+  })() : null;
+  // Impale from 0: the first casts' Small Fangs at their own stacks (one whole cycle, or the climb to 5 with Volley), as shares of the average use.
+  const impaleOpening = impale && perUse > 0 ? (() => {
+    // (Volley's ten fangs come with the tenth cast, at 5 stacks already.)
+    const small = perType.filter((component) => /^small(?:$|[+>:])/.test(String(component.key))).reduce((total, component) => total + component.perHit * component.hitsPerUse, 0) / perUse;
+    const casts = impale.cycle ?? profile.impale.cap, interval = 1 / usesPerSecond;
+    return { percent: 100, schedule: { kind: "steps", points: [[0, small * (impale.at(0) / impale.mean - 1)], ...Array.from({ length: casts }, (_, index) => [impale.first + (index + 0.5) * interval, index + 1 < casts ? small * (impale.at(index + 1) / impale.mean - 1) : 0])], sustained: 0 } };
+  })() : null;
   const perUseBeforeTarget = perType.reduce((total, component) => total + component.perHitBeforeTarget * component.hitsPerUse, 0);
   const dps = perUse * usesPerSecond;
   // Windows: uses fall at u / rate (u ≥ 1) as in the dummy recount; a cooldown-bound skill gets floor(seconds × rate) uses.
@@ -3389,7 +3506,7 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
     level, baseLevel: base.level, effectiveness: primary?.effectiveness ?? base.effectiveness, components: perType, primary,
     // Double Damage chance of the hits (condition-unread batch 3: "when dealing Double Damage recently" reads the event rate).
     doubleDamageChancePercent: wholePercentRoll(doubleDamage.chancePercent),
-    rate: { useTimeSeconds: baseUseTime, ...(exposedCycleSteps ? { cycleSteps: exposedCycleSteps } : {}), speedType, speedFactor, supportSpeedFactor, spellBurstBlock: spellBurstBlock || null, overloadBurstBlock: overloadBurstBlock || null, castFrequency: sentry ? { factor: castFrequencyFactor, sources: castFrequencyLines, weaponAttacksPerSecond: sentry.weaponAttackSpeed ? weaponAttacksPerSecond || 0 : null } : null, furyLucky: furyLucky ? { active: furyActive, share: furyActive ? spellBurst.share : 0, source: furyLucky.line.source, minStacks: Number(furyLucky.match[1]) } : null, sentryTiming: sentry ? { idle: sentryIdleLines.map((line) => ({ source: line.source, text: line.text, value: line.value, share: line.sentryIdle.share })), startTimeFactor: sentryStartFactor, startTime: sentryStartLines } : null, sentryQuantity: sentry ? { count: sentryQuantity, base: sentry.baseQuantity ?? 1, sources: sentryQuantityLines, deployCap: Number.isFinite(sentryDeployCap) ? sentryDeployCap : null } : null, conversions: supports.conversion, addedAs: supports.addedAs, castSpeedSources: speedType === "attack-speed" ? [...(attackSpeed?.sources || []), ...supports.castSpeed, ...multistrikeSpeedLines, ...(ownSpeedLine ? [ownSpeedLine] : [])] : [...(castSpeed.sources || []), ...supports.castSpeed], attackSpeed: speedType === "attack-speed" ? attackSpeed : null, effectiveUseTimeSeconds: useTime, ...(clientSpeed ? { clientUseTime: { splitId: speedShape.splitId, support: speedShape.support, extraSpeed: speedShape.extraSpeed, speedMoreEffect: speedShape.speedMoreEffect, plainSeconds: plainUseTime, ratio: clientRatio } } : {}), ...(useTime !== shapedUseTime ? { useTimeFloored: { seconds: shapedUseTime, floor: USE_TIME_FLOOR_SECONDS } } : {}), cooldownSeconds: timing?.cooldownSeconds || 0, charges: timing?.charges || 0, ...(chargeCount?.total > 1 ? { maxCharges: chargeCount.total } : {}), cooldownFactor, cooldownSources: cooldownRecovery, effectiveCooldownSeconds: effectiveCooldown, useModel: triggered ? `triggered (every ${round(triggerInterval)} s; provisional)` : terra ? `${terra.label || "terra"} (${terra.durationSeconds} s ${terra.label === "sentry" ? "sentry" : "ground effect"}${autoRecast ? `, recast every ${round(autoRecast.intervalSeconds)} s by ${autoUseMedium.name}` : ""})` : release ? `channel and release (${channelState.maxStacks} stacks × ${round(useTime || 0)} s, ${round(intervalSeconds || 0)} s per cycle)` : channel ? `channel (${round(baseUseTime)} s interval, ${channelState.maxStacks} stacks held)` : rateModel ? `trigger rate (${round(usesPerSecond)} per second)` : profile.cycle ? "combo cycle" : "cast", terraDurationSeconds: terra?.durationSeconds ?? null, ...(autoRecast ? { autoRecast } : {}), intervalSeconds, usesPerSecond, playerUsesPerSecond, pressedUsesPerSecond, usesBySource, firstUseSeconds, hitsPerUse, hitsPerUseBasis: provisionalComponents.length ? "provisional" : "text", hitsPerUseNote: perType.filter((component) => !component.addedOnly).map((component) => `${component.label}: ${component.hitsDetail} — ${component.note}`).join(" · "), hitsPerSecond: usesPerSecond * hitsPerUse, critChecksPerUse, critChecksPerSecond: usesPerSecond * critChecksPerUse, critEventsPerUse, critEventsPerSecond: usesPerSecond * critEventsPerUse, critCache: { cached: critCache.cached, reason: critCache.reason }, source: timing?.source || null, refdataCastSeconds: timing?.refdataCastSeconds ?? null, demolisherShare, demolisherEverySeconds: profile.demolisher ? demolisherEvery : null, ...(profile.demolisher ? { demolisherConsumedPerSecond, ...(demolisherReadySeconds ? { demolisherReadySeconds, demolisherRestoration: { baseSeconds: profile.demolisher.everySeconds, staticPercent: demolisherStaticPercent, ...(demolisherTimed.length ? { timed: demolisherTimed } : {}) } } : {}), ...(demolisherCharge && demolisherEventGains.length ? { demolisherRestorationOnlyShare: demolisherChargeStates({ baseSeconds: profile.demolisher.everySeconds, staticPercent: demolisherStaticPercent, timed: demolisherTimed, streams: demolisherStreams }).share } : {}) } : {}), ...(demolisherEventGains.length ? { demolisherChargeGains: demolisherEventGains } : {}), fullManualUsesPerSecond, rotation: rotation || null, multistrike, spellBurst, spellBurstBlock: skillTags.has("Spell") ? spellBurstBlock || (spellBurstStacks < 1 ? "no Max Spell Burst" : null) : "it is not a Spell Skill", bardSong, crimsonShade, bombs: bombs ? { mode: bombs.mode, bonusFactor: bombs.bonusFactor, throwFactor: bombs.throwFactor, additionalFactor: bombs.additionalFactor, throwsPerSecond: bombs.throwsPerSecond, bombsPerThrow: bombs.bombsPerThrow, bombsPerSecond: bombs.bombsPerSecond, firstSeconds: bombs.firstSeconds, onField: bombs.onField, lines: bombs.lines } : null, overload, machines, rateComponents, extraProjectiles: falloffFactor && projectileTargets.length ? { count: extraProjectiles, falloff: falloffFactor } : null, trigger: triggered ? { source: triggerLine.source, text: triggerLine.text, intervalSeconds: triggerInterval, kind: triggerLine.kind, provisional: true } : null,
+    rate: { useTimeSeconds: baseUseTime, ...(demolisherWalk && demolisherWalkSkill ? { demolisherWalk: { ...demolisherWalkSkill, ...(Number.isFinite(firstUseSeconds) && firstUseSeconds >= 0 ? { firstUseSeconds } : {}) } } : {}), ...(exposedCycleSteps ? { cycleSteps: exposedCycleSteps } : {}), speedType, speedFactor, supportSpeedFactor, spellBurstBlock: spellBurstBlock || null, overloadBurstBlock: overloadBurstBlock || null, castFrequency: sentry ? { factor: castFrequencyFactor, sources: castFrequencyLines, weaponAttacksPerSecond: sentry.weaponAttackSpeed ? weaponAttacksPerSecond || 0 : null } : null, furyLucky: furyLucky ? { active: furyActive, share: furyActive ? spellBurst.share : 0, source: furyLucky.line.source, minStacks: Number(furyLucky.match[1]) } : null, sentryTiming: sentry ? { idle: sentryIdleLines.map((line) => ({ source: line.source, text: line.text, value: line.value, share: line.sentryIdle.share })), startTimeFactor: sentryStartFactor, startTime: sentryStartLines } : null, sentryQuantity: sentry ? { count: sentryQuantity, base: sentry.baseQuantity ?? 1, sources: sentryQuantityLines, deployCap: Number.isFinite(sentryDeployCap) ? sentryDeployCap : null } : null, conversions: supports.conversion, addedAs: supports.addedAs, castSpeedSources: speedType === "attack-speed" ? [...(attackSpeed?.sources || []), ...supports.castSpeed, ...multistrikeSpeedLines, ...(ownSpeedLine ? [ownSpeedLine] : [])] : [...(castSpeed.sources || []), ...supports.castSpeed], attackSpeed: speedType === "attack-speed" ? attackSpeed : null, effectiveUseTimeSeconds: useTime, ...(clientSpeed ? { clientUseTime: { splitId: speedShape.splitId, support: speedShape.support, extraSpeed: speedShape.extraSpeed, speedMoreEffect: speedShape.speedMoreEffect, plainSeconds: plainUseTime, ratio: clientRatio } } : {}), ...(useTime !== shapedUseTime ? { useTimeFloored: { seconds: shapedUseTime, floor: USE_TIME_FLOOR_SECONDS } } : {}), cooldownSeconds: timing?.cooldownSeconds || 0, charges: timing?.charges || 0, ...(chargeCount?.total > 1 ? { maxCharges: chargeCount.total } : {}), cooldownFactor, cooldownSources: cooldownRecovery, effectiveCooldownSeconds: effectiveCooldown, useModel: triggered ? `triggered (every ${round(triggerInterval)} s; provisional)` : terra ? `${terra.label || "terra"} (${terra.durationSeconds} s ${terra.label === "sentry" ? "sentry" : "ground effect"}${autoRecast ? `, recast every ${round(autoRecast.intervalSeconds)} s by ${autoUseMedium.name}` : ""})` : release ? `channel and release (${channelState.maxStacks} stacks × ${round(useTime || 0)} s, ${round(intervalSeconds || 0)} s per cycle)` : channel ? `channel (${round(baseUseTime)} s interval, ${channelState.maxStacks} stacks held)` : rateModel ? `trigger rate (${round(usesPerSecond)} per second)` : profile.cycle ? "combo cycle" : "cast", terraDurationSeconds: terra?.durationSeconds ?? null, ...(autoRecast ? { autoRecast } : {}), intervalSeconds, usesPerSecond, playerUsesPerSecond, pressedUsesPerSecond, usesBySource, firstUseSeconds, hitsPerUse, hitsPerUseBasis: provisionalComponents.length ? "provisional" : "text", hitsPerUseNote: perType.filter((component) => !component.addedOnly).map((component) => `${component.label}: ${component.hitsDetail} — ${component.note}`).join(" · "), hitsPerSecond: usesPerSecond * hitsPerUse, critChecksPerUse, critChecksPerSecond: usesPerSecond * critChecksPerUse, critEventsPerUse, critEventsPerSecond: usesPerSecond * critEventsPerUse, critCache: { cached: critCache.cached, reason: critCache.reason }, source: timing?.source || null, refdataCastSeconds: timing?.refdataCastSeconds ?? null, demolisherShare, demolisherEverySeconds: profile.demolisher ? demolisherEvery : null, ...(profile.demolisher ? { demolisherConsumedPerSecond, ...(demolisherReadySeconds ? { demolisherReadySeconds, demolisherRestoration: { baseSeconds: profile.demolisher.everySeconds, staticPercent: demolisherStaticPercent, ...(demolisherTimed.length ? { timed: demolisherTimed } : {}) } } : {}), ...(demolisherCharge && demolisherEventGains.length ? { demolisherRestorationOnlyShare: demolisherChargeStates({ baseSeconds: profile.demolisher.everySeconds, staticPercent: demolisherStaticPercent, timed: demolisherTimed, streams: demolisherStreams }).share } : {}) } : {}), ...(demolisherEventGains.length ? { demolisherChargeGains: demolisherEventGains } : {}), fullManualUsesPerSecond, rotation: rotation || null, multistrike, spellBurst, spellBurstBlock: skillTags.has("Spell") ? spellBurstBlock || (spellBurstStacks < 1 ? "no Max Spell Burst" : null) : "it is not a Spell Skill", bardSong, crimsonShade, bombs: bombs ? { mode: bombs.mode, bonusFactor: bombs.bonusFactor, throwFactor: bombs.throwFactor, additionalFactor: bombs.additionalFactor, throwsPerSecond: bombs.throwsPerSecond, bombsPerThrow: bombs.bombsPerThrow, bombsPerSecond: bombs.bombsPerSecond, firstSeconds: bombs.firstSeconds, onField: bombs.onField, lines: bombs.lines } : null, overload, machines, rateComponents, extraProjectiles: falloffFactor && projectileTargets.length ? { count: extraProjectiles, falloff: falloffFactor } : null, trigger: triggered ? { source: triggerLine.source, text: triggerLine.text, intervalSeconds: triggerInterval, kind: triggerLine.kind, provisional: true } : null,
       // Banishment's Steep Strike trigger (only with the Bonus Effect active on the board): its triggered casts, their first one (one Wait after the
       // skill's first use) and one triggered cast's damage against another use's.
       ...(steepRetrigger ? { steepRetrigger: { source: steepRetrigger.source, text: steepRetrigger.text, recipe: steepRetrigger.recipe, active: Boolean(steepRetrigger.active), reason: steepRetrigger.reason || null, steepChancePercent: steepStrike?.chancePercent ?? null, chancePercent: steepRetrigger.chancePercent, castsPerSecond: steepRetrigger.castsPerSecond, ...(steepRetrigger.otherCasts ? { ownSteepCastsPerSecond: steepRetrigger.ownSteepCastsPerSecond, otherSteepCastsPerSecond: steepRetrigger.otherSteepCastsPerSecond, otherCasts: steepRetrigger.otherCasts } : {}), usesPerSecond: steepRetrigger.usesPerSecond, waitSeconds: steepRetrigger.waitSeconds, firstUseSeconds: steepRetrigger.usesPerSecond > 0 && Number.isFinite(firstUseSeconds) && firstUseSeconds >= 0 ? firstUseSeconds + steepRetrigger.waitSeconds : null, additionalPercent: steepRetrigger.additionalPercent, skillAreaPercent: steepRetrigger.skillAreaPercent, share: steepRetrigger.share ?? 0, autoUsedFactor: steepRetrigger.autoUsedFactor ?? 1, relatives: steepRetrigger.relatives || [], perUse: steepRetrigger.perUse ?? null, otherPerUse: steepRetrigger.otherPerUse ?? null } } : {}), ...(handsFree ? { handsFree } : {}) },
@@ -3404,7 +3521,10 @@ export function calculateSkillHit({ fervor = null, prebuiltSelfBuffs = true, luc
     // A Combo skill's own Mark (ownMark): on the ailments this skill inflicts, +X% damage taken × the Mark's time on the dummy
     // (src/ailment-applications.js reads `ownAilmentScale`; the Mark is a target-side term, read here as a factor on its applications).
     ...(ownMark ? { ownMark } : {}),
-    ...(ownMark || selfDebuffAilmentScale.length ? { ownAilmentScale: [...(ownMark ? [{ source: `${ownMark.name} (config_char_buff ${ownMark.buff})`, text: `${ownMark.name}: +${ownMark.percent}% additional damage taken from this skill (its DoT records keep the skill's id), on the dummy ${round(ownMark.timeShare * 100)}% of the time (from Combo Starter 1's hit to the cycle's end; provisional, open question spectral-slash-mark)`, factor: 1 + ownMark.percent / 100 * ownMark.timeShare }] : []), ...selfDebuffAilmentScale] } : {}),
+    ...(ownAreaDebuff ? { ownAreaDebuff } : {}),
+    ...(impale ? { impale: { buff: impale.buff, cycle: impale.cycle, meanFactor: impale.mean, hit: impaleOpening } } : {}),
+    ...(ownHitStacks ? { ownHitStacks: ownHitStacksOpening } : {}),
+    ...(ownHitStacks || ownMark || ownAreaDebuff || selfDebuffAilmentScale.length ? { ownAilmentScale: [...(ownHitStacks ? [{ source: ownHitStacks.name, text: `${ownHitStacks.cap} of its own stacks (${1 + ownHitStacks.perStackPercent / 100}^${ownHitStacks.cap}) on the ${ownHitStacks.ailments.join(" / ")} it inflicts: the write carries this skill's tag alone, which an ailment record keeps`, factor: (1 + ownHitStacks.perStackPercent / 100) ** ownHitStacks.cap, ailments: ownHitStacks.ailments }] : []), ...(ownAreaDebuff ? [{ source: `${ownAreaDebuff.name} (config_char_buff ${ownAreaDebuff.buff})`, text: `+${ownAreaDebuff.percent}% additional damage taken from this skill on its ${ownAreaDebuff.name}: the ailments it inflicts keep the skill's id`, factor: 1 + ownAreaDebuff.percent / 100 }] : []), ...(ownMark ? [{ source: `${ownMark.name} (config_char_buff ${ownMark.buff})`, text: `${ownMark.name}: +${ownMark.percent}% additional damage taken from this skill (its DoT records keep the skill's id), on the dummy ${round(ownMark.timeShare * 100)}% of the time (from Combo Starter 1's hit ${ownMark.seconds ? `for ${ownMark.seconds} s; provisional, open question serpent-bind-cycle` : "to the cycle's end; provisional, open question spectral-slash-mark"})`, factor: 1 + ownMark.percent / 100 * ownMark.timeShare }] : []), ...selfDebuffAilmentScale] } : {}),
     barrage: barrage?.active ? barrage : null, comboPoints: comboPoints ? { perStarter: comboPoints.perStarter, consumed: comboPoints.consumed, sources: comboPoints.sources, critPoints: comboPoints.critPoints || null, ...(comboPoints.starterCritPoints ? { starterCritPoints: comboPoints.starterCritPoints } : {}), ...(comboPoints.perFinisher ? { perFinisher: [...comboPoints.perFinisher] } : {}) } : null,
     // Combo cycle extras (census item #9): the lines read and the Finisher hits' share of the skill's hits (Shockwave Warcry's
     // "Ailment Damage for Combo Finishers", src/ailment-applications.js).

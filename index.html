@@ -11,6 +11,8 @@
     <link rel="stylesheet" href="./src/styles.css" />
     <link rel="stylesheet" href="./src/craft-cost-panel.css" />
     <link rel="stylesheet" href="./src/support-crafter.css" />
+    <link rel="stylesheet" href="./src/mobile.css" />
+    <link rel="stylesheet" href="./src/mobile-dialogs.css" />
   </head>
   <body class="unified-planner layout-tabs">
     <!-- Overview tree emblems: the emblem files fade out towards their right / bottom edge (alpha 72 → ~10 of 255); this filter boosts
@@ -20,12 +22,13 @@
     <header class="site-header">
       <div class="header-left">
       <a class="brand" href="./" aria-label="TLI Dummy Lab home">
-        <img class="brand-image" src="./src/assets/torchlight-build-planner-logo.png" alt="Torchlight Infinite Build Planner" />
+        <img class="brand-image" src="./src/assets/torchlight-build-planner-logo.webp" alt="Torchlight Infinite Build Planner" />
       </a>
       </div>
       <div class="season-heading" aria-label="SS14 TartarUS">
         <span>SS14</span>
-        <img src="./src/assets/tartarus-wordmark.png" alt="TartarUS" />
+        <!-- Hidden up to 1540 px (src/styles.css): the empty source keeps a narrower window from downloading it. -->
+        <picture><source media="(max-width:1540px)" srcset="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" /><img src="./src/assets/tartarus-wordmark.webp" alt="TartarUS" /></picture>
       </div>
       <div class="header-actions">
         <span id="planner-search-chip" class="planner-search-chip" hidden><button type="button" class="planner-search-chip-text" data-planner-search-reopen></button><button type="button" class="planner-search-chip-clear" data-planner-search-clear aria-label="Clear search highlights" title="Clear highlights">&times;</button></span>
@@ -230,92 +233,92 @@
     </main>
     </div>
 
-    <dialog id="pactspirit-selector" class="pactspirit-selector-dialog" aria-labelledby="pactspirit-selector-title">
+    <dialog id="pactspirit-selector" class="pactspirit-selector-dialog" aria-labelledby="pactspirit-selector-title" data-phone-full>
       <header><h2 id="pactspirit-selector-title">Select Pactspirit</h2><button type="button" data-close-pactspirit-selector aria-label="Close">×</button></header>
       <div class="pactspirit-selector-filters"><input type="search" data-pactspirit-search placeholder="Search pactspirits…" aria-label="Search pactspirits"><select data-pactspirit-category aria-label="Pactspirit category"></select></div>
       <div id="pactspirit-selector-results"></div>
     </dialog>
-    <dialog id="kismet-crafter" class="kismet-crafter-dialog" aria-labelledby="kismet-crafter-title">
+    <dialog id="kismet-crafter" class="kismet-crafter-dialog" aria-labelledby="kismet-crafter-title" data-phone-full>
       <header><h2 id="kismet-crafter-title">Select Kismet</h2><button type="button" data-close-kismet-crafter aria-label="Close Kismet crafter">×</button></header>
       <div class="kismet-crafter-layout"><div class="kismet-choice-pane"><input id="kismet-search" type="search" placeholder="Search kismets…" aria-label="Search kismets"><div id="kismet-choice-list"></div></div><div class="kismet-detail-pane"><div id="kismet-roll-controls"></div><div id="kismet-preview"></div></div></div>
       <footer><button type="button" data-clear-kismet-slot>Clear Slot</button><button type="button" data-confirm-kismet>Confirm</button><button type="button" data-close-kismet-crafter>Cancel</button></footer>
     </dialog>
-    <dialog id="fate-slot-selector" class="fate-slot-dialog" aria-labelledby="fate-slot-title">
+    <dialog id="fate-slot-selector" class="fate-slot-dialog" aria-labelledby="fate-slot-title" data-phone-full>
       <header><h2 id="fate-slot-title">Unlock Fate Slots</h2><button type="button" data-close-fate-slot aria-label="Close Fate slot selector">×</button></header>
       <p>Select how to expand this Undetermined Fate slot:</p>
       <div id="fate-slot-options"></div>
       <button type="button" class="button button-secondary" data-clear-fate-slots>Clear Fate slots</button>
     </dialog>
-    <dialog id="prism-inventory-dialog" class="prism-inventory-dialog" aria-labelledby="prism-inventory-title">
+    <dialog id="prism-inventory-dialog" class="prism-inventory-dialog" aria-labelledby="prism-inventory-title" data-phone-full>
       <header><h2 id="prism-inventory-title">Install Prism</h2><button type="button" data-close-prism-inventory aria-label="Close Prism inventory">×</button></header>
       <div id="prism-inventory-list"></div>
       <footer><button type="button" data-open-prism-crafter>Craft Prism</button></footer>
     </dialog>
-    <dialog id="prism-crafter-dialog" class="prism-crafter-dialog" aria-labelledby="prism-crafter-title">
+    <dialog id="prism-crafter-dialog" class="prism-crafter-dialog" aria-labelledby="prism-crafter-title" data-phone-full>
       <header><h2><span id="prism-crafter-title">Craft Prism</span><button type="button" class="qol-help" data-qol-help="prismCraft" aria-label="Craft prism controls">?</button></h2><button type="button" data-close-prism-crafter aria-label="Close Prism crafter">×</button></header>
       <div class="prism-crafter-layout"><div id="prism-crafter-form"></div><aside><span>Preview</span><div id="prism-crafter-preview"></div></aside></div>
       <footer><button type="button" data-cancel-prism-crafter>Cancel</button><button type="button" data-confirm-prism-craft>Craft</button></footer>
     </dialog>
-    <dialog id="hero-selector" class="hero-selector-dialog" aria-labelledby="hero-selector-title">
+    <dialog id="hero-selector" class="hero-selector-dialog" aria-labelledby="hero-selector-title" data-phone-full>
       <header><h2 id="hero-selector-title">Select Hero</h2><button type="button" data-close-hero-selector aria-label="Close hero selector">×</button></header>
       <label class="hero-search"><span aria-hidden="true">⌕</span><input id="hero-selector-search" type="search" placeholder="Search heroes..." autocomplete="off" aria-label="Search heroes"></label>
       <div id="hero-selector-grid" class="hero-selector-grid"></div>
     </dialog>
-    <dialog id="follower-selector" class="hero-selector-dialog follower-selector-dialog" aria-labelledby="follower-selector-title">
+    <dialog id="follower-selector" class="hero-selector-dialog follower-selector-dialog" aria-labelledby="follower-selector-title" data-phone-full>
       <header><h2 id="follower-selector-title">Select Follower</h2><button type="button" data-close-follower-selector aria-label="Close follower selector">×</button></header>
       <label class="hero-search"><span aria-hidden="true">⌕</span><input id="follower-selector-search" type="search" placeholder="Search followers..." autocomplete="off" aria-label="Search followers"></label>
       <div id="follower-selector-grid" class="hero-selector-grid follower-selector-grid"></div>
     </dialog>
-    <dialog id="hero-memory-selector" class="hero-memory-dialog" aria-labelledby="hero-memory-title">
+    <dialog id="hero-memory-selector" class="hero-memory-dialog" aria-labelledby="hero-memory-title" data-phone-full>
       <header><h2><span id="hero-memory-title">Hero Memories</span><button type="button" class="qol-help" data-qol-help="memoryCraft" aria-label="Craft memory controls" hidden>?</button></h2><button type="button" data-close-hero-memory aria-label="Close hero memories">×</button></header>
       <div id="hero-memory-content"></div>
     </dialog>
-    <dialog id="sage-scent-selector" class="sage-scent-dialog" aria-labelledby="sage-scent-title">
+    <dialog id="sage-scent-selector" class="sage-scent-dialog" aria-labelledby="sage-scent-title" data-phone-full>
       <header><h2 id="sage-scent-title">Select Elixir Skill</h2><button type="button" data-close-sage-scent aria-label="Close selector">×</button></header>
       <label class="hero-search"><span aria-hidden="true">⌕</span><input id="sage-scent-search" type="search" placeholder="Search skills..." autocomplete="off" aria-label="Search scent choices"></label>
       <div id="sage-scent-options" class="sage-scent-options"></div>
       <footer><button type="button" class="button button-secondary" data-clear-sage-scent>Clear Slot</button><button type="button" class="button button-secondary" data-close-sage-scent>Cancel</button></footer>
     </dialog>
-    <dialog id="carino-ammo-selector" class="sage-scent-dialog carino-ammo-dialog" aria-labelledby="carino-ammo-title">
+    <dialog id="carino-ammo-selector" class="sage-scent-dialog carino-ammo-dialog" aria-labelledby="carino-ammo-title" data-phone-full>
       <header><div><p class="eyebrow">Ranger of Glory</p><h2 id="carino-ammo-title">Select Special Ammo Support</h2></div><button type="button" data-close-carino-ammo aria-label="Close selector">×</button></header>
       <label class="hero-search"><span aria-hidden="true">⌕</span><input id="carino-ammo-search" type="search" placeholder="Search projectile supports..." autocomplete="off" aria-label="Search projectile supports"></label>
       <p class="carino-ammo-help">Choose a support that can support a Projectile skill and is not installed on the skill panel.</p>
       <div id="carino-ammo-options" class="sage-scent-options carino-ammo-options"></div>
       <footer><button type="button" class="button button-secondary" data-clear-carino-ammo>Clear Slot</button><button type="button" class="button button-secondary" data-close-carino-ammo>Cancel</button></footer>
     </dialog>
-    <dialog id="talent-panel-picker" class="talent-panel-picker" aria-labelledby="talent-picker-title">
+    <dialog id="talent-panel-picker" class="talent-panel-picker" aria-labelledby="talent-picker-title" data-phone-full>
       <div class="talent-picker-heading">
         <div><p class="eyebrow">Talent trees</p><h2 id="talent-picker-title">Select a talent tree</h2><p class="muted">Choose one panel to view and edit.</p></div>
         <button type="button" class="picker-close" data-close-talent-picker aria-label="Close talent tree selector">×</button>
       </div>
       <div id="talent-panel-picker-grid" class="talent-panel-picker-grid"></div>
     </dialog>
-    <dialog id="core-talent-picker" class="talent-panel-picker core-talent-picker" aria-labelledby="core-picker-title">
+    <dialog id="core-talent-picker" class="talent-panel-picker core-talent-picker" aria-labelledby="core-picker-title" data-phone-full>
       <div class="talent-picker-heading">
         <div><p class="eyebrow">Core talent</p><h2 id="core-picker-title">Select a core talent</h2><p id="core-picker-status" class="muted"></p></div>
         <button type="button" class="picker-close" data-close-core-picker aria-label="Close core talent selector">×</button>
       </div>
       <div id="core-talent-picker-grid" class="core-talent-picker-grid"></div>
     </dialog>
-    <dialog id="slate-inventory" class="slate-inventory" aria-labelledby="slate-inventory-title">
+    <dialog id="slate-inventory" class="slate-inventory" aria-labelledby="slate-inventory-title" data-phone-full>
       <div id="slate-inventory-header" class="slate-inventory-tabs"></div>
       <div id="slate-crafter-body"></div>
     </dialog>
-    <dialog id="slate-editor" class="slate-inventory slate-editor" aria-labelledby="slate-editor-title">
+    <dialog id="slate-editor" class="slate-inventory slate-editor" aria-labelledby="slate-editor-title" data-phone-full>
       <div class="slate-inventory-tabs"><strong id="slate-editor-title">Edit Divinity Slate</strong><button type="button" class="picker-close" data-close-slate-editor aria-label="Close slate editor" autofocus>×</button></div>
       <div id="slate-editor-content"></div>
     </dialog>
-    <dialog id="equipment-crafter" class="equipment-crafter" aria-labelledby="equipment-crafter-title">
+    <dialog id="equipment-crafter" class="equipment-crafter" aria-labelledby="equipment-crafter-title" data-phone-full>
       <header><div><p class="eyebrow">Inventory workshop</p><h2><span id="equipment-crafter-title">Craft Rare Item</span><button type="button" class="qol-help" data-qol-help="craftGear" aria-label="Craft gear controls">?</button></h2></div><button type="button" data-close-equipment-craft aria-label="Close">×</button></header>
       <div id="equipment-crafter-body"></div>
       <footer><button class="button button-secondary" type="button" data-close-equipment-craft>Cancel</button><button class="button" type="button" data-add-crafted-equipment>Add to Inventory</button></footer>
     </dialog>
-    <dialog id="inventory-item-dialog" class="equipment-crafter inventory-item-dialog" aria-labelledby="inventory-item-title">
+    <dialog id="inventory-item-dialog" class="equipment-crafter inventory-item-dialog" aria-labelledby="inventory-item-title" data-phone-full>
       <header><div><p class="eyebrow">Inventory item</p><h2><span id="inventory-item-title">Item</span><button type="button" class="qol-help" data-qol-help="inventoryItem" aria-label="Edit item controls" hidden>?</button></h2></div><button type="button" data-close-inventory-item aria-label="Close">×</button></header>
       <div id="inventory-item-body"></div>
       <footer><button class="button button-secondary" type="button" data-delete-inventory-item>Delete</button><button class="button button-secondary" type="button" data-edit-inventory-item>Edit</button><button class="button" type="button" data-equip-selected-item>Equip</button><button class="button button-secondary" type="button" data-close-inventory-item>Cancel</button></footer>
     </dialog>
-    <dialog id="skill-selector" class="skill-selector-dialog" aria-labelledby="skill-selector-title">
+    <dialog id="skill-selector" class="skill-selector-dialog" aria-labelledby="skill-selector-title" data-phone-full>
       <header><h2><span id="skill-selector-title">Select Active Skill</span><button type="button" class="qol-help" data-qol-help="supportCraft" aria-label="Craft support controls" hidden>?</button></h2><button type="button" data-close-skill-selector aria-label="Close selector">×</button></header>
       <div class="skill-selector-body">
         <section class="skill-selector-list"><label><span aria-hidden="true">⌕</span><input id="skill-selector-search" type="search" placeholder="Search skills…" autofocus><button type="button" data-clear-skill-search aria-label="Clear search">×</button></label><div id="skill-selector-results"></div></section>
@@ -324,15 +327,15 @@
       <footer><button class="button button-secondary" type="button" data-clear-skill-slot>Clear slot</button><span></span><button class="button" type="button" data-confirm-skill-selector disabled>Confirm</button><button class="button button-secondary" type="button" data-close-skill-selector>Cancel</button></footer>
     </dialog>
 
-    <dialog id="import-build-dialog" class="reset-build-confirm import-build-dialog" aria-labelledby="import-build-title">
+    <dialog id="import-build-dialog" class="reset-build-confirm import-build-dialog" aria-labelledby="import-build-title" data-phone-full>
       <h2 id="import-build-title">Import build</h2>
       <label>Paste a build code<textarea id="import-build-code" rows="4" placeholder="Paste a TLI Dummy Lab build code"></textarea></label>
       <p id="import-build-status" class="game-log-status" role="status" aria-live="polite"></p>
       <div id="import-build-summary" hidden></div>
       <div><button type="button" data-cancel-import-build>Cancel</button><button type="button" data-import-build-code>Import Code</button><button type="button" data-close-import-build hidden>Close</button></div>
     </dialog>
-    <dialog id="feedback-dialog" class="reset-build-confirm import-build-dialog feedback-dialog" aria-labelledby="feedback-dialog-title"></dialog>
-    <dialog id="import-game-log-dialog"class="reset-build-confirm import-build-dialog import-game-log-dialog" aria-labelledby="import-game-log-title">
+    <dialog id="feedback-dialog" class="reset-build-confirm import-build-dialog feedback-dialog" aria-labelledby="feedback-dialog-title" data-phone-full></dialog>
+    <dialog id="import-game-log-dialog" class="reset-build-confirm import-build-dialog import-game-log-dialog" aria-labelledby="import-game-log-title" data-phone-full>
       <h2 id="import-game-log-title">Import from game</h2>
       <p id="import-game-log-found" class="game-log-found" hidden></p>
       <p id="import-game-log-auto-privacy" class="game-log-privacy" hidden>Read from the game's log folder on this computer by the planner. Only build data is kept; nothing is uploaded or stored.</p>

@@ -3,7 +3,6 @@
 // and returning projectiles. Read only from facts the switch itself does not change (the lines and supports, the Block and Evade chance, the
 // Regain amounts), so a row stays listed when it is switched off (bug report 2026-12-12: "Hit or blocked recently" was read from the block
 // model's applied lines, which the switch empties).
-import { BLOCKED_RECENTLY_LINE } from "./block-model.js";
 import { HIT_GAIN } from "./blessing-model.js";
 import { DEFLECTION_SOURCES } from "./carino-traits.js";
 import { LUCKY_DAMAGE_PATTERNS } from "./lucky-damage.js";
@@ -77,12 +76,13 @@ export function hitRecentlyReaders(planner) {
   const state = planner.lineEffects?.state || {}, block = planner.block || {};
   const canBlock = [block.attackChance, block.spellChance, state.blockChance?.attack, state.blockChance?.spell].some((chance) => Number(chance) > 0);
   const clauses = ownClauses(planner), uses = [];
-  // "… if you have Blocked recently" (the block model's damage and Critical Strike Rating lines, the line resolver's bodies) and Paralysis on
-  // Blocking: they need Block chance, switched on or off.
-  if (canBlock) uses.push(...named(clauses.filter(({ text }) => BLOCKED_RECENTLY_LINE.test(text) || PARALYSIS_ON_BLOCK_LINE.test(text))));
+  // Paralysis on Blocking needs Block chance, switched on or off, as the "… if you have Blocked recently" lines below do.
+  if (canBlock) uses.push(...named(clauses.filter(({ text }) => PARALYSIS_ON_BLOCK_LINE.test(text))));
   // The line resolver's conditions (src/line-conditions.js). A "not hit recently" line has the "Hit recently" choice in automatic mode.
   const manual = planner.state?.combat?.conditionMode === "manual";
   uses.push(...named((planner.lineEffects?.lines || []).filter(({ condition }) => condition === "hitByEnemy" || (condition === "notHitRecently" && manual) || (condition === "blockedRecently" && canBlock) || (condition === "evadedRecently" && Number(state.evadeChance) > 0))));
+  // Vigilant Guard's Vigilance Effect after taking damage (src/support-chunk8.js), with a Shield held.
+  if (state.weapon?.shield) uses.push(...namedClauses(supportClauses(planner).filter((clause) => clause.condition === "vigilanceEffect")));
   // Blessings gained when hit, and when Blocking.
   for (const blessing of planner.blessings?.entries || []) for (const source of blessing.gainSources || []) {
     if (HIT_GAIN.test(source.text || "") || (canBlock && /^(?:Blocked recently enabled|Requires blocking)/.test(source.condition || ""))) uses.push(`${blessing.name} Blessing from ${source.source}`);

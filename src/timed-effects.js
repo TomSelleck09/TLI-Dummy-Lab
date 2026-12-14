@@ -164,6 +164,17 @@ export function timedWindowFactor(parts, share, seconds) {
   return total / seconds;
 }
 
+/**
+ * A recount part's factor on the tick engine (recountTimedEffects' series at `time`); a part cast on an event the loop runs itself (`eventCast`, the
+ * engine's buff: src/demolisher-events.js) reads that buff's level on this tick in place of the series.
+ */
+export function recountPartFactor(part, time, world = null) {
+  if (part.eventCast && world?.eventCastBuffs?.has(part.eventCast)) return (1 + part.percent * (world.buffs.get(part.eventCast)?.stacks || 0) / 100) / (1 + part.percent * part.sustained / 100);
+  let index = 0;
+  while (index + 1 < part.edges.length && part.edges[index + 1] <= time + EPS) index += 1;
+  return part.factors[index];
+}
+
 /** A source's share of each damage type from its per-type components (generic skill hits), else its damage type. */
 export function hitTypeShares(hit) {
   const components = hit?.components || [];
@@ -185,7 +196,7 @@ export function recountTimedEffects(parts, shares = {}, horizon = TIMED_EFFECT_H
     const edges = [0, ...scheduleEdges(part.schedule, horizon)];
     // Each segment's factor is read at its midpoint, as in timedWindowFactor (2026-10-27: a left edge rounded to 1e-9 s held a ramp
     // one stack short).
-    return { type: part.type || null, reach: part.reach || "all", ...(part.target ? { target: part.target } : {}), ...(part.keys ? { keys: [...part.keys] } : {}), edges, factors: edges.map((edge, index) => partFactorAt(part, (edge + (index + 1 < edges.length ? edges[index + 1] : horizon)) / 2)) };
+    return { type: part.type || null, reach: part.reach || "all", ...(part.eventCast ? { eventCast: part.eventCast, percent: Number(part.percent), sustained: sustainedLevel(part.schedule) } : {}), ...(part.target ? { target: part.target } : {}), ...(part.keys ? { keys: [...part.keys] } : {}), edges, factors: edges.map((edge, index) => partFactorAt(part, (edge + (index + 1 < edges.length ? edges[index + 1] : horizon)) / 2)) };
   });
   return series.length ? { parts: series, shares } : null;
 }

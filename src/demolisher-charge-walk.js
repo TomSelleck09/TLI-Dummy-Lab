@@ -20,7 +20,7 @@ const FRAMES_PER_SECOND = 30;
 const EPS = 1e-9;
 const WALK_USES = 240, WALK_PHASES = 24, BURN_IN_USES = 12, SINGLE_USES = 6000, MIN_CONSUMES = 60, MAX_USES = 24000;
 // Fractions of the generalized golden ratio sequences: one step per stream beside the first.
-const PHASE_STEPS = [0.7548776662466927, 0.5698402909980532, 0.8191725133961645, 0.6710436067037893, 0.5497004779019703, 0.4502995220980298];
+export const PHASE_STEPS = [0.7548776662466927, 0.5698402909980532, 0.8191725133961645, 0.6710436067037893, 0.5497004779019703, 0.4502995220980298];
 
 /** Whole frame updates until an empty charge is whole: the first frame at or after F (exactly +500% on 3 s is 15 frames, float noise aside). */
 export function demolisherReadyFrames(baseSeconds, restorationPercent = 0) {

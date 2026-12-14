@@ -11,10 +11,10 @@
 //
 // Timers come from the game files where the note says so (recipes in src/data/game/affix-recipes.generated.js, config_char_buff, the
 // manual); provisional readings are named in `assumptions` and in the open questions tick-*.
-import { partFactorAt, sourceFactorAt, scheduleLevelAt, sustainedLevel } from "./timed-effects.js";
+import { partFactorAt, recountPartFactor, sourceFactorAt, scheduleLevelAt, sustainedLevel } from "./timed-effects.js";
 import { enemyBuffSet, playerBuffSet } from "./unit-buff-set.js";
 import { plainUseKind } from "./tick-plain-skills.js";
-import { blessingDurationSeconds } from "./blessing-layers.js";
+import { blessingDurationSeconds, refreshLayerPattern } from "./blessing-layers.js";
 import { incisiveLayer } from "./tick-trigger-main.js";
 // Your buffs from your unit buff set (W9 step 2, planner.playerBuffs): the Blessings' entries in the Blessing model's shape (name "Focus",
 // stacks, maxStacks, gainSources, consumptionCycle …), and Aim's and Periodic Burst's series (the planner's own model objects); the
@@ -26,10 +26,9 @@ export const TICKS_PER_SECOND = 30;
 export const RECENT_SECONDS = 4; // game hyperlink 103; the client's 120-frame window
 // Default durations (config_char_buff column holding the manual's 10 s for Blessings; recipes pass duration -2, "the record's default").
 export const SPELL_AGGRESSION_SECONDS = 10, FRAIL_SECONDS = 10;
-// A Blessing lasts 10 s (manual 1002010120 / 1002010220 / 1002010320, Tenacity / Agility / Focus). Each gain is a layer on its own timer: it adds
-// one layer with its full duration and refreshes nothing, the oldest layer goes at the cap, and the Blessing ends with its newest layer (SS14
-// client, the layer add 0x141d02810 and the layer timer pass 0x141d15bc0; user decision 2026-11-04, research/oq-blessing-refresh-2026-11-04.md;
-// it replaces the manual's "every gain refreshes all stacks"; open question blessing-layer-timers). Every Blessing buff effect is `layered`.
+// A Blessing lasts 10 s (manual 1002010120 / 1002010220 / 1002010320, Tenacity / Agility / Focus) and every gain renews all its stacks (the manual,
+// and the SS14 client: buff refresh rule 1, research/blessing-refresh-recheck-2026-12-13.md, proven; it replaces the 2026-11-04 reading "each stack
+// its own timer"), so they go together when no gain comes for that long. Every Blessing buff effect is `refresh` (src/tick-engine.js refreshBuff).
 export const BASE_BLESSING_SECONDS = 10;
 // Ailments on the dummy: Frostbite's initial 1.5 s (manual), Numbed's default 2 s with each stack on its own timer (keyword 762),
 // Ignite and Trauma 4 s (src/ailment-model.js). Frozen follows Frostbite (manual: "Freeze ends when Frostbite ends").
@@ -334,7 +333,7 @@ function placeHitGains(ctx, gains, buff, seconds, maxStacks, entry) {
       const probability = gain.chance * share * (state?.share ?? 1);
       if (!(probability > 0)) return;
       const key = gain.states || gain.intervalSeconds ? `${buff}Blessing:${gain.when}:${index}` : `${buff}Blessing:${gain.when}`;
-      target.onHit.push({ kind: "chance", key, probability, ...(gain.intervalSeconds ? { gate: { fixedSeconds: gain.intervalSeconds } } : {}), ...(state?.keys?.length ? { requiresAny: state.keys } : {}), effects: [{ kind: "buff", buff, seconds, stacks: gain.stacks, maxStacks, layered: true }] });
+      target.onHit.push({ kind: "chance", key, probability, ...(gain.intervalSeconds ? { gate: { fixedSeconds: gain.intervalSeconds } } : {}), ...(state?.keys?.length ? { requiresAny: state.keys } : {}), effects: [{ kind: "buff", buff, seconds, stacks: gain.stacks, maxStacks, refresh: true }] });
       placed = true;
     });
   }
@@ -401,24 +400,36 @@ const busRenews = (ctx, name) => Boolean(ctx.bus?.owned?.useBlessings?.includes(
 // instead of lapsing after its duration with nothing on the layers renewing a use gain; the trigger bus renews it from the loop's uses instead.
 const mobilityHeld = (ctx, entry, name) => (entry?.gainSources || []).some((item) => item.available !== false && /\bwhen using (?:a )?Mobility Skills?\b/i.test(String(item.text || ""))) && !busRenews(ctx, name);
 
+// A Blessing's timed gains on the loop, each stream of the model ("every N s", Thea's cycle with its phases, one per Spell Burst activation, and the
+// gains of a Blessing converted into this one: src/blessing-model.js layers.streams) from its own phase. They need no target, so the Blessing is
+// pre-built at engagement. A gain tied to the Clockwork Core's Tangles waits for the Core.
+function placeTimedGains(ctx, entry, buff, seconds) {
+  (entry.layers?.streams || []).forEach((stream, index) => {
+    // Game recipe 5583405 (Night Feather): while buff 12090 is up, 1 stack every P1 s (node 206, buff 380, its record's duration).
+    const needsCore = ctx.targets.some((target) => target.core) && /Night Feather|Tangle|Clockwork/.test(`${stream.source} ${stream.text}`);
+    ctx.periodics.push({ key: `${buff}${stream.measured && /Spell Burst/i.test(stream.text) ? "SpellBurst" : ""}Gain${index ? `:${index + 1}` : ""}`, actor: "player", label: stream.source, intervalSeconds: stream.intervalSeconds, ...(stream.phaseSeconds > 0 ? { startFrame: Math.max(1, Math.round(stream.phaseSeconds * TICKS_PER_SECOND)) } : {}),
+      ...(needsCore ? { requiresBuff: "coreActive" } : {}), effects: [{ kind: "buff", buff, seconds, stacks: stream.stacks, maxStacks: entry.maxStacks, refresh: true }] });
+  });
+}
+
 export function blessingLayer(ctx) {
   if (!ctx.isLive("blessings")) return;
   const { planner } = ctx;
   const entries = ownBlessingEntries(planner);
-  const focus = entries.find((entry) => entry.name === "Focus"), agility = entries.find((entry) => entry.name === "Agility");
+  // (Agility under End Night Banquet never holds its max: `loopCap`, the stacks it leaves, src/consumption-procs.js banquetState.)
+  const capped = (entry) => (entry?.loopCap !== undefined ? { ...entry, maxStacks: entry.loopCap } : entry);
+  const focus = entries.find((entry) => entry.name === "Focus"), agility = capped(entries.find((entry) => entry.name === "Agility"));
   const perStackLines = (planner.lineEffects?.lines || []).filter((line) => line.status === "In calc" && ["blessingPerStack", "blessingActive"].includes(line.condition));
   const bodyOf = (line) => (line.bodies || []).map((body) => body.derivedText).filter(Boolean);
   let any = false;
   if (focus?.stacks > 0) {
     const seconds = blessingSeconds(planner, "Focus");
-    const focusPeriodic = Number((String((focus.gainSources || []).find((item) => item.available !== false && /every ([\d.]+) ?s/.test(item.text))?.text).match(/every ([\d.]+) ?s/) || [])[1]) > 0;
-    // A gain on each Spell Burst activation (record 816003904, trigger 1000303; src/blessing-model.js): it needs no target, so the Blessing is
-    // pre-built at engagement and the loop renews it at the activations' rate (one gain per activation, Overload's included; user-confirmed
-    // 2026-11-10), so the stacks do not lapse after the Blessing's duration.
-    const burstGain = (focus.gainSources || []).find((item) => item.available !== false && Number(item.ratePerSecond) > 0 && /when consuming Spell Burst/i.test(String(item.text || "")));
-    const focusKept = focusPeriodic || Boolean(burstGain) || Boolean(onTargetBlessing(focus)) || busRenews(ctx, "Focus");
+    // (A gain on each Spell Burst activation, record 816003904, trigger 1000303, is a timed one at the activations' rate: one gain per activation,
+    // Overload's included; user-confirmed 2026-11-10.)
+    const focusKept = focus.layers?.streams?.length > 0 || Boolean(onTargetBlessing(focus)) || busRenews(ctx, "Focus");
     for (const target of ctx.targets) {
-      for (const line of target.claimPattern("blessings", ownBlessingLine("Focus", focusKept))) { target.addModifier(line, { buff: "focus", perStack: true, percent: line.value / focus.stacks, steadyAmount: line.value }); any = true; }
+      // The loop's own Focus carries the dips God's Boon leaves (theaGodsBoonLayer), so the timed steps of the same dips are not read here too.
+      for (const line of target.claimPattern("blessings", ownBlessingLine("Focus", focusKept))) { target.addModifier(line, { buff: "focus", perStack: true, percent: line.value / focus.stacks, steadyAmount: line.value }); target.timedIds.add("theaFocus"); any = true; }
       for (const source of perStackLines.filter((line) => /Focus Blessing/.test(line.text))) {
         for (const text of bodyOf(source)) {
           const lines = target.claim("blessings", (line) => line.source === source.source && line.text === text);
@@ -435,20 +446,14 @@ export function blessingLayer(ctx) {
         }
       }
     }
-    const gain = (focus.gainSources || []).find((item) => item.available !== false && /every ([\d.]+) ?s/.test(item.text));
-    const every = Number((String(gain?.text).match(/every ([\d.]+) ?s/) || [])[1]);
     if (ctx.first("focusGain")) {
-      // Game recipe 5583405 (Night Feather): while buff 12090 is up, 1 stack every P1 s (node 206, buff 380, its record's duration). A gain
-      // tied to the Clockwork Core's Tangles waits for the Core; any other periodic gain runs from t = 0.
-      const needsCore = ctx.targets.some((target) => target.core) && /Night Feather|Tangle|Clockwork/.test(`${gain?.source} ${gain?.text}`);
-      if (burstGain) ctx.periodics.push({ key: "focusSpellBurstGain", actor: "player", label: burstGain.source, intervalSeconds: 1 / burstGain.ratePerSecond, effects: [{ kind: "buff", buff: "focus", seconds, stacks: Number((String(burstGain.text).match(/\b(\d+) stacks?(?:\(s\))?/i) || [])[1]) || 1, maxStacks: focus.maxStacks, layered: true }] });
-      if (every > 0) ctx.periodics.push({ key: "focusGain", actor: "player", label: gain.source, intervalSeconds: every, ...(needsCore ? { requiresBuff: "coreActive" } : {}), effects: [{ kind: "buff", buff: "focus", seconds, stacks: 1, maxStacks: focus.maxStacks, layered: true }] });
+      placeTimedGains(ctx, focus, "focus", seconds);
       // A gain only from the dummy (onTargetBlessing) starts at 0: its hit gains go on the hits here, src/tick-ledger.js puts a Reap gain on the
       // Reaps on the loop, src/tick-ailments.js the stacks on the DoT paths.
       const gains = onTargetBlessing(focus);
       if (gains) { addTargetBlessing(ctx, { buff: "focus", name: "Focus", stacks: focus.stacks, seconds, gains, hitPlaced: placeHitGains(ctx, gains, "focus", seconds, focus.maxStacks, focus) }); any = true; }
       // A Blessing the trigger bus builds from its only gains, on Regains or your Minions' damage (W10 step 3c), starts at 0 as well.
-      else if (ctx.prebuilt && !ctx.bus?.busBuildsBlessing?.("Focus")) ctx.initialBuffs.push(mobilityHeld(ctx, focus, "Focus") ? { buff: "focus", stacks: focus.stacks, seconds: Infinity, layered: true } : prebuiltBlessing("focus", focus, seconds, focus.layers?.reading === "periodic" ? every : 0));
+      else if (ctx.prebuilt && !ctx.bus?.busBuildsBlessing?.("Focus")) ctx.initialBuffs.push(mobilityHeld(ctx, focus, "Focus") ? { buff: "focus", stacks: focus.stacks, seconds: Infinity, refresh: true } : prebuiltBlessing("focus", focus, seconds, { spent: godsBoonSpendsFocus(planner) }));
     }
   }
   // Agility a Regain spends (node 623, W10 step 4a): the planner holds the cycle's average (src/consumption-procs.js regainAgilitySpend). The loop
@@ -464,38 +469,40 @@ export function blessingLayer(ctx) {
     const gains = onTargetBlessing(agility);
     const gain = (agility.gainSources || []).find((item) => /(\d+(?:\.\d+)?)% chance to gain Agility Blessing on Critical Strike/i.test(item.text));
     const chance = Number((String(gain?.text).match(/(\d+(?:\.\d+)?)% chance/) || [])[1]) / 100;
-    const agilityKept = Boolean(gains) || chance > 0 || busRenews(ctx, "Agility");
+    const agilityKept = agility.layers?.streams?.length > 0 || Boolean(gains) || chance > 0 || busRenews(ctx, "Agility");
     for (const target of ctx.targets) {
       // (A Regain spend can leave the planner's average at 0: no per-stack value to read then, and the lines hold 0.)
       if (agility.stacks > 0) for (const line of target.claimPattern("blessings", ownBlessingLine("Agility", agilityKept))) { target.addModifier(line, { buff: "agility", perStack: true, percent: line.value / agility.stacks, steadyAmount: line.value }); any = true; }
       if (speedPer && target.speedKey) { target.addSpeed("blessings", { source: "Agility Blessing (blessing model)", text: `+${speedPer}% Attack and Cast Speed per stack` }, { buff: "agility", perStack: true, layer: "increased", percent: speedPer, steadyAmount: agility.attackAndCastSpeedPercent }); any = true; }
       // Game recipe 103010039: on a crit, node 188 chance, buff 320. One crit determination per hit group. (An on-target Agility places it below.)
-      if (!gains && chance > 0 && target.hit.crit?.chancePercent > 0 && !ctx.bus?.ownsBlessingGain("Agility", gain.text)) target.onHit.push({ kind: "chance", key: "agilityBlessing", probability: chance * target.hit.crit.chancePercent / 100, effects: [{ kind: "buff", buff: "agility", seconds, stacks: 1, maxStacks: agility.maxStacks, layered: true }] });
+      if (!gains && chance > 0 && target.hit.crit?.chancePercent > 0 && !ctx.bus?.ownsBlessingGain("Agility", gain.text)) target.onHit.push({ kind: "chance", key: "agilityBlessing", probability: chance * target.hit.crit.chancePercent / 100, effects: [{ kind: "buff", buff: "agility", seconds, stacks: 1, maxStacks: agility.maxStacks, refresh: true }] });
     }
     if (ctx.first("agilityStart")) {
+      placeTimedGains(ctx, agility, "agility", seconds);
       if (gains) addTargetBlessing(ctx, { buff: "agility", name: "Agility", stacks: agility.stacks, seconds, gains, hitPlaced: placeHitGains(ctx, gains, "agility", seconds, agility.maxStacks, agility) });
       // Pre-built Agility a Regain spends on the loop starts at its stacks before the spend (the Regains take them from there).
-      else if (ctx.prebuilt && !ctx.bus?.busBuildsBlessing?.("Agility")) ctx.initialBuffs.push({ buff: "agility", stacks: busSpends ? agility.heldBeforeConsumption ?? agility.stacks : agility.stacks, seconds: !busSpends && mobilityHeld(ctx, agility, "Agility") ? Infinity : seconds, layered: true });
+      else if (ctx.prebuilt && !ctx.bus?.busBuildsBlessing?.("Agility")) ctx.initialBuffs.push(busSpends ? { buff: "agility", stacks: agility.heldBeforeConsumption ?? agility.stacks, seconds, refresh: true } : mobilityHeld(ctx, agility, "Agility") ? { buff: "agility", stacks: agility.stacks, seconds: Infinity, refresh: true } : prebuiltBlessing("agility", agility, seconds));
       if (busSpends) any = true;
     }
   }
   const fromZero = (ctx.targetBlessings || []).map((item) => `${item.name} from 0, built on ${[item.gains.reap ? "the Reaps" : "", item.gains.hits.length ? "the hits" : ""].filter(Boolean).join(" and ")} (its only gains)`);
   const mobility = ctx.prebuilt ? [focus?.stacks > 0 && !onTargetBlessing(focus) && mobilityHeld(ctx, focus, "Focus") ? "Focus" : null, agility?.stacks > 0 && !spentOnRegain && !onTargetBlessing(agility) && mobilityHeld(ctx, agility, "Agility") ? "Agility" : null].filter(Boolean) : [];
   const held = mobility.length ? `${mobility.join(" and ")} held for the fight (gained when using Mobility Skills: active while a Mobility skill is on the board, user rule 2026-10-14); ` : "";
-  if (any) ctx.reported("blessings").events = `Focus ${focus?.stacks ?? 0}, Agility ${agility?.stacks ?? 0}: ${fromZero.length ? `${fromZero.join("; ")}; ` : ""}${held}${ctx.prebuilt ? "the rest full at engagement (prebuilt), " : "from zero, "}each gain a layer on its own timer (the oldest out at the cap; SS14 client, blessing-layer-timers)`;
+  if (any) ctx.reported("blessings").events = `Focus ${focus?.stacks ?? 0}, Agility ${agility?.stacks ?? 0}: ${fromZero.length ? `${fromZero.join("; ")}; ` : ""}${held}${ctx.prebuilt ? "the rest full at engagement (prebuilt), " : "from zero, "}each gain renews every stack held for its full duration (SS14 client; open question blessing-layer-timers)`;
 }
 
 /**
- * A Blessing held at engagement (prebuiltSelfBuffs), layered: its stacks all ending at its duration, as built just before engaging; a periodic gain
- * (every T s) that cannot hold the max (T × max > duration) starts on the layers its gains leave at engagement instead, the steady pattern
- * (gains at −T, −2T, … still running), so the opening does not hold more than the gain can.
+ * A Blessing held at engagement (prebuiltSelfBuffs): the stacks the planner holds, for its full duration, as built just before engaging. Gains all
+ * timed and too far apart to hold the max (a gap as long as the duration) leave what their steady pattern holds at t = 0 instead. A Blessing a skill
+ * of yours spends all at once (`spent`: Thea's God's Boon, theaGodsBoonLayer) starts at what it held before the spend, not at the cycle's average.
  */
-export function prebuiltBlessing(buff, entry, seconds, everySeconds = 0) {
-  const max = entry.maxStacks ?? entry.stacks;
-  if (!(everySeconds > 0) || !(everySeconds * max > seconds) || !Number.isFinite(seconds)) return { buff, stacks: entry.stacks, seconds, layered: true };
-  const layers = [];
-  for (let k = 1; k * everySeconds < seconds - 1e-9 && layers.length < max; k += 1) layers.push({ seconds: seconds - k * everySeconds, stacks: 1 });
-  return { buff, stacks: layers.length, seconds, layered: true, layers };
+export function prebuiltBlessing(buff, entry, seconds, { spent = false } = {}) {
+  const layers = entry.layers;
+  if (layers?.reading === "periodic" && layers.mean < layers.maxStacks) {
+    const state = refreshLayerPattern(layers.streams, seconds, layers.maxStacks).stateAt(-1e-6);
+    return { buff, stacks: state.stacks, seconds: state.secondsLeft, refresh: true };
+  }
+  return { buff, stacks: (spent ? entry.heldBeforeConsumption : null) ?? entry.stacks, seconds, refresh: true };
 }
 
 // An on-target Blessing (onTargetBlessing): src/tick-ledger.js puts its Reap gain on the loop's Reaps, or holds it when nothing can build it.
@@ -1045,8 +1052,9 @@ export function numbedLayer(ctx) {
     if (source.kind === "gated") {
       // Node 347 behind its own gate (True Body: gate 206 on whole frames, ready at engagement), on that skill's own hits only.
       const effect = { kind: "chance", key: `numbed:gate:${source.setupKey}`, probability: 1, gate: { fixedSeconds: source.gateSeconds }, effects: [collect(source.layers)] };
-      for (const target of ctx.targets) if (target.hit?.setupKey === source.setupKey) target.onHit.push(effect);
-      notes.push(`${source.label}: ${source.layers} layer(s) on its hit once every ${Math.round(source.gateSeconds * 1e4) / 1e4} s`);
+      // (`anyHit`: Thunderous Blow's buff on you, any of your hits.)
+      for (const target of ctx.targets) if (source.anyHit || target.hit?.setupKey === source.setupKey) target.onHit.push(effect);
+      notes.push(`${source.label}: ${source.layers} layer(s) on ${source.anyHit ? "any hit of yours" : "its hit"} once every ${Math.round(source.gateSeconds * 1e4) / 1e4} s`);
     } else if (source.kind === "periodic") {
       // The revived family: every N Lightning hits, behind its Interval, M + N layers.
       if (!(lightningHits > 0) || !(source.groupsPerSecond > 0)) continue;
@@ -1325,13 +1333,12 @@ export function timedLayer(ctx) {
   if (!timed?.parts?.length) return;
   const effects = (ctx.planner.lineEffects?.combat?.timedEffects || []).filter((effect) => effect.active && effect.parts?.length);
   const EPS = 1e-9;
-  const factorOf = (part, time) => { let index = 0; while (index + 1 < part.edges.length && part.edges[index + 1] <= time + EPS) index += 1; return part.factors[index]; };
   const seriesFactor = (share) => {
     const reaching = timed.parts.filter((part) => (!part.keys || part.keys.includes(share.key)) && (part.reach === "hit" ? share.hit : part.reach === "dot" ? !share.hit : true));
     if (!reaching.length) return null;
     const types = Object.entries(share.types || {}).filter(([, value]) => value > 0), rest = Math.max(0, 1 - types.reduce((sum, [, value]) => sum + value, 0));
-    const product = (type, time) => reaching.filter((part) => !part.type || part.type === type || (part.type === "Elemental" && ["Fire", "Cold", "Lightning"].includes(type))).reduce((factor, part) => factor * factorOf(part, time), 1);
-    return (time) => types.reduce((sum, [type, value]) => sum + value * product(type, time), 0) + rest * product(null, time);
+    const product = (type, time, world) => reaching.filter((part) => !part.type || part.type === type || (part.type === "Elemental" && ["Fire", "Cold", "Lightning"].includes(type))).reduce((factor, part) => factor * recountPartFactor(part, time, world), 1);
+    return (time, world) => types.reduce((sum, [type, value]) => sum + value * product(type, time, world), 0) + rest * product(null, time, world);
   };
   const reachesShare = (part, share) => (!part.keys || part.keys.includes(share.key)) && (part.reach === "hit" ? share.hit : part.reach === "dot" ? !share.hit : true);
   const names = [];
@@ -1345,10 +1352,31 @@ export function timedLayer(ctx) {
     // there is nothing left to time here.
     if (own.length && own.length >= timed.parts.filter((part) => reachesShare(part, share)).length) continue;
     const live = own.length ? (time) => sourceFactorAt(own, share, time, partFactorAt) : () => 1;
-    target.modifiers.push({ source: "Timed effects", text: `the recount's timed series on ${target.hit.name}${own.length ? ", without the effects live on this hit" : ""}`, liveKey: "timed", layer: "additional", steadyAmount: 0, amount: (world) => (series(world.frame * FRAME_SECONDS) / live(world.frame * FRAME_SECONDS) - 1) * 100 });
+    target.modifiers.push({ source: "Timed effects", text: `the recount's timed series on ${target.hit.name}${own.length ? ", without the effects live on this hit" : ""}`, liveKey: "timed", layer: "additional", steadyAmount: 0, amount: (world) => (series(world.frame * FRAME_SECONDS, world) / live(world.frame * FRAME_SECONDS) - 1) * 100 });
     names.push(target.hit.name);
   }
   if (names.length) ctx.reported("timed").events = `each pact, kismet, Empower and hero timed part at its schedule's level on this tick (src/timed-effects.js), the recount's own series, on ${names.join(", ")}`;
+}
+
+// Repentance from 0 (src/repentance.js; gained only from the dummy): its additional Erosion Damage line on the hits, at its series' level, on every part
+// that holds it and on the Deterioration of those hits (a part of its own, computed from the same Erosion: src/tick-ledger.js), where the recount's
+// series weighs a hit by its parts' damage types and leaves Deterioration out of the weights. The DoTs keep the series, fixed at each application.
+export function repentanceLayer(ctx) {
+  if (!ctx.isLive("timed")) return;
+  const effect = (ctx.planner.lineEffects?.combat?.timedEffects || []).find((item) => item.id === "repentance" && item.active && item.parts?.length);
+  if (!effect) return;
+  const part = effect.parts[0];
+  for (const target of ctx.targets) {
+    // Read off the parts: the hit's own ledger lists its primary part's lines only, and the primary part need not be Erosion.
+    const held = target.parts.flatMap((item) => { const component = target.componentOf(item); const line = component && [...(component.additional || []), ...(component.combatAdditional || [])].find((entry) => entry.source === effect.source); return line ? [{ key: item.key, line }] : []; });
+    if (!held.length) continue;
+    const line = { layer: "additional", source: held[0].line.source, text: held[0].line.text, value: held[0].line.value, liveKey: "timed" };
+    target.claim("timed", (entry) => entry.source === line.source && entry.layer === "additional").length || target.takeOut(line);
+    const deterioration = target.parts.filter((item) => !target.componentOf(item) && /^deterioration\b/.test(String(item.key)));
+    for (const item of deterioration) item.base /= 1 + line.value / 100;
+    target.addModifier(line, { parts: [...held.map((item) => item.key), ...deterioration.map((item) => item.key)], layer: "additional", steadyAmount: line.value, amount: (world) => line.value * scheduleLevelAt(part.schedule, world.frame * FRAME_SECONDS) });
+    target.timedIds.add(effect.id);
+  }
 }
 
 // Follower casts: one action per damage source at the planner's cadence, first cast ended at its use time. Strikes spread over the area's
@@ -1447,26 +1475,27 @@ export function trueFlameLayer(ctx) {
     const buff = entry.name.toLowerCase(), cycle = entry.consumptionCycle, max = cycle.maxStacks ?? entry.maxStacks;
     target.after.push({ kind: "consume", buff, stacks: 1e9 });
     const refill = cycle.fills ? max : cycle.refill ?? 0;
-    if (refill > 0) target.after.push({ kind: "buff", buff, seconds: Infinity, stacks: refill, maxStacks: max, layered: true });
+    if (refill > 0) target.after.push({ kind: "buff", buff, seconds: Infinity, stacks: refill, maxStacks: max, refresh: true });
     // Other gains between casts at their rate (a timed line, an Elixir cast): one stack per 1 ÷ rate s.
-    if (cycle.gainPerSecond > 0 && !cycle.fills && ctx.first(`trueFlameGain:${buff}`)) ctx.periodics.push({ key: `trueFlameGain:${buff}`, actor: "player", label: `${entry.name} Blessing gains between True Flame casts`, intervalSeconds: 1 / cycle.gainPerSecond, effects: [{ kind: "buff", buff, seconds: Infinity, stacks: 1, maxStacks: max, layered: true }] });
-    if (ctx.prebuilt && buff === "tenacity" && ctx.first("tenacityStart")) ctx.initialBuffs.push({ buff, stacks: cycle.held ?? entry.stacks, seconds: Infinity, layered: true });
+    if (cycle.gainPerSecond > 0 && !cycle.fills && ctx.first(`trueFlameGain:${buff}`)) ctx.periodics.push({ key: `trueFlameGain:${buff}`, actor: "player", label: `${entry.name} Blessing gains between True Flame casts`, intervalSeconds: 1 / cycle.gainPerSecond, effects: [{ kind: "buff", buff, seconds: Infinity, stacks: 1, maxStacks: max, refresh: true }] });
+    if (ctx.prebuilt && buff === "tenacity" && ctx.first("tenacityStart")) ctx.initialBuffs.push({ buff, stacks: cycle.held ?? entry.stacks, seconds: Infinity, refresh: true });
   }
   ctx.reported("trueFlame").events = `each cast reads Focus ${focus.consumptionCycle.held} and Tenacity ${tenacity.consumptionCycle.held} (the planner's held stacks), removes them all and grants ${focus.consumptionCycle.refill} / ${tenacity.consumptionCycle.refill} back (${Math.round(focus.consumptionCycle.cooldownRecoveryPercent * 100) / 100}% Cooldown Recovery Speed)`;
 }
 
-// Thea – Wisdom of The Gods: God's Boon consumes every Focus layer (Split 349699) on the loop when another gain source refills them at a
-// measured rate (src/thea-traits.js godsBoonCycle eventRefill: Magister's Focus per Spell Burst activation). The planner's sustained figure
-// holds the cycle's average; the loop's own Focus gains (blessingLayer's periodics) refill the layers after each God's Boon hit, so the dips
-// land where they are (4 T Thea audit G7, 2026-11-23; before, nothing on the loop consumed Focus and it sat at max). The cycle-only case keeps
-// its timed steps (src/thea-traits.js "theaFocus") and adds nothing here.
+// Thea – Wisdom of The Gods: God's Boon consumes every Focus stack (Split 349699) on the loop whenever the planner's cycle times the refill
+// (src/thea-traits.js godsBoonCycle: her own gain every 6 s, with or without another source at a measured rate, Magister's Focus per Spell Burst
+// activation). The planner's sustained figure holds the cycle's average; the loop's own Focus gains (blessingLayer's timed gains) refill the stacks
+// after each God's Boon hit, so the dips land where they are (4 T Thea audit G7, 2026-11-23). A source with no rate holds Focus at its max
+// (`instantRefill`): nothing is spent here then.
+const godsBoonSpendsFocus = (planner) => { const cycle = planner.lineEffects?.state?.thea?.wisdom?.cycle; return Boolean(cycle) && !cycle.instantRefill; };
 export function theaGodsBoonLayer(ctx) {
   const cycle = ctx.planner.lineEffects?.state?.thea?.wisdom?.cycle;
-  if (!cycle?.eventRefill || !ctx.isLive("blessings")) return;
+  if (!godsBoonSpendsFocus(ctx.planner) || !ctx.isLive("blessings")) return;
   const target = ctx.targets.find((item) => item.hit.name === "God's Boon" && item.hit.rate?.usesPerSecond > 0);
   if (!target) return;
   target.after.push({ kind: "consume", buff: "focus", stacks: 1e9 });
-  ctx.reported("blessings").godsBoon = `God's Boon's hit consumes every Focus layer (every ${cycle.periodSeconds} s); the Focus gains refill them`;
+  ctx.reported("blessings").godsBoon = `God's Boon's hit consumes every Focus stack (every ${cycle.periodSeconds} s); the Focus gains refill them`;
 }
 
 // Another unit's Ignite on the dummy (10 T Barrier Burst triage L1, 2026-11-18). "+X% Ignite Chance against enemies that haven't been Ignited"
@@ -1681,7 +1710,7 @@ export function ignitedInfiltrationLayer(ctx) {
 }
 
 /** The general builders in their order; the Youga program interleaves its own among them (src/tick-youga-layers.js). */
-export const GENERAL_ORDER = Object.freeze([aimLayer, swiftBoltLayer, spellAggressionLayer, periodicBurstLayer, blessingLayer, theaGodsBoonLayer, triggerBusLayer, skillAreaScheduleLayer, trueFlameLayer, tidewellLayer, consumedRecentlyLayer, paralysisLayer, frailLayer, frostbiteLayer, numbedLayer, curseLayer, ailmentTypeLayer, markLayer, penetrationLayer, incisiveLayer, othersIgniteLayer, afflictionFireLayer, ignitedPenetrationLayer, ignitedInfiltrationLayer, timedLayer, followerProgram]);
+export const GENERAL_ORDER = Object.freeze([repentanceLayer, aimLayer, swiftBoltLayer, spellAggressionLayer, periodicBurstLayer, blessingLayer, theaGodsBoonLayer, triggerBusLayer, skillAreaScheduleLayer, trueFlameLayer, tidewellLayer, consumedRecentlyLayer, paralysisLayer, frailLayer, frostbiteLayer, numbedLayer, curseLayer, ailmentTypeLayer, markLayer, penetrationLayer, incisiveLayer, othersIgniteLayer, afflictionFireLayer, ignitedPenetrationLayer, ignitedInfiltrationLayer, timedLayer, followerProgram]);
 
 /** What stays held on purpose on any build, with why. */
 export function generalHeldLayers(ctx) {

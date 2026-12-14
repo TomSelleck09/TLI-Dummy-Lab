@@ -39,7 +39,9 @@ import { folkloreRingModifier, folkloreRingOptionFromModifiers } from "./legenda
 import { escapeHtml } from "./html.js"; import { normalizePercentageText } from "./percentage-text.js"; import { traitKeywordTextHtml, traitKeywordDetailsHtml, traitGrantNoteHtml } from "./trait-keyword-markup.js";
 import { isRenameKey, resolveBuildRename } from "./build-tab-rename.js";
 import { slateShortcutAction } from "./slate-shortcuts.js";
-import { qolHelpButton, qolHelpTooltipHtml } from "./qol-help.js";
+import { qolHelpButton, qolHelpTooltipHtml, touchHelpTooltipHtml } from "./qol-help.js";
+import { HOLD_MOVE_PX, HOLD_MS, contextMenuDecision, createHoldGesture, namesMouse, withoutMouseHints } from "./touch-gestures.js";
+import { createTouchSheet, rememberTouchHint, tapInfoTarget, touchActionFor, touchHintMarkup, touchHintSeen } from "./touch-sheet.js";
 import { followerPanelMarkup, tooltipHeadIcon, followerPickerMarkup, followerSkillTooltipHtml, followerTooltipHtml, followerTooltipRarity, followerSkillSelectorView, followerSelectorEntries, followerSelectorInitialIndex, pickFollower, setFollowerSkill, followerSkillDraft, applyFollowerSkillDraft, followerDraftWithTier, followerDraftWithAffix, readHeroPanelTab, writeHeroPanelTab, followerOverviewMarkup } from "./follower-panel.js";
 import { followerById, followerRarityById } from "./follower-model.js";
 import { maxActiveDivinityKey, resolveTalentCandidate } from "./candidate-sources.js";
@@ -158,8 +160,10 @@ import { legendaryCardEditState, legendaryCardLineEdit, legendaryItemFromCardEdi
 import { legendaryMatchesSearch } from "./legendary-search.js";
 import { AEMBER_MAX_LINES, AEMBER_SOURCE, FIRST_AEMBER_ID, aemberPool, aemberTransformTargets, canAddAemberLine, craftTransformedAember, isAemberItem, isFirstAember, isTransformedAember, legendaryGameBase } from "./first-aember.js";
 import { installPageScale, pageZoom, toPagePx } from "./page-scale.js";
-import { currentLanguage, displayGameLine, displayGameTemplate, displayGameText, gameSearchText, searchableText, withEnglishGameText, initLanguage, onGameTextLoaded, onLanguageChange, setLanguage, t, tParts } from "./i18n.js";
+import { LANGUAGES, currentLanguage, displayGameLine, displayGameTemplate, displayGameText, gameSearchText, searchableText, withEnglishGameText, initLanguage, onGameTextLoaded, onLanguageChange, setLanguage, t, tParts } from "./i18n.js";
 import { applyStaticText, captureStaticText, languageSelectorMarkup } from "./i18n-dom.js";
+import { PHONE_MENU, PHONE_QUERY, fitPhoneFigures, phoneMenuMarkup, readPhoneStatsOpen, tabScrollTop, writePhoneStatsOpen } from "./phone-shell.js";
+import { installPhoneDialogs } from "./phone-dialogs.js";
 import { installTooltipAnchorWatch } from "./tooltip-anchor-watch.js";
 import { installTooltipWheelScroll } from "./tooltip-wheel.js";
 import { affixSearchMatches, affixSearchTokens, chooseTierForValue, rangeContains } from "./affix-editor-input.js";
@@ -196,6 +200,35 @@ initLanguage({ navigator: globalThis.navigator, storage: (() => { try { return g
 captureStaticText(globalThis.document?.body);
 globalThis.document?.querySelector(".site-header .header-actions")?.insertAdjacentHTML("beforeend", languageSelectorMarkup());
 applyStaticText();
+// The phone layout's shell (user request 2026-12-12; src/phone-shell.js, shown by src/mobile.css at 760 px and less): one header menu
+// whose rows click the planner's own buttons, and the open build's name in the header instead of the tab row.
+const phoneQuery = globalThis.matchMedia?.(PHONE_QUERY) || null;
+const phoneLayout = () => Boolean(phoneQuery?.matches);
+function renderPhoneMenu() {
+  const header = document.querySelector(".site-header");
+  header?.querySelector(".phone-menu-wrap")?.remove();
+  header?.insertAdjacentHTML("beforeend", phoneMenuMarkup({ t, languages: LANGUAGES, lang: currentLanguage(), icon: (target) => document.querySelector(target)?.querySelector("svg")?.outerHTML || "" }));
+}
+renderPhoneMenu();
+function placeBuildName() {
+  const name = document.querySelector(".tab-row-build"), tab = name?.querySelector(".loadout-tab");
+  if (!tab) return;
+  if (phoneLayout()) { document.querySelector(".site-header .header-left").append(name); tab.setAttribute("role", "button"); }
+  else if (!name.parentElement.matches(".section-tab-row")) { document.querySelector(".section-tab-row").prepend(name); tab.removeAttribute("role"); }
+}
+placeBuildName();
+phoneQuery?.addEventListener("change", () => { closeHeaderMenus(); placeBuildName(); keepActiveSectionTabInView(); });
+document.querySelector(".site-header")?.addEventListener("click", (event) => {
+  const row = event.target.closest("[data-phone-menu-row]");
+  if (row) {
+    // The button has the focus before the row's job starts, so a dialog it opens gives it back on closing.
+    closeHeaderMenus();
+    document.querySelector(".phone-menu-button").focus({ preventScroll: true });
+    document.querySelector(PHONE_MENU[row.dataset.phoneMenuRow].target)?.click();
+  } else if (event.target.closest(".phone-menu-cover")) closeHeaderMenus(); // its own listener: iOS sends a plain element's tap no further
+  else if (phoneLayout() && event.target.closest(".loadout-tab:not(.renaming)")) openBuildsFromName();
+});
+function openBuildsFromName() { document.querySelector('.header-actions [data-view="builds"]').click(); }
 
 function upgradeExistingCorrodedItems(state) {
   const capturedById=new Map(selenaScorchingBeamGearSs13.items.map((item)=>[`captured-${item.slot}`,item]));
@@ -536,7 +569,7 @@ function openSearchableSelect(select,initialQuery=""){
     : `<input type="search" aria-label="${t("Search options")}" placeholder="${t("Type to search…")}" value="${escapeHtml(initialQuery)}"><div id="select-search-results"></div>`;
   const popoverHost=select.closest("dialog")||document.body; popoverHost.append(popover);
   if(typeof popover.showPopover==="function"){ popover.setAttribute("popover","manual"); popover.showPopover(); }
-  renderSearchableSelectResults(initialQuery); const input=popover.querySelector("input"), results=popover.querySelector("#select-search-results"); results.style.maxHeight=`${Math.max(70,toPagePx(availableHeight)-(revivedAffix?112:58))}px`; input.focus(); input.setSelectionRange(input.value.length,input.value.length);
+  renderSearchableSelectResults(initialQuery); const input=popover.querySelector("input"), results=popover.querySelector("#select-search-results"); results.style.maxHeight=`${Math.max(70,toPagePx(availableHeight)-(revivedAffix?112:58))}px`; if(phoneTouch())return; input.focus(); input.setSelectionRange(input.value.length,input.value.length);
 }
 // A pool choice written into its select: the one option carrying the choice (the slate crafter's panel writes the same, src: slate crafter).
 function applySlateAffixChoice(select,choice){
@@ -659,10 +692,26 @@ const deferredRenders = new Map();
 function scheduleCandidateRender() {
   pendingCandidateRender = true;
   if (candidateRenderTimer !== null) return;
-  candidateRenderTimer = setTimeout(() => {
+  const run = () => {
     candidateRenderTimer = null;
-    if (pendingCandidateRender || deferredRenders.size) renderCandidateViewsNow();
-  }, 0);
+    try { if (pendingCandidateRender || deferredRenders.size) renderCandidateViewsNow(); }
+    finally { setStatsBusy(false); }
+  };
+  // A phone takes noticeably longer to calculate: its stats card says so, which needs one paint before the calculation holds the page.
+  if (phoneLayout() && renderWouldCalculate()) { setStatsBusy(true); candidateRenderTimer = afterNextPaint(run); }
+  else candidateRenderTimer = setTimeout(run, 0);
+}
+function setStatsBusy(busy) {
+  const card = document.getElementById("stats-sidebar");
+  card?.classList.toggle("stats-busy", busy);
+  if (busy) card?.setAttribute("aria-busy", "true"); else card?.removeAttribute("aria-busy");
+}
+// Runs `task` once the next frame is painted, or after 150 ms where none is (a hidden page).
+function afterNextPaint(task) {
+  let done = false;
+  const once = () => { if (!done) { done = true; task(); } };
+  requestAnimationFrame(() => setTimeout(once, 0));
+  return setTimeout(once, 150);
 }
 const renderWouldCalculate = () => coalesceRenders && !calculationsPaused && !renderPassPlanner && !flushingDeferredRenders && cachedPlanner.peek(capturePlannerState()) === undefined;
 function deferredRender(name, renderView) {
@@ -1107,10 +1156,29 @@ function renderStatsSidebar() {
   sidebarSkillName = sidebarModel.skillName || "";
   sidebarDamageView = sidebarModel;
   try { sidebarKillTimeView = sidebarModel.options.length ? sidebarKillTime(planner, { ...sidebarKillTimeInputs(planner, sidebarModel), prefs: killTimePrefs }) : null; } catch { sidebarKillTimeView = null; }
+  const moreFocused = document.activeElement?.matches?.("[data-phone-stats-toggle]");
   sidebar.innerHTML = statsSidebarMarkup(sidebarModel, format, escapeHtml, (name) => artwork(tliArt.skills[name], "", "skill-glyph sidebar-skill-icon"), sidebarKillTimeView);
   for (const details of sidebar.querySelectorAll("details[data-sidebar-section]")) if (sidebarClosedSections.has(details.dataset.sidebarSection)) details.open = false;
+  sidebar.querySelector(".killtime-head")?.setAttribute("data-phone-label", t("Kill time"));
+  showPhoneStats();
+  if (moreFocused) sidebar.querySelector("[data-phone-stats-toggle]")?.focus({ preventScroll: true });
   fitSidebarSpacing(sidebar);
 }
+// On a phone the sidebar is one compact card (src/mobile.css): the skill, Sustained and the 60 s average, with the rest behind "More
+// stats". Open or closed is this viewer's choice and sits on the card itself, so a new calculation keeps it.
+let phoneStatsOpen = readPhoneStatsOpen(killTimeStorage);
+function showPhoneStats() {
+  const card = $("#stats-sidebar");
+  card.classList.toggle("stats-open", phoneStatsOpen);
+  card.querySelector("[data-phone-stats-toggle]")?.setAttribute("aria-expanded", String(phoneStatsOpen));
+  fitPhoneFigures(card, phoneLayout());
+}
+$("#stats-sidebar").addEventListener("click", (event) => {
+  if (!event.target.closest("[data-phone-stats-toggle]")) return;
+  phoneStatsOpen = !phoneStatsOpen;
+  writePhoneStatsOpen(killTimeStorage, phoneStatsOpen);
+  showPhoneStats();
+});
 // Main skill picker (src/stats-sidebar.js sidebarSkillPickerMarkup): a button with aria-haspopup=listbox; the list takes the focus
 // while open (arrow keys / Home / End move, Enter or Space picks, Esc or Tab closes). The choice is the stat sheet's skill choice.
 function sidebarSkillList() { return $("#sidebar-skill-list"); }
@@ -1152,7 +1220,7 @@ function pickSidebarSkill(value) {
 }
 // The sidebar's rows take its spare height: refit when it shows again, the window changes or a section opens or closes.
 $("#stats-sidebar").addEventListener("toggle", () => fitSidebarSpacing($("#stats-sidebar")), true);
-if (typeof ResizeObserver === "function") new ResizeObserver(() => fitSidebarSpacing($("#stats-sidebar"))).observe($("#stats-sidebar"));
+if (typeof ResizeObserver === "function") new ResizeObserver(() => { fitSidebarSpacing($("#stats-sidebar")); fitPhoneFigures($("#stats-sidebar"), phoneLayout()); }).observe($("#stats-sidebar"));
 $("#stats-sidebar").addEventListener("click", (event) => {
   const option = event.target.closest("#sidebar-skill-list [role=option]");
   if (option) { pickSidebarSkill(option.dataset.sidebarSkillValue); return; }
@@ -1308,7 +1376,7 @@ function activateSectionTab(tab, { focus = false, remember = true, scroll = true
 }
 function activateWorkspaceView(viewName, { scroll = true, remember = true, tab } = {}) {
   if(calculationsPaused||!loadBuildLibrary().builds.length){ viewName="builds"; tab="notes"; }
-  const previousTab = activeSectionTab, previousAreas = JSON.stringify(areasForPage(activeWorkspaceView));
+  const previousTab = activeSectionTab, previousScroll = window.scrollY, previousAreas = JSON.stringify(areasForPage(activeWorkspaceView));
   activeSectionTab = tab && SECTION_TAB_VIEW[tab] === viewName ? tab : VIEW_SECTION_TAB[viewName] || "talents";
   if (activeSectionTab !== "notes") lastBuildTab = activeSectionTab;
   else if (!lastBuildTab) lastBuildTab = [readStoredSectionTab()].find((value) => value && value !== "notes") || "overview";
@@ -1341,7 +1409,7 @@ function activateWorkspaceView(viewName, { scroll = true, remember = true, tab }
   }
   // After the render: it measures the tab row, which would otherwise lay out the panel's old content first.
   keepActiveSectionTabInView();
-  if (scroll && previousTab !== activeSectionTab) window.scrollTo({ top: 0, behavior: "auto" });
+  if (scroll && previousTab !== activeSectionTab) window.scrollTo({ top: tabScrollTop({ phone: phoneLayout(), scrollY: previousScroll, headerHeight: document.querySelector(".site-header").offsetHeight, builds: activeSectionTab === "notes" }), behavior: "auto" });
   if (remember) { saveWorkspaceLocation(); try { localStorage.setItem(SECTION_TAB_KEY, activeSectionTab); } catch {} }
   document.querySelectorAll('.site-header [data-view="builds"]').forEach((button) => { const on = activeSectionTab === "notes"; button.classList.toggle("active", on); if (on) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current"); });
   // Entering the Builds page from a build tab adds a history entry, so browser Back returns to that tab.
@@ -1355,7 +1423,8 @@ function keepActiveSectionTabInView() {
   if (!nav || !button) return;
   if (nav.scrollWidth > nav.clientWidth) {
   const left = button.offsetLeft - nav.offsetLeft, right = left + button.offsetWidth;
-  if (left < nav.scrollLeft) nav.scrollLeft = left;
+  if (phoneLayout()) nav.scrollLeft = left - (nav.clientWidth - button.offsetWidth) / 2; // in the middle, clear of both edge fades
+  else if (left < nav.scrollLeft) nav.scrollLeft = left;
   else if (right > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = right - nav.clientWidth;
   }
   markHiddenSectionTabs();
@@ -1456,12 +1525,13 @@ onLanguageChange(() => {
   applyStaticText();
   const selector = document.querySelector(".site-header .language-selector");
   if (selector) selector.outerHTML = languageSelectorMarkup();
+  renderPhoneMenu();
   renderCandidateViewsNow();
   if (activeWorkspaceView !== "builds") renderBuilds();
   markHiddenSectionTabs(); keepActiveSectionTabInView();
   const sidebar = $("#stats-sidebar"); if (sidebar) sidebar.scrollTop = sidebarScroll;
   window.scrollTo(scrollX, scrollY);
-  document.querySelector('[data-header-menu="language-menu"]')?.focus();
+  document.querySelector(phoneLayout() ? ".phone-menu-button" : '[data-header-menu="language-menu"]')?.focus();
 });
 
 // The Chinese game text table loads lazily (src/i18n.js loadGameText): when it arrives, the open view re-renders the same way.
@@ -2474,7 +2544,7 @@ function renderHeroMemoryInventory(){
   const equipped=plannerState.hero.equippedMemoryIds||{};
   const baseMode=activeHeroMemoryTier==="base",requiredType=equippedBaseTraitSlot(plannerState.hero)?.memoryType?.replace(/^Memory of /,"")||"";
   $("#hero-memory-title").textContent=baseMode?t("Hero Memories · Base Trait Slot"):t("Hero Memories"); $("#hero-memory-selector")?.classList.remove("memory-crafting"); setDialogHelp("#hero-memory-selector",null);
-  $("#hero-memory-content").innerHTML=`<div class="hero-memory-inventory"><div class="hero-memory-list">${baseMode?`<p class="hero-memory-slot-hint">${escapeHtml(t("This slot accepts {type}. Right-click any memory to equip it in an open compatible slot.",{type:displayGameText("memory",`Memory of ${requiredType}`)}))}</p>`:""}${inventory.length?inventory.map((memory)=>{const tier=Object.keys(equipped).find((key)=>equipped[key]===memory.id),baseEquipped=plannerState.hero.baseTraitMemoryId===memory.id,compatible=canEquipBaseTraitMemory(memory),disabled=baseMode?!compatible&&!baseEquipped:!tier&&otherEquippedRevivedMemory(memory),available=tier||baseEquipped||openHeroMemorySlot(memory,baseMode),lunar=!tier&&!baseMode&&lunarPhaseMismatch(memory);return `<article class="hero-memory-item memory-rarity-${escapeHtml(memory.rarity)} ${available&&!lunar?"":"incompatible"}" data-memory-inventory-id="${escapeHtml(memory.id)}"><img src="${heroMemoryIcon(memory.type)}" alt=""><div><strong>${gameName("memory",memory.name)}</strong><small>${gameName("memory",memory.type)} · ${escapeHtml(memoryRarityLabel(memory.rarity))}${tier?` · ${t("Equipped at Lv.{level}",{level:tier.match(/level(\d+)$/)?.[1]})}`:""}${baseEquipped?` · ${t("Base trait slot")}`:""}</small></div><button type="button" ${baseMode?`data-equip-base-memory="${escapeHtml(memory.id)}" ${disabled?`disabled title="${escapeHtml(t("Only a matching, unequipped memory fits this base trait slot"))}"`:""}`:`data-equip-crafted-memory="${escapeHtml(memory.id)}" ${lunar?`title="${escapeHtml(lunarPhaseRefusal(lunar))}" `:""}${disabled?`disabled title="${escapeHtml(t("Only one revived memory can be equipped"))}"`:""}`}>${t(baseMode?baseEquipped?"Unequip":compatible?"Equip":"Unavailable":tier?"Unequip":"Equip")}</button><button type="button" data-copy-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Copy"))} ${gameName("memory",memory.name)}">${t("Copy")}</button><button type="button" data-edit-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Edit"))} ${gameName("memory",memory.name)}">✎</button><button type="button" data-delete-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Delete"))} ${gameName("memory",memory.name)}">×</button></article>`;}).join(""):`<div class="hero-memory-empty">${t("No memories crafted yet")}<br><button type="button" class="button" data-craft-hero-memory>${t("Craft your first Memory")}</button></div>`}</div><div class="hero-memory-inventory-footer">${baseMode?plannerState.hero.baseTraitMemoryId?`<button type="button" class="button button-secondary" data-clear-base-memory>${t("Unequip slot")}</button>`:"":plannerState.hero.memories?.[activeHeroMemoryTier]?`<button type="button" class="button button-secondary" data-clear-hero-memory>${t("Unequip slot")}</button>`:""}<button type="button" class="button" data-craft-hero-memory>${t("Craft Memory")}</button></div></div>`;
+  $("#hero-memory-content").innerHTML=`<div class="hero-memory-inventory"><div class="hero-memory-list">${baseMode?`<p class="hero-memory-slot-hint">${escapeHtml(t(touchDevice()?"This slot accepts {type}. Press and hold any memory to equip it in an open compatible slot.":"This slot accepts {type}. Right-click any memory to equip it in an open compatible slot.",{type:displayGameText("memory",`Memory of ${requiredType}`)}))}</p>`:""}${inventory.length?inventory.map((memory)=>{const tier=Object.keys(equipped).find((key)=>equipped[key]===memory.id),baseEquipped=plannerState.hero.baseTraitMemoryId===memory.id,compatible=canEquipBaseTraitMemory(memory),disabled=baseMode?!compatible&&!baseEquipped:!tier&&otherEquippedRevivedMemory(memory),available=tier||baseEquipped||openHeroMemorySlot(memory,baseMode),lunar=!tier&&!baseMode&&lunarPhaseMismatch(memory);return `<article class="hero-memory-item memory-rarity-${escapeHtml(memory.rarity)} ${available&&!lunar?"":"incompatible"}" data-memory-inventory-id="${escapeHtml(memory.id)}"><img src="${heroMemoryIcon(memory.type)}" alt=""><div><strong>${gameName("memory",memory.name)}</strong><small>${gameName("memory",memory.type)} · ${escapeHtml(memoryRarityLabel(memory.rarity))}${tier?` · ${t("Equipped at Lv.{level}",{level:tier.match(/level(\d+)$/)?.[1]})}`:""}${baseEquipped?` · ${t("Base trait slot")}`:""}</small></div><button type="button" ${baseMode?`data-equip-base-memory="${escapeHtml(memory.id)}" ${disabled?`disabled title="${escapeHtml(t("Only a matching, unequipped memory fits this base trait slot"))}"`:""}`:`data-equip-crafted-memory="${escapeHtml(memory.id)}" ${lunar?`title="${escapeHtml(lunarPhaseRefusal(lunar))}" `:""}${disabled?`disabled title="${escapeHtml(t("Only one revived memory can be equipped"))}"`:""}`}>${t(baseMode?baseEquipped?"Unequip":compatible?"Equip":"Unavailable":tier?"Unequip":"Equip")}</button><button type="button" data-copy-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Copy"))} ${gameName("memory",memory.name)}">${t("Copy")}</button><button type="button" data-edit-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Edit"))} ${gameName("memory",memory.name)}">✎</button><button type="button" data-delete-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Delete"))} ${gameName("memory",memory.name)}">×</button></article>`;}).join(""):`<div class="hero-memory-empty">${t("No memories crafted yet")}<br><button type="button" class="button" data-craft-hero-memory>${t("Craft your first Memory")}</button></div>`}</div><div class="hero-memory-inventory-footer">${baseMode?plannerState.hero.baseTraitMemoryId?`<button type="button" class="button button-secondary" data-clear-base-memory>${t("Unequip slot")}</button>`:"":plannerState.hero.memories?.[activeHeroMemoryTier]?`<button type="button" class="button button-secondary" data-clear-hero-memory>${t("Unequip slot")}</button>`:""}<button type="button" class="button" data-craft-hero-memory>${t("Craft Memory")}</button></div></div>`;
 }
 function startHeroMemoryCraft(memory=null){
   editingMemoryId=memory?.id||null; memoryCraftRow=null; memoryPanelQuery="";
@@ -2551,6 +2621,7 @@ function memoryAffixControl(group,index,value,label){
   return `<label class="memory-slot-control">${chips?`<span class="craft-tier-chips memory-tier-row" role="group">${chips}</span>`:""}${activeFlag?`<small class="affix-level-warning">Kept as saved: T${escapeHtml(String(activeTier))} ${escapeHtml(activeFlag)}</small>`:""}${controls}</label>`;
 }
 function focusMemoryRollValue(field){
+  if(phoneTouch())return;
   const input=Array.from(document.querySelectorAll('#hero-memory-content input[type="number"]')).find((element)=>element.dataset.memoryField===field||element.dataset.memoryTierValue===field);
   if(input){input.focus();input.select();}
 }
@@ -3059,12 +3130,13 @@ function aemberEditorHtml(item){ const lines=aemberEditingTexts(), pool=aemberPo
 // The dialog's First Aember state as an item: the catalog First Aember, or the glove it was turned into (with the provenance marker).
 function craftAemberItem(selected=legendaryGearSs13[selectedLegendaryIndex]){ if(!selected)return null; if(craftAemberTargetId&&selected.id===craftAemberTargetId)return {...selected,rarity:"legendary",aemberSource:AEMBER_SOURCE}; return selected.id===FIRST_AEMBER_ID?{...selected,rarity:"legendary"}:null; }
 // Craft Legendary opens (and Change returns) with the cursor in the legendary search (user request 2026-11-18).
-function focusLegendarySearch(){ $("#equipment-crafter-body [data-legendary-search]")?.focus(); }
+function focusLegendarySearch(){ if(!phoneTouch())$("#equipment-crafter-body [data-legendary-search]")?.focus(); }
 // The crafter side panel's search field takes the cursor (user request 2026-12-04, "so they can start typing right away") when a crafter
 // opens, a card row is selected, a panel tab is switched and a tick moves the selection: gear (Rare / Vorax / Legendary / graft),
 // memory, slate and prism. Never on a value box, Tab or a slider (those paths do not call it). A hidden or list-less panel (a Mod Value
 // row) has none: false, so the caller keeps its own focus. Text already there is selected, so typing replaces it; no scroll.
 function focusPanelSearch(root){
+  if(phoneTouch())return false; // the keyboard would cover the list
   const input=[...(root?.querySelectorAll?.("[data-affix-panel-search]")||[])].find((element)=>!element.disabled&&!element.closest('[hidden],[data-no-list="true"]')&&element.getClientRects().length>0);
   if(!input)return false;
   input.focus({preventScroll:true}); if(input.value)input.select(); return true;
@@ -5146,14 +5218,18 @@ function scheduleTooltipPosition(x, y) {
   });
 }
 let damageSourceTooltipHideTimer;
-function showPlannerTooltip(element, x, y) {
-  clearTimeout(damageSourceTooltipHideTimer);
-  if (!document.body.classList.contains("unified-planner") && !element.matches("[data-damage-source],[data-qol-help]") && !element.matches("[data-damage-limit],[data-kill-time]")) return;
+// The element's tooltip content in this view: undefined where the view shows none, null when the element has nothing to say.
+function tooltipContentInView(element) {
+  if (!document.body.classList.contains("unified-planner") && !element.matches("[data-damage-source],[data-qol-help]") && !element.matches("[data-damage-limit],[data-kill-time]")) return undefined;
   const previousRenderPass = renderPassPlanner;
   renderPassPlanner = currentPlanner();
-  let content;
-  try { content = plannerTooltipContent(element); }
+  try { return plannerTooltipContent(element); }
   finally { renderPassPlanner = previousRenderPass; }
+}
+function showPlannerTooltip(element, x, y) {
+  clearTimeout(damageSourceTooltipHideTimer);
+  const content = tooltipContentInView(element);
+  if (content === undefined) return;
   if(!content) return hidePlannerTooltip();
   const actionHint = element.getAttribute("title") || element.dataset.tooltipHint;
   if (element.hasAttribute("title")) {
@@ -5165,6 +5241,14 @@ function showPlannerTooltip(element, x, y) {
   // A section "?" inside a modal dialog (the Craft dialogs and their cost boxes) puts its tooltip in that dialog, above the backdrop.
   const host=(element.matches("[data-qol-help]")&&element.closest("dialog"))||element.closest("#slate-inventory,#hero-memory-selector,#follower-selector")||document.body;
   if(tooltip.parentElement!==host)host.appendChild(tooltip);
+  fillPlannerTooltip(tooltip, element, content, actionHint);
+  tooltip.setAttribute("aria-hidden", "false");
+  tooltip.classList.add("visible");
+  tooltipAnchorX=x;tooltipAnchorY=y;
+  positionPlannerTooltip(x, y);
+}
+// The look and the markup of a tooltip for `content`, on the hover tooltip or on the touch info sheet's copy of it.
+function fillPlannerTooltip(tooltip, element, content, actionHint) {
   if(content.rarity)tooltip.dataset.rarity=content.rarity;
   else delete tooltip.dataset.rarity;
   tooltip.classList.toggle("six-affix",Boolean(content.sixAffix));
@@ -5190,10 +5274,6 @@ function showPlannerTooltip(element, x, y) {
   tooltip.dataset.talentType=content.basicTalentHtml?content.talentType||element.dataset.nodeType||"micro":"";
   tooltip.innerHTML=content.qolHtml||content.basicTalentHtml||content.prismHtml||content.pactHtml||content.slateHtml||content.memoryHtml||content.html||content.skillHtml||content.traitHtml||content.scentHtml||`<strong>${escapeHtml(content.title)}</strong><span>${escapeHtml(content.body)}</span><small>${sourceSummary ? "Source breakdown · scroll for more" : "Click to edit"}</small>`;
   if (actionHint) tooltip.insertAdjacentHTML("beforeend", `<small class="planner-tooltip-action-hint">${escapeHtml(actionHint)}</small>`);
-  tooltip.setAttribute("aria-hidden", "false");
-  tooltip.classList.add("visible");
-  tooltipAnchorX=x;tooltipAnchorY=y;
-  positionPlannerTooltip(x, y);
 }
 function hidePlannerTooltip() {
   clearTimeout(damageSourceTooltipHideTimer);
@@ -5208,7 +5288,8 @@ installTooltipAnchorWatch({ getAnchor: () => tooltipAnchorElement, getTooltip: (
 // end, or with no scrollable tooltip, the page scrolls as before. The slate board's wheel rotate / flip keeps the wheel.
 installTooltipWheelScroll({ getTooltip: () => $("#planner-tooltip"), isVisible: (tooltip) => Boolean(tooltipAnchorElement) && tooltip.classList.contains("visible"), zoom: pageZoom, ignore: (event) => Boolean(event.target?.closest?.("#slate-board .slate-stage") && selectedSlateId && document.querySelector(".slate-quick-tools")) });
 function setRevivalAltDetails(visible){
-  document.body.classList.toggle("revival-alt-held",visible);
+  // The touch info sheet shows the Alt details from the start: they stay out while it is open.
+  document.body.classList.toggle("revival-alt-held",visible||touchSheet.isOpen());
   if($("#planner-tooltip").classList.contains("visible"))requestAnimationFrame(()=>positionPlannerTooltip(tooltipAnchorX,tooltipAnchorY));
 }
 window.addEventListener("keydown",(event)=>{if(event.key==="Alt")setRevivalAltDetails(true);});
@@ -5223,9 +5304,9 @@ window.addEventListener("scroll", (event) => {
 }, { passive: true, capture: true });
 
 document.addEventListener("pointerover", (event) => {
-  if (performance.now() < tooltipScrollQuietUntil) return;
+  if (event.pointerType === "touch" || performance.now() < tooltipScrollQuietUntil) return; // a finger has the info sheet (the touch model below)
   const target = event.target.closest(tooltipSelector);
-  if (target && !target.contains(event.relatedTarget) && !(event.pointerType === "touch" && target.matches("[data-qol-help]"))) showPlannerTooltip(target, event.clientX, event.clientY);
+  if (target && !target.contains(event.relatedTarget)) showPlannerTooltip(target, event.clientX, event.clientY);
 });
 document.addEventListener("pointermove", (event) => {
   if (event.target.closest("#planner-tooltip.damage-source-tooltip")) return;
@@ -5349,7 +5430,7 @@ document.addEventListener("pointermove", (event) => {
   }
   if(prismDrag&&event.pointerId===prismDrag.pointerId){
     const dx=event.clientX-prismDrag.startX,dy=event.clientY-prismDrag.startY;
-    if(!prismDrag.moved&&Math.hypot(dx,dy)>=5){prismDrag.moved=true;prismDrag.element.classList.add("prism-dragging");prismDrag.sourceNode?.classList.add("prism-source-revealed");hidePlannerTooltip();}
+    if(!prismDrag.moved&&Math.hypot(dx,dy)>=(event.pointerType==="touch"?HOLD_MOVE_PX:5)){prismDrag.moved=true;prismDrag.element.classList.add("prism-dragging");prismDrag.sourceNode?.classList.add("prism-source-revealed");hidePlannerTooltip();}
     if(prismDrag.moved){
       event.preventDefault();
       prismDrag.element.style.transform=`translate(${toPagePx(dx)}px, ${toPagePx(dy)}px)`;
@@ -5363,10 +5444,217 @@ document.addEventListener("pointermove", (event) => {
   if(slatePendingDrop)positionPendingSlate(event.clientX,event.clientY);
   if(slateDrag&&event.pointerId===slateDrag.pointerId){
     const dx=event.clientX-slateDrag.startX,dy=event.clientY-slateDrag.startY;
-    if(!slateDrag.moved&&Math.hypot(dx,dy)>=4){ slateDrag.moved=true; slateDrag.element.classList.add("dragging"); hidePlannerTooltip(); }
+    if(!slateDrag.moved&&Math.hypot(dx,dy)>=(event.pointerType==="touch"?HOLD_MOVE_PX:4)){ slateDrag.moved=true; slateDrag.element.classList.add("dragging"); hidePlannerTooltip(); }
     if(slateDrag.moved){ event.preventDefault(); slateDrag.element.style.transform=`translate(${toPagePx(dx)}px, ${toPagePx(dy)}px)`; }
   }
 });
+
+// --- Touch model (user request 2026-12-12; research/mobile-layout-2026-12-12.md "Touch model"; src/touch-gestures.js, src/touch-sheet.js) ---
+// A tap is a click; holding an element opens the info sheet: its tooltip, with a button for its right-click. Touch pointers only, at any
+// window width: mouse and pen keep the hover tooltips, the right-click and every drag.
+const coarsePointer = Boolean(window.matchMedia?.("(hover: none) and (pointer: coarse)").matches);
+let lastPointerType = "";
+const touchDevice = () => lastPointerType ? lastPointerType === "touch" : coarsePointer;
+// A finger on the phone layout: no search or number field takes the focus by itself there, or the keyboard would cover what it is for.
+const phoneTouch = () => phoneLayout() && touchDevice();
+// src/mobile.css reads the attribute (touch-action and text selection on the tiles); a mouse or pen takes it away before it presses.
+function setPointerMode(type) {
+  if (type === "touch") document.documentElement.dataset.pointer = "touch";
+  else if (document.documentElement.dataset.pointer) delete document.documentElement.dataset.pointer;
+}
+if (coarsePointer) setPointerMode("touch");
+const TOUCH_TEXT_FIELD = 'input,textarea,select,[contenteditable="true"]';
+const touchLetThrough = new WeakSet();
+const touchSheet = createTouchSheet({
+  t,
+  // The toast goes into the sheet with it: the page's own sits under the modal layer.
+  onOpen: (dialog) => { hidePlannerTooltip(); setRevivalAltDetails(false); dialog.append($("#toast")); },
+  onClose: () => { document.body.append($("#toast")); setRevivalAltDetails(false); },
+});
+// What TOUCH_ACTIONS asks of the build: the state the right-click handlers read themselves.
+const touchActionContext = {
+  // A crafter card's row says it can be removed in its own title (the rows with a right-click).
+  rowRemovable: (row) => [...row.querySelectorAll("[title]")].some((part) => part.title === t("Right-click to remove")),
+  fateUnlocked: (name) => Boolean(plannerState.pacts.fateUnlocks?.[name]),
+  kismetSlotMode: () => Boolean(plannerState.pacts.kismetSlotMode),
+  memoryEquipped: (id) => plannerState.hero.baseTraitMemoryId === id || Object.values(plannerState.hero.equippedMemoryIds || {}).includes(id),
+  memoryInSlot: (tier) => Boolean(tier === "base" ? plannerState.hero.baseTraitMemoryId : plannerState.hero.equippedMemoryIds?.[tier]),
+  slateOnBoard: (id) => equippedSlateIds.has(id) || Boolean(parkedSlates[id]),
+  talent(node) {
+    const panel = currentTalentPanel(), coordinate = node.dataset.coordinate;
+    const entry = talentDisplayNodes(panel).find((item) => item.coordinate.join(",") === coordinate);
+    return {
+      prism: Boolean(plannerState.talents.installedPrisms?.[panel.name]) && plannerState.talents.installedPrismNodes?.[panel.name] === coordinate,
+      rank: talentRanks.get(`${panel.name}:${coordinate}`) || 0,
+      max: entry?.maxRank || (entry?.effectsPerRank ? 3 : 1),
+    };
+  },
+};
+// A render may have replaced the element (and its container) while the sheet was open: its twin carries the same data attributes in the
+// container of the same id.
+function liveElement(element, homeId) {
+  if (element.isConnected) return element;
+  const home = document.getElementById(homeId);
+  const data = [...element.attributes].filter((attribute) => attribute.name.startsWith("data-") && attribute.name !== "data-tooltip-hint");
+  if (!data.length || !home) return null;
+  const twins = home.querySelectorAll(element.localName + data.map((attribute) => `[${attribute.name}="${CSS.escape(attribute.value)}"]`).join(""));
+  return twins.length === 1 ? twins[0] : null;
+}
+// The sheet's button for a right-click: the planner's own contextmenu handlers run on the element, let through the touch guard.
+function rightClickByTouch(element, homeId) {
+  const node = liveElement(element, homeId);
+  if (!node) return;
+  const box = node.getBoundingClientRect();
+  const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, view: window, button: 2, clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 });
+  touchLetThrough.add(event);
+  node.dispatchEvent(event);
+}
+// An element without a planner tooltip: its own text, and its title as the explanation.
+function plainSheetContent(element) {
+  if (!element) return null;
+  const lines = (text) => String(text || "").split("\n").map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean);
+  const body = withoutMouseHints(element.getAttribute("title") || element.dataset.tooltipHint || "");
+  const named = element.matches(".loadout-tab") ? element.querySelector("strong")?.textContent : element.innerText;
+  const title = lines(named).join(" ") || withoutMouseHints(element.getAttribute("aria-label") || "");
+  // An explanation the element's own name already gives ("Add support" on "Add support 1 to Groundshaker") is none.
+  return { title: title || body, body: title.toLowerCase().includes(body.toLowerCase()) ? "" : body };
+}
+// The shown copy drops the lines that explain the mouse ("Click to edit · Right-click to remove").
+function dropMouseHints(box) {
+  for (const line of box.querySelectorAll("footer,small,p")) {
+    const hint = line.localName !== "p" || /(?:right|left)-click|右键|左键/i.test(line.textContent);
+    if (!hint || line.closest(".qol-help-list") || (line.localName === "small" && line.childElementCount) || !namesMouse(line.textContent)) continue;
+    const kept = withoutMouseHints(line.textContent);
+    if (kept) line.textContent = kept; else line.remove();
+  }
+  for (const part of box.querySelectorAll(":scope > span:empty")) part.remove();
+}
+// What the sheet shows for `target`, or null when there is nothing to show or do.
+function touchSheetView(target) {
+  const anchor = target.closest(tooltipSelector);
+  const slatePiece = target.closest(".slate-stage .slate-piece[data-slate-id]"), slate = slatePiece && !slatePiece.closest("#overview-board") ? slatePiece : null;
+  const action = touchActionFor(target, touchActionContext);
+  let content = null, shown = anchor;
+  if (anchor?.matches("[data-qol-help]")) content = { qolHtml: touchHelpTooltipHtml(anchor.dataset.qolHelp) };
+  else if (anchor) content = tooltipContentInView(anchor) || null;
+  let hint = content && !content.qolHtml ? withoutMouseHints(anchor.getAttribute("title") || anchor.dataset.tooltipHint || "") : "";
+  if (hint && Object.values(content).some((part) => typeof part === "string" && part.includes(escapeHtml(hint)))) hint = ""; // a title that is only the name
+  if (!content) {
+    shown = action?.element || target.closest("[title],[data-tooltip-hint]");
+    content = plainSheetContent(shown);
+    if (!content || (!content.body && !action)) return null;
+  }
+  const view = { actions: [], fill(body) {
+    const box = document.createElement("div");
+    box.className = "planner-tooltip visible";
+    body.append(box);
+    fillPlannerTooltip(box, shown, content, hint);
+    dropMouseHints(box);
+    // Nothing in the sheet is read below 12 px: its copy is shown 1.25 times as large (src/mobile.css), so 9.6 px of the tooltip's own.
+    for (const part of box.querySelectorAll("*")) if (parseFloat(getComputedStyle(part).fontSize) < 9.6) part.style.fontSize = "9.6px";
+  } };
+  if (slate) view.actions.push(...touchSlateActions(slate.dataset.slateId));
+  const homeId = action?.element.parentElement?.closest("[id]")?.id || "";
+  const talentNode = action?.element.matches(".talent-node") || (anchor?.matches(".talent-node") && !anchor.closest("#overview-board")) ? target.closest(".talent-node") : null;
+  if (action) view.actions.push({ label: action.label, danger: action.danger, stays: Boolean(talentNode) && !action.danger, run: () => { rightClickByTouch(action.element, homeId); if (talentNode && !action.danger) refreshTalentSheet(talentNode.dataset.coordinate); } });
+  if (talentNode) {
+    const talent = touchActionContext.talent(talentNode), coordinate = talentNode.dataset.coordinate;
+    if (!talent.prism) {
+      view.stepper = { rank: talent.rank, max: talent.max };
+      view.step = (delta) => { changeTalentRank(coordinate, delta); refreshTalentSheet(coordinate); };
+    }
+  }
+  return view;
+}
+function refreshTalentSheet(coordinate) {
+  const node = document.querySelector(`#talent-stage .talent-node[data-coordinate="${CSS.escape(coordinate)}"]`), view = node && touchSheetView(node);
+  if (view) touchSheet.update(view); else touchSheet.close();
+}
+// Rotate and flip need a mouse during a drag: by touch they are buttons, where the slate's template allows them.
+function touchSlateActions(id) {
+  const slate = slatesForBoard().find((item) => item.id === id), rules = slate && slateTransformRules(slate);
+  if (!slate) return [];
+  const turn = (change) => () => {
+    if (transformSlate(slatesForBoard().find((item) => item.id === id), change, () => showToast("The slate does not fit that way here"))) renderSlates();
+    const piece = document.querySelector(`#slate-board .slate-piece[data-slate-id="${CSS.escape(id)}"]`), view = piece && touchSheetView(piece);
+    if (view) touchSheet.update(view); else touchSheet.close();
+  };
+  return [
+    ...(rules.rotate ? [{ label: "Rotate", stays: true, run: turn({ rotate: 1 }) }] : []),
+    ...(rules.flip ? [{ label: "Flip horizontally", stays: true, run: turn({ flip: "x" }) }, { label: "Flip vertically", stays: true, run: turn({ flip: "y" }) }] : []),
+    { label: "Edit", run: () => openSlateForEditing(id) },
+  ];
+}
+function openTouchSheet(target) {
+  const view = touchSheetView(target);
+  if (!view) return false;
+  touchSheet.open(view);
+  dismissTouchHint();
+  return true;
+}
+const touchHold = createHoldGesture();
+let touchHoldTimer = 0, touchHoldTarget = null;
+const setTouchHoldTimer = (change) => {
+  if (!change) return;
+  clearTimeout(touchHoldTimer);
+  if (change === "arm") touchHoldTimer = setTimeout(() => {
+    if (!touchHold.expire()) return;
+    // A drag under way, or a tile a render took away, is no hold; an element with nothing to show keeps its tap.
+    const dragging = slateDrag?.moved || prismDrag?.moved || slatePendingDrop;
+    if (dragging || !touchHoldTarget?.isConnected || !openTouchSheet(touchHoldTarget)) { touchHold.reject(); return; }
+    slateDrag = null; prismDrag = null;
+  }, HOLD_MS);
+};
+window.addEventListener("pointerover", (event) => setPointerMode(event.pointerType), true);
+window.addEventListener("pointerdown", (event) => {
+  lastPointerType = event.pointerType;
+  setPointerMode(event.pointerType);
+  if (event.pointerType !== "touch") return;
+  if (tooltipAnchorElement) hidePlannerTooltip(); // left by a mouse on a device that has both
+  touchHoldTarget = event.target;
+  const holds = !touchSheet.element?.contains(event.target) && !event.target.closest?.(TOUCH_TEXT_FIELD);
+  setTouchHoldTimer(holds ? touchHold.press({ id: event.pointerId, x: event.clientX, y: event.clientY, primary: event.isPrimary }) : touchHold.reset());
+}, true);
+window.addEventListener("pointermove", (event) => { if (event.pointerType === "touch") setTouchHoldTimer(touchHold.move({ id: event.pointerId, x: event.clientX, y: event.clientY })); }, true);
+window.addEventListener("pointerup", (event) => { if (event.pointerType === "touch") setTouchHoldTimer(touchHold.release({ id: event.pointerId, time: performance.now() })); }, true);
+window.addEventListener("pointercancel", (event) => { if (event.pointerType === "touch") setTouchHoldTimer(touchHold.cancel({ id: event.pointerId })); }, true);
+window.addEventListener("keydown", () => { lastPointerType = "keyboard"; }, true);
+// Android sends a contextmenu on every long press, and a right-click removes things here: none that a finger made gets past this.
+window.addEventListener("contextmenu", (event) => {
+  const decision = contextMenuDecision({ letThrough: touchLetThrough.has(event), pointerType: event.pointerType, lastPointer: lastPointerType, textField: Boolean(event.target.closest?.(TOUCH_TEXT_FIELD)) });
+  if (decision === "allow") return;
+  if (decision === "swallow") event.preventDefault();
+  event.stopImmediatePropagation();
+}, true);
+// A held picture would start the browser's own drag.
+window.addEventListener("dragstart", (event) => { if (lastPointerType === "touch") event.preventDefault(); }, true);
+window.addEventListener("click", (event) => {
+  if (touchHold.swallowsClick(performance.now())) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+  if (lastPointerType !== "touch" || touchSheet.element?.contains(event.target) || slatePendingDrop || !event.target.closest) return;
+  // A placed slate's tap opens its sheet (the desktop's quick tools are sized for a mouse); the click that ends a slate's drag is the drag's.
+  const slate = !suppressSlateClick && !event.target.closest("#overview-board") && event.target.closest(".slate-stage .slate-piece[data-slate-id]");
+  const target = slate || tapInfoTarget(event.target);
+  if (!target || !openTouchSheet(slate ? event.target : target)) return;
+  event.preventDefault(); event.stopImmediatePropagation();
+}, true);
+// The dialogs on a phone: the layers inside them, no text field focused on opening, the dropdown as a bottom sheet (src/phone-dialogs.js).
+installPhoneDialogs({ t, phone: phoneLayout, touch: phoneTouch, sheet: touchSheet, select: { isOpen: () => Boolean(searchableSelectTarget), close: closeSearchableSelect, open: (field) => openSearchableSelect(field) } });
+// The one-time hint, for a touch screen that has not dismissed it (or held anything) yet.
+const touchHintStorage = (() => { try { return window.localStorage; } catch { return null; } })();
+function dismissTouchHint() {
+  if (!touchHintSeen(touchHintStorage)) rememberTouchHint(touchHintStorage);
+  document.getElementById("touch-hint")?.remove();
+}
+function showTouchHint() {
+  if (document.getElementById("touch-hint") || touchHintSeen(touchHintStorage)) return;
+  const hint = document.createElement("div");
+  hint.id = "touch-hint"; hint.className = "touch-hint"; hint.setAttribute("role", "status");
+  hint.innerHTML = touchHintMarkup(t);
+  hint.addEventListener("click", (event) => { if (event.target.closest("[data-touch-hint-dismiss]")) dismissTouchHint(); });
+  document.body.append(hint);
+}
+if (coarsePointer) showTouchHint();
+else window.addEventListener("pointerup", function first(event) { if (event.pointerType !== "touch") return; window.removeEventListener("pointerup", first, true); showTouchHint(); }, true);
 
 function positionPendingSlate(clientX,clientY){
   if(!slatePendingDrop)return;
@@ -5375,6 +5663,26 @@ function positionPendingSlate(clientX,clientY){
   piece.classList.add("pending-drop");
   piece.style.left=`${toPagePx(clientX-rect.left)-piece.offsetWidth/2}px`;
   piece.style.top=`${toPagePx(clientY-rect.top)-piece.offsetHeight/2}px`;
+}
+
+// One turn ({ rotate: 1 | -1 }) or flip ({ flip: "x" | "y" }) of a placed or parked slate, where its template allows it. "parked" / "placed"
+// when it is done; a placed slate that would no longer fit goes to misfit(current, candidate) and stays as it is (null).
+function transformSlate(slate,{rotate=0,flip=""},misfit){
+  const rules=slate&&slateTransformRules(slate);
+  if(!rules||!(rotate?rules.rotate:rules.flip))return null;
+  const parked=!!parkedSlates[slate.id],current=parked?parkedSlates[slate.id]:slatePlacements[slate.id];
+  if(!current)return null;
+  const key=flip==="y"?"flipY":"flipX";
+  const candidate=rotate?{...current,rotation:((current.rotation||0)+rotate*90+360)%360}:{...current,[key]:-Number(current[key]||1)};
+  if(parked){parkedSlates={...parkedSlates,[slate.id]:candidate};persistPlannerState();return "parked";}
+  if(canPlaceSlate(slate,candidate,slatePlacements,slatesForBoard())){slatePlacements={...slatePlacements,[slate.id]:candidate};persistPlannerState();return "placed";}
+  misfit(current,candidate);
+  return null;
+}
+function openSlateForEditing(id){
+  const crafted=(plannerState.slates.inventory||[]).find((item)=>item.id===id);
+  if(crafted){ openCraftedSlateEditor(crafted); if(!$("#slate-inventory").open)$("#slate-inventory").showModal(); }
+  else { const slate=slatesForBoard().find((item)=>item.id===id); if(slate){ renderSlateEditor(slate); $("#slate-editor").showModal(); } }
 }
 
 function pickUpTransformedSlate(slate,current,candidate,clientX,clientY,action){
@@ -5409,8 +5717,9 @@ function finishPendingSlateDrop(event){
   return true;
 }
 document.addEventListener("pointerout", (event) => {
+  if (event.pointerType === "touch") return;
   const target = event.target.closest(tooltipSelector);
-  if (target && !target.contains(event.relatedTarget) && !(event.pointerType === "touch" && target.matches("[data-qol-help]"))) {
+  if (target && !target.contains(event.relatedTarget)) {
     if (target.matches("[data-damage-source]")) damageSourceTooltipHideTimer = setTimeout(hidePlannerTooltip, 180);
     else hidePlannerTooltip();
   }
@@ -5420,13 +5729,14 @@ $("#planner-tooltip").addEventListener("pointerleave", (event) => {
   if (!tooltipAnchorElement?.contains(event.relatedTarget)) hidePlannerTooltip();
 });
 document.addEventListener("focusin", (event) => {
+  if (lastPointerType === "touch") return; // a tap's focus (or the sheet giving it back), not the keyboard's
   const target = event.target.closest(tooltipSelector);
   if (target) { const box = target.getBoundingClientRect(); showPlannerTooltip(target, box.right, box.top); }
 });
 document.addEventListener("focusout", (event) => {
   if (event.target.closest(tooltipSelector)) hidePlannerTooltip();
 });
-// Section "?" help: hover and keyboard focus show it (above); a tap, pen click or Enter / Space toggles it
+// Section "?" help: hover and keyboard focus show it (above); a pen click or Enter / Space toggles it, a tap opens the info sheet
 // (a mouse click only shows it, since hovering already did). Whether it was open is read at pointerdown.
 let qolHelpOpenAtPointerDown = null;
 document.addEventListener("pointerdown", (event) => {
@@ -5722,7 +6032,7 @@ document.addEventListener("keydown",(event)=>{
   if(event.key==="Escape"){ event.preventDefault(); closeSearchableSelect(); }
   if(event.key==="Enter"&&searchableSelectMatches.length){ event.preventDefault(); chooseSearchableOption(searchableSelectMatches[0].index); }
 });
-document.addEventListener("pointerdown",(event)=>{ if(event.target.matches("select:not([data-native-select])")&&event.button===0){ event.preventDefault(); event.target.focus(); openSearchableSelect(event.target); } });
+document.addEventListener("pointerdown",(event)=>{ if(event.pointerType==="touch"&&phoneLayout())return; /* a tap opens it, not a swipe: src/phone-dialogs.js */ if(event.target.matches("select:not([data-native-select])")&&event.button===0){ event.preventDefault(); event.target.focus(); openSearchableSelect(event.target); } });
 document.addEventListener("input",(event)=>{ if(event.target.matches("#select-search-popover input"))renderSearchableSelectResults(event.target.value); });
 document.addEventListener("click",(event)=>{
   if(event.target.closest("[data-close-select-search]")){closeSearchableSelect();return;}
@@ -5732,7 +6042,7 @@ document.addEventListener("click",(event)=>{
 });
 document.addEventListener("focusin",(event)=>{ if(event.target.matches('input[type="number"]'))event.target.select(); });
 document.querySelector(".loadout-tab")?.addEventListener("contextmenu",(event)=>{ if(event.target.closest(".loadout-tab-rename"))return; event.preventDefault(); startActiveBuildRename(event.currentTarget); });
-document.querySelector(".loadout-tab")?.addEventListener("keydown",(event)=>{ if(event.target!==event.currentTarget||!isRenameKey(event))return; event.preventDefault(); startActiveBuildRename(event.currentTarget); });
+document.querySelector(".loadout-tab")?.addEventListener("keydown",(event)=>{ if(phoneLayout()&&event.target===event.currentTarget&&["Enter"," "].includes(event.key)){ event.preventDefault(); openBuildsFromName(); return; } if(event.target!==event.currentTarget||!isRenameKey(event))return; event.preventDefault(); startActiveBuildRename(event.currentTarget); });
 document.addEventListener("keydown",(event)=>{
   if(!["Enter"," "].includes(event.key)||!event.target.matches(".pact-tree-node[data-pact-node-allocate],.pact-tree-node[data-open-fate-slot],.pact-tree-node[data-kismet-node]"))return;
   event.preventDefault();event.target.click();
@@ -6094,12 +6404,7 @@ document.addEventListener("click", (event) => {
   if (slateButton&&suppressSlateClick){ suppressSlateClick=false; return; }
   if (slateButton) { const stage=slateButton.closest(".slate-stage"),rect=stage.getBoundingClientRect(); slateToolsPosition={x:toPagePx(event.clientX-rect.left),y:toPagePx(event.clientY-rect.top)}; selectedSlateId = slateButton.dataset.slateId; slatePlacementTarget=selectedSlateId; $("#slates-view").classList.add("editor-open"); renderSlates(); }
   const editSlateButton=event.target.closest("[data-edit-slate]");
-  if(editSlateButton){
-    const id=editSlateButton.dataset.editSlate;
-    const crafted=(plannerState.slates.inventory||[]).find((item)=>item.id===id);
-    if(crafted){ openCraftedSlateEditor(crafted); if(!$("#slate-inventory").open)$("#slate-inventory").showModal(); }
-    else { const slate=slatesForBoard().find((item)=>item.id===id); if(slate){ renderSlateEditor(slate); $("#slate-editor").showModal(); } }
-  }
+  if(editSlateButton)openSlateForEditing(editSlateButton.dataset.editSlate);
   if(event.target.closest("[data-close-slate-editor]")) $("#slate-editor").close();
   const moveSlateButton=event.target.closest("[data-slate-move]");
   if(moveSlateButton){ slatePlacementTarget=moveSlateButton.dataset.slateMove; slateEditMode=true; renderSlates(); showToast("Choose an empty board cell"); }
@@ -6181,9 +6486,16 @@ document.addEventListener("click", (event) => {
   const slateOptimizeButton=event.target.closest("[data-slate-optimize]");
   if (slateOptimizeButton) { slatePlacements=autoPlaceSlates(slatesForBoard()); parkedSlates={}; equippedSlateIds.clear(); slatesForBoard().forEach((slate)=>equippedSlateIds.add(slate.id)); persistPlannerState(); renderCandidateViews(); showToast("Slates arranged on valid cells"); }
   const slateRotateButton=event.target.closest("[data-slate-rotate]");
-  if (slateRotateButton) { const slate=slatesForBoard().find((item)=>item.id===slateRotateButton.dataset.slateRotate); if(slate&&slateTransformRules(slate).rotate){ const parked=!!parkedSlates[slate.id],current=parked?parkedSlates[slate.id]:slatePlacements[slate.id],direction=Number(slateRotateButton.dataset.slateRotateDir||1); if (current) { const candidate={...current,rotation:((current.rotation||0)+direction*90+360)%360}; if(parked){parkedSlates={...parkedSlates,[slate.id]:candidate};persistPlannerState();} else if (canPlaceSlate(slate,candidate,slatePlacements,slatesForBoard())) { slatePlacements={...slatePlacements,[slate.id]:candidate}; persistPlannerState(); if($("#slate-editor").open) renderSlateEditor(slate); } else pickUpTransformedSlate(slate,current,candidate,event.clientX,event.clientY,"Rotated"); } } }
+  if (slateRotateButton) {
+    const slate=slatesForBoard().find((item)=>item.id===slateRotateButton.dataset.slateRotate);
+    const result=transformSlate(slate,{rotate:Number(slateRotateButton.dataset.slateRotateDir||1)},(current,candidate)=>pickUpTransformedSlate(slate,current,candidate,event.clientX,event.clientY,"Rotated"));
+    if(result==="placed"&&$("#slate-editor").open)renderSlateEditor(slate);
+  }
   const slateFlipButton=event.target.closest("[data-slate-flip]");
-  if(slateFlipButton){ const slate=slatesForBoard().find((item)=>item.id===slateFlipButton.dataset.slateFlip); if(slate&&slateTransformRules(slate).flip){const parked=!!parkedSlates[slate.id],current=parked?parkedSlates[slate.id]:slatePlacements[slate.id]; if(current){ const axis=slateFlipButton.dataset.slateFlipAxis,candidate={...current,[axis==="y"?"flipY":"flipX"]:-Number(current[axis==="y"?"flipY":"flipX"]||1)}; if(parked){parkedSlates={...parkedSlates,[slate.id]:candidate};persistPlannerState();} else if(canPlaceSlate(slate,candidate,slatePlacements,slatesForBoard())){ slatePlacements={...slatePlacements,[slate.id]:candidate}; persistPlannerState(); } else pickUpTransformedSlate(slate,current,candidate,event.clientX,event.clientY,"Flipped"); } } }
+  if(slateFlipButton){
+    const slate=slatesForBoard().find((item)=>item.id===slateFlipButton.dataset.slateFlip);
+    transformSlate(slate,{flip:slateFlipButton.dataset.slateFlipAxis},(current,candidate)=>pickUpTransformedSlate(slate,current,candidate,event.clientX,event.clientY,"Flipped"));
+  }
   const slateRemoveButton=event.target.closest("[data-slate-remove]");
   if (slateRemoveButton) { const id=slateRemoveButton.dataset.slateRemove; if (equippedSlateIds.has(id)||parkedSlates[id]) { equippedSlateIds.delete(id); delete parkedSlates[id]; const next={...slatePlacements}; delete next[id]; slatePlacements=next; selectedSlateId=null; slateToolsPosition=null; } else { slatePlacementTarget=id; slateEditMode=true; } persistPlannerState(); renderCandidateViews(); }
   const slateCellButton=event.target.closest("[data-slate-cell]");
@@ -6349,7 +6661,9 @@ document.addEventListener("click", (event) => {
 document.addEventListener("pointerdown",(event)=>{
   if(kismetDrag?.moved&&event.button===2){event.preventDefault();kismetDrag.duplicate=true;suppressKismetContextMenu=true;kismetDrag.ghost?.classList.add("copying");kismetDrag.element.classList.remove("kismet-drag-source");return;}
   if(supportDrag&&event.button===2){event.preventDefault();supportDrag.duplicate=true;suppressSupportContextMenu=true;supportDrag.ghost?.classList.add("copying");supportDrag.element.classList.remove("support-drag-source");return;}
-  const selenaDancePick=event.target.closest("#hero-trait-tree [data-selena-dance-pick]");
+  // By touch only slates and installed prisms are dragged: a swipe from any other tile scrolls the page (touch-action in src/mobile.css).
+  const touch=event.pointerType==="touch";
+  const selenaDancePick=!touch&&event.target.closest("#hero-trait-tree [data-selena-dance-pick]");
   if(selenaDancePick&&event.button===0){
     const from=Number(selenaDancePick.dataset.selenaDancePick),name=heroTreeSelections(plannerState.hero)[from];
     if(name){
@@ -6358,8 +6672,8 @@ document.addEventListener("pointerdown",(event)=>{
     }
     return;
   }
-  const inventoryGear=event.target.closest("#equipment-inventory .inventory-item-main[data-equip-inventory]");
-  const equippedGear=event.target.closest("#equipment-grid .equipment-item:not(.disabled)[data-equipment-slot]");
+  const inventoryGear=!touch&&event.target.closest("#equipment-inventory .inventory-item-main[data-equip-inventory]");
+  const equippedGear=!touch&&event.target.closest("#equipment-grid .equipment-item:not(.disabled)[data-equipment-slot]");
   if((inventoryGear||equippedGear)&&event.button===0){
     const slot=equippedGear?.dataset.equipmentSlot;
     const equipped=slot?currentEquipmentImpact().allItems.find((entry)=>entry.slot===slot):null;
@@ -6372,7 +6686,7 @@ document.addEventListener("pointerdown",(event)=>{
     }
     return;
   }
-  const skillSocket = event.target.closest('#skill-groups .skill-primary-socket:not(.empty-skill-slot):not(.trait-granted-socket)');
+  const skillSocket = !touch && event.target.closest('#skill-groups .skill-primary-socket:not(.empty-skill-slot):not(.trait-granted-socket)');
   if (skillSocket && event.button === 0) {
     const row = Number(skillSocket.dataset.selectorRow);
     if (selectorBoardSetups()[row]) {
@@ -6381,7 +6695,7 @@ document.addEventListener("pointerdown",(event)=>{
     }
     return;
   }
-  const supportSocket=event.target.closest('#skill-groups .skill-support-socket:not(.empty-support-socket):not(.trait-granted-socket)');
+  const supportSocket=!touch&&event.target.closest('#skill-groups .skill-support-socket:not(.empty-support-socket):not(.trait-granted-socket)');
   if(supportSocket&&event.button===0){
     const row=Number(supportSocket.dataset.selectorRow),slot=Number(supportSocket.dataset.selectorSupportSlot),setup=selectorBoardSetups(true)[row];
     if(setup&&supportSlotsForSetup(setup,plannerState.skills.supportOrder[setupStateKey(setup)])[slot]){
@@ -6390,7 +6704,7 @@ document.addEventListener("pointerdown",(event)=>{
     }
     return;
   }
-  const kismetNode=event.target.closest(".pact-tree-node.has-kismet[data-kismet-node]");
+  const kismetNode=!touch&&event.target.closest(".pact-tree-node.has-kismet[data-kismet-node]");
   if(kismetNode&&event.button===0&&plannerState.pacts.kismetSlotMode){
     const key=kismetNode.dataset.kismetNode,slot=plannerState.pacts.kismetSlots?.[key];
     const entry=kismetCatalogSs13.find((item)=>item.name===slot?.name&&item.kind===kismetNode.dataset.kismetKind);
@@ -7408,7 +7722,13 @@ const restoredView=["talents","slates","skills","equipment","pacts","builds","ch
 runGuardedRender(()=>{ const slates=hashOpensSlates(); activateSectionTab(sectionTabFromHash()||readStoredSectionTab()||VIEW_SECTION_TAB[restoredView]||"talents",{scroll:false,remember:false}); if(slates)openSlatesFromHash(); });
 if(restoredView==="slates")activeWorkspaceView="talents";
 coalesceRenders=true;
-if(restoredWorkspaceLocation&&restoredWorkspaceLocation.view!=="overview"&&Number.isFinite(restoredWorkspaceLocation.scrollY))requestAnimationFrame(()=>window.scrollTo(0,Math.max(0,restoredWorkspaceLocation.scrollY)));
+// The stored scroll is put back in the first frame, which a page in a background tab may get much later: never over the viewer's own
+// doing by then (2026-12-12: it moved the page behind an info sheet that was already open).
+if(restoredWorkspaceLocation&&restoredWorkspaceLocation.view!=="overview"&&Number.isFinite(restoredWorkspaceLocation.scrollY)){
+  let used=false; const inUse=()=>{used=true;}, inputs=["pointerdown","wheel","keydown"];
+  for(const type of inputs)window.addEventListener(type,inUse,{capture:true,passive:true});
+  requestAnimationFrame(()=>{ for(const type of inputs)window.removeEventListener(type,inUse,{capture:true}); if(!used)window.scrollTo(0,Math.max(0,restoredWorkspaceLocation.scrollY)); });
+}
 window.addEventListener("pagehide",saveWorkspaceLocation);
 // Each tab autosaves synchronously on every edit; this also writes anything
 // still unsaved when the tab is hidden, closed or reloaded.
@@ -7612,7 +7932,7 @@ function affixPickRollTarget(select){
   if(select.matches("#skill-selector [data-follower-draft-affix]")){ const slot=select.dataset.followerDraftAffix; return ()=>$(`#skill-selector [data-follower-draft-roll^="${slot}:"]`); }
   return null;
 }
-function focusAffixRollAfterPick(select){ const find=affixPickRollTarget(select); if(!find)return; setTimeout(()=>{ const input=find(); if(!input||input.disabled)return; input.focus({preventScroll:true}); input.select?.(); },0); }
+function focusAffixRollAfterPick(select){ if(phoneTouch())return; const find=affixPickRollTarget(select); if(!find)return; setTimeout(()=>{ const input=find(); if(!input||input.disabled)return; input.focus({preventScroll:true}); input.select?.(); },0); }
 // Capture phase: the pick re-renders (a memory select is replaced), so its line is read before the editors handle the change.
 document.addEventListener("change",(event)=>{ if(event.isTrusted||affixPickFromSearch)focusAffixRollAfterPick(event.target); },true);
 

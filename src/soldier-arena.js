@@ -12,13 +12,16 @@
 //   areaCheckOffsets: checks at frames 0, 32, 63 … 218 of the 240); one layer per check is the item text's "Gains 1 stack of Renown every
 //   1 s while inside the Arena" with the Split's 1 s (the add's flags are not decoded: inferred).
 // - 964537472 "Renown lasts for P2 s": attr 3402 mod 4 on Renown's tag 5200054, P2 ÷ 5 × 100 − 100 (+100% at P2 10): 5 s → 10 s.
-// - Buff 35068 Renown (config_char_buff): subtype 2 (layers on one instance, each its own timer), cap 3, stack mode 1 (the oldest layer
-//   replaced), tags [5200054, Aura 5100305]; affixes 101010325 [20] (+20 Attack Critical Strike Rating: attr 4802 mod 1 on Attack 6001090)
+// - Buff 35068 Renown (config_char_buff): subtype 2, cap 3, stack mode 1, refresh rule 1 (a gain renews every stack for its 10 s,
+//   research/blessing-refresh-recheck-2026-12-13.md; each ran on its own here until then), tags [5200054, Aura 5100305]; affixes 101010325 [20] (+20 Attack Critical Strike Rating: attr 4802 mod 1 on Attack 6001090)
 //   and 101010017 [24] (+24% Attack Critical Strike Damage: attr 4803 mod 1), each × GetEffectScale (the caster's 3401 for the buff's tags:
 //   its Aura tag takes the global "+X% Aura Effect" pool). Per layer (inferred, the precedent of the same header shape: Feline Stimulant
-//   11360, Ice Cage 100020). Hyperlink 761 reads 20 / 24 / 7 / 3: "Stacks up to 3"; its "+7% additional damage" per stack is in no
-//   affix of buff 35068, and no config_modifier row nor buff carries 486587104 ("+P1% additional damage for each stack of Renown",
-//   one write P1 × GetBuffStack(35068)), the only record that would give it (searched 2026-12-05), so it is not read here.
+//   11360, Ice Cage 100020). Hyperlink 761 reads 20 / 24 / 7 / 3: "Stacks up to 3".
+// - Its "+7% additional damage" per stack is 486587104 [7] in buff 35068's second affix list (the list that holds the Blessings' per-stack
+//   damage; read 2026-12-13, missed before: only the first list was read). Row 1 sets local 0 = GetBuffStack(35068); row 2 is one node 101
+//   write on you: attr 5719 mod 4, no tags, p0 × local 0 × GetEffectScale. So one additional factor of 7% × the stacks (+21% at 3, not
+//   1.07³) × the same Aura Effect scale, on all your damage (hits, ailments, damage over time, so Reaps), not your Minions' or the
+//   follower's. Proven but for one link: the list runs once for the buff, not once per layer (inferred from the Blessings' records).
 // - 491409 "Ignores enemy Armor when you have at least P1 stack(s) of Renown": gate 300 GetBuffStack(35068) ≥ 4, node 107 label
 //   3001110. Renown's cap is 3 (header and hyperlink 761); only 474044 "Owns P1 additional stacks of Renown" (node 621) goes past it.
 //   The helmet's rows (group 5142044: 51420441 only) do not hold it; the one row that does, 80307030 ("Ignores enemy Armor … / Owns 1
@@ -31,17 +34,18 @@
 //   Notoriety gate, read by the Distance group (src/line-conditions.js key distant).
 //
 // Reading (provisional, open question soldier-spectacles-arena): the Mobility skill is pressed as rarely as keeps Renown at its cap (the
-// longest press gap whose layers never drop below it; 455 frames, 15.17 s here), you stand still inside the Arena the rest of the time (the Movement
-// group keeps its standing-still pick; each press takes its use time, 1 s every 15.17 s here, during which the "after standing still" lines
+// longest press gap that never lets it drop: the last check, at frame 218, to the next Arena's first in under 10 s: 517 frames, 17.23 s here), you stand still inside the Arena the rest of the time (the Movement
+// group keeps its standing-still pick; each press takes its use time, 1 s every 17.23 s here, during which the "after standing still" lines
 // and Activation Medium: Motionless are kept: not modeled, at most ×0.942 on the 10 T Hammer of Ash build), and the dummy stands in
 // it. Renown needs no target, so under own buffs pre-built it is full at engagement; Notoriety is held from engagement too (the first
 // Arena is created before or at engagement).
 
 import { areaCheckOffsets, FRAMES_PER_SECOND } from "./area-dot-layers.js";
+import { refreshGain, refreshHeld } from "./blessing-layers.js";
 
 export const SOLDIER_SPECTACLES = "Legendary Soldier Spectacles";
 export const ARENA = Object.freeze({ affix: 695089, stone: 210090, split: 780459, seconds: 8, renownCheckSeconds: 1 });
-export const RENOWN = Object.freeze({ buff: 35068, cap: 3, baseSeconds: 5, ratingPerLayer: 20, critDamagePerLayer: 24, tags: [5200054, 5100305] });
+export const RENOWN = Object.freeze({ buff: 35068, cap: 3, baseSeconds: 5, ratingPerLayer: 20, critDamagePerLayer: 24, damagePerStack: 7, damageAffix: 486587104, tags: [5200054, 5100305] });
 export const GIANTISM = Object.freeze({ buff: 35015, notoriety: 35069, physicalTakenPercent: -5 });
 
 export const ARENA_PATTERNS = Object.freeze({
@@ -65,7 +69,7 @@ const round = (value, digits = 4) => Math.round(value * 10 ** digits) / 10 ** di
 
 /**
  * Renown layers on 30 Hz frames with a press (an Arena) every `gapFrames` from frame 0: each Arena checks at its buff area's offsets for
- * its life and adds one layer per check; a layer counts from its frame for `layerFrames`; at the cap the oldest goes. Returns the steady
+ * its life and adds one stack per check, up to the cap, renewing them all for `layerFrames` (src/blessing-layers.js refreshGain). Returns the steady
  * minimum and mean layer count over one press period after `warmPeriods`.
  */
 export function renownLayerWalk({ gapFrames, arenaFrames = ARENA.seconds * FRAMES_PER_SECOND, checkSeconds = ARENA.renownCheckSeconds, layerFrames = 10 * FRAMES_PER_SECOND, cap = RENOWN.cap, warmPeriods = 4 } = {}) {
@@ -75,11 +79,11 @@ export function renownLayerWalk({ gapFrames, arenaFrames = ARENA.seconds * FRAME
   const from = span - gap;
   const adds = new Set();
   for (let press = 0; press < span; press += gap) for (const offset of checks) adds.add(press + offset);
-  let layers = [], min = Infinity, total = 0;
+  let state = null, min = Infinity, total = 0;
   for (let frame = 0; frame < span; frame += 1) {
-    layers = layers.filter((start) => frame < start + layerFrames);
-    if (adds.has(frame)) { layers.push(frame); if (layers.length > cap) layers.shift(); }
-    if (frame >= from) { min = Math.min(min, layers.length); total += layers.length; }
+    if (adds.has(frame)) state = refreshGain(state, frame, { durationSeconds: layerFrames, maxStacks: cap });
+    const stacks = refreshHeld(state, frame);
+    if (frame >= from) { min = Math.min(min, stacks); total += stacks; }
   }
   return { min, mean: total / gap, checks };
 }
@@ -93,7 +97,7 @@ export function renownHoldFrames({ arenaFrames = ARENA.seconds * FRAMES_PER_SECO
 
 /**
  * The Spectacles on this build. `lines`: the build's lines ({ clean, source, multiplier }); `input`: { mobility (an enabled Mobility skill on
- * the board), used (the "Mobility Skill used recently" condition), mobilityNames, attackReaders (Attack hits other than the Mobility skills'
+ * the board), used (the "Mobility Skill used recently" condition), mobilityNames, damageReaders (your damage other than the Mobility skills'
  * own), pressSeconds (the Mobility skill's press interval when known: its cooldown, else the window), auraEffectPercent (the global pool) }.
  * @returns {null|{ entries: object[], derived: object[], window: object|null, renown: object, giantism: object }}
  */
@@ -111,18 +115,18 @@ export function resolveSoldierArena(lines = [], input = null) {
   const holdFrames = renownHoldFrames({ layerFrames });
   const holdSeconds = Math.max(holdFrames / FRAMES_PER_SECOND, gateSeconds || 0);
   // Why the Arena is not created (no Mobility skill, the condition off, nothing on the dummy reads Renown so the skill is not pressed).
-  const blocked = !arenaLines.length ? "no \"Creates an Arena after using a Mobility Skill\" line" : !facts.mobility ? "no Mobility Skill on the skill board" : facts.used === false ? "Mobility Skill used recently is off (condition 'Mobility Skill used recently')" : !(facts.attackReaders || []).length ? "no Attack hit besides the Mobility skill takes Renown's Attack Critical Strike Rating and Damage, so the Mobility skill is not pressed for it (user decision 2026-11-23)" : null;
+  const blocked = !arenaLines.length ? "no \"Creates an Arena after using a Mobility Skill\" line" : !facts.mobility ? "no Mobility Skill on the skill board" : facts.used === false ? "Mobility Skill used recently is off (condition 'Mobility Skill used recently')" : !(facts.damageReaders || []).length ? "no damage of yours besides the Mobility skill's own takes Renown's bonuses, so the Mobility skill is not pressed for it (user decision 2026-11-23)" : null;
   // Pressed on the Renown window, or more rarely when its cooldown (or a set Skill use cadence) is longer.
   const press = Math.max(holdSeconds, Number(facts.pressSeconds) || 0, gateSeconds || 0);
   const walk = renownLayerWalk({ gapFrames: Math.round(press * FRAMES_PER_SECOND), layerFrames });
   const layers = blocked ? 0 : press <= holdSeconds + 1e-9 ? RENOWN.cap : walk.mean;
   const scale = 1 + (Number(facts.auraEffectPercent) || 0) / 100;
   const names = (facts.mobilityNames || []).join(", ") || "the Mobility skill";
-  const arenaText = `${names} pressed every ${round(press)} s (the longest gap that keeps ${RENOWN.cap} Renown: an 8 s Arena checking every 1 s, frames ${walk.checks.join(", ")}; each layer ${round(renownSeconds)} s, cap ${RENOWN.cap}, the oldest replaced: ${round(holdSeconds)} s), standing still inside the Arena the rest of the time (best case; provisional)`;
+  const arenaText = `${names} pressed every ${round(press)} s (the longest gap that keeps ${RENOWN.cap} Renown: an 8 s Arena checking every 1 s, frames ${walk.checks.join(", ")}; each check renewing every stack for ${round(renownSeconds)} s, cap ${RENOWN.cap}: ${round(holdSeconds)} s), standing still inside the Arena the rest of the time (best case; provisional)`;
   for (const line of arenaLines) status(line, !blocked, blocked || arenaText, { provisional: true, bodies: [] });
-  const rating = round(RENOWN.ratingPerLayer * layers * scale), critDamage = round(RENOWN.critDamagePerLayer * layers * scale);
-  const renownReason = blocked || `${round(layers)} Renown layer(s) while inside the Arena, in combat only (buff 35068, cap ${RENOWN.cap}; per layer +${RENOWN.ratingPerLayer} Attack Critical Strike Rating and +${RENOWN.critDamagePerLayer}% Attack Critical Strike Damage × the Aura Effect scale ${round(scale)}, layers read as stacking: inferred)`;
-  const renownBodies = blocked ? [] : [`+${rating} Attack Critical Strike Rating`, `+${critDamage}% Attack Critical Strike Damage`];
+  const rating = round(RENOWN.ratingPerLayer * layers * scale), critDamage = round(RENOWN.critDamagePerLayer * layers * scale), damage = round(RENOWN.damagePerStack * layers * scale);
+  const renownReason = blocked || `${round(layers)} Renown layer(s) while inside the Arena, in combat only (buff 35068, cap ${RENOWN.cap}; per layer +${RENOWN.ratingPerLayer} Attack Critical Strike Rating and +${RENOWN.critDamagePerLayer}% Attack Critical Strike Damage, layers read as stacking: inferred; and +${RENOWN.damagePerStack}% × the stacks as one additional factor on all your damage, ${RENOWN.damageAffix}; each × the Aura Effect scale ${round(scale)})`;
+  const renownBodies = blocked ? [] : [`+${rating} Attack Critical Strike Rating`, `+${critDamage}% Attack Critical Strike Damage`, `+${damage}% additional damage`];
   for (const line of renownLines) status(line, !blocked, renownReason, { provisional: true, bodies: renownBodies });
   if (!blocked && layers > 0) for (const text of renownBodies) derived.push({ text, source: renownLines[0]?.source || arenaLines[0]?.source || SOLDIER_SPECTACLES, conditionText: renownReason });
   const taken = GIANTISM.physicalTakenPercent;

@@ -559,6 +559,7 @@ function defensiveBuffDefence(planner) {
   const layers = [], injury = [], notRead = [];
   const setups = planner?.activation?.setups || [];
   for (const entry of planner?.defensiveBuffs || []) {
+    if (entry.holder) continue; // your Minions' buff (Prayer)
     if (entry.name === "Aegis of Fire" || !(entry.uptime > 0)) continue;
     const setup = setups.find((item) => item.setupKey === entry.setupKey) || setups.find((item) => item.name === entry.name);
     const level = Number(setup?.effectiveLevel) || 20, uptime = clamp(Number(entry.uptimeExact ?? entry.uptime) || 0, 0, 1);

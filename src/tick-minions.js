@@ -48,7 +48,7 @@ function repeatedEvents(events, seconds) {
   return repeated;
 }
 
-const timedModifier = (factorAt) => ({ source: "Timed effects", text: "Timed effects over time, as the recount reads them", liveKey: "timed", layer: "additional", steadyAmount: 0, amount: (world) => (factorAt(world.frame * FRAME_SECONDS) - 1) * 100 });
+const timedModifier = (factorAt) => ({ source: "Timed effects", text: "Timed effects over time, as the recount reads them", liveKey: "timed", layer: "additional", steadyAmount: 0, amount: (world) => (factorAt(world.frame * FRAME_SECONDS, world) - 1) * 100 });
 
 function compileMinion(minion, scheduled, timedEffects, { seconds, readings, timerFields, bus = null, pathModifiers = null }) {
   const { key, count, cycle, troopCount } = minion;

@@ -34,8 +34,8 @@
 //   multistrike-repeat-speed-first-strike). Superseded: the user-accepted 2026-10-14 reading (research/google-ai-mode-answers-2026-10-13.md
 //   §10) that it covers the repeated attacks only, not the triggering first hit. Still provisional: one Max Multistrike Count event per
 //   sequence that multistrikes.
-// - Stalker stacks held = min(max stacks, gains per second × duration) (each stack on its own timer; a refresh-all reading
-//   gives the same count whenever gains × duration ≥ max). The duration is 4 s × (1 + Skill Effect Duration): buff 82151 carries
+// - Stalker stacks held: the max while gains come closer together than the duration, each gain renewing every stack (buff 82151's refresh
+//   rule 1, research/blessing-refresh-recheck-2026-12-13.md, src/blessing-layers.js), else the whole stacks of the average. The duration is 4 s × (1 + Skill Effect Duration): buff 82151 carries
 //   tag 5100310 as Electrify's does (2026-10-31). Max stacks 3 + Cat's Vision's +3 once Max Multistrike Count events
 //   keep Stalker up. Moving (the Movement group's Moving option) holds the max from movement alone.
 // - Standing still with no Stalker gain at Max Multistrike Count: Stalker only from own buffs built before engaging (4 s),
@@ -51,6 +51,7 @@
 // Conflict kept as the user said (research/hero-erika-chunk1-2026-10-31.md C-E1): game affix 5170941 removes Interest (buff 82193,
 // node 302) when it grants Hunting Instinct, which would read 30 ÷ 34 s.
 
+import { refreshLayerStats } from "./blessing-layers.js";
 import { multistrikeSequence, multistrikeStatesDamage } from "./skill-hit-model.js";
 import { revivedAffixCounts } from "./hero-exclusive-revivals.js";
 
@@ -202,7 +203,7 @@ export function resolveWindStalker({ state, hits = [] } = {}) {
   const maxStacks = base.initialMaxStacks + (base.maxStackBonus && events ? base.maxStackBonus : 0);
   const gainPerSecond = base.maxCountGain * eventsPerSecond;
   const fromMovement = base.gainsFromMovement && state.moving;
-  const held = fromMovement ? maxStacks : gainPerSecond > 0 ? Math.min(maxStacks, Math.floor(gainPerSecond * base.durationSeconds + EPS)) : 0;
+  const held = fromMovement ? maxStacks : gainPerSecond > 0 ? Math.floor(refreshLayerStats([{ intervalSeconds: 1 / eventsPerSecond, stacks: base.maxCountGain }], base.durationSeconds, maxStacks).mean + EPS) : 0;
   const prebuilt = state.prebuiltSelfBuffs;
   const prebuiltStacks = prebuilt && (base.gainsFromMovement || base.maxCountGain > 0) ? maxStacks : 0;
   const initialBonus = (stacks) => base.initial ? Math.floor(stacks / base.initial.per + EPS) * base.initial.count : 0;
@@ -227,7 +228,7 @@ export function resolveWindStalker({ state, hits = [] } = {}) {
   const steps = [];
   const at = (stacks, scratchOn) => stateAt({ stacks, hiOn: false, scratchOn, dive: false });
   if (initialBonus(held) > 0) steps.push({ source: "Hero trait: Cat's Punches (Stalker stacks)", text: `+${initialBonus(held)} initial Multistrike Count (${held} Stalker stacks ÷ ${base.initial.per} × ${base.initial.count}): the count starts ${initialBonus(held)} higher and stops rising at the sequence's Max Multistrike Count, its attacks (SS14 client 0x141e1e770, user decision 2026-11-20, replacing the 2026-10-14 shift of every count; provisional, open question multistrike-count-cap-links)`, states: [{ weight: 1, ...at(held, false), repeatAdditionalPercent: 0 }] });
-  if (held > 0) steps.push({ source: "Erika: Stalker (Wind Stalker)", text: `${held} Stalker stack${held === 1 ? "" : "s"} × +${STALKER.perStackAdditionalPercent}% additional damage on every strike of a Multistrike sequence that rolls an extra attack, the first included (user decision 2026-12-07; was the repeated attacks only) (${fromMovement ? "held by movement" : `held: min(${maxStacks} max, ${round(gainPerSecond)} gains/s × ${base.durationSeconds} s)`}; provisional)`, states: [{ weight: 1, ...at(held, false) }] });
+  if (held > 0) steps.push({ source: "Erika: Stalker (Wind Stalker)", text: `${held} Stalker stack${held === 1 ? "" : "s"} × +${STALKER.perStackAdditionalPercent}% additional damage on every strike of a Multistrike sequence that rolls an extra attack, the first included (user decision 2026-12-07; was the repeated attacks only) (${fromMovement ? "held by movement" : `held: ${round(gainPerSecond)} gains/s, each renewing every stack for ${base.durationSeconds} s, up to ${maxStacks}`}; provisional)`, states: [{ weight: 1, ...at(held, false) }] });
   if (scratchHeld) steps.push({ source: "Hero trait: Cat's Scratch", text: `+${scratchLine.percent}% additional Multistrike damage increment (Max Multistrike Count every ${round(1 / eventsPerSecond)} s ≤ ${scratchLine.seconds} s; its own factor on the increment: game affix 889828224, attr 63501 mod 4)`, states: [{ weight: 1, ...at(held, true) }] });
   if (diveChance > 0) {
     const dive = state.catDive;
@@ -259,7 +260,7 @@ export function resolveWindStalker({ state, hits = [] } = {}) {
 
   const assumptions = [];
   assumptions.push({ id: "windStalker:stalker", value: held, text: held > 0
-    ? `Erika (Wind Stalker): ${held} Stalker stack${held === 1 ? "" : "s"} held (max ${maxStacks}${base.maxStackBonus && events ? `: 3 + Cat's Vision's +${base.maxStackBonus}` : ""}) — ${fromMovement ? "moving (Movement group): gained from movement" : `${round(gainPerSecond)} gains/s from Max Multistrike Count events (Cat's Punches) × ${base.durationSeconds} s per stack`}; +${STALKER.perStackAdditionalPercent}% additional damage per stack on every strike of a Multistrike sequence that rolls an extra attack, the first included (user decision 2026-12-07)${base.initial ? `; +${initialBonus(held)} initial Multistrike Count (Cat's Punches)` : ""}. ${prebuilt ? "Own buffs built before engaging: full from t = 0." : stalkerEvents.length ? `Cold start: 1 stack per Max Multistrike Count event, full at ${round(stalkerEvents[stalkerEvents.length - 1])} s.` : ""} Provisional (keyword; sequence reading in src/skill-hit-model.js).`
+    ? `Erika (Wind Stalker): ${held} Stalker stack${held === 1 ? "" : "s"} held (max ${maxStacks}${base.maxStackBonus && events ? `: 3 + Cat's Vision's +${base.maxStackBonus}` : ""}) — ${fromMovement ? "moving (Movement group): gained from movement" : `${round(gainPerSecond)} gains/s from Max Multistrike Count events (Cat's Punches), each renewing every stack for ${base.durationSeconds} s`}; +${STALKER.perStackAdditionalPercent}% additional damage per stack on every strike of a Multistrike sequence that rolls an extra attack, the first included (user decision 2026-12-07)${base.initial ? `; +${initialBonus(held)} initial Multistrike Count (Cat's Punches)` : ""}. ${prebuilt ? "Own buffs built before engaging: full from t = 0." : stalkerEvents.length ? `Cold start: 1 stack per Max Multistrike Count event, full at ${round(stalkerEvents[stalkerEvents.length - 1])} s.` : ""} Provisional (keyword; sequence reading in src/skill-hit-model.js).`
     : `Erika (Wind Stalker): no Stalker on the dummy — ${!events ? "no Attack skill Multistrikes" : base.maxCountGain > 0 ? "no Stalker gain" : "standing still and no Stalker gain at Max Multistrike Count (Cat's Punches)"}${prebuiltStacks > 0 ? `; own buffs built before engaging hold ${prebuiltStacks} for the first ${base.durationSeconds} s` : ""}.` });
   if (hi) assumptions.push({ id: "windStalker:huntingInstinct", value: round(hi.uptime), text: `Hunting Instinct (${HUNTING_INSTINCT.revivedAffix} on ${hi.memory}; the dummy is an Elite): 1 Interest per 1 s of damage, 5 → Hunting Instinct for 30 s; the 5 Interest are locked, not used up, so it restarts as soon as it ends (uptime 100% after the first activation; user-confirmed 2026-10-14). ${prebuilt ? "Own buffs built before engaging: up from t = 0." : `First up at ${round(hi.firstActiveSeconds)} s (Interest from the first hit at ${round(firstHitSeconds)} s).`}` });
   if (state.catDive) assumptions.push({ id: "windStalker:catDive", value: round(diveChance), text: `Cat Dive (provisional): ${round(diveChance)}% chance per strike of a Multistrike sequence that rolls an extra attack (${state.catDive.perPercent}% × ${round(state.catDive.movementSpeedPercent)}% Movement Speed, held in full because movement is constant; capped at 100%) to deal the Max Multistrike Count attack's damage increment instead of its own; the first strike rolls too (SS14 client, user decision 2026-12-07) and a dive is not a Max Multistrike Count event (reading user-confirmed 2026-10-14).${events ? "" : " No Attack skill Multistrikes, so it changes nothing."}` });

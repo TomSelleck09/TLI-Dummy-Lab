@@ -1,0 +1,282 @@
+/* The dialogs on a phone (user request 2026-12-12; research/mobile-layout-2026-12-12.md "Dialogs (phone)"; src/phone-dialogs.js), after
+   every other style sheet. All of it in one media block (tests/phone-dialogs.test.js): nothing here reaches a window of 761 px or more.
+   A dialog with data-phone-full (index.html: the pickers, crafters, editors and import forms) fills the screen: a title row of
+   --phone-head, a body that scrolls, its footer always in view. --phone-vh and --phone-top are the part of the screen a keyboard leaves
+   (src/phone-dialogs.js sets them only while one is open). */
+@media (max-width:760px){
+  :root{--phone-head:calc(52px + env(safe-area-inset-top));--phone-foot-pad:calc(10px + env(safe-area-inset-bottom))}
+
+  /* --- The shell. The inventory item's actions (Unequip, Edit, Copy, Delete) stay a small centred card. --- */
+  dialog[data-phone-full][open]:not(#_,:has(.inventory-quick-actions)){position:fixed!important;inset:var(--phone-top,0px) 0 auto 0!important;box-sizing:border-box!important;display:flex!important;flex-direction:column!important;width:100%!important;max-width:none!important;height:100vh!important;height:var(--phone-vh,100dvh)!important;min-height:0!important;max-height:none!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;clip-path:none!important;overflow:hidden!important;overscroll-behavior:contain;touch-action:manipulation}
+  dialog[data-phone-full]:focus{outline:none}
+  body.unified-planner dialog#skill-selector:not(#_){border:0!important;border-radius:0!important}
+  dialog[data-phone-full]:not(:has(.inventory-quick-actions))>*{box-sizing:border-box}
+  /* The title row: one height, so the layers that cover the rest know where it ends. */
+  dialog[data-phone-full]:not(:has(.inventory-quick-actions))>:is(header,.talent-picker-heading,.slate-inventory-tabs){position:relative!important;top:auto!important;display:flex!important;align-items:center!important;justify-content:space-between!important;gap:8px!important;flex:none!important;width:100%!important;height:var(--phone-head)!important;min-height:0!important;margin:0!important;padding:env(safe-area-inset-top) 4px 0 14px!important;overflow:hidden!important;border-radius:0!important}
+  dialog[data-phone-full]:not(:has(.inventory-quick-actions))>:is(header,.talent-picker-heading) h2,dialog[data-phone-full]>.slate-inventory-tabs>strong{min-width:0;margin:0!important;padding:0!important;overflow:hidden;font-size:17px!important;line-height:1.25!important;text-overflow:ellipsis;white-space:nowrap}
+  dialog[data-phone-full]>:is(header,.talent-picker-heading)>:is(h2,div){flex:1 1 auto;min-width:0}
+  dialog[data-phone-full]:not(:has(.inventory-quick-actions))>:is(header,.talent-picker-heading) :is(.eyebrow,p.muted){display:none}
+  dialog[data-phone-full]:not(#_,#skill-selector)>header h2:has(>.qol-help:not([hidden])){display:flex;align-items:center;overflow:visible}
+  dialog[data-phone-full]:not(#_,#skill-selector)>header h2:has(>.qol-help:not([hidden]))>span{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+  /* A long title ("Select Support for Scorching Beam · 63 available") takes two lines. */
+  dialog#skill-selector[data-phone-full]>header h2{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:15px!important;white-space:normal}
+  dialog[data-phone-full]>header .craft-cost-toggle:not([hidden]){flex:none;min-height:40px;margin:0;padding:0 8px;font-size:12px;letter-spacing:.02em;white-space:nowrap}
+  dialog[data-phone-full]:not(#_)>:is(header,.slate-inventory-tabs) button.qol-help.qol-help{position:relative;flex:none;width:22px;height:22px;font-size:12px}
+  dialog[data-phone-full]:not(#_)>:is(header,.slate-inventory-tabs) button.qol-help.qol-help::after{content:"";position:absolute;top:-10px;right:-10px;bottom:-10px;left:-10px}
+  dialog[data-phone-full]:not(#_)>header:has(.craft-cost-toggle:not([hidden])) h2{font-size:15px!important}
+  dialog[data-phone-full]:not(#_)>header:has(.craft-cost-toggle:not([hidden])){gap:2px!important;padding-left:10px!important}
+  /* The close button: 44 px on every one. */
+  dialog[data-phone-full]:not(:has(.inventory-quick-actions))>header>button:is([aria-label],.feedback-close):last-child:last-child,dialog[data-phone-full] .picker-close.picker-close.picker-close,.craft-cost-box .craft-cost-close.craft-cost-close{display:grid!important;place-items:center;flex:0 0 44px!important;box-sizing:border-box!important;width:44px!important;min-width:44px!important;height:44px!important;margin:0!important;padding:0!important;border:0!important;background:none!important;box-shadow:none!important;color:#f9ca65!important;font:400 26px/1 Arial,sans-serif!important}
+  /* The footer: its buttons share the width, 44 px tall, above the phone's own bar. */
+  dialog[data-phone-full]>footer:not([hidden]),dialog[data-phone-full] :is(.hero-memory-craft-actions,.slate-inventory-actions,.hero-memory-inventory-footer){position:static!important;display:flex!important;flex:none!important;align-items:stretch!important;justify-content:center!important;gap:8px!important;width:100%!important;height:auto!important;margin:0!important;padding:10px 12px var(--phone-foot-pad)!important}
+  dialog[data-phone-full]>footer>button,dialog[data-phone-full] :is(.hero-memory-craft-actions,.slate-inventory-actions,.hero-memory-inventory-footer)>button{flex:1 1 0!important;min-width:0!important;width:auto!important;min-height:44px!important;margin:0!important;padding:6px 8px!important;font-size:13px!important;line-height:1.2!important;white-space:normal!important}
+  #skill-selector>footer>span{display:none}
+  /* Fields: 16 px text, or iOS zooms into the page at the first tap. */
+  :is(dialog,.select-search-popover) :is(input:not([type="range"],[type="checkbox"],[type="radio"]),select,textarea){font-size:16px!important}
+
+  /* --- Pickers: a search row, then the list, one thumb wide. --- */
+  #pactspirit-selector>.pactspirit-selector-filters{flex:none;display:grid;grid-template-columns:minmax(0,1fr) 116px;gap:8px;margin:0;padding:10px 12px}
+  #pactspirit-selector>.pactspirit-selector-filters>*{min-width:0;width:100%;height:44px}
+  #pactspirit-selector>#pactspirit-selector-results{flex:1 1 0;min-height:0;max-height:none;margin:0;padding:0 12px var(--phone-foot-pad)}
+  .pactspirit-choice.pactspirit-choice{min-height:0;padding:10px 12px}
+  :is(#hero-selector,#follower-selector,#sage-scent-selector,#carino-ammo-selector)>.hero-search{flex:none;min-height:44px;margin:10px 12px;padding:0 12px}
+  :is(#hero-selector,#follower-selector,#sage-scent-selector,#carino-ammo-selector)>.hero-search input{height:42px;min-width:0}
+  :is(#hero-selector,#follower-selector)>.hero-selector-grid{flex:1 1 0;min-height:0;height:auto;max-height:none;margin:0;padding:2px 12px var(--phone-foot-pad);gap:10px}
+  :is(#sage-scent-selector,#carino-ammo-selector)>.sage-scent-options{flex:1 1 0;align-content:start;grid-auto-rows:max-content;min-height:0;height:auto;max-height:none;margin:0;padding:2px 12px 10px}
+  #carino-ammo-selector>.carino-ammo-help{flex:none;margin:0 12px 8px;font-size:13px}
+  #fate-slot-selector>p{flex:none;margin:0;padding:12px 14px 8px;font-size:14px}
+  #fate-slot-selector>#fate-slot-options{flex:1 1 0;min-height:0;max-height:none;margin:0;padding:0 12px 10px;align-content:start}
+  #fate-slot-selector>.button{flex:none;width:auto;min-height:44px;margin:0 12px var(--phone-foot-pad)}
+  #prism-inventory-dialog>#prism-inventory-list{flex:1 1 0;min-height:0;max-height:none;padding:12px}
+  :is(#talent-panel-picker,#core-talent-picker)>:is(.talent-panel-picker-grid,.core-talent-picker-grid){flex:1 1 0;align-content:start;grid-auto-rows:max-content;min-height:0;max-height:none;margin:0;padding:12px 12px var(--phone-foot-pad);overflow-y:auto}
+
+  /* --- The crafters (Rare, Vorax, Legendary, memory, slate, prism): one column, the item's fields, then its card. The dialog's part that
+     a render never replaces is the one that scrolls, so a pick leaves the card where it was. :not(#_) lends the rules an id's weight. --- */
+  :is(#equipment-crafter>#equipment-crafter-body,#inventory-item-dialog>#inventory-item-body,#hero-memory-selector>#hero-memory-content,#slate-inventory>#slate-crafter-body,#slate-editor>#slate-editor-content){display:block!important;flex:1 1 0!important;min-height:0!important;height:auto!important;max-height:none!important;padding:0!important;overflow:hidden auto!important;overscroll-behavior:contain}
+  #inventory-item-dialog:has(.inventory-quick-actions)>#inventory-item-body{overflow:visible!important}
+  #prism-crafter-dialog>.prism-crafter-layout{display:flex!important;flex:1 1 0!important;min-height:0!important;overflow:hidden!important}
+  #prism-crafter-dialog #prism-crafter-form.prism-crafter-form,#prism-crafter-dialog>.prism-crafter-layout>#prism-crafter-form{display:block!important;flex:1 1 0!important;min-height:0!important;padding:0!important;overflow:hidden auto!important;overscroll-behavior:contain}
+  dialog[data-phone-full]:not(#_) .item-card-crafter.item-card-crafter{display:flex;flex-direction:column;align-items:stretch;gap:12px;box-sizing:border-box;width:100%;height:auto;min-height:100%;padding:12px 12px 16px;overflow:visible}
+  dialog[data-phone-full]:not(#_) .item-card-crafter.item-card-crafter>.craft-card-stage{display:block;flex:none;width:100%;height:auto;overflow:visible}
+  dialog[data-phone-full]:not(#_) .item-card-crafter.item-card-crafter .craft-card-wrap{display:block;width:100%;max-width:none;height:auto}
+  dialog[data-phone-full]:not(#_) .item-card-crafter.item-card-crafter .craft-item-card{display:block;width:100%;max-width:none;box-sizing:border-box;margin:0;padding:12px;overflow:visible}
+  dialog[data-phone-full]:not(#_) .item-card-crafter.item-card-crafter .craft-card-body{max-height:none;overflow:visible;scrollbar-gutter:auto}
+  dialog[data-phone-full]:not(#_) .item-card-crafter .craft-card-title h3{white-space:normal}
+  /* The card's lines are not hover text: no key to hold. */
+  dialog[data-phone-full] .item-card-crafter :is(.memory-revived-hint,.keyword-roll-hint,.trait-keyword-hint,.core-slate-hint){display:none}
+  /* The item's fields: the two names over the whole width, level and energy side by side. */
+  dialog[data-phone-full]:not(#_) .item-card-crafter.item-card-crafter>.craft-card-strip{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:8px;width:100%}
+  dialog[data-phone-full]:not(#_) .item-card-crafter.item-card-crafter .craft-strip-field{box-sizing:border-box;grid-column:1/-1;display:flex;width:100%;height:44px}
+  dialog[data-phone-full]:not(#_) .item-card-crafter.item-card-crafter .craft-strip-field:is(.craft-strip-level,.craft-strip-number){grid-column:auto}
+  dialog[data-phone-full]:not(#_) .item-card-crafter.item-card-crafter .craft-strip-field>:is(select,input){flex:1 1 auto;width:0;min-width:0;max-width:none;height:42px}
+  dialog[data-phone-full]:not(#_) .item-card-crafter.item-card-crafter .craft-strip-change{height:44px;font-size:13px}
+  dialog[data-phone-full]:not(#_) .item-card-crafter .craft-strip-field>span{flex:none;font-size:12px;letter-spacing:.02em}
+  /* Memory, slate and prism: tiles. The prism's 25 stand in two rows that slide sideways (src/phone-dialogs.js brings the chosen one into
+     view), so its card is on the first screen. */
+  dialog[data-phone-full]:not(#_) .item-card-crafter.item-card-crafter>:is(.memory-craft-strip,.slate-craft-strip,.prism-craft-strip){display:flex;flex-direction:column;align-items:stretch;gap:8px}
+  #hero-memory-selector:not(#_) .memory-craft-strip>.memory-type-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  #hero-memory-selector:not(#_) .memory-craft-strip .memory-type-tile{width:100%}
+  #hero-memory-selector:not(#_) .memory-craft-strip>.memory-rarity-boxes{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+  #hero-memory-selector:not(#_) .memory-craft-strip .memory-rarity-box{width:100%;min-width:0;height:40px;padding:0 2px;font-size:12px;letter-spacing:0}
+  #slate-inventory:not(#_) .slate-craft-strip>.slate-strip-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  #slate-inventory:not(#_) .slate-craft-strip .slate-strip-tile{width:100%}
+  #slate-inventory:not(#_) .slate-craft-strip>.slate-strip-shapes{flex-wrap:wrap;justify-content:center;gap:8px;padding:8px 0 0;border-top:1px solid rgba(120,96,68,.55);border-left:0}
+  #slate-inventory:not(#_) .slate-craft-strip .slate-transform-options{display:grid;flex:1 1 100%;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:8px}
+  #slate-inventory:not(#_) .slate-craft-strip .slate-transform-options button{height:40px;font-size:13px}
+  #prism-crafter-dialog:not(#_) .prism-craft-strip>.prism-strip-tiles{display:grid;grid-auto-flow:column;grid-template-rows:repeat(2,auto);grid-auto-columns:98px;justify-content:start;gap:6px;box-sizing:border-box;width:100vw;max-width:none;margin:0 -12px;padding:0 12px 6px;overflow:auto hidden;overscroll-behavior-x:contain}
+  #prism-crafter-dialog:not(#_) .prism-craft-strip .prism-strip-tile{width:100%;height:100%}
+  /* A line: a finger's height, its value in a box of its own. */
+  dialog[data-phone-full]:not(#_) .item-card-crafter .craft-card-row-head{align-items:center}
+  dialog[data-phone-full]:not(#_) .item-card-crafter .craft-card-row-button.craft-card-row-button{display:flex;align-items:center;min-height:44px;padding:6px}
+  dialog[data-phone-full]:not(#_) .item-card-crafter .craft-card-row-summary{width:100%;align-items:center;font-size:14px}
+  dialog[data-phone-full]:not(#_) .item-card-crafter .craft-card-fixed{font-size:14px}
+  dialog[data-phone-full]:not(#_) .item-card-crafter .craft-card-empty{padding-left:6px}
+  dialog[data-phone-full]:not(#_) .item-card-crafter .craft-card-section{padding:8px 4px}
+  dialog[data-phone-full]:not(#_) .item-card-crafter .craft-card-section>h4{font-size:12px}
+  dialog[data-phone-full]:not(#_) .item-card-crafter .craft-card-values{align-items:center;padding:0 4px 0 0}
+  dialog[data-phone-full]:not(#_) :is(.craft-card-value-input,.support-crafter-value){box-sizing:border-box;width:58px;height:40px;border:1px solid rgba(159,236,101,.35);border-radius:4px;background:rgba(0,0,0,.28);text-align:center}
+  /* A Legendary line: the text, then its slider and value under it. */
+  dialog[data-phone-full]:not(#_) .item-card-crafter.item-card-crafter .legendary-mod-control{grid-template-columns:minmax(0,1fr);gap:2px;padding:8px 6px;font-size:14px}
+  dialog[data-phone-full]:not(#_) .item-card-crafter.item-card-crafter .legendary-mod-control>*{grid-column:1/-1}
+  dialog[data-phone-full]:not(#_) .item-card-crafter.item-card-crafter .legendary-mod-control>span{align-items:center}
+  dialog[data-phone-full]:not(#_) .item-card-crafter.item-card-crafter .legendary-mod-control>span>button{flex:none;min-width:88px;min-height:40px;font-size:12px}
+  dialog[data-phone-full]:not(#_) .item-card-crafter.item-card-crafter .legendary-mod-control>.legendary-ring-choice select{min-height:44px}
+  /* Memory and slate keep their buttons inside what they render: the row sticks to the bottom edge. */
+  dialog[data-phone-full]:not(#_) .item-card-crafter>:is(.hero-memory-craft-actions,.slate-inventory-actions){position:sticky!important;z-index:3;bottom:0;box-sizing:border-box;width:auto!important;margin:auto -12px -16px!important;border-top:1px solid #806037;background:linear-gradient(180deg,#1d242b,#171d25)}
+
+  /* --- The layers (src/phone-dialogs.js): an affix panel or a picker's details over everything under the title row. --- */
+  .phone-layer-bar{position:absolute;z-index:6;top:0;right:0;left:0;display:flex;align-items:center;gap:10px;box-sizing:border-box;height:var(--phone-head);padding:env(safe-area-inset-top) 14px 0 0;border-bottom:1px solid #806037;background:linear-gradient(180deg,#2a2f36,#1a2027)}
+  .phone-layer-bar[hidden]{display:none}
+  .phone-layer-bar>button{display:flex;align-items:center;gap:6px;min-width:88px;height:48px;padding:0 10px 0 12px;border:0;background:none;color:#f9ca65;font:700 15px/1 "Segoe UI",Arial,sans-serif;cursor:pointer}
+  .phone-layer-bar>button span{margin-top:-4px;font-size:28px}
+  .phone-layer-bar>button b{color:inherit}
+  .phone-layer-bar>strong{flex:1 1 auto;min-width:0;margin-right:88px;overflow:hidden;color:#f1e5cc;font:600 16px/1.2 "Segoe UI",Arial,sans-serif;text-align:center;text-overflow:ellipsis;white-space:nowrap}
+  dialog[data-phone-full]:not(#_,.phone-panel) :is(.craft-affix-panel,.support-crafter-panel){display:none!important}
+  dialog[data-phone-full].phone-panel:not(#_) :is(.craft-affix-panel.craft-affix-panel,.support-crafter-panel.support-crafter-panel):not([hidden]){position:fixed;z-index:5;inset:calc(var(--phone-top,0px) + var(--phone-head)) 0 auto 0;display:flex;flex-direction:column;box-sizing:border-box;width:100%;max-width:none;height:calc(100vh - var(--phone-head));height:calc(var(--phone-vh,100dvh) - var(--phone-head));max-height:none;margin:0;padding:8px 12px var(--phone-foot-pad);border:0;border-radius:0;box-shadow:none;background:#12171f;overflow:hidden}
+  /* A picker with details (skills, supports, follower skills, kismets): the list, then what is chosen, over it. Confirm stays in view. */
+  :is(#skill-selector>.skill-selector-body,#kismet-crafter>.kismet-crafter-layout){position:relative;display:block!important;flex:1 1 0!important;min-height:0!important;height:auto!important;overflow:hidden!important}
+  :is(#skill-selector .skill-selector-list,#kismet-crafter .kismet-choice-pane){position:absolute;inset:0;display:flex!important;flex-direction:column;gap:8px;box-sizing:border-box;min-height:0;height:auto!important;margin:0;padding:10px 12px 0!important;border:0!important;overflow:hidden!important}
+  #skill-selector .skill-selector-list>label{flex:none;box-sizing:border-box;min-height:44px;margin:0;padding:0 4px 0 12px}
+  #skill-selector .skill-selector-list>label>input{height:42px;min-width:0}
+  #skill-selector [data-clear-skill-search]{width:40px;height:40px}
+  #kismet-crafter .kismet-choice-pane>input{flex:none;width:100%;height:44px;margin:0}
+  :is(#skill-selector #skill-selector-results,#kismet-crafter #kismet-choice-list){flex:1 1 0;min-height:0;height:auto!important;max-height:none!important;margin:0;padding:2px 0 10px;overflow:hidden auto;overscroll-behavior:contain}
+  dialog[data-phone-full]:not(#_,.phone-detail) :is(#skill-selector-detail,.kismet-detail-pane){display:none!important}
+  dialog[data-phone-full].phone-detail:not(#_) :is(#skill-selector-detail,.kismet-detail-pane){position:absolute;z-index:4;inset:0;display:block!important;box-sizing:border-box;width:auto;max-width:none;height:auto;max-height:none;margin:0;padding:12px 12px 16px;border:0;background:#12171f;overflow:hidden auto;overscroll-behavior:contain}
+  dialog[data-phone-full]:not(#_) #skill-selector-detail .support-crafter{container-type:normal;margin:0}
+  dialog[data-phone-full]:not(#_) #skill-selector-detail .support-crafter-stage{display:block}
+  dialog[data-phone-full]:not(#_) #skill-selector-detail .selector-preview{box-sizing:border-box;width:100%;max-width:none;margin:0}
+  dialog[data-phone-full]:not(#_) #skill-selector-detail .selector-effect-list{max-height:none}
+  dialog[data-phone-full]:not(#_) #skill-selector-detail .selector-level{display:flex;align-items:center;justify-content:space-between;gap:10px}
+  dialog[data-phone-full]:not(#_) #skill-selector-detail .selector-level>div{display:grid;grid-template-columns:48px 72px 48px;gap:0;width:auto}
+  dialog[data-phone-full]:not(#_) #skill-selector-detail .selector-level :is(button,input){box-sizing:border-box;width:100%;min-width:0;height:44px;text-align:center}
+  dialog[data-phone-full]:not(#_) #skill-selector-detail :is(.support-crafter-row,.support-crafter-row-button){align-items:center;min-height:44px}
+  dialog[data-phone-full]:not(#_) #skill-selector-detail .support-crafter-row-summary{font-size:14px}
+  dialog[data-phone-full]:not(#_) #skill-selector-detail select{width:100%;min-height:44px}
+  dialog[data-phone-full]:not(#_) .craft-affix-panel-tabs{align-items:stretch}
+  dialog[data-phone-full]:not(#_) .craft-affix-panel-tab.craft-affix-panel-tab{min-height:44px;padding:4px 6px;font-size:13px;line-height:1.2;white-space:normal}
+  dialog[data-phone-full]:not(#_) .craft-affix-panel-graft{min-height:40px;margin:0 0 4px 6px}
+  dialog[data-phone-full]:not(#_) :is(.craft-affix-panel-search,.support-crafter-search){height:44px}
+  dialog[data-phone-full]:not(#_) :is(.craft-affix-panel-search,.support-crafter-search) input{height:42px}
+  dialog[data-phone-full]:not(#_) :is(.craft-affix-panel-head,.support-crafter-panel-head,.craft-affix-panel-group,.craft-affix-panel-slot>h4,.support-crafter-slot>h4){font-size:12px}
+  dialog[data-phone-full]:not(#_) :is(.craft-affix-panel-list,.support-crafter-panel-list){flex:1 1 0;grid-auto-rows:max-content;min-height:0;max-height:none;overscroll-behavior:contain}
+  dialog[data-phone-full]:not(#_) :is(.craft-affix-option,.support-crafter-option){min-height:44px;padding:8px 10px;font-size:14px}
+  /* The selected line's tier and roll come before the list; an empty line has none. */
+  dialog[data-phone-full]:not(#_) :is(.craft-affix-panel-slot,.support-crafter-slot){order:-1;flex:none;max-height:55%;margin:0 0 8px;padding:0 0 10px;overflow:hidden auto;border-top:0;border-bottom:1px solid rgba(120,96,68,.65)}
+  dialog[data-phone-full]:not(#_) .craft-affix-panel[data-slot-empty="true"] .craft-affix-panel-slot,dialog[data-phone-full]:not(#_) .support-crafter-slot:has(>.support-crafter-slot-empty){display:none}
+  dialog[data-phone-full]:not(#_) .craft-affix-panel[data-no-list="true"] .craft-affix-panel-slot{flex:1 1 auto;max-height:none;border-bottom:0}
+  dialog[data-phone-full]:not(#_) :is(.craft-card-clear,.support-crafter-clear){min-height:40px;padding:0 16px;font-size:12px}
+
+  /* The slate crafter's title row is its three tabs. */
+  #slate-inventory>.slate-inventory-tabs:has([data-slate-inventory-tab])>[data-slate-inventory-tab]{flex:1 1 0;min-width:0;height:44px;padding:2px 4px;font-size:12px;line-height:1.15;white-space:normal}
+  #slate-inventory>.slate-inventory-tabs:has([data-slate-inventory-tab]){padding-left:8px!important}
+
+  /* --- Fingers: tier chips and sliders of 40 px. A slider moves sideways only, so a swipe up or down still scrolls. --- */
+  dialog[data-phone-full]:not(#_) :is(.craft-tier-chip.craft-tier-chip,.support-crafter-chip.support-crafter-chip){display:inline-grid;place-items:center;min-width:44px;height:40px;font-size:13px}
+  dialog[data-phone-full]:not(#_) :is(.special-tier-buttons,.follower-tier-row,.special-star-buttons,.support-crafter-stars) button{min-height:44px}
+  /* The bar keeps its 6 px: the 40 px are the finger's. */
+  body.unified-planner dialog[open] input[type="range"]:not(#_){box-sizing:border-box;min-width:0;max-width:100%;height:40px;margin:0;padding:0;border:0;border-radius:0;background-color:transparent;background-position:0 50%;background-repeat:no-repeat;background-size:100% 6px;box-shadow:none;touch-action:pan-y}
+  body.unified-planner dialog[open] input[type="range"]:not(#_)::-webkit-slider-thumb{width:24px;height:24px}
+  body.unified-planner dialog[open] input[type="range"]:not(#_)::-moz-range-thumb{width:24px;height:24px}
+  dialog[data-phone-full] .affix-roll-inputs,dialog[data-phone-full]:not(#_) .craft-card-picker .affix-roll-inputs{grid-template-columns:minmax(0,1fr) 76px!important;gap:12px}
+  dialog[data-phone-full] .affix-roll-inputs>.affix-roll-number,dialog[data-phone-full]:not(#_) .affix-roll-inputs.affix-roll-inputs>.affix-roll-number{width:76px!important;height:40px;text-align:center}
+
+  /* --- The searchable dropdown: a sheet from the bottom edge, over a dimmed page. --- */
+  .select-search-popover.select-search-popover.select-search-popover{inset:auto 0 0 0!important;bottom:calc(100dvh - var(--phone-top,0px) - var(--phone-vh,100dvh))!important;display:flex;flex-direction:column;box-sizing:border-box;width:100%!important;max-width:none!important;height:auto;max-height:70vh!important;max-height:calc(var(--phone-vh,100dvh)*.7)!important;margin:0!important;padding:12px 12px var(--phone-foot-pad)!important;border-width:1px 0 0!important;border-radius:14px 14px 0 0!important;overflow:hidden}
+  .select-search-popover::backdrop{background:rgba(3,6,10,.66)}
+  .select-search-popover.select-search-popover>input{flex:none;height:44px}
+  .select-search-popover.select-search-popover>#select-search-results{flex:1 1 auto;min-height:0;max-height:none!important;overscroll-behavior:contain}
+  .select-search-popover.select-search-popover .select-search-result{align-content:center;min-height:44px;font-size:15px}
+
+  /* --- The cost boxes: the whole screen, not dragged. --- */
+  .craft-cost-box.craft-cost-box.craft-cost-box:not([hidden]){position:fixed;z-index:8;inset:var(--phone-top,0px) 0 auto 0!important;display:flex;flex-direction:column;box-sizing:border-box;width:100%!important;max-width:none!important;height:100vh;height:var(--phone-vh,100dvh);max-height:none!important;margin:0;border:0;border-radius:0;overflow:hidden}
+  .craft-cost-box.craft-cost-box.craft-cost-box>header{flex:none;display:flex;align-items:center;box-sizing:border-box;height:var(--phone-head);padding:env(safe-area-inset-top) 4px 0 14px;cursor:default}
+  .craft-cost-box.craft-cost-box.craft-cost-box>.craft-cost-content{display:block;flex:1 1 0;min-height:0;max-height:none;overflow:hidden auto;overscroll-behavior:contain;padding-bottom:var(--phone-foot-pad)}
+  .craft-cost-box.craft-cost-box.craft-cost-box :is(.craft-cost-left,.craft-cost-right){max-height:none;overflow:visible}
+
+  /* --- The planner search: a bar under the top edge. --- */
+  .planner-search.planner-search{top:calc(8px + env(safe-area-inset-top));right:8px;left:8px;width:auto;max-height:min(60vh,460px);max-height:min(calc(var(--phone-vh,100dvh)*.6),460px)}
+  .planner-search .planner-search-head{gap:8px;padding:8px}
+  .planner-search .planner-search-field{height:42px}
+  .planner-search .planner-search-close.planner-search-close{width:44px;height:42px}
+  .planner-search .planner-search-results{max-height:none;padding:8px}
+
+  /* --- The lists of what the build owns: each entry's buttons in a row of their own, a finger wide. --- */
+  #hero-memory-selector:not(#_) .hero-memory-inventory{box-sizing:border-box;height:100%;min-height:0}
+  #hero-memory-selector:not(#_) .hero-memory-list{padding:12px}
+  #hero-memory-selector:not(#_) .hero-memory-item{display:flex;flex-wrap:wrap;gap:10px 8px;padding:10px}
+  #hero-memory-selector:not(#_) .hero-memory-item>div{flex:1 1 calc(100% - 60px);min-width:0}
+  #hero-memory-selector:not(#_) .hero-memory-item>button{flex:0 0 48px;min-width:0;min-height:44px;margin:0;padding:4px 6px;font-size:14px}
+  #hero-memory-selector:not(#_) .hero-memory-item>button:is([data-equip-crafted-memory],[data-equip-base-memory],[data-copy-crafted-memory]){flex:1 1 0}
+  #slate-inventory:not(#_) .crafted-slate-inventory{display:flex;flex-direction:column;box-sizing:border-box;height:100%;min-height:0;padding:0}
+  #slate-inventory:not(#_) .crafted-slate-list{flex:1 1 0;grid-auto-rows:max-content;min-height:0;max-height:none;padding:12px;overscroll-behavior:contain}
+  #slate-inventory:not(#_) .crafted-slate-create{position:static;flex:none;width:auto;min-height:44px;margin:10px 12px var(--phone-foot-pad)}
+  #slate-inventory:not(#_) .crafted-slate-item{grid-template-columns:44px minmax(0,1fr)}
+  #slate-inventory:not(#_) .crafted-slate-tools{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+  #slate-inventory:not(#_) .crafted-slate-tools button{width:100%;height:44px;border:1px solid #4d4232;border-radius:4px;background:rgba(10,15,21,.5);font-size:17px}
+  #prism-inventory-dialog:not(#_) .prism-inventory-item{grid-template-columns:1fr 1.4fr 48px;gap:8px}
+  #prism-inventory-dialog:not(#_) .prism-inventory-summary{grid-column:1/-1}
+  #prism-inventory-dialog:not(#_) :is(.prism-action,.prism-unequip){width:100%;min-width:0;min-height:44px;font-size:14px}
+  #hero-selector:not(#_)>#hero-selector-grid{grid-auto-rows:max-content;grid-template-columns:minmax(0,1fr)}
+  #hero-selector:not(#_) .hero-select-group{display:grid;grid-template-columns:76px minmax(0,1fr);align-items:center;gap:8px;min-height:0;padding:8px}
+  #hero-selector:not(#_) .hero-select-group-name{min-width:0;height:auto;margin:0;padding:0;border:0;font-size:16px;text-align:left;justify-content:flex-start}
+  #hero-selector:not(#_) .hero-select-loadouts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;justify-content:stretch}
+  #hero-selector:not(#_) .hero-loadout-tile{width:100%;min-width:0}
+  #equipment-crafter:not(#_) .legendary-craft-layout{display:block;height:auto;padding:0 12px 12px}
+  #equipment-crafter:not(#_) :is(.legendary-craft-layout,.vorax-select-layout)>*{max-height:none}
+
+  /* --- The import forms have no title bar of their own: the dialog scrolls, its title and its buttons stick to the edges. --- */
+  :is(#import-build-dialog,#import-game-log-dialog)[open][data-phone-full]:not(#_){display:flex!important;padding:0 14px!important;overflow:hidden auto!important}
+  :is(#import-build-dialog,#import-game-log-dialog)>*{flex:none}
+  :is(#import-build-dialog,#import-game-log-dialog)>h2{position:sticky;z-index:2;top:0;display:flex;align-items:center;box-sizing:border-box;height:var(--phone-head);margin:0 -14px 12px!important;padding:env(safe-area-inset-top) 60px 0 14px;border-bottom:1px solid #806037;background:linear-gradient(180deg,#2a2f36,#1a2027);font-size:17px}
+  .phone-dialog-close{position:sticky;z-index:3;top:calc(4px + env(safe-area-inset-top));align-self:flex-end;order:-1;width:44px;height:44px;min-height:44px!important;margin:0 -10px calc(-44px - env(safe-area-inset-top));padding:0!important;border:0!important;background:none!important;color:#f9ca65!important;font:400 26px/1 Arial,sans-serif!important}
+  #import-build-dialog #import-build-code{min-height:30vh}
+  :is(#import-build-dialog,#import-game-log-dialog)>div:last-of-type{position:sticky;z-index:2;bottom:0;display:flex;gap:8px;margin:auto -14px 0!important;padding:10px 12px var(--phone-foot-pad);border-top:1px solid #806037;background:linear-gradient(180deg,#1d242b,#171d25)}
+  :is(#import-build-dialog,#import-game-log-dialog)>div:last-of-type>button:not([hidden]){flex:1 1 0;min-height:44px}
+  .import-game-log-dialog .game-log-link{min-height:40px}
+  #feedback-dialog:not(#_)>header{margin:0}
+  #feedback-dialog:not(#_)>.feedback-body{flex:1 1 0;min-height:0;margin:0;padding:12px 14px}
+  #feedback-dialog:not(#_)>.feedback-note{flex:none;margin:0;padding:8px 14px 0;font-size:12px}
+  #feedback-dialog:not(#_)>.feedback-actions{flex:none;gap:8px;margin:0;padding:10px 12px var(--phone-foot-pad)}
+  #feedback-dialog:not(#_)>.feedback-actions>button{flex:1 1 0;min-height:44px}
+
+  /* --- The small ones stay centred: the confirms and an inventory item's actions. --- */
+  .reset-build-confirm:not(.import-build-dialog){box-sizing:border-box;width:min(340px,calc(100vw - 24px));max-width:none;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);padding:20px}
+  .reset-build-confirm:not(.import-build-dialog)>div{gap:8px}
+  .reset-build-confirm:not(.import-build-dialog)>div>button{flex:1 1 0;min-width:0;min-height:44px;padding:6px 8px}
+  #inventory-item-dialog:has(.inventory-quick-actions){position:fixed;inset:0;box-sizing:border-box;width:min(340px,calc(100vw - 24px));height:fit-content;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);margin:auto;overflow:hidden auto}
+  #inventory-item-dialog:not(#_) .inventory-quick-actions>button{min-height:44px}
+  #inventory-item-dialog:not(#_):has(.inventory-quick-actions)>header>button{width:40px;height:40px}
+
+  /* --- The older editors (an item or a slate the cards cannot show). --- */
+  #inventory-item-dialog:not(#_) .gear-edit-layout{display:block;height:auto;max-height:none;padding:12px;overflow:visible}
+  #inventory-item-dialog:not(#_) .gear-edit-layout>*{width:auto;max-height:none;padding:0;border:0;overflow:visible}
+  #inventory-item-dialog:not(#_) .gear-edit-layout>aside{margin-top:16px}
+  #inventory-item-dialog:not(#_) .gear-edit-layout :is(select,input:not([type="range"],[type="checkbox"],[type="radio"])){min-height:44px}
+  #inventory-item-dialog:not(#_) .gear-edit-layout :is(.legendary-mod-control>span>button,.gear-edit-selected button){min-width:80px;min-height:40px}
+  #inventory-item-dialog:not(#_) .gear-edit-layout .legendary-mod-control>span{align-items:center}
+  #slate-editor:not(#_)>#slate-editor-content{display:flex!important;flex-direction:column}
+  #slate-editor:not(#_) .slate-editor-layout{flex:1 0 auto;padding:12px}
+  #slate-editor:not(#_) .slate-editor-layout h2{margin:0 0 10px;font-size:18px}
+  #slate-editor:not(#_) .slate-editor-layout :is(p,span,legend,.button){font-size:13px}
+  #slate-editor:not(#_) .slate-editor-shape{display:grid;justify-items:center;gap:10px;margin-bottom:12px}
+  #slate-editor:not(#_) .slate-editor-shape>img{width:110px;height:110px;object-fit:contain}
+  #slate-editor:not(#_) .slate-editor-shape>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%}
+  #slate-editor:not(#_) .slate-editor-shape button{min-height:44px;border:1px solid #786044;border-radius:4px;color:#f9ca65;background:linear-gradient(180deg,#3c3224,#202025);font-size:14px}
+  #slate-editor:not(#_) fieldset{min-width:0;margin:0 0 12px;padding:10px;border:1px solid #66553c;border-radius:5px}
+  #slate-editor:not(#_) .slate-affix-row{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;margin:0 0 10px}
+  #slate-editor:not(#_) .slate-affix-row input{box-sizing:border-box;width:100%;height:44px;padding:0 10px}
+  #slate-editor:not(#_) .add-affix{width:100%;min-height:44px}
+  #slate-editor:not(#_) .slate-craft-card{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;margin-top:6px}
+  #slate-editor:not(#_) .slate-editor-footer{position:sticky;z-index:2;bottom:0;display:flex;flex:none;gap:8px;margin:0;padding:10px 12px var(--phone-foot-pad);border-top:1px solid #806037;background:linear-gradient(180deg,#1d242b,#171d25)}
+  #slate-editor:not(#_) .slate-editor-footer>button{flex:1 1 0;min-height:44px;font-size:13px}
+
+  /* --- Reading size: nothing under 12 px. --- */
+  dialog[data-phone-full]:not(#_) :is(small,em,h4,th,summary,.selector-tags span,.affix-tier-badge:not(button),.memory-heading-chip,.memory-trait-bonus,.slate-affix-tree-name,.crafted-slate-equipped-badge,.max-divinity-badge,.core-slate-badge,.follower-affix-label,.craft-card-note,.craft-affix-panel-group,.prism-card-area,.prism-card-area strong,.special-star-buttons button,.support-crafter-stars button,.kismet-preview p,#kismet-preview p,#fate-slot-selector>.button,.crafted-slate-create,.memory-card-enhancement span,.slate-affix-effect,.sage-scent-options span,.sage-scent-options i,.prism-strip-tile span,.slate-strip-tile span,.memory-type-tile span,.craft-cost-toggle,.craft-card-warning),
+  .craft-cost-box.craft-cost-box.craft-cost-box :is(small,h4,th,td,li,p,summary,label,button,.craft-cost-affix-text,.craft-cost-step-or,.craft-cost-steps span){font-size:12px}
+  dialog[data-phone-full]:not(#_) :is(.slate-affix-effect,.prism-card-area,.craft-cost-affix-text){font-size:14px}
+  dialog[data-phone-full]:not(#_) :is(.kismet-choice strong,.kismet-choice small){display:block;max-height:none;overflow:visible;-webkit-line-clamp:none;white-space:normal}
+  dialog[data-phone-full]:not(#_) .memory-heading-chip{position:relative;height:30px;padding:0 10px 0 8px}
+  dialog[data-phone-full]:not(#_) .memory-heading-chip::after{content:"";position:absolute;inset:-6px}
+  dialog[data-phone-full]:not(#_) :is(.memory-roll-controls,.special-roll-control,.kismet-roll-row,.memory-enhancement-controls) input[type="number"]{box-sizing:border-box;height:40px;text-align:center}
+  .craft-cost-box.craft-cost-box.craft-cost-box :is(select,input:not([type="checkbox"])){box-sizing:border-box;min-height:44px}
+  .craft-cost-box.craft-cost-box.craft-cost-box summary{display:flex;align-items:center;gap:6px;min-height:44px}
+  .craft-cost-box.craft-cost-box.craft-cost-box .craft-cost-affix{position:relative;min-height:44px}
+  .craft-cost-box.craft-cost-box.craft-cost-box .craft-cost-select::after{content:"";position:absolute;inset:0}
+  #equipment-crafter:not(#_) .legendary-craft-layout [data-legendary-search]{height:42px}
+  dialog[data-phone-full]:not(#_) .kismet-choice{height:auto;min-height:72px}
+  .craft-cost-box.craft-cost-box.craft-cost-box .craft-cost-select-controls button{height:40px;padding:0 14px}
+  #carino-ammo-selector:not(#_)>header h2{font-size:15px!important}
+  #inventory-item-dialog:not(#_) .gear-edit-layout :is(label,.legendary-mod-control>span,.legendary-mod-control span,button,p){font-size:13px}
+  dialog[data-phone-full]:not(#_) #skill-selector-detail h4,#hero-memory-selector:not(#_) .memory-craft-card :is(span,label),.craft-cost-box.craft-cost-box.craft-cost-box .craft-cost-headline>span,#talent-panel-picker:not(#_) .talent-panel-picker-grid strong,dialog[data-phone-full]:not(#_) #skill-selector-detail .special-roll-label span{font-size:12px!important}
+  #hero-memory-selector:not(#_) .memory-craft-card :is(.craft-card-text,.craft-card-empty){font-size:14px}
+  #hero-selector:not(#_) .hero-loadout-tile small{max-height:none;-webkit-line-clamp:none}
+  .reset-build-confirm.reset-build-confirm.reset-build-confirm :is(button,small,p,dt,dd,label,span,.game-log-link){font-size:13px}
+  :is(#feedback-dialog,#import-game-log-dialog):not(#_) :is(select,input[type="text"]){min-height:44px}
+  #feedback-dialog:not(#_) .feedback-check{min-height:44px}
+  #import-game-log-dialog:not(#_) summary{display:flex;align-items:center;min-height:44px}
+  .planner-search.planner-search :is(.planner-search-count,.planner-search-group>h3,.planner-search-result>small,.planner-search-note){font-size:12px}
+  .planner-search.planner-search .planner-search-result{min-height:44px}
+  .planner-search.planner-search .planner-search-result>span{font-size:14px}
+  .planner-search.planner-search .planner-search-field>input{height:40px;padding:0}
+}

@@ -200,7 +200,7 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "defensive-buff-uptime",
     title: "Defensive Skill buffs at their uptime",
-    question: "A Defensive Skill's buff lasts its Split's duration (Delayed Pain, Defensive Buffer, Brisk Wind, Forced Start 5 s; Stoneskin, Obscure, Prayer, Reform 6 s) and is recast on its trigger or cooldown (6 s). Is its share of the time held min(1, duration ÷ max(trigger interval, effective cooldown)), and do Frost Shield's and Aegis of Fire's Splits (struct 678530, 5 s) add the buff the same way?",
+    question: "A Defensive Skill's buff lasts its Split's duration (Delayed Pain, Defensive Buffer, Brisk Wind, Forced Start 5 s; Stoneskin, Obscure, Reform 6 s; Prayer's 6 s buff goes to your Synthetic Troop Minions, not to you) and is recast on its trigger or cooldown (6 s). Is its share of the time held min(1, duration ÷ max(trigger interval, effective cooldown)), and do Frost Shield's and Aegis of Fire's Splits (struct 678530, 5 s) add the buff the same way?",
     evidence: "game data (partial)",
     current: "src/defensive-buffs.js (user rule 2026-11-15): duration from the Split's add-buff struct (428666; 678530 read as an add-buff on Frost Shield and Aegis of Fire, inferred) × the duration lines (general Skill Effect Duration: the records carry tag 5100310), cooldown from the Split header ÷ Cooldown Recovery Speed, interval from its Activation Medium (Preparation, Boss / Elite, Energy Shield whenever ready at Max Energy Shield 0, Multistrike, event mediums) or the press rotation (on its cooldown): Delayed Pain pressed on its 6 s cooldown is up 5 ÷ 6. Multi-Coupling Equation counts it at that share, the buffs' timers independent (inferred); the attribute pool writes its record at the share. A trigger with no rate (player state, movement) keeps it held.",
     alternatives: [{ reading: "Held while on the board (before 2026-11-15)", effect: "no fixture figure differs; Multi-Coupling with a pressed Delayed Pain counts 1 for 0.833" }],
@@ -222,9 +222,9 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "buff-second-affix-list",
     title: "A buff record's second affix list",
-    question: "config_char_buff rows hold a second affix list outside the JSON \"affixList\" (u32 count + affix ids, no arguments). Is it read as the buff's own affixes at their default parameters?",
+    question: "config_char_buff rows hold a second affix list outside the JSON \"affixList\" (u32 count, then each affix id with its values: Renown 7, Agility 2, Focus 5). Is it read as the buff's own affixes?",
     evidence: "game data (partial)",
-    current: "W9 step 4 (scripts/build-affix-recipes.mjs): the Blessings' per-stack additional damage sits there (Agility 320 571337024, Focus 380 821039424, Tenacity 340 471084, the variant rows 234047 / 206122), which src/blessing-model.js already reads (2 / 5 per stack). The layout (after the field 1001 and a \"<affix>{P1:…}\" string) is inferred from three records; the recipes are in the table, no reader moved.",
+    current: "W9 step 4 (scripts/build-affix-recipes.mjs): the Blessings' per-stack additional damage sits there (Agility 320 571337024, Focus 380 821039424, Tenacity 340 471084, the variant rows 234047 / 206122), which src/blessing-model.js already reads (2 / 5 per stack), and Renown 35068's 486587104 [7] (src/soldier-arena.js). The layout (after the field 1001 and a \"<affix>{P1:…}\" string) is inferred from three records; the recipes are in the table, no reader moved.",
     alternatives: [{ reading: "The list is something else (a display or a removal list)", effect: "the Blessings' per-stack damage would come from elsewhere; the Blessing model's values stand either way" }],
     test: "None needed for damage today (the Blessing model's values match the keyword text).",
     source: "config_char_buff 320 / 340 / 380 (gamedata-2026-10-31)",
@@ -269,9 +269,9 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "terra-cohesion-winters-bite",
     title: "Frost Terra: Cohesion and Winter's Bite",
-    question: "Cohesion: does the Terra's held status keep the stacks the Terra reached before a recast replaced it, and do the stacks add in one term? Winter's Bite: does its Cold Damage taken debuff also raise the build's other Cold damage?",
+    question: "Cohesion: does the Terra's held status keep the stacks the Terra reached before a recast replaced it, and do the stacks add in one term?",
     evidence: "provisional",
-    current: "Provisional (2026-10-27): Cohesion min(3, ⌊recast interval ÷ 0.5 s⌋) stacks on the Terra's DoT (0 under a Wind Rhythm recast); Winter's Bite 13% × (1 + P1% per Terra Charge consumed, up to 4) on the Terra's own Cold DoT only, the Terra Charge damage line dropped (src/terra-supports.js).",
+    current: "Provisional (2026-10-27): Cohesion min(3, ⌊recast interval ÷ 0.5 s⌋) stacks on the Terra's DoT (0 under a Wind Rhythm recast); Winter's Bite 13% × (1 + P1% per Terra Charge consumed, up to 4), the Terra Charge damage line dropped (src/terra-supports.js), on every source of Cold damage while a Terra stands under the dummy (2026-12-13, src/area-debuffs.js: its buff 10203 writes attr 5121 on the enemy with no tag, affix 465133; it was read on the Terra's own DoT only).",
     alternatives: [{ reading: "Cohesion averages the stacks over the Terra's life", effect: "about half the bonus at a 1 s recast" }],
     test: "Dummy runs of Frost Terra with each support, recast manually vs by Activation Medium: Wind Rhythm.",
     source: "game affixes 596392704 / 118137152; src/terra-supports.js",
@@ -991,14 +991,17 @@ export const OPEN_QUESTIONS = Object.freeze([
   },
   {
     id: "crimson-gash-hits",
-    title: "Crimson Gash on Terra hits",
-    question: "How do Gash stacks (+12% additional Terra Skill Damage each, up to 8, 3 s) apply to Terra hits? Does each stack keep its own timer?",
-    evidence: "unknown",
-    current: "Unknown: the damage part is not modeled on hits (it never reaches a Terra skill's own DoT). Its −40% Terra Charge recovery per stack is modeled.",
-    alternatives: [{ reading: "Every Terra hit takes the held stacks", effect: "×1.12 per held stack on Terra hits (×2.48 at 8 stacks)" }],
-    test: "Compare a Terra hit's damage number at 0 Gash stacks and at several stacks.",
-    source: "CLAUDE.md (Crimson Gash); research/selena-traits-2026-10-13.md",
-    appliesWhen: (ctx) => ctx.hasItem("Crimson Gash") && Boolean(dance(ctx)?.mainIsTerra) && ctx.skillHits.some((hit) => (ctx.skillHitSetup(hit)?.tags || []).includes("Terra"))
+    title: "Crimson Gash: do its stacks climb, stall the Terra Charges and start over?",
+    question: "Every Gash gain renews all its stacks for 3 s, and each stack slows Terra Charge recovery by 40%. So the stacks should climb until the next charge takes 3 s, then all drop and start again. Does a Terra cast that finds no charge leave the timer alone, and does a cast's Terra take the stacks with its own gain in?",
+    evidence: "game data (partial)",
+    current: "Records: 10630965 (a Terra skill consuming charges, 1001300, adds buff 35112, one per charge, 3 s), the buff's cap 8 and refresh rule 1 (research/blessing-refresh-recheck-2026-12-13.md), its affixes 145146720 (+12% additional Terra Skill Damage, hits and the Terra's own DoT) and 69461 (−40% Terra Charge recovery). The planner walks the charges and the stacks on 30 Hz frames (src/selena-dance.js gashWalk) and reads the long-run averages: on the Frost Terra builds (+115.5% recovery) Activation Medium: Terra at 3 charges casts in pairs, 1.6 s and 3.67 s apart, at 3 and 6 stacks, the one at 3 first (the medium needs an enemy, so no Gash comes before the fight); Wind Rhythm climbs to 5 stacks, then waits out 3 s with no charge. Inferred: a cast with no whole charge consumes none, so it neither gains nor renews; a cast's Terra reads the stacks with its own gain in.",
+    alternatives: [
+      { reading: "A cast that finds no charge renews the stacks too", effect: "Wind Rhythm's recasts would hold 8 stacks and stall the charges for good: ×1.53 on the Frost Terra v2 build's Gash line, no Terra Charge bonus" },
+      { reading: "Each stack runs out on its own 3 s (the reading until 2026-12-13)", effect: "3.8 stacks at all times: Frost Terra v2 ×0.931, Frost Terra 30t ×1.105" }
+    ],
+    test: "With Crimson Gash and a Terra recast quickly, watch the Gash counter: it should climb to 5 or so, stay there for 3 s and drop to 0 at once, again and again.",
+    source: "game records 10630965 / 145146720 / 69461, buff 35112; research/selena-traits-2026-10-13.md; src/selena-dance.js gashWalk",
+    appliesWhen: (ctx) => ctx.hasItem("Crimson Gash") && Boolean(dance(ctx)?.mainIsTerra)
   },
   {
     id: "wind-rhythm-terra",
@@ -1207,17 +1210,16 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "follower-fearless-warcry-counter",
     title: "Origin Fearless Warcry and Hasty Howl: the follower's Warcry counter and its timers",
-    question: "Origin Tartarus: Fearless Warcry's buff 11990 and Hasty Howl's buff 11992 both read GetBuffStack(11991) on filter target [12]. Is that the follower's counter (+1 per Warcry the follower casts, each its own timer, up to 6), how long does each counter stack last, and does the follower hold 11992 itself?",
+    question: "Origin Tartarus: Fearless Warcry's buff 11990 and Hasty Howl's buff 11992 both read GetBuffStack(11991) on filter target [12]. Is that the follower's counter (+1 per Warcry the follower casts, up to 6), how long does the counter last after a Warcry, and does the follower hold 11992 itself?",
     evidence: "provisional",
-    current: "Provisional (user decision 2026-12-02, research/hasty-howl-2026-12-02.md): 11990 and 11992 are added only at the follower's Origin Fearless Warcry cast, for 5 s × the skill's Duration (6.5 s with Extended Duration), on you (the friendly search around the follower); l0 = the follower's counter 11991 (filter target [12] read as the buff's source, inferred), +1 per follower Warcry at its fire point, each a record-literal flat 5.3 s (node 374 GetEffectScale × 53/10, read as 1: weakly inferred), cap 6, the oldest replaced. 11990 reads it live (+6% × stacks additional Attack Damage); 11992 gives +5% × stacks increased Warcry Effect, which each of your Warcries reads at its cast and keeps (inferred). Your Warcries never add to the counter (client 0x142417e30, proven). The follower is read as not holding 11992 itself. Which unit's Duration a follower buff on you reads is not traced.",
+    current: "Provisional (user decision 2026-12-02, research/hasty-howl-2026-12-02.md): 11990 and 11992 are added only at the follower's Origin Fearless Warcry cast, for 5 s × the skill's Duration (6.5 s with Extended Duration), on you (the friendly search around the follower); l0 = the follower's counter 11991 (filter target [12] read as the buff's source, inferred), +1 per follower Warcry at its fire point, each renewing every stack for a record-literal flat 5.3 s (the counter's refresh rule 1, research/blessing-refresh-recheck-2026-12-13.md, proven; node 374 GetEffectScale × 53/10, read as 1: weakly inferred), cap 6: the follower's rings cast a Warcry at least every 3.1 s on the fixtures, so it holds 6 (each on its own 5.3 s until 2026-12-13: 2.86 × held for 4.68 on the 3.5 T Groundshaker). 11990 reads it live (+6% × stacks additional Attack Damage); 11992 gives +5% × stacks increased Warcry Effect, which each of your Warcries reads at its cast and keeps (inferred). Your Warcries never add to the counter (client 0x142417e30, proven). The follower is read as not holding 11992 itself. Which unit's Duration a follower buff on you reads is not traced. Your own \"+X% Warcry Skill Effect Duration\" lines (record 101010124) lengthen your Warcries' buffs only: the follower's carry the same tags, but their caster is the follower (inferred).",
     alternatives: [
-      { reading: "The counter lasts 6.5 s (Extended Duration reaches the node-374 add, the planner's old convention)", effect: "3.5 T Groundshaker: Hasty Howl ×1.0584 for ×1.0475 sustained, and Origin Fearless's own line ×0.8205 for ×0.6663 of the old held reading" },
-      { reading: "The counter lasts 6.89 s (5.3 × 1.3)", effect: "Hasty Howl ×1.0612 sustained on the 3.5 T build" },
+      { reading: "The counter lasts 6.5 s (Extended Duration reaches the node-374 add, the planner's old convention)", effect: "none while the follower's Warcries come within 5.3 s, as on every fixture" },
       { reading: "Buff 11992 lasts a flat 5 s (your Duration, not the follower's, applies to a follower buff on you)", effect: "Hasty Howl ×1.0382 sustained on the 3.5 T build" },
       { reading: "The follower holds 11992 too (its friendly search includes the caster)", effect: "its own Shockwave, Raging and Origin Fearless Warcries gain too: about ×1.046 more on the 3.5 T build" },
       { reading: "Your Warcries read 11992 live, not at their cast", effect: "3.5 T 5 s window ×1.037 instead of ×1.004 for Hasty Howl; sustained about the same" }
     ],
-    test: "Hover your Raging Warcry buff (or the Warcry Effect panel row) right after the follower's Origin Fearless Warcry, with Hasty Howl equipped and unequipped: +5% per follower Warcry in the last ~5 s; and time how long the Origin Fearless buff icon stays after a cast.",
+    test: "Hover your Raging Warcry buff (or the Warcry Effect panel row) right after the follower's Origin Fearless Warcry, with Hasty Howl equipped and unequipped: +5% per follower Warcry, up to +30%; and time how long the Origin Fearless buff icon stays after a cast.",
     source: "research/hasty-howl-2026-12-02.md; config_affix_effect 2787709, 14233589, 4554629, 11557221; config_char_buff 11990 / 11991 / 11992; Split 912661",
     appliesWhen: (ctx) => (ctx.planner.follower?.selection?.skills || []).some((entry) => entry.skill?.name === "Origin Tartarus: Fearless Warcry")
   },
@@ -1628,11 +1630,11 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "youga-illusion-stacks",
     title: "Spacetime Illusion: the moon's Cooldown Recovery Speed stacks",
-    question: "Does each cast add a stack with its own 8 s timer, or do the stacks share one? Do your non-Spell casts count?",
+    question: "Do your non-Spell casts count?",
     evidence: "game data (partial)",
-    current: "Game data (partial): game affix 14091253 adds buff 110046 (cap 10, 8 s) on casting a Spell (trigger 1000069, tag 6001100) while the Illusion exists. Provisional: stacks = min(10, casts per second by you and the Illusion × 8 s), each on its own timer; other casts are counted too. The other readings of this entry are settled (research/hero-youga-chunk1-2026-10-31.md): Me and Myself and Eeeendless Mana are continuous, I'm Out of Mana's stacks renew on every gain.",
-    alternatives: [{ reading: "One shared timer", effect: "10 stacks from 1 cast per 8 s; only a build below 1.25 casts/s moves" }],
-    test: "Read the moon buff's stacks on the character while casting a slow skill.",
+    current: "Game data (partial): game affix 14091253 adds buff 110046 (cap 10, 8 s) on casting a Spell (trigger 1000069, tag 6001100) while the Illusion exists, each cast renewing every stack (the buff's refresh rule 1, research/blessing-refresh-recheck-2026-12-13.md): 10 held while you or the Illusion cast more often than every 8 s. Provisional: other casts are counted too. The other readings of this entry are settled (research/hero-youga-chunk1-2026-10-31.md): Me and Myself and Eeeendless Mana are continuous, I'm Out of Mana's stacks renew on every gain.",
+    alternatives: [{ reading: "Only Spell casts count", effect: "fewer stacks only on a build whose Spell casts come more than 8 s apart" }],
+    test: "Read the moon buff's stacks on the character while casting only a non-Spell skill.",
     source: `${HERO_TRAIT_AUDIT} (§5 B4); research/hero-youga-chunk1-2026-10-31.md`,
     appliesWhen: (ctx) => ctx.heroId === "youga-spacetime-illusion" && ctx.texts.some((entry) => entry.origin === "trait" && /Cooldown Recovery Speed every time you or the Spacetime Illusion casts/i.test(entry.text))
   },
@@ -1677,6 +1679,36 @@ export const OPEN_QUESTIONS = Object.freeze([
     test: "On the Selena Trauma character (Vulnerability with Preparation, Terrain of Malice and Extended Duration), watch the Vulnerability icon on the training dummy for 20 s: does it drop for about 1.75 s every 8 s?",
     source: "research/vulnerability-terrain-uptime-2026-12-07.md (§3, §7, Client trace 2026-12-07); src/terrain-curse.js; src/planner.js; src/tick-layers.js curseLayer",
     appliesWhen: (ctx) => (ctx.planner?.terrainCurses || []).length > 0
+  },
+  // Lion's Roars (Thea Groundshaker audit F3, user-approved 2026-12-13; research/blessing-refresh-recheck-2026-12-13.md §5).
+  {
+    id: "warcry-own-effect-stacks",
+    title: "Lion's Roars: does a Warcry read the stack its own cast adds?",
+    question: "Each cast of the supported Warcry adds one stack of Lion's Roars' buff (+X% Warcry Effect to that Warcry per stack, 5 s, up to 5). Does that cast's own buff already count the new stack, and does the skill's own Duration support (Extended Duration) lengthen the stacks?",
+    evidence: "game code (not tested)",
+    current: "Proven: record 373852 adds the stack on 1000078, raised when the cast's instance is created, for a pressed and a triggered cast alike; buff 16190 holds one affix, 850856 (increased Effect on [Warcry, this skill]), cap 5, and the refresh rule 1, so a gain sets every stack held to its own full time: casts less than the duration apart climb to 5 and hold, a longer gap loses them all. Its only tag is 5100310: \"+X% Skill Effect Duration\" lengthens it, the Warcry line does not. Inferred: the new stack counts for the cast that adds it (its event comes before the Split adds the Warcry's buff, whose value is fixed at the add), and the skill's own Duration clauses reach the stack. From 0 in the windows and the recount, as the casts are.",
+    alternatives: [
+      { reading: "A cast reads only the stacks held before it", effect: "the first five casts one stack lower (about ×0.99 each on the Demolisher damage of the Thea Groundshaker build), ×1 once 5 are held" },
+      { reading: "The stacks are held at engagement", effect: "the sustained value from the first cast on" }
+    ],
+    test: "On any build with Lion's Roars, hover the Warcry's own buff after one cast and after five casts in a row, and watch its stack icon: it should drop from its number to nothing 5 s after the last cast.",
+    source: "research/build-thea-groundshaker-audit-2026-12-12.md F3; research/blessing-refresh-recheck-2026-12-13.md §5; src/empower-buffs.js ownEffectStacks, perCastEffect",
+    appliesWhen: (ctx) => (ctx.planner?.empowerEffects?.entries || []).some((entry) => entry.ownStacks)
+  },
+  // Activation Medium: Demolisher on a buff skill (Thea Groundshaker audit F6, user-approved 2026-12-13; src/demolisher-events.js).
+  {
+    id: "demolisher-event-casts",
+    title: "Which Demolisher Charges cast a Warcry with Activation Medium: Demolisher?",
+    question: "Activation Medium: Demolisher casts the supported skill upon gaining a Demolisher Charge. Is each restored charge such a gain (the one you hold when the fight begins not), does the cast take effect on that frame, and does a gain that finds the skill on cooldown cast nothing, so the skill waits for the next charge?",
+    evidence: "game code (not tested)",
+    current: "Record 420453504: a collector on the Demolisher Charges gained (node 612, data type 11000110 on tag 6010010) runs node 2320, which casts the skill with its cooldown checked, behind node 206's 0.1 s. Read so: the skill is cast on the frame a charge is restored or gained, if it has a charge of its own ready; its own charges (+N Max Charges) recover one per cooldown on one timer that runs on while a cast waits. Raging Warcry speeds up the restoration that casts it, so one walk of both on 1/30 s frames gives the uptime, the value where the Demolisher skill's hits read it, the share of its uses that find a charge and how often both fall together, and the loop casts it live on the same frames. Inferred: no use time and no frame between the gain and the buff; a charge already held at engagement raises no gain; a cooldown started by a cast counts whole frames from it. Kept on the older readings: a charge that does not run on the loop (a throw's bombs, a proc pressed once per charge) and every other event medium on a buff skill (its cooldown alone paces it), Aim (src/aim-model.js), Defensive skills and Terrain of Malice curses (one area every max(charge interval, cooldown): on the 3.5 T Groundshaker build the curse would lapse for 14 of every 210 frames on the charges' own frames, about ×0.995).",
+    alternatives: [
+      { reading: "Cast on a clock of its own, every max(charge interval, cooldown) (the reading before 2026-12-13)", effect: "Thea Groundshaker sustained ×1.012, 5 s ×0.967, 60 s ×1.005; 12 T ×1.001 / ×1.007 / ×1.003" },
+      { reading: "A charge held at engagement counts as a gain", effect: "the first cast about 1 s earlier: the opening only" }
+    ],
+    test: "On a Groundshaker build with Raging Warcry on Activation Medium: Demolisher, start a dummy fight and count the Deterioration stacks in the first 2 s: 4, 8, 14 and 20 at 0.8, 1.2, 1.7 and 2.2 s mean only the second hit finds no charge.",
+    source: "research/build-thea-groundshaker-audit-2026-12-12.md (F6, §10); src/demolisher-events.js; src/empower-buffs.js castOnEvents; src/tick-engine.js raiseCastEvent",
+    appliesWhen: (ctx) => (ctx.planner?.empowerEffects?.entries || []).some((entry) => entry.eventCast && entry.active)
   },
   // 20 T Mind Control audit G6 / G6b (2026-11-12, user-approved; research/build-20t-mind-control-audit-2026-11-12.md).
   {
@@ -1854,6 +1886,20 @@ export const OPEN_QUESTIONS = Object.freeze([
     appliesWhen: (ctx) => ctx.heroId === "moto-charge-calling" && ctx.hasText(/additional Minion Damage if any Mechanical Part is picked up recently/i)
   },
   {
+    id: "iris-nourishment-timer",
+    title: "Nourishment: does a new stack renew the old ones?",
+    question: "The Trait Skill gives the Spirit Magi 4 Nourishment for 15 s. Pressed again after 5 s, do the first stacks still run out at 15 s, or do all of them start over? And when a skill use loses a stack, which one goes, the oldest or the newest?",
+    evidence: "game data (partial)",
+    current: "The planner ends all stacks 15 s after the last gain (one timer, provisional). The records say otherwise (research/blessing-refresh-recheck-2026-12-13.md §6.7): buff 82201 holds refresh rule 0 (each stack its own time), the Trait Skill's Split 306494 only adds it (4 stacks, 15 s), and neither its own affix 192297 nor the moon's 3090381 renews anything. Not changed, because the in-game Frost Magus runs sit on it and the size depends on an unread link: which stack a loss removes (node 304).",
+    alternatives: [
+      { reading: "Each stack on its own 15 s, a loss takes the oldest", effect: "none: the three Iris builds and the Frost Magus reference runs read the same" },
+      { reading: "Each stack on its own 15 s, a loss takes the newest", effect: "22 T Thunder Magus ×0.9466 sustained, ×0.9665 over 60 s; the two Erosion Magus builds unchanged; the in-game Frost Magus run B (planner ÷ game: average, highest 5 s, last 5 s) ×2.91 / ×2.54 / ×2.96 → ×2.81 / ×2.47 / ×2.65, run A (no Nourishment) unchanged" }
+    ],
+    test: "Growing Breeze with one Spirit Magus that is not attacking (no skill uses, so no losses): press the Trait Skill at 0 and 5 s, then wait. Own timers: the count drops at 15 s and at 20 s; one timer: all at 20 s.",
+    source: "config_char_buff 82201, Split 306494, records 192297 / 3090381; src/minion-damage-model.js",
+    appliesWhen: (ctx) => (ctx.planner.minions || []).some((minion) => minion.magus?.nourishment)
+  },
+  {
     id: "iris-nourishment-extras",
     title: "Growing Breeze: Nourishment's shares, Socialite, Windrider and Full Bloom",
     question: "Do the Empower and Origin shares multiply, how many Magi Socialite adds, and which Windrider channel runs?",
@@ -1927,22 +1973,24 @@ export const OPEN_QUESTIONS = Object.freeze([
     source: "research/hero-thea-chunk1-2026-11-01.md §6",
     appliesWhen: (ctx) => ctx.heroId === "thea-wisdom-of-the-gods" && ctx.hasText(/^God's Boon ?: Consumes all Focus Blessings/i)
   },
-  // Blessing stacks as layers on their own timers (user decision 2026-11-04, game code against the manual).
+  // Blessing stacks and their timers (the game manual and the client agree since the re-check of 2026-12-13).
   {
     id: "blessing-layer-timers",
-    title: "Does each Blessing stack keep its own timer, or does a gain refresh them all?",
-    question: "The game manual says every Blessing gain refreshes the duration of all stacks and all are lost at the end. The client adds each gain as its own layer with its own full duration, refreshing none, and removes the oldest at the cap. Which one does the server run?",
+    title: "Does a Blessing gain renew every stack you hold?",
+    question: "The game manual says every Blessing gain refreshes the duration of all stacks and all are lost at the end. The client does the same. Does the server, and does a Mobility skill pressed once per Blessing duration keep every stack in game?",
     evidence: "game code (not tested)",
-    current: "User decision 2026-11-04 (research/oq-blessing-refresh-2026-11-04.md, SS14 client): every Blessing gain (Focus, Agility, Tenacity) adds one layer with its own full duration (the layer add 0x141d02810) and refreshes nothing; each layer counts down on its own (the layer timer pass 0x141d15bc0); at the cap the oldest layer is removed, then the new one added (the subtype-2 strategy 0x141d01450); the Blessing ends with its newest layer. Every gain path read ends in the same add (nodes 301, 307, 374, the Split add-buff node, the post-add hook 0x141f733b0). The planner holds min(max stacks, gains in the last D s): the tick engine runs every Blessing gain as a layer (src/tick-engine.js layered buffs; src/tick-layers.js, src/trigger-bus.js, src/tick-ledger.js), and the steady model holds the time average where every gain states its interval (\"every N s\", Thea's Divine Blessing cycle: 1.67 of 4 at base), else the max (event gains: hits, uses, Reaps, moving), assuming they come at max ÷ D per second or faster (src/blessing-model.js, src/blessing-layers.js). \"At max stacks\" / \"at least N stacks\" lines read the share of time a periodic-only Blessing holds that count. This replaces the manual's reading (manual 1002010120 Tenacity, 1002010220 Agility, 1002010320 Focus). Provisional, not traced: which layers a node 623 consumption takes (read as the oldest first). No fixture figure moved in the default mode (every fixture's gains arrive at 1 per second or faster).",
+    current: "Read as the game manual says (manual 1002010120 Tenacity, 1002010220 Agility, 1002010320 Focus) and the SS14 client does (research/blessing-refresh-recheck-2026-12-13.md): the three Blessings' records hold refresh rule 1 (config_char_buff, the number after the stack mode), every accepted gain queues its time for the whole buff, and the buff handler's per-tick update sets every stack to it before counting down (proven but for the update's caller and the server). So the stacks build to the max, stay while every gap between gains is shorter than the duration (a gap as long as it is one tick too late) and are all lost together otherwise. This replaces the 2026-11-04 reading, each stack its own timer, which missed the queued refresh. The planner: gains that state their interval (\"every N s\", Thea's Divine Blessing cycle, the Spell Burst activations) hold the max while a gain comes within the duration, else what builds up between lapses (src/blessing-layers.js refreshLayerStats, src/blessing-model.js); event gains (hits, uses, Reaps) hold the max, assumed to come more often than that; the tick engine renews all stacks on every gain (src/tick-engine.js refreshBuff), a Reap that fired in part in that share; and a Mobility skill pressed for a Blessing it gains is pressed once per duration less a frame (src/press-schedule.js blessingUseWindow).",
     alternatives: [
-      { reading: "Every gain refreshes all stacks (the game manual)", effect: "Thea's cycle holds every Blessing at its max (×2.4 on per-stack terms), God's Boon at max Focus fires every max(cooldown, Max Focus × 6 s); gains every T s with T × max > D hold the max; no fixture moves" },
-      { reading: "Node 623 consumes the newest layers first", effect: "only a consumption followed by a lapse differs; no fixture spends a layered Blessing on the loop in the default mode" }
+      { reading: "Each stack runs out on its own timer (the 2026-11-04 reading)", effect: "Thea's cycle holds 1.67 of each Blessing and never casts God's Boon at max Focus (4 T Thea ×0.938, 12 T Thea ×0.975 sustained); a Mobility skill is pressed duration ÷ max stacks apart (15 T Rosa ×0.888, 4.5 T Berserking ×0.965, Erika ×0.977, 3 T Berserking ×0.980)" },
+      { reading: "Only the gains refresh, and a gain at the cap does not", effect: "a Blessing at its max would run out one duration after it filled: not what the client's add does (the cap branch queues the refresh too)" }
     ],
-    test: "One Blessing source you trigger one stack at a time, no Blessing Duration bonus (D = 10 s), no other source of that Blessing. Gain one stack, wait 8 s, gain one more (the count reads 2), then stop: own timers drop to 1 at 10 s after the first gain and the icon goes at 18 s; refresh-all stays at 2 until both go at 18 s. Or Thea with no other Focus source, for 30 s: own timers never show more than 2 Focus; refresh-all reaches 4 by about 24 s.",
-    source: "research/oq-blessing-refresh-2026-11-04.md; research/oq-aeterna-stack-modes-2026-11-04.md (R7, the Blessing conflict: settled by this note); src/blessing-layers.js; src/tick-engine.js addBuffLayers",
-    // Shown where the two readings differ: a Blessing whose every gain is periodic and too slow to hold its max (Thea's cycle), or one the loop
-    // holds below its max at some point after the opening (its peak or its average under the planner's stacks).
-    appliesWhen: (ctx) => ctx.heroId.startsWith("thea-") || (ctx.planner.blessings?.entries || []).some((entry) => entry.stacks > 0 && entry.layers?.reading === "periodic" && entry.layers.mean < entry.layers.maxStacks)
+    test: "One Blessing source you trigger one stack at a time, no Blessing Duration bonus, no other source of that Blessing. Gain one stack, wait 8 s, gain one more (the count reads 2), then stop: both should go together at 18 s (own timers would drop to 1 at 10 s). Or Thea with no other Focus source, for 30 s: Focus reaches 4 by about 24 s (own timers never show more than 2).",
+    source: "research/blessing-refresh-recheck-2026-12-13.md (replaces the verdict of research/oq-blessing-refresh-2026-11-04.md); src/blessing-layers.js; src/tick-engine.js refreshBuff",
+    // Shown where the two readings differ: Thea's cycle, a Blessing whose timed gains could not hold its max one stack at a time, or a Mobility
+    // skill whose press windows hold a Blessing.
+    appliesWhen: (ctx) => ctx.heroId.startsWith("thea-")
+      || (ctx.planner.blessings?.entries || []).some((entry) => entry.stacks > 0 && entry.layers?.reading === "periodic" && entry.layers.streams.every((stream) => stream.intervalSeconds * entry.layers.maxStacks > entry.layers.durationSeconds * stream.stacks))
+      || Boolean(ctx.planner.hitRateFacts?.pressInputs?.skills?.some((skill) => (skill.windows || []).some((window) => window.kind === "blessing")))
   },
   {
     id: "fervor-rating-build-up",
@@ -1961,9 +2009,9 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "cruelty-stack-timer",
     title: "Precise: Cruelty's stacks: one timer or one per gain?",
-    question: "Each gain of Cruelty's buff (40% on hitting an Elite, 5 stacks, 4 s; Precise 8 s) adds stacks to buff 15184. Does a gain refresh the timer of every stack, or does each gain's 5 stacks run out on their own?",
+    question: "Each gain of Cruelty's buff (40% on hitting an Elite, 5 stacks, 4 s; Precise 8 s) adds stacks to buff 15184. Its record holds no refresh rule (0, where a Blessing holds 1), but it is of a kind whose queue was not read. Does a gain refresh the timer of every stack, or does each gain's 5 stacks run out on their own?",
     evidence: "game data (partial)",
-    current: "Census (user decision 2026-11-15: a stack gained only from the dummy starts at 0): record 50355540 row 2 (1000033 on an Elite, bTriggerOnceWithSameSourceEntity true, node 188 40%, node 374 5 stacks of buff 15184 for 4 s / 8 s) is read on the loop through the chance accumulator, each gain adding 5 stacks up to 40 and refreshing their one timer (inferred: buff 15184's stack mode is not traced); row 3's 2.5% × GetBuffStack is one additional Aura Effect term on the Aura's scaled lines. The sustained figure keeps 40 (user-confirmed 2026-10-28). Every hitting fixture fills it within a few frames of hits, so the two readings differ only in the first second.",
+    current: "Census (user decision 2026-11-15: a stack gained only from the dummy starts at 0): record 50355540 row 2 (1000033 on an Elite, bTriggerOnceWithSameSourceEntity true, node 188 40%, node 374 5 stacks of buff 15184 for 4 s / 8 s) is read on the loop through the chance accumulator, each gain adding 5 stacks up to 40 and refreshing their one timer (inferred: buff 15184 is subtype 4, whose queue is not traced, with refresh rule 0, no effect list of its own; research/blessing-refresh-recheck-2026-12-13.md §6.4, left as it was); row 3's 2.5% × GetBuffStack is one additional Aura Effect term on the Aura's scaled lines. The sustained figure keeps 40 (user-confirmed 2026-10-28). Every hitting fixture fills it within a few frames of hits, so the two readings differ only in the first second.",
     alternatives: [
       { reading: "Each gain's stacks keep their own timer", effect: "a build hitting less often than one landing per 0.4 s holds fewer than 40 stacks; no fixture moves noticeably" }
     ],
@@ -1989,7 +2037,7 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Wisdom of The Gods: God's Boon's cadence and the Focus it consumes",
     question: "God's Boon consumes every Focus Blessing (cooldown 15 s, auto-cast at max Focus). The clock is in the game files. What is still read from the text: the stacks its buffs add, and The Place of Oracle?",
     evidence: "provisional",
-    current: "Game files (2026-11-01): Split 879174 gives each Blessing a stack every 6 s, each stack 10 s on its own timer, refreshing none (user decision 2026-11-04, SS14 client: open question blessing-layer-timers), so from the cycle alone a type holds 2 stacks for 4 s and 1 for 2 s of every 6 s (1.67 on average) and Focus reaches max only when ⌈Blessing duration ÷ 6 s⌉ does (else God's Boon at max Focus never fires); the cooldown takes every Cooldown Recovery Speed line, the buffs Skill Effect Duration; Prophecy of Purity doubles the read caps; overlapping God's Boons pile the stacks up to the read cap (the stacks' shared timer is inferred from their stack mode). Read from the text: each God's Boon adds one stack per Focus consumed (GetMoonGirlCostRank, its routine not traced). God's Boon fires on the first frame Focus is at max with its cooldown ready; Focus then refills one layer per 6 s, each its own duration (a frame simulation, src/thea-traits.js godsBoonCycle; another Focus gain source holds it at max and God's Boon fires on its cooldown). The 10 s buffs (game data buff 82115) are up min(1, 10 s ÷ interval): Wisdom's +52%, Predicted Reincarnation's +11% and Farewell Prophecy's +8% Double Damage chance per Focus consumed, The Place of Oracle's +2% per Tenacity and Agility stack (each Blessing's Effect applies). Prophecy of Revelation holds while Focus is above 0; Prophecy of Punishment while Focus equals Agility (Lucky as a part-time window). Farewell Prophecy's Double Damage chance is time-averaged and its Quadruple Damage reads the averaged chance. Prophecy of Revelation's Blessing Talents on the 4th panel are not read (server_affix 10064 prints only the text): chunk 6 places them, the 48 config_talent records ending 01, each beside the node one id below it on the Might, Hunting and Knowledge panels; no readable table says which replacement applies, so no node is swapped.",
+    current: "Game files (2026-11-01): Split 879174 gives each Blessing a stack every 6 s, each gain renewing every stack of its type for 10 s (the game manual and the SS14 client: open question blessing-layer-timers), so from the cycle alone each type builds to its max and stays there, and God's Boon at max Focus comes every max(cooldown, Max Focus × 6 s); the cooldown takes every Cooldown Recovery Speed line, the buffs Skill Effect Duration; Prophecy of Purity doubles the read caps; overlapping God's Boons pile the stacks up to the read cap (buffs 82113 / 82114 have refresh rule 0: each stack its own timer), and a second God's Boon inside the first one's buff is a second stack of its own +X%, each stack its own multiplier (buff 82115, game code). Read from the text: each God's Boon adds one stack per Focus consumed (GetMoonGirlCostRank, its routine not traced). God's Boon fires on the first frame Focus is at max with its cooldown ready; Focus then refills one stack per 6 s (a frame walk, src/thea-traits.js godsBoonCycle; another Focus gain source at a measured rate joins it, one with no rate holds Focus at max and God's Boon fires on its cooldown). The 10 s buffs (game data buff 82115) are up min(1, 10 s ÷ interval): Wisdom's +52%, Predicted Reincarnation's +11% and Farewell Prophecy's +8% Double Damage chance per Focus consumed, The Place of Oracle's +2% per Tenacity and Agility stack (each Blessing's Effect applies). Prophecy of Revelation holds while Focus is above 0; Prophecy of Punishment while Focus equals Agility (Lucky as a part-time window). Farewell Prophecy's Double Damage chance is time-averaged and its Quadruple Damage reads the averaged chance. Prophecy of Revelation's Blessing Talents on the 4th panel are not read (server_affix 10064 prints only the text): chunk 6 places them, the 48 config_talent records ending 01, each beside the node one id below it on the Might, Hunting and Knowledge panels; no readable table says which replacement applies, so no node is swapped.",
     alternatives: [
       { reading: "The Place of Oracle's +2% is per Blessing, not per stack", effect: "a much smaller bonus" },
       { reading: "Prophecy of Revelation's Talents add Blessing lines", effect: "unknown, no record readable" }
@@ -2185,15 +2233,14 @@ export const OPEN_QUESTIONS = Object.freeze([
   // Note's Scent Bottles. Shown only for Sage.
   {
     id: "sage-ingredient-effects",
-    title: "Sage: Scattered Spore's stack timers and Twinspine Flower's second Reap",
-    question: "The Ingredients' values, scaling and gates are read from the game files. Does each Scattered Spore stack keep its own 8 s timer, and does Twinspine Flower's chance read as one more Reap of the same size?",
+    title: "Sage: Twinspine Flower's second Reap",
+    question: "The Ingredients' values, scaling and gates are read from the game files. Does Twinspine Flower's chance read as one more Reap of the same size?",
     evidence: "game data (partial)",
-    current: "Game files (research/hero-sage-chunk1-2026-10-31.md): Razor Leaf is additional damage on crit hits only, yours and your Minions' (8364677: tags 5001010, 5001010 + 5002060), never a DoT or an ailment. Damage and Defense Ingredients take the bottle Elixir's whole Elixir Skill Effect (GetSkillStoneAFL, base 1) and hold while its buff or restoration is up (node 1005). Basic Pharmacology Manuscript's field 2304001 reaches every Basic-bottle Ingredient, Functional included. Scattered Spore's buff 82415 takes Inflicted Elixir Duration and Skill Effect Duration. Provisional: each Spore stack read as its own timer, min(2, casts/s × duration); Twinspine Flower as an expected 1 + chance Reaps per trigger.",
+    current: "Game files (research/hero-sage-chunk1-2026-10-31.md): Razor Leaf is additional damage on crit hits only, yours and your Minions' (8364677: tags 5001010, 5001010 + 5002060), never a DoT or an ailment. Damage and Defense Ingredients take the bottle Elixir's whole Elixir Skill Effect (GetSkillStoneAFL, base 1) and hold while its buff or restoration is up (node 1005). Basic Pharmacology Manuscript's field 2304001 reaches every Basic-bottle Ingredient, Functional included. Scattered Spore's buff 82415 takes Inflicted Elixir Duration and Skill Effect Duration. A cast renews every Spore stack (the buff's refresh rule 1, research/blessing-refresh-recheck-2026-12-13.md; each on its own 8 s until 2026-12-13): 2 held while casts come within the duration. Provisional: Twinspine Flower as an expected 1 + chance Reaps per trigger.",
     alternatives: [
-      { reading: "A new Spore stack refreshes the shared timer (the record's mode field equals Numbed's and Focus Blessing's)", effect: "2 stacks from one cast per duration: up to ×2 on Spore's value, only below 0.25 casts/s" },
       { reading: "Twinspine Flower's second Reap settles less than the first", effect: "a smaller Reap factor" }
     ],
-    test: "With Sage and Scattered Spore, one Elixir cast every 6 s (Charging Progress lines off): read the dummy's debuff stacks at 7 s; with Twinspine Flower, count Reaps per trigger on the dummy.",
+    test: "With Twinspine Flower, count Reaps per trigger on the dummy.",
     source: "research/hero-sage-chunk1-2026-10-31.md (§3); game recipes 8364677, 43749, 14942765, 13579965; buff 82415",
     appliesWhen: (ctx) => ctx.heroId === "sage-licorice-note" && (ctx.lineState.sage?.applied || []).some((name) => ["Razor Leaf", "Twinspine Flower", "Scattered Spore"].includes(name))
   },
@@ -3119,12 +3166,12 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Ice Cage, Melting Flames, Bitter Thunder: when the pact spirit casts",
     question: "The three spirits' skills are real skills (stones 80020, 80030, 80040) with a 0.8 s use time. Does the spirit cast them on cooldown from the first moment an enemy is near, and does Ice Cage's second area add a stack per pulse?",
     evidence: "game data (partial)",
-    current: "Game records 2026-11-01: cooldowns, durations and values read from Splits 370958, 552980, 923780 and buffs 100010, 100020, 100000. Ice Cage stands 6 s and pulses 6 times; each pulse is a layer of buff 100020 with its own 6 s (subtype 2, cap 4, mode 1, no refresh: proven 2026-11-22), so a cast holds 1, 2, 3, 4, 4, 4, 4, 4, 3, 2 stacks and every later one 2, 2, 3, 4, 4, 4, 4, 4, 3, 2, 3.2 on average across its 10 s cooldown. Provisional: each is cast at t = 0 and on cooldown. config_servant_fight_limit gives these three spirits a limit of 1200 and of 5 or 10, read as an enemy within 12 m and the cooldown, and no behaviour tree is read. Ice Cage's layers come one per second from one area, though the Split holds a second area around the spirit.",
+    current: "Game records 2026-11-01: cooldowns, durations and values read from Splits 370958, 552980, 923780 and buffs 100010, 100020, 100000. Ice Cage stands 6 s and pulses 6 times; each pulse adds a stack of buff 100020, up to 4, and renews them all for 6 s (refresh rule 1, research/blessing-refresh-recheck-2026-12-13.md; until 2026-12-13 each stack ran on its own 6 s, 3.2 on average), so the first cast builds 1, 2, 3, 4 and they hold across its 10 s cooldown. The stacks multiply: 4 of +10% are +46.41% (game code; they were added until 2026-12-13). Provisional: each is cast at t = 0 and on cooldown. config_servant_fight_limit gives these three spirits a limit of 1200 and of 5 or 10, read as an enemy within 12 m and the cooldown, and no behaviour tree is read. Ice Cage's layers come one per second from one area, though the Split holds a second area around the spirit.",
     alternatives: [
       { reading: "The first cast waits for the 0.8 s use time, and Bitter Thunder's buff for its 0.3 s wait", effect: "the 5 s window loses up to a fifth of the buff; sustained figures unchanged" },
-      { reading: "Both Ice Cage areas reach the dummy", effect: "two layers per pulse: 4 stacks from 1 s and longer at 4, so more than the 3.2 average" }
+      { reading: "Both Ice Cage areas reach the dummy", effect: "two stacks per pulse: 4 stacks from 1 s instead of 3 s; sustained figures unchanged" }
     ],
-    test: "Ice Puppet with a Frostbite source, no gear: read the dummy's stack count second by second from the first hit (own timers: 4 until 8 s, then 3, then 2 at 9 to 10 s).",
+    test: "Ice Puppet with a Frostbite source, no gear: read the dummy's stack count second by second from the first hit: 4 from 3 s on, with no drop at 8 to 10 s (3, then 2, if each stack ran on its own).",
     source: "research/pacts-chunk13-2026-11-01.md §5; src/combat-states.js; src/ice-cage-ramp.js",
     appliesWhen: (ctx) => ctx.hasText(/Focus energy to create an ice prison|Covers targets within a \d+ ?m radius with flames|Bestows the surging power of lightning/i)
   },
@@ -3498,7 +3545,7 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Gear: \"Gains 2 stack(s) of God of War's Blessing\"",
     question: "Is God of War's Blessing +0.5 Projectile Quantity per stack on Projectile Skills (whole projectiles), and what is its fourth effect (game node 403, \"percent 2\" per stack)?",
     evidence: "provisional",
-    current: "Partly modeled: +1 Projectile Quantity on Projectile Skills at 2 stacks (game buff 3; extra projectiles reach the dummy only where the skill text allows); Movement Speed and Skill Area have no DPS effect. The raw row of 200000139 reads +10% Movement Speed, +10% Skill Area, node 403 with percent 2 and field 2006108 +1/2 on the Projectile tag; node 403 is used by no other recipe and stays unidentified.",
+    current: "Partly modeled: +1 Projectile Quantity on Projectile Skills at 2 stacks (game buff 3; extra projectiles reach the dummy only where the skill text allows), +10% Movement Speed and +10% Skill Area a stack in the combat pools (2026-12-13). The raw row of 200000139 reads +10% Movement Speed, +10% Skill Area, node 403 with percent 2 and field 2006108 +1/2 on the Projectile tag; node 403 is used by no other recipe and stays unidentified.",
     alternatives: [
       { reading: "Fractional Projectile Quantity accumulates differently", effect: "a different count at odd stacks" }
     ],
@@ -3631,6 +3678,20 @@ export const OPEN_QUESTIONS = Object.freeze([
     appliesWhen: (ctx) => Boolean(ctx.lineState.lifeBalance?.settled)
   },
   {
+    id: "life-balance-recovery-buffs",
+    title: "Life balance: recovery buffs and Burst of Anger's drain",
+    question: "Do the follower's Resurrection Warcry and Life Tonic, Origin of Ice and Burst of Anger's own drain change your Life in a fight at the values their texts give?",
+    evidence: "game data (partial)",
+    current: "Applied 2026-12-13 (research/buff-effects-census-2026-12-13.md item 18; src/life-balance.js lifeBalanceBuffs): Life Regain +12 and its Interval -12% for 3 s x Duration from each Resurrection Warcry cast on the follower's ring, +3% of Max Life a second for 4 s from each Life Tonic, Origin of Ice's regeneration held while its Magus is out, and 2% of Max Life a second lost while Burst of Anger lasts (record 400494400: every 0.09 s, read as 3 frames, 2 / 1000 of the maximum). Inferred: you stand in the Warcry's area, the regeneration takes your Life Regeneration Speed, and the drain is spread evenly. Life Tonic's 30% at Low Life every 10 s is not read. Prayer is left out: its Split adds the buff to units with the Synthetic Troop tag (6000320).",
+    alternatives: [
+      { reading: "You stand outside the follower's Warcry", effect: "7 T Spectral Slash x1.0050 sustained" },
+      { reading: "Burst of Anger's drain is restored by nothing and runs apart from the balance", effect: "under 0.3% on the two builds that cast it" }
+    ],
+    test: "With no Regain and no consume, cast Burst of Anger and watch the Life globe for 5 s: it should fall by 10% of Max Life.",
+    source: "src/life-balance.js; src/follower-model.js followerRecoveryBuffs; records 8666277, 10429621, 101010431, 101010433, 400494400; Split 451765 (Prayer)",
+    appliesWhen: (ctx) => Boolean(ctx.lineState.lifeBalance?.settled && ctx.lineState.lifeBalance.buffs?.length)
+  },
+  {
     id: "life-balance-restoration-duration",
     title: "Life balance: the Restoration Over Time duration",
     question: "\"Converts X% of Life Regain and Energy Shield Regain to Restoration Over Time\" (field 2010240) turns that share of each Regain into a restoration entry (0x141de8320) whose duration is a client constant (world config + 0x148) that the tables here do not settle. How long does it last?",
@@ -3725,6 +3786,17 @@ export const OPEN_QUESTIONS = Object.freeze([
     appliesWhen: (ctx) => ctx.skillHits.some((hit) => hit.name === "Spectral Slash" && hit.modeled)
   },
   {
+    id: "serpent-bind-cycle",
+    title: "Serpent Beam: how long its Serpent Bind stays on one dummy",
+    question: "Serpent Bind (buff 11310, +30% additional damage taken from Serpent Beam) lasts 2 s from Combo Starter 1's hit. Does Starter 2's hit renew it on the same enemy, and is the enemy still bound when the next Starter 1 lands less than 2 s after the last one?",
+    evidence: "game data (partial)",
+    current: "Applied 2026-12-13 (buff effects census item 7; src/skill-hit-model.js ownMark, src/skill-hit-profiles.js). Records: Starter 1's Split 158174 adds buff 11310 on hit for 2 s (cap 1, a new one replaces it); its affix 817163584 [30] is Spectral Slash: Mark's, attribute 5720 mod 4 on the attacker's own skill, so +30% flat as one factor. No Split or affix removes it. Each step's hit takes it when it lands less than 2 s after the last Starter 1 hit at the cycle's own timing: at base speed (a 2.27 s cycle) Starter 2 and the Finisher, from +13.5% Cast Speed on every hit but the fight's first. The skill's own ailments take it for min(1, 2 s ÷ the cycle). Inferred: Starter 2's Split 581245 adds the buff behind a 'target has buff 11310' test read as reversed, as the text says it spreads to other enemies, so the dummy's own is not renewed.",
+    alternatives: [{ reading: "Starter 2's hit renews it on the dummy too", effect: "the next Starter 1 stays bound up to a 2.65 s cycle: about ×1.07 at base Cast Speed, ×1 above +13.5%" }],
+    test: "Serpent Beam on the dummy with no Cast Speed: compare the floating numbers of Combo Starter 1 and Combo Starter 2 (the same base damage): Starter 2 reads ×1.3 of Starter 1, on every cycle.",
+    source: "config_char_buff 11310; game affix 817163584; SkillEditor Splits 158174, 581245, 496797; src/skill-hit-profiles.js; src/skill-hit-model.js",
+    appliesWhen: (ctx) => ctx.skillHits.some((hit) => hit.name === "Serpent Beam" && hit.modeled)
+  },
+  {
     id: "build-7t-export-data",
     title: "The shared 7 T Rehan build: data its export does not carry",
     question: "The export stores no level for the Red Umbrella and Azure Gunslinger pact spirits (Lv1 assumed, planner warning), and its three Epic 40 memories give Fury's Onslaught, Hysteria and Split Form LV2 with an empty base slot (base trait LV1). What are the owner's pact spirit levels and trait levels?",
@@ -3755,13 +3827,25 @@ export const OPEN_QUESTIONS = Object.freeze([
   // frost-spike-projectile-quantity-damage: answered by the user decision of 2026-11-23 (every added Projectile Quantity and the on-hit +1 at
   // 60 Frostbite Rating count, not the 2 base projectiles; src/skill-hit-model.js), removed.
   {
+    id: "use-gained-blessing-trait-skill",
+    title: "Rosa: does channeling Holy Domain count as using a Non-Main Skill?",
+    question: "Kismet: Pale Fox gives Focus Blessing \"when using a Non-Main Skill\". With every skill on the board triggered, the only skill you use yourself is the Trait Skill. Does Desperation's Holy Domain channel give the Focus?",
+    evidence: "provisional",
+    current: "Yes (inferred). The gain needs your own use of a skill without the Main Skill tag (record 425305952, trigger 1000074; a triggered cast raises 1000060 instead, so a triggered board gives none). Under Desperation Holy Domain is cast as stone 402041, which carries no Main Skill tag, and a press or a channel step of yours raises 1000074 (client). The planner recasts it within every 8 s to keep No Guard up (src/rosa-traits.js), less than a Blessing's 10 s, and each gain renews every stack, so all 4 Focus hold, in the sustained figure and on the loop. Support: the Hero Ranking panels of the 3.5 T and 12 T Groundshaker builds both read 4 Focus in their Base Value, and the 12 T video shows an unnamed \"4\" for the whole fight. Not read as a use: a Holy Domain cast once and held (no Desperation), and any other hero's Trait Skill.",
+    alternatives: [
+      { reading: "The Trait Skill does not count", effect: "no Focus on those builds: ×0.8333 on the 3.5 T and 12 T Groundshaker (all four figures)" }
+    ],
+    test: "Rosa - High Court Chariot with Desperation and Pale Fox, every board skill triggered or off: channel Holy Domain and watch the Focus Blessing count.",
+    source: "record 425305952; stone 402041; research/guard-holy-domain-2026-12-02.md; research/build-12t-groundshaker-video-2026-12-12.md; src/planner.js ownUseGains",
+    appliesWhen: (ctx) => (ctx.planner.blessings?.entries || []).some((entry) => (entry.gainSources || []).some((source) => source.available && /your Trait Skill, cast again/.test(String(source.condition ?? ""))))
+  },
+  {
     id: "mobility-buff-cadence",
     title: "A Mobility skill pressed for its buffs: how often",
-    question: "A Mobility skill that is not the Main Skill is pressed for the buffs it feeds, not nonstop (user decision 2026-11-08), and only for those that move the dummy damage figures (user decision 2026-11-23). The planner reads each buff's window as the longest gap that keeps it held: an \"after using Mobility Skills\" line its N s, a Blessing or Pure Heart gained on the use its duration × stacks per use ÷ max stacks (Agility 10 s × 1 ÷ 4 = 2.5 s, Pure Heart 10 s × 1.5 ÷ 5 = 3 s, the 50% extra stack counted as half a stack), Periodic Burst its 6 s period; then the fewest presses that renew all of them, so with Periodic Burst three presses per 6 s (every 2 s) rather than every 2.5 s, which would give its stack every 7.5 s. Each press costs the skill's attack-speed-scaled use time (Spiral Strike about 0.057 s). Is that how often it is pressed, and what does one press cost?",
+    question: "A Mobility skill that is not the Main Skill is pressed for the buffs it feeds, not nonstop (user decision 2026-11-08), and only for those that move the dummy damage figures (user decision 2026-11-23). The planner reads each buff's window as the longest gap that keeps it held: an \"after using Mobility Skills\" line its N s, a Blessing gained on the use its duration (each use renews every stack; 10 s less the frame that would be too late), Pure Heart, whose stacks run out one by one, its duration × stacks per use ÷ max stacks (10 s × 1.5 ÷ 5 = 3 s, the 50% extra stack counted as half a stack), Periodic Burst its 6 s period; then the fewest presses that renew all of them, so with Periodic Burst and a 4 s line two presses per 6 s rather than every 4 s, which would give its stack every 8 s. Each press costs the skill's attack-speed-scaled use time (Spiral Strike 0.13 to 0.23 s). Is that how often it is pressed, and what does one press cost?",
     evidence: "provisional",
-    current: "Provisional (src/press-schedule.js mobilityWindows / mobilityPressInterval / mobilityWindowMovesDamage; replaces mobility-attack-full-rate, answered by the user decision 2026-11-08): Spiral Strike on the 15 T and Erika builds every 2 s (0.5 uses/s for 21.2 / 17.4), 2.8% of the Main Skill's time; its own hits ×0.024 / ×0.029. With \"Cast other active skills on the dummy\" on (user decision 2026-11-23: \"only use mobility skills in the damage numbers enough to keep up damage mobility buffs and mobility related damage affixes\") a window counts only when what it keeps up moves a damage figure with the Mobility skill's own damage left out (a damage line with a reader, a Movement Speed body only with a Movement Speed reader, a Blessing whose stacks feed something (a Mobility-worded gain, or a gain on any skill use whose trigger row this skill's press fits when no other use you make supplies it: Kismet: Pale Fox's Focus \"when using a Non-Main Skill\"), Periodic Burst's speed, Pure Heart on another Attack hit, an item trigger whose skill deals or boosts damage, a Mobility-cast counter at \"recently\" ÷ its stacks); a Mobility skill with none is not pressed and its own hits and damage over time deal nothing, and a Demolisher proc with the Mobility tag follows the same rule (Groundshaker with Wrathful Vault on the 5 T build every 2.5 s for Pale Fox's Focus and Pure Heart, for once per Demolisher Charge every 3 s: ×0.9696 sustained, the Focus the sustained figure held at 4 now kept by the presses). The readers of Mobility uses (item triggers on a Mobility use, the Mobility-cast counters, the consumption cores, the Empower buffs) read those presses on the second pass (on the first pass the ones resolved before the line effects keep the board's cooldowns). The buffs it feeds stay held (user rule 2026-10-14) and are not timed to its presses on the loop; a buff that moves no damage stays held without a press (no figure reads it).",
+    current: "Provisional (src/press-schedule.js mobilityWindows / mobilityPressInterval / mobilityWindowMovesDamage; replaces mobility-attack-full-rate, answered by the user decision 2026-11-08): Spiral Strike on the 15 T and Erika builds every 3 s for Pure Heart (every 2 s until 2026-12-13, when Agility's window was duration × 1 ÷ max stacks), 7.5% / 4.4% of the Main Skill's time. A Blessing something on the build spends (a consumption core, a Regain) keeps that older window, the gap that refills it over one duration. With \"Cast other active skills on the dummy\" on (user decision 2026-11-23: \"only use mobility skills in the damage numbers enough to keep up damage mobility buffs and mobility related damage affixes\") a window counts only when what it keeps up moves a damage figure with the Mobility skill's own damage left out (a damage line with a reader, a Movement Speed body only with a Movement Speed reader, a Blessing whose stacks feed something (a Mobility-worded gain, or a gain on any skill use whose trigger row this skill's press fits when no other use you make supplies it: Kismet: Pale Fox's Focus \"when using a Non-Main Skill\"), Periodic Burst's speed, Pure Heart on another Attack hit, an item trigger whose skill deals or boosts damage, a Mobility-cast counter at \"recently\" ÷ its stacks); a Mobility skill with none is not pressed and its own hits and damage over time deal nothing, and a Demolisher proc with the Mobility tag follows the same rule (Groundshaker with Wrathful Vault on the 4.5 T Berserking build every 6 s for Periodic Burst and Pale Fox's Focus, on the 5 T build every 6.67 s for Pure Heart). The readers of Mobility uses (item triggers on a Mobility use, the Mobility-cast counters, the consumption cores, the Empower buffs) read those presses on the second pass (on the first pass the ones resolved before the line effects keep the board's cooldowns). The buffs it feeds stay held (user rule 2026-10-14) and are not timed to its presses on the loop; a buff that moves no damage stays held without a press (no figure reads it).",
     alternatives: [
-      { reading: "Pressed at the shortest window (2.5 s), Periodic Burst's stack then waiting for the press after its 6 s", effect: "the Main Skill keeps 97.7% of its time for 97.2% (about ×1.006 on Frost Spike and Thunder Slash), Periodic Burst up 2 s of 7.5 s for 2 s of 6 s (not modeled)" },
       { reading: "A press costs the dash's 0.667 s fixed time, not its use time (answered 2026-11-29 by the client: the fixed time only rescales the montage; open question press-rotation-leap-time)", effect: "the Main Skill keeps 66.7% of its time: about ×0.69 on the 15 T and Erika builds" },
       { reading: "The skill pressed nonstop at its full rate (before 2026-11-08; the castOtherSkills switch off)", effect: "15 T build ×1.040, Erika ×1.031 (sustained)" },
       { reading: "A Mobility skill pressed for every window it feeds, whether or not the buff moves damage, a Demolisher proc once per Charge (the 2026-11-08 rules, before 2026-11-23)", effect: "5 T build ×1.0313 sustained (Groundshaker every 3 s, the Focus held for free), wilting-beam-build ×1.0002 (Speed Phantom's own hits); no other fixture" },
@@ -3774,7 +3858,7 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "skill-use-window-share",
     title: "A skill used at a set cadence: how much of each buff window it keeps",
-    question: "On the Config tab (Skill use, user decision 2026-11-29) a skill you press can be set to every N s or never. With every Mobility skill so set, the planner holds an \"after using Mobility Skills\" line of D s for min(1, D × presses per second) of the time, a Blessing or Pure Heart gained on the use at min(max, presses per second × duration × stacks per use) (each stack on its own timer), Periodic Burst's stack every max(6 s, cooldown, N), an item trigger on a Mobility use at most once per press, and the presses of several set skills as one even stream. Is that how the game holds them at a cadence slower than the window?",
+    question: "On the Config tab (Skill use, user decision 2026-11-29) a skill you press can be set to every N s or never. With every Mobility skill so set, the planner holds an \"after using Mobility Skills\" line of D s for min(1, D × presses per second) of the time, a Blessing gained on the use at its max while the presses come more often than its duration (each renews every stack), else at what builds up between lapses, Pure Heart at min(max, presses per second × duration × stacks per use) (each stack on its own timer), Periodic Burst's stack every max(6 s, cooldown, N), an item trigger on a Mobility use at most once per press, and the presses of several set skills as one even stream. Is that how the game holds them at a cadence slower than the window?",
     evidence: "provisional",
     current: "Provisional (src/press-schedule.js resolveSkillUse / collectPressInputs, src/planner.js skillUseBlessingOverrides, src/line-conditions.js \"mobility\"): time-averaged shares from the set presses; the sum over several set skills treats their presses as spread evenly (their windows overlapping would lower it). A skill set to Never is no holder of the 2026-10-14 Mobility best case and its own hits and damage over time deal nothing. Kismet: Pale Fox's Focus (record row on trigger 1000074, your own uses) counts no triggered cast, so on the 4.5 T Berserking build with Groundshaker at Never it is 0 (with Groundshaker switched off on the board instead, the Blessing model's older rule \"any non-main active skill\" keeps it at 4).",
     alternatives: [
@@ -3995,6 +4079,53 @@ export const OPEN_QUESTIONS = Object.freeze([
     test: "Equip Necklace of Firebird with a movement Barrier ring, move near the dummy while it is hit, and count Barrier Burst hits and their size.",
     source: "research/item-granted-main-skill-2026-10-26.md §1.3, §1.4; src/barrier-sources.js barrierGainRate",
     appliesWhen: (ctx) => ctx.hasText(/Barrier Burst/i)
+  },
+  {
+    id: "impale-massive-fang",
+    title: "Hound's Fangs: Bone Piercer: does a Massive Fang gain from Impale?",
+    question: "The text says a Massive Fang removes the Impale stacks and takes +10% additional damage per stack removed. Does it, in game? And does a Small Fang read the stack it adds itself?",
+    evidence: "game data (partial)",
+    current: "Applied 2026-12-13 (buff effects census item 2; src/support-hit-count-batch5.js IMPALE, src/skill-hit-model.js). Records: each hit gives buff 11981 for 5 s, up to 5, each renewing all (9945869). Its affix 7010221 answers the bearer taking a hit, once per stack: +8% additional on a hit tagged Small Fang, so 1.08 to the power of the stacks. Its second row, +10%, asks the Massive Fang's tag of the bearer, not of the hit; the client tests that list on the enemy's own tags, which never hold it, so by the record the +10% is never given. Followed here: the Massive Fang only removes the stacks (label 3100652 in Split 679413). The Small Fangs average 1.08 ^ min(5, casts since the last Massive Fang) over its 10 casts, x1.321; with Volley no Massive Fang removes them: x1.469 held. Inferred: a fang reads the stacks before its own, and the Massive Fang's own stack goes with the rest.",
+    alternatives: [
+      { reading: "The text holds: a Massive Fang takes 1.10 ^ 5 = x1.61 for the 5 stacks it removes", effect: "x1.61 on the Massive Fang; nothing with Volley" },
+      { reading: "A Small Fang reads the stack it adds itself", effect: "x1.38 for x1.32 on the Small Fangs without Volley" }
+    ],
+    test: "Hound's Fangs on the dummy with Bone Piercer, no Volley: note the Massive Fang's number right after 10 casts, then without the support (allow for its own +20%): x1.61 more if the text holds. The Small Fangs should climb by 8% for five casts after each Massive Fang.",
+    source: "config_char_buff 11981; game affixes 7010221, 9945869; SkillEditor Split 679413; SS14 client 0x141d74130",
+    appliesWhen: (ctx) => ctx.supports.has("Hound's Fangs: Bone Piercer (Magnificent)")
+  },
+  {
+    id: "banquet-agility-cycle",
+    title: "End Night Banquet: how often Banquet is gained and what it leaves of Agility",
+    question: "'Loses N stack(s) of Agility Blessing and gains Banquet when Agility Blessing reaches max stacks': is Banquet held while fighting, and does Agility sit below its max?",
+    evidence: "game data (partial)",
+    current: "Applied 2026-12-13 (buff effects census item 4; src/consumption-procs.js banquetState). Record 263589: trigger 1000110 (a layer of an Agility-tagged buff added) behind node 227 (buff 320 at its max) takes N layers off and gives buff 35078 for 2 s, renewed by the next. So it fires each time N layers have come back, and Agility holds max - (N + 1) / 2 on average. The uptime is the share of time with a fire in the last 2 s, from the Agility gains the planner rates (evenly spaced only for one timed gain, else at random), less what another core spends. While it is up: +30% Armor DMG Mitigation Penetration on hits, both Regain Intervals x0.7, Armor fixed at 0 (the lines that read your Armor at its share of the time; the Effective HP panel still shows your own Armor). Inferred: the layers come off in the same call as the gain, so no reader sees the max. With Agility gained on the dummy alone, Banquet starts after Agility's first climb to its max (max / its gain rate) in the windows; else it holds from the start.",
+    alternatives: [{ reading: "a hit that gains the layer reads Agility at its max before it is taken", effect: "one more Agility stack on those hits: about +2% additional damage" }],
+    test: "With End Night Banquet and an Agility gain on hits, watch the Agility Blessing counter (it should flicker below its max, never rest at it) and whether the Banquet icon stays up.",
+    source: "game affixes 263589, 492264, 200000241, 33479; config_char_buff 35078; src/consumption-procs.js",
+    appliesWhen: (ctx) => ctx.hasText(/gains Banquet when Agility Blessing reaches max/i)
+  },
+  {
+    id: "thundercloud-area-numbed",
+    title: "Thundercloud: Thunderous Blow: who inflicts its Numbed stacks",
+    question: "Thunderous Blow gives 'all units within the supported skill's area' a buff that inflicts 3 stacks of Numbed on hit, once a second each. Do your Minions and the follower in the cloud add their own 3 stacks, and do you stand in it?",
+    evidence: "game data (partial)",
+    current: "Applied 2026-12-13 (buff effects census item 3; src/numbed-stacks.js areaNumbed, src/planner.js resolveNumbedHeld). Records: Split 590939 holds buff 10091 on the units in the cloud; its affix 502121024 is node 347 with 3 layers on every hit of the holder behind its own 1 s cooldown (ready at once), Numbed or not, plus your 'additional stack(s)' lines. Read for you alone, standing in the cloud: 3 layers a second of 2 s each, 6 held when your hits are fast (each group waits for the next hit after its second). Your Minions' and the follower's own buffs are not counted.",
+    alternatives: [{ reading: "each Minion and the follower in the cloud adds 3 stacks a second of its own", effect: "two units in it hold the 10-stack cap: about x1.15 on Lightning over you alone" }],
+    test: "Channel Thundercloud with Thunderous Blow on the dummy, alone and then with a Spirit Magus or a follower beside you: read the stack count on the dummy's Numbed icon (3 or 6 alone).",
+    source: "game affix 502121024; config_char_buff 10091; SkillEditor Split 590939; src/numbed-stacks.js",
+    appliesWhen: (ctx) => Object.values(ctx.planner.supportEffects || {}).some((entry) => (entry?.clauses || []).some((clause) => clause.family === "areaNumbed"))
+  },
+  {
+    id: "barrier-buff-uptime",
+    title: "Thrill Barrier and Hardened Barrier: how often a Barrier is gained on the dummy",
+    question: "'Gains Thrill Barrier and Hardened Barrier simultaneously for N s when gaining Barrier': how much of the time are the two buffs up at the dummy?",
+    evidence: "game data (partial)",
+    current: "Applied 2026-12-13 (buff effects census item 8; src/barrier-sources.js barrierGainHold, src/combat-states.js). Records: 7588029 listens on trigger 1000110, a layer of a Barrier-tagged buff added, and gives buffs 35034 (83499: +20% additional Elemental Damage) and 35035 (991760: +20% additional Physical Damage) for N s; both writes need a Barrier up (tag 4011900). The Barrier, buff 350, lasts 10 s and is refused while one is held, and a refused add raises no trigger. So the buffs hold N s of every 10 s + the wait for the next gain: Guard 5 uses after the Barrier ends, a chance per metre at its rate, a timer half its interval on average. 'Refreshes Barrier when gaining Barrier' makes every offer a gain. With Barrier Burst each cast has the Barrier it spends; its Spell Burst's automatic casts read the Barrier's share of the time. Inferred: the dummy never breaks a Barrier, a timer runs on while its Barrier is refused, the first Barrier is gained as the fight begins (own buffs pre-built). The chance-gained Thrill Barrier (415113) needs a Barrier too and is the same buff. Guard is read two ways: its Barrier counts as always up for the lines that need one (user-confirmed in game, open question guard-barrier-gates), while its gains follow its record's cycle, 10 s and then 5 uses at the skill's own rate.",
+    alternatives: [{ reading: "a Barrier is broken by hits (a boss fight), so one is gained as soon as a source offers it", effect: "up to the full +20% with a fast source; about x1.12 over the dummy's figure" }],
+    test: "At the dummy with one Barrier source and this line: watch the two buff icons for 60 s and note how long they are gone between two Barriers.",
+    source: "game affixes 7588029, 83499, 991760, 713248064; config_char_buff 350; src/barrier-sources.js",
+    appliesWhen: (ctx) => ctx.hasText(/\bThrill Barrier\b/i)
   },
   {
     id: "guard-barrier-gates",
@@ -4335,11 +4466,11 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "legendary-laceration",
     title: "Ralph's Dreadcrest: Laceration stacks and \"+33% Laceration Effect for each stack of Trauma\"",
-    question: "Laceration (keyword: +8% additional Physical Damage, 5 s, up to 30 stacks): are the stacks summed (+8% × stacks, not 1.08^stacks), does each stack last 5 s from its own gain (stacks = min(30, Trauma inflicted per second × 5 s)), and does the Laceration Effect scale the +8% by the Trauma stacks held on the dummy?",
+    question: "Laceration (keyword: +8% additional Physical Damage, 5 s, up to 30 stacks): are the stacks summed (+8% × stacks, not 1.08^stacks), and does the Laceration Effect scale the +8% by the Trauma stacks held on the dummy?",
     evidence: "provisional",
-    current: "Provisional: 8% × min(30, Trauma applications per second × 5 s) additional Physical Damage, × (1 + 33% × Trauma stacks on the dummy); the cap while the Trauma model has not measured the rate. The self-damage, Mana and Energy Shield removal are defence.",
+    current: "Provisional: 8% × the Laceration stacks held, additional Physical Damage, × (1 + 33% × Trauma stacks on the dummy). The stacks: up to 30, every Trauma landed renewing them all for 5 s (buff 35116's refresh rule 1, research/blessing-refresh-recheck-2026-12-13.md), so 30 wherever Trauma keeps landing; the cap while the Trauma model has not measured the rate. The self-damage, Mana and Energy Shield removal are defence.",
     alternatives: [
-      { reading: "One shared 5 s timer refreshed on each gain", effect: "the cap whenever Trauma is inflicted at least every 5 s" },
+      { reading: "Each stack runs out on its own 5 s (the reading until 2026-12-13)", effect: "min(30, Trauma a second × 5): 12.35 stacks on the 8 T Thornfield build, ×0.514 of its figure; 30 either way on the 4.5 T Berserking and 7 T builds" },
       { reading: "Stacks multiply (1.08^stacks)", effect: "much more damage at 30 stacks" }
     ],
     test: "Hit the dummy with Ralph's Dreadcrest on a Trauma build and read the Laceration stacks and the Physical damage on the panel.",
@@ -4561,24 +4692,51 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "legendary-unmodeled-families",
     title: "Legendary lines still Not modeled, with the missing fact",
-    question: "Which of these facts can be read in game or from the hovers: Transcendence's uptime (Mortal's Reverie); Blur Rating per metre or per second (Chain behind the Curtain, Eternal Sea Fog, Illusory Chimera); the Storm, Banquet and Zodiac Flash effects (Heart of the Storm, End Night Banquet, Realm Beyond Reach); the rotating Main Skill supports (Wriggling Tango, Illusory Chimera); Shattering's own hit (Frozen Will); Sentries that Multistrike or activate Spell Burst (Imperial Iron Sentry); Barrage Wave Interval; Mantra and Oracle of the Saints; Dragon Breath Armor's self-Ignite; Tangle crit (Old Grudge); Combo Finisher damage per Infiltration (Vajra Handguards); Life consumed at Full Life (Strange Snow); \"Legendary enemy units\" (Memory); Physical damage taken converted to Lightning within 10 m (Pantheon's Elegy); Blessing Duration lines; Blessings on Curse casts and on Spell Burst (Cover the Sun, Tranquil Stir); the Minion lines (Contained Mind, Iron and Bloom, Quantum Convergence); Ghost Slaughter's Fervor consumption at Low Life?",
+    question: "Which of these facts can be read in game or from the hovers: Transcendence's uptime (Mortal's Reverie); Blur Rating per metre or per second (Chain behind the Curtain, Eternal Sea Fog, Illusory Chimera); the Storm and Zodiac Flash effects (Heart of the Storm, Realm Beyond Reach); the rotating Main Skill supports (Wriggling Tango, Illusory Chimera); Shattering's own hit (Frozen Will); Sentries that Multistrike or activate Spell Burst (Imperial Iron Sentry); Barrage Wave Interval; Mantra and Oracle of the Saints; Dragon Breath Armor's self-Ignite; Tangle crit (Old Grudge); Combo Finisher damage per Infiltration (Vajra Handguards); Life consumed at Full Life (Strange Snow); \"Legendary enemy units\" (Memory); Physical damage taken converted to Lightning within 10 m (Pantheon's Elegy); Blessing Duration lines; Blessings on Curse casts and on Spell Burst (Cover the Sun, Tranquil Stir); the Minion lines (Contained Mind, Iron and Bloom, Quantum Convergence); Ghost Slaughter's Fervor consumption at Low Life?",
     evidence: "unknown",
     current: "Unknown: each family is listed in research/legendaries-chunk12-2026-11-01.md §12 with the fact it needs; the lines read Not modeled (or Partly modeled) until then.",
     alternatives: [{ reading: "A best-case reading for each family (full uptime, every trigger at its cap)", effect: "more damage than the game gives where the fact turns out lower" }],
     test: "One controlled dummy run per family (with and without the item), as listed in the audit document.",
     source: "research/legendaries-chunk12-2026-11-01.md §12",
-    appliesWhen: (ctx) => ctx.hasText(/additional Combo Finisher Damage to an enemy|triggers Shattering|Transcendence|Blur Rating for every|Blur Rating per second|windfield|Banquet|Aquarius|Hercules|Scutum|in turn: The Main Skill|Sentries can (?:perform Multistrike|activate Spell Burst)|Wave Interval|Mantra of the Saints|Oracle of the Saints|ignores enemy Fire Resistance|inflicts \d+ Affliction to nearby|Legendary enemy units|Damage taken by enemies within \d+m to Lightning|% Blessing Duration|a random Blessing when consuming|simultaneously apply|empty Support Skill slot|initial Multistrike Count for|Life lost by a Synthetic Troop Minion|Consumes all Fervor Rating/i)
+    appliesWhen: (ctx) => ctx.hasText(/additional Combo Finisher Damage to an enemy|triggers Shattering|Transcendence|Blur Rating for every|Blur Rating per second|windfield|Aquarius|Hercules|Scutum|in turn: The Main Skill|Sentries can (?:perform Multistrike|activate Spell Burst)|Wave Interval|Mantra of the Saints|Oracle of the Saints|ignores enemy Fire Resistance|inflicts \d+ Affliction to nearby|Legendary enemy units|Damage taken by enemies within \d+m to Lightning|% Blessing Duration|a random Blessing when consuming|simultaneously apply|empty Support Skill slot|initial Multistrike Count for|Life lost by a Synthetic Troop Minion|Consumes all Fervor Rating/i)
   },
   // Legendary Soldier Spectacles (src/soldier-arena.js; user request 2026-12-05).
   {
+    id: "repentance-stacks",
+    title: "Repentance: a stack on every Blessing gain",
+    question: "Does a Blessing gained while that Blessing is already at its max still add a stack of Repentance and renew the others, and do the Repentance stacks multiply (1.04 each) or add?",
+    evidence: "game data (partial)",
+    current: "Applied 2026-12-13 (research/buff-effects-census-2026-12-13.md item 1). Records: the gain line 905911424 listens to trigger 1000112 (a buff is gained) on the Blessing tag; buff 11210 holds 4 stacks (+ the Max lines) for 8 s, a gain renews every stack, each stack +4% additional Erosion Damage on you (319376192), and the game's glossary says the stacks multiply. The client raises 1000112 in the buff add before the cap check (read on Blur, inferred for the Blessings), so a gain at the Blessing's max counts. The held stacks follow the Blessings' gain events per second; a gain with no event rate here (being hit, a skill use) holds the cap, as it holds its Blessing at the max. Gained only from the dummy it starts at 0 in the windows and the 60 s recount, its build-up read at random at the gains' summed rate.",
+    alternatives: [
+      { reading: "A Blessing at its max raises no gain, so Repentance runs out", effect: "down to ×0.76 on Erosion damage with 7 stacks, ×0.79 with 6 (the stacks' whole share)" },
+      { reading: "The stacks add: +4% x the stacks in one factor", effect: "×0.973 with 7 stacks, ×0.980 with 6, on Erosion damage" }
+    ],
+    test: "With Portrait of a Fallen Saintess and any Blessing at its max: keep gaining it for 20 s and read the Repentance counter, then compare an Erosion hit at 0 and at the max stacks.",
+    source: "research/buff-effects-census-2026-12-13.md §3 item 1",
+    appliesWhen: (ctx) => ctx.hasText(/^Gains? \d+ stacks? of Repentance when gaining any Blessing/i)
+  },
+  {
+    id: "curse-ailment-chance",
+    title: "Scorch, Vulnerability and Corruption: the cursed enemy is easier to Ignite, Traumatize, Wilt",
+    question: "Does the second effect of Scorch, Vulnerability and Corruption (+10% chance) make your own hits inflict Ignite, Trauma and Wilt more often on the cursed enemy?",
+    evidence: "game data (partial)",
+    current: "Applied 2026-12-13 (research/buff-effects-census-2026-12-13.md item 13). The curse's buff writes 10 x Curse Effect into the cursed unit's own chance to be Ignited / Traumatized / Wilted (504868, 476333, 297281). The client's chance routine adds the attacker's chance and the target's and rolls once (read for Ignite, the same routine taken for Trauma and Wilt), so it counts before the 100% cap and the cut to a whole percent, for every skill and Minion that rolls, and only while that curse is on the dummy (a Terrain of Malice curse by its area). Your own chance, the character panel and the lines that count it do not see it.",
+    alternatives: [
+      { reading: "It is a chance on you when a cursed enemy hits you, as the English skill text reads", effect: "no effect on the dummy: x0.942 on the default Selena build's figures, x0.971 on Selena 1, x0.988 on Wilting Beam SS14" }
+    ],
+    test: "On a skill with base Wilt and a Wilt chance well below 100% and no Corruption, count the Wilt stacks of 100 hits on the dummy; repeat with Corruption on it.",
+    source: "research/buff-effects-census-2026-12-13.md §3 item 13; research/triage-10t-barrier-burst-2026-11-18.md; research/ailment-reap-trace-2026-10-06.md",
+    appliesWhen: (ctx) => Boolean(ctx.planner?.theoretical?.combat?.expectedActiveIgnite?.cursedChance) || Object.values(ctx.planner?.ailments || {}).some((ailment) => (ailment?.appliers || []).some((applier) => applier.cursedChance && applier.cursedChance.on !== applier.cursedChance.off))
+  },
+  {
     id: "soldier-spectacles-arena",
     title: "Legendary Soldier Spectacles: the Arena's Renown and Notoriety",
-    question: "With a Mobility skill pressed only to keep the Arena's Renown up and standing still inside the Arena otherwise: does each Renown layer add its own +20 Attack Critical Strike Rating and +24% Attack Critical Strike Damage, does the Arena add a layer at every 1 s check from its creation, and does the dummy inside it take Giantism's -5% additional Physical Damage taken for the whole fight?",
+    question: "With a Mobility skill pressed only to keep the Arena's Renown up and standing still inside the Arena otherwise: does each Renown stack add its own +20 Attack Critical Strike Rating and +24% Attack Critical Strike Damage, does the Arena add a layer at every 1 s check from its creation, and does the dummy inside it take Giantism's -5% additional Physical Damage taken for the whole fight?",
     evidence: "game data (partial)",
-    current: "Provisional: the Mobility skill is pressed every 15.17 s, the longest gap that keeps 3 Renown (the Arena's 8 s buff area checks every 1 s from its creation, Split 780459; each layer 10 s, record 964537472; cap 3, the oldest replaced, buff 35068); each layer's two affixes count once per layer (the Feline Stimulant / Ice Cage reading of the same header shape), × the global Aura Effect (Renown carries the Aura tag); the dummy holds Notoriety (buff 35069, duration -1) and so Giantism (buff 35015, 101010204 [-5]) from engagement; Renown is pre-built at engagement (own buffs pre-built). Each press takes its use time (1 s every 15.17 s, 6.6% of the time); it does not break standing still: Frigid Transmission's Split moves you by a blink, and a teleport does not count as moving (user statement 2026-12-05; open question standing-still-break). Hyperlink 761's \"+7% additional damage\" per stack is in no affix of buff 35068, and no row or buff carries 486587104 (\"+P1% additional damage for each stack of Renown\"), so it is left out.",
+    current: "Provisional: the Mobility skill is pressed every 17.23 s, the longest gap that keeps 3 Renown (the Arena's 8 s buff area checks every 1 s from its creation, Split 780459; each check renews every stack for 10 s, record 964537472 and buff 35068's refresh rule 1, research/blessing-refresh-recheck-2026-12-13.md; cap 3; 15.17 s until 2026-12-13, each stack on its own timer); each layer's two affixes count once per layer (the Feline Stimulant / Ice Cage reading of the same header shape), × the global Aura Effect (Renown carries the Aura tag); the dummy holds Notoriety (buff 35069, duration -1) and so Giantism (buff 35015, 101010204 [-5]) from engagement; Renown is pre-built at engagement (own buffs pre-built). Each press takes its use time (1 s every 17.23 s, 5.8% of the time); it does not break standing still: Frigid Transmission's Split moves you by a blink, and a teleport does not count as moving (user statement 2026-12-05; open question standing-still-break). Renown's \"+7% additional damage\" per stack (hyperlink 761; 486587104 [7] in buff 35068's second affix list, one untagged write of 7% × the stacks × the same Aura Effect) is one additional factor on all your damage, +21% at 3 stacks (read since 2026-12-13; that the list runs once for the buff, not once per layer, is inferred from the Blessings' records).",
     alternatives: [
       { reading: "A layer's values do not stack (one layer's worth held)", effect: "Renown ×1.068 on the 10 T Hammer of Ash build instead of ×1.212" },
-      { reading: "Renown also gives +7% additional damage per stack (hyperlink 761)", effect: "×1.21 (summed) to ×1.225 (each stack its own factor) more with 3 stacks, not measured" },
+      { reading: "The second affix list runs once per layer (the +21% three times over)", effect: "×1.46 more damage with 3 stacks (×1.77 from the line instead of ×1.21)" },
       { reading: "The dummy can stand outside the Arena (no Giantism)", effect: "×1.0526 (no -5% Physical Damage taken)" }
     ],
     test: "Press the Mobility skill once next to the dummy and stand still: read the Renown counter over 15 s and the crit numbers on Attack hits with 0 and 3 Renown; hit the dummy inside and outside the Arena.",
@@ -4644,11 +4802,11 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "laceration-build-up",
     title: "How fast does Laceration build at the start of a fight?",
-    question: "Laceration (Ralph's Dreadcrest) gains a stack each time you land Trauma, each lasting 5 s, up to 30. The planner builds it from your first Trauma at the Trauma landing rate. Does the in-game Laceration count rise that way?",
+    question: "Laceration (Ralph's Dreadcrest) gains a stack each time you land Trauma, up to 30, and each gain renews every stack for 5 s. The planner builds it from your first Trauma at the Trauma landing rate. Does the in-game Laceration count rise that way?",
     evidence: "game data (partial)",
-    current: "Record 11240125 row 1 (trigger 1000150 with Trauma, node 301 buff 35116, 1 layer, 5 s; header mode 1: each layer its own timer, the Blessings' mode) is proven. The windows and the 60 s recount read min(30, Σ each applier's share of the landings × min(5 s, t − its first use)), the steady min(30, rate × 5 s) over time, with the expected landings (not one run's) and the expected stack count inside the min (R2, 2026-11-22; src/combat-states.js lacerationOnTrauma). The Laceration Effect from your own Trauma stacks stays at its steady value.",
+    current: "Record 11240125 row 1 (trigger 1000150 with Trauma, node 301 buff 35116, 1 layer, 5 s; the buff's refresh rule 1: a gain renews every stack, as a Blessing's, research/blessing-refresh-recheck-2026-12-13.md) is proven. The windows and the 60 s recount read every Trauma landed so far, up to the stacks held: Σ each applier's share of the landings × (t − its first use), with the expected landings, not one run's (R2, 2026-11-22; src/combat-states.js lacerationOnTrauma). Until 2026-12-13 only the landings of the last 5 s counted (each stack its own timer). The Laceration Effect from your own Trauma stacks stays at its steady value.",
     alternatives: [
-      { reading: "Laceration held at its steady stacks from engagement (the reading before 2026-11-22)", effect: "8 T Thornfield 5 s ×1.15, 7 T ×1.016" }
+      { reading: "Laceration held at its steady stacks from engagement (the reading before 2026-11-22)", effect: "much higher in the windows: the 8 T Thornfield build takes about 14 s to its 30 stacks" }
     ],
     test: "Equip Ralph's Dreadcrest and read the Laceration stack count on your buff bar over the first 5 s against the dummy.",
     source: "affix 11240125, buff 35116; research/remediation-held-buffs-2026-11-21.md R2; research/laceration-trauma-7t-2026-11-09.md §1.3",
@@ -4765,11 +4923,11 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "follower-charging-armor-instances",
     title: "The follower's Charging Armor: one instance per cast, for 4 s?",
-    question: "Amplification: Charging Armor (config_modifier 776000040, record 458717: label 3100681) makes the follower's skill add buff 12141 to you (−3% additional damage taken per instance, each its own timer, up to 5). Does each cast add one instance, and does it last the line's 4 s whatever the follower's Skill Effect Duration?",
+    question: "Amplification: Charging Armor (config_modifier 776000040, record 458717: label 3100681) makes the follower's skill add buff 12141 to you (−3% additional damage taken per instance, up to 5). Does each cast add one instance, and does it last the line's 4 s whatever the follower's Skill Effect Duration?",
     evidence: "game data (partial)",
-    current: "Read so (src/follower-model.js followerChargingArmor; Rosa bug report check 2026-12-07, item 4): the instances held on the follower ring's real cast times (one per cast at its fire point, 4 s each, the oldest replaced at 5), time-averaged as 0.97^n; buff 12141's header (subtype 1, cap 5, stack mode 1) and its affix are proven, the one add per cast (Split 143981) and the flat 4 s inferred. Effective HP only.",
+    current: "Read so (src/follower-model.js followerChargingArmor; Rosa bug report check 2026-12-07, item 4): the instances held on the follower ring's real cast times (one per cast at its fire point, each cast renewing them all for 4 s, up to 5), time-averaged as 0.97^n; buff 12141's header (subtype 1, cap 5, refresh rule 1: research/blessing-refresh-recheck-2026-12-13.md) and its affix are proven, the one add per cast (Split 143981) and the flat 4 s inferred. Effective HP only.",
     alternatives: [
-      { reading: "Each cast adds the buff at its start, path and landing (three instances)", effect: "the Rosa Frost Spike code: about 3.75 instances held, ×0.893 damage taken for ×0.963" }
+      { reading: "Each cast adds the buff at its start, path and landing (three instances)", effect: "the same 5 instances wherever casts come within 4 s, sooner" }
     ],
     test: "With the follower's Shadow Dash carrying Charging Armor, count the buff's stacks on your buff bar right after one of its casts.",
     source: "config_modifier 776000040; game record 458717; Split 143981; config_char_buff 12141; research/rosa-bug-report-check-2026-12-07.md",
@@ -5070,10 +5228,10 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "spell-burst-activation-buffs",
     title: "Solid River and Genius Battlegear: Spell Burst activation readings",
-    question: "Genius Battlegear: does each Spell Burst activation add one stack worth +40% × the stacks it consumed, each stack on its own 10 s timer? Solid River: is its trigger's \"Burst Charge Recovery Speed at least P% of the base value\" (1 + increased) × additional ≥ P%?",
+    question: "Genius Battlegear: does each Spell Burst activation add one stack per charge it consumed, so a burst of 4 gives 4 stacks of +40%, up to 10 stacks (+400%) in all? Solid River: is its trigger's \"Burst Charge Recovery Speed at least P% of the base value\" (1 + increased) × additional ≥ P%?",
     evidence: "provisional",
-    current: "Provisional: Genius Battlegear stacks held = min(10, activations/s × 10 s), each × Max Spell Burst; Solid River increased Charge Speed ÷ X × Y%, up to 120% (game recipe 510361024, node 114, linear); its trigger (recipe 493789504) on at (1 + increased) × additional ≥ P%, then every full charge activates the Main Skill's Spell Burst (1 triggered + Max Spell Burst automatic casts) without a player cast.",
-    alternatives: [{ reading: "Genius Battlegear refreshes one shared timer", effect: "the same stacks while activations come faster than every 10 s" }],
+    current: "Genius Battlegear by its record 510238944 (2026-12-13): an activation adds one layer of buff 35101 per charge consumed (at most 10), +40% Spell Critical Strike Rating each (101010087), 10 in all, every activation renewing them for 10 s (refresh rule 1, research/blessing-refresh-recheck-2026-12-13.md); until then read as 10 stacks each worth 40% × the charges consumed. Provisional: the charges consumed are the Max Spell Burst; Solid River increased Charge Speed ÷ X × Y%, up to 120% (game recipe 510361024, node 114, linear); its trigger (recipe 493789504) on at (1 + increased) × additional ≥ P%, then every full charge activates the Main Skill's Spell Burst (1 triggered + Max Spell Burst automatic casts) without a player cast.",
+    alternatives: [{ reading: "Each stack is worth 40% × the charges its activation consumed (the reading until 2026-12-13)", effect: "× Max Spell Burst on the line at 10 stacks" }],
     test: "With Genius Battlegear, read the Spell Critical Strike Rating buff stacks on the buff bar during a 20 s run; with Solid River, change Charge Speed across the threshold and compare.",
     source: "game recipes 510361024 / 493789504; Genius Battlegear text; src/activation-medium-events.js",
     appliesWhen: (ctx) => ctx.hasItem("Solid River") || ctx.hasItem("Genius Battlegear") || ctx.hasText(/Spell Burst Charge stack consumed|Burst Charge Recovery Speed is at least|For every \+?[\d.]+ ?% Spell Burst Charge Speed/i)
@@ -5119,12 +5277,12 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "feline-stimulant-build-up",
     title: "Kitty Express: Feline Stimulant's layers on the dummy",
-    question: "Kitty Express: Assassin Cat Snack: \"Gains 1 stack of Feline Stimulant when triggering a Main Skill\" (record 715628480: trigger 1000060 on [Main 6020000]), up to 3 + 2 stacks, each its own 9 s (buff 11360: subtype 2, stack mode 1). (1) Does a fight start with no Feline Stimulant, so the layers build from the first triggered Main Skill use? (2) Is each layer its own 9 s, the oldest replaced at the cap, so a slow trigger rate holds fewer than the cap?",
+    question: "Kitty Express: Assassin Cat Snack: \"Gains 1 stack of Feline Stimulant when triggering a Main Skill\" (record 715628480: trigger 1000060 on [Main 6020000]), up to 3 + 2 stacks for 9 s, each use renewing them all (buff 11360's refresh rule 1). Does a fight start with no Feline Stimulant, so the stacks build from the first triggered Main Skill use?",
     evidence: "provisional",
-    current: "Game data (buff header proven, the opening inferred; line sweep 2026-11-24): the sustained figure holds S = min(cap, N) layers, N ~ Poisson(triggered Main Skill uses/s × 9 s): E[1.05^S] on the stacks line, P(S ≥ 1) on \"+8% additional Attack Damage when having Feline Stimulant\" (798760960 on state 4015366), Attack Aggression (86855680's gate 185 at the cap) at P(S = cap) when no other source holds it (src/combat-states.js felineStimulantHold). The 5 s / 20 s windows and the 60 s recount build the layers from 0 from the first triggered Main Skill use, N(t) ~ Poisson(rate × min(t − first, 9 s)) (felineStimulantParts: one part per line, the hits holding the line): the triggered uses start with the fight, and the 3 T build's triggers come from Activation Medium: Motionless's casts \"at the nearest enemy within 25 m\" (no casts before an enemy is in range). Attack Aggression's +5% Attack Speed stays held from t = 0 (no live speed on the loop for it).",
+    current: "Game data (buff header proven, the opening inferred; line sweep 2026-11-24): the triggered uses are read as random, each renewing every stack (research/blessing-refresh-recheck-2026-12-13.md), so S ≥ j stacks with probability (1 − e^(−uses/s × 9 s))^j up to the cap; the sustained figure holds E[1.05^S] on the stacks line, P(S ≥ 1) on \"+8% additional Attack Damage when having Feline Stimulant\" (798760960 on state 4015366), Attack Aggression (86855680's gate 185 at the cap) at P(S = cap) when no other source holds it (src/combat-states.js felineStimulantHold). The 5 s / 20 s windows and the 60 s recount build the stacks from 0 from the first triggered Main Skill use, N(t) ~ Poisson(rate × (t − first)) up to the held level (felineStimulantParts: one part per line, the hits holding the line): the triggered uses start with the fight, and the 3 T build's triggers come from Activation Medium: Motionless's casts \"at the nearest enemy within 25 m\" (no casts before an enemy is in range). Attack Aggression's +5% Attack Speed stays held from t = 0 (no live speed on the loop for it).",
     alternatives: [
-      { reading: "The layers are pre-built at engagement (a triggered Main Skill use needs no target, as Willpower's stacks on a use)", effect: "higher on the windows only: 3 T Berserking ×1.0248 / ×1.0060 / ×1.0020 (5 s / 20 s / 60 s), 9 T Double Thrusts ×1.0043 / ×1.0009 / ×1.0003" },
-      { reading: "Every gain refreshes all layers (one timer)", effect: "none at the fixtures' rates (8.97 and 13.98 triggered uses/s hold the cap either way); at a slow trigger rate the held stacks would be higher" }
+      { reading: "The stacks are pre-built at engagement (a triggered Main Skill use needs no target, as Willpower's stacks on a use)", effect: "higher on the windows only: 3 T Berserking ×1.0248 / ×1.0060 / ×1.0020 (5 s / 20 s / 60 s), 9 T Double Thrusts ×1.0043 / ×1.0009 / ×1.0003" },
+      { reading: "Each stack runs out on its own 9 s (the reading until 2026-12-13)", effect: "none at the fixtures' rates (2 to 14 triggered uses/s hold the cap either way); fewer stacks at a slow trigger rate" }
     ],
     test: "On the dummy, watch Feline Stimulant's buff icon from the first second of the recount: whether it starts at 0 and fills one stack per triggered Main Skill use.",
     source: "config_char_buff 11360 (tests/fixtures/buff-header-census-snapshot.json), game records 715628480 / 86855680 / 540910080 / 798760960; research/build-3t-berserking-audit-2026-11-23.md §9 Line sweep",
@@ -5966,7 +6124,7 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "On the dummy's first hits, when does a Blessing gain that needs a Frostbitten (or Ignited, or ailing) enemy start?",
     question: "\"+X% chance to gain a stack of Focus Blessing upon inflicting damage to a Frostbitten enemy. Interval: 0.1s\" (Prophet), \"Gains 1 stack of Focus Blessing when hitting an enemy with Elemental Ailments\" and similar gains need the dummy in a state. The dummy starts clean: does a hit that inflicts the state also gain the stack, and is the state held between the inflicting hits?",
     evidence: "game data (partial)",
-    current: "Game records (424329: trigger 1000030 on a target in state 4000112 with a 0.1 s gate 206; 2359509: trigger 1000033 on 4000570; 2793789: 1000030 on 4000130): the gain needs the dummy, so on the tick engine the Blessing starts at 0 and builds from the hits (the user decision of 2026-11-02 on Blessings gained only from the dummy), each gain a layer on its own timer, at most one gain per Interval. The state is the loop's: held from each inflicting hit of yours (or the follower's cast) for the ailment's duration on the loop, as the per-type line holds it; a hit reads the state the earlier hits left, not its own (as a hit reads its own Frail only from the next). Ignite, Trauma and Wilt are held on every hit of a skill that inflicts them, not by their chance. A state only your Minions keep is read as the planner's share. The sustained figure keeps the planner's held stacks.",
+    current: "Game records (424329: trigger 1000030 on a target in state 4000112 with a 0.1 s gate 206; 2359509: trigger 1000033 on 4000570; 2793789: 1000030 on 4000130): the gain needs the dummy, so on the tick engine the Blessing starts at 0 and builds from the hits (the user decision of 2026-11-02 on Blessings gained only from the dummy), each gain renewing every stack held, at most one gain per Interval. The state is the loop's: held from each inflicting hit of yours (or the follower's cast) for the ailment's duration on the loop, as the per-type line holds it; a hit reads the state the earlier hits left, not its own (as a hit reads its own Frail only from the next). Ignite, Trauma and Wilt are held on every hit of a skill that inflicts them, not by their chance. A state only your Minions keep is read as the planner's share. The sustained figure keeps the planner's held stacks.",
     alternatives: [
       { reading: "The inflicting hit also gains the stack", effect: "one hit earlier, under 0.05 s of ramp: no figure moves beyond the opening" },
       { reading: "The Blessing pre-built at engagement (before 2026-11-05)", effect: "the shared build of 2026-11-05: Focus lapses after 13 s, 60 s ×0.83 (×0.82 with the bus)" }
@@ -6060,11 +6218,11 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "fortitude-chance-stacks",
     title: "How many Fortitude stacks does a chance to gain Fortitude hold?",
-    question: "\"+X% chance to gain a stack of Fortitude when using a Melee Skill\" (record 940275264: your own Melee uses, a chance gate, buff 3481). Does each stack keep its own 10 s, so the held stacks are min(max, chance × Melee uses/s × 10 s), or does a gain refresh every stack?",
+    question: "\"+X% chance to gain a stack of Fortitude when using a Melee Skill\" (record 940275264: your own Melee uses, a chance gate, buff 3481). Does the chance roll on every Melee use of yours, a Multistrike repeat and a Combo step included?",
     evidence: "game data (partial)",
-    current: "Wiring fix W6b (2026-11-03; src/combat-states.js): a guaranteed gain holds the max (own buffs pre-built); a chance gain holds min(max, chance × your own Melee uses per second × 10 s), each stack read as its own 10 s (keyword 10000107), and the per-stack damage line reads that average with no whole-step floor. Triggered Melee uses gain none (trigger 1000074).",
+    current: "Wiring fix W6b (2026-11-03; src/combat-states.js): a guaranteed gain holds the max (own buffs pre-built); a chance gain tries on each of your own Melee uses and renews every stack for 10 s (buff 3481's refresh rule 1, research/blessing-refresh-recheck-2026-12-13.md; each stack on its own 10 s until 2026-12-13), and the per-stack damage line reads that average with no whole-step floor. Triggered Melee uses gain none (trigger 1000074).",
     alternatives: [
-      { reading: "A gain refreshes every stack's timer", effect: "the stacks reach the max at any steady chance and use rate" }
+      { reading: "Only the first strike of a Multistrike or Combo rolls", effect: "fewer tries: fewer stacks at a low chance and a slow use rate" }
     ],
     test: "With only a chance line and a Melee skill used by hand about once a second, watch the Fortitude counter on the buff bar.",
     source: "game records 940275264, 936246784, buff 3481; research/wiring-audit-fields-2026-11-03.md gap 1",
@@ -6193,13 +6351,13 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "thornfield-sacrifice-stacks",
     title: "Thornfield: Sacrifice: how many stacks does the buff hold?",
-    question: "Thornfield: Sacrifice gains a stack for every 20% of Max Life lost to damage (Thornfield's own True Damage, 20% of Max Life and Energy Shield a second, plus Retribution's 10% inside the Terra) and a 10% chance on each Reap of an Elite inside the Terra; each stack lasts 5 s, up to 10, +2% additional damage over time per stack. Does each stack keep its own 5 s, does the self True Damage count in full (no damage-taken reduction), and are the self-damage stacks already built when the fight starts?",
+    question: "Thornfield: Sacrifice gains a stack for every 20% of Max Life lost to damage (Thornfield's own True Damage, 20% of Max Life and Energy Shield a second, plus Retribution's 10% inside the Terra) and a 10% chance on each Reap of an Elite inside the Terra; up to 10 stacks for 5 s, +2% additional damage over time per stack. Does the self True Damage count in full (no damage-taken reduction), and are the self-damage stacks already built when the fight starts?",
     evidence: "game data (partial)",
-    current: "Read from records 778012032 / 852783808 and buff 11762 (2026-11-13): stacks gained a second = (self True Damage % a second ÷ 20%) + Reaps a second × 10%; held min(10, gains × 5 s), each layer its own 5 s (buff 11762's header, subtype 2 and stack mode 1, equals the Blessings' records, whose layers keep their own duration: inferred alike); ×1.02^stacks on the skill's damage over time (one attr 5902 write per layer, so they multiply). The self True Damage (records 435840128 / 575469120, skipIncr) is read as skipping your damage-taken modifiers (inferred). With own buffs built before engaging, the self-damage stacks (7.5) are held at engagement (as Thornfield: Retribution's stacks) and the Reap stacks build from 0 on the clean dummy. On the 8 T Thornfield build: 1.5 + 0.37 stacks a second, 9.35 held, ×1.2034.",
+    current: "Read from records 778012032 / 852783808 and buff 11762 (2026-11-13): stacks gained a second = (self True Damage % a second ÷ 20%) + Reaps a second × 10%; every gain renews all the stacks for 5 s (buff 11762's refresh rule 1, research/blessing-refresh-recheck-2026-12-13.md), so the self damage alone, a stack every 0.67 s, holds 10; ×1.02^stacks on the skill's damage over time (one attr 5902 write per layer, so they multiply). The self True Damage (records 435840128 / 575469120, skipIncr) is read as skipping your damage-taken modifiers (inferred). With own buffs built before engaging, the 10 stacks are held at engagement (as Thornfield: Retribution's stacks). On the 8 T Thornfield build ×1.2190.",
     alternatives: [
-      { reading: "Your damage-taken reductions reach the self True Damage (Eternal Sun's −30%, Shadowdancer's −4%)", effect: "×0.952 on the 8 T Thornfield build (×1.146 for ×1.203)" },
-      { reading: "The stacks share one timer refreshed by each gain (they reach 10)", effect: "×1.013 on the 8 T Thornfield build" },
-      { reading: "The stacks add (one +2% × stacks term)", effect: "×0.986 on the 8 T Thornfield build" }
+      { reading: "Your damage-taken reductions reach the self True Damage (Eternal Sun's −30%, Shadowdancer's −4%)", effect: "no change where a stack still comes every few seconds (it did under own timers: ×0.952)" },
+      { reading: "Each stack runs out on its own 5 s (the reading until 2026-12-13)", effect: "9.35 stacks, ×0.987 on the 8 T Thornfield build" },
+      { reading: "The stacks add (one +2% × stacks term)", effect: "×0.984 on the 8 T Thornfield build" }
     ],
     test: "With Thornfield + Sacrifice on the dummy, read the buff's stack count over a few seconds of standing in the Terra before attacking, then while Reaping; compare the DoT number with 0 and with full stacks.",
     source: "research/build-8t-thornfield-audit-2026-11-13.md G2; src/support-conditional-batch4.js sacrificeState; src/planner.js (the timed own-buff part)",

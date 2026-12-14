@@ -1,6 +1,6 @@
 import { normalizePercentageText } from "./percentage-text.js";
 import { buildWideAilmentBlock } from "./ailment-blocks.js";
-import { wholePercentRoll } from "./whole-percent-roll.js";
+import { cursedChanceRoll, wholePercentRoll } from "./whole-percent-roll.js";
 import { affixRecipesLoaded, interpretLine, loadAffixRecipes } from "./recipe-interpreter.js";
 
 try { await loadAffixRecipes(); } catch { /* the wording readers stay */ }
@@ -85,18 +85,18 @@ function minionLines(modifierTexts) {
  * any reader of the dummy's ailments may need them). `ownChances`: the active modules' own Minion chances ([{ Ignite, Numbed, … }], Elemental
  * Protocol), which count as a Minion chance here.
  */
-export function minionAilmentRatesNeeded(modifierTexts = [], { ownChances = [] } = {}) {
+export function minionAilmentRatesNeeded(modifierTexts = [], { ownChances = [], cursed = null } = {}) {
   const read = minionLines(modifierTexts);
   const has = (part) => read.some((item) => DAMAGING.some((name) => Number(item[part][name]) > 0));
   const ownDamaging = ownChances.some((chances) => DAMAGING.some((name) => Number(chances?.[name]) > 0));
-  return (has("base") && (has("chance") || ownDamaging)) || read.some((item) => Number(item.chance.Numbed) > 0) || ownChances.some((chances) => Number(chances?.Numbed) > 0);
+  return (has("base") && (has("chance") || ownDamaging || read.some((item) => DAMAGING.some((name) => Number(item.base[name]) > 0 && cursed?.[name])))) || read.some((item) => Number(item.chance.Numbed) > 0) || ownChances.some((chances) => Number(chances?.Numbed) > 0);
 }
 
 /**
  * @param {{ modifierTexts: object[], playerTypes: string[], minionHits: { name: string, hitsPerSecond: number, lightningHitsPerSecond?: number }[] | null }} input
  * @returns {{ active: boolean, count: number, types: object[], hitsPerSecond: number | null, reason: string }}
  */
-export function resolveMinionAilmentTypes({ modifierTexts = [], playerTypes = [], minionHits = null } = {}) {
+export function resolveMinionAilmentTypes({ modifierTexts = [], playerTypes = [], minionHits = null, cursed = null } = {}) {
   const read = minionLines(modifierTexts);
   const sum = (part, name) => read.reduce((total, item) => total + (Number(item[part][name]) || 0), 0);
   const allHits = Array.isArray(minionHits) ? minionHits.reduce((total, item) => total + (Number(item.hitsPerSecond) || 0), 0) : null;
@@ -115,11 +115,13 @@ export function resolveMinionAilmentTypes({ modifierTexts = [], playerTypes = []
     const what = numbed ? "Minion Lightning hit" : "Minion hit";
     const base = NON_DAMAGING.has(name) ? 1 : sum("base", name);
     const rawChance = sum("chance", name);
-    const chancePercent = wholePercentRoll(Math.min(100, rawChance));
+    // (A curse on the dummy adds its chance to the roll, whoever rolls: `cursed` by ailment name, src/curse-model.js curseAilmentChances.)
+    const rollOf = (raw) => cursedChanceRoll(raw, cursed?.[name])?.percent ?? wholePercentRoll(Math.min(100, raw));
+    const chancePercent = rollOf(rawChance);
     const blocked = buildWideAilmentBlock(modifierTexts, name);
     const already = held.has(name);
     // Each Minion's chance: the build's Minion chance + its own (one field, then the whole-percent roll), on its own hits.
-    const minionChance = (item) => wholePercentRoll(Math.min(100, rawChance + (Number(item.ownChance?.[name]) || 0)));
+    const minionChance = (item) => rollOf(rawChance + (Number(item.ownChance?.[name]) || 0));
     const ownBest = perMinion ? Math.max(chancePercent, ...minionHits.map(minionChance)) : chancePercent;
     let uptime;
     if (!(base > 0) || !(ownBest > 0) || blocked || already || !(hitsPerSecond > 0)) uptime = 0;

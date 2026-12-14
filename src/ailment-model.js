@@ -11,7 +11,7 @@
 // and the windows below). A limit that holds several applications keeps the 2026-10-19 reading: the held stacks are the strongest applications
 // of the run (expectedStrongestStacks), each success restarting the shared timer.
 
-import { wholePercentRoll } from "./whole-percent-roll.js";
+import { cursedChanceRoll, wholePercentRoll } from "./whole-percent-roll.js";
 import { heldStoreLevels, heldStoreRun } from "./held-ailment-store.js";
 import { AFFLICTION_DAMAGE_PER_POINT, BASE_CRITICAL_DAMAGE_PERCENT } from "./game-attribute-defaults.js";
 import { maxAfflictionLayerWindowScale } from "./max-affliction-resistance.js";
@@ -419,7 +419,7 @@ export const CHANCE_TO_DAMAGE = /^For every \+(\d+(?:\.\d+)?)% Ignite, Wilt, and
 // would collect, built from the game recipes with the text readers as the fallback: `typed` (collectAilmentTypedSources shape),
 // `genericChance` / `genericDuration` (the "Damaging Ailments" / "Ailment Duration" lines) and `chanceToDamage` ({ per, value } per
 // line). Without it the text readers run on `modifierTexts`, as before.
-export function calculateAilment({ ailmentKey, modifierTexts = [], shared, crit = {}, applicationsPerSecond = 0, combat = {}, auraChancePercent = 0, auraDurationPercent = 0, enemyAilmentTypes = 1, fieryFantasy = false, appliers = null, overrides = {}, flatAdded = null, inputs = null }) {
+export function calculateAilment({ ailmentKey, modifierTexts = [], shared, crit = {}, applicationsPerSecond = 0, combat = {}, auraChancePercent = 0, auraDurationPercent = 0, enemyAilmentTypes = 1, fieryFantasy = false, appliers = null, overrides = {}, flatAdded = null, inputs = null, curseChance = null }) {
   const definition = ailmentDefinitions[ailmentKey];
   const typed = inputs?.typed ? Object.fromEntries(Object.entries(inputs.typed).map(([bucket, lines]) => [bucket, [...lines]])) : collectAilmentTypedSources(ailmentKey, modifierTexts);
   if (overrides.skipTypedDamage) { typed.increased = []; typed.additional = []; typed.taken = []; }
@@ -448,7 +448,9 @@ export function calculateAilment({ ailmentKey, modifierTexts = [], shared, crit 
   const chance = overrides.chance || combineAilmentChance([...chanceLines, ...(auraChancePercent ? [{ source: "Auras", text: "Ailment chance", value: auraChancePercent }] : [])]);
   const chanceSources = chance.sources;
   const rawChancePercent = chance.rawPercent;
-  const chancePercent = chance.percent;
+  // A curse's chance for the dummy to be inflicted (src/curse-model.js curseAilmentChances) joins the roll only: the raw sum below stays your own.
+  const cursedBuild = cursedChanceRoll(rawChancePercent, curseChance);
+  const chancePercent = cursedBuild ? cursedBuild.percent : chance.percent;
   // Fiery Fantasy core (from the Ethereal Prism): chance above 100% becomes additional damage.
   // "For every +2% Ignite, Wilt, and Trauma Chance, +1% Ignite, Wilt, and Trauma Damage respectively" (Warlock [5,4];
   // talent batch chunk 3): increased damage of each ailment from its own raw (uncapped) chance, linear in it (record 14855981:
@@ -488,9 +490,9 @@ export function calculateAilment({ ailmentKey, modifierTexts = [], shared, crit 
   // the chance while nothing of yours is held; the loop gates it on the tick (src/tick-ailments.js).
   const othersShare = Math.max(0, Math.min(1, Number(overrides.notActiveOthersShare) || 0));
   const plainAppliers = (appliers || [{ key: "main", name: "Main skill", main: true, applicationsPerSecond, chancePercent: null, scale: 1 }])
-    .map((applier) => ({ ...applier, applicationsPerSecond: Math.max(0, applier.applicationsPerSecond || 0), shownChancePercent: applier.shownChancePercent ?? applier.chancePercent ?? chance.shownPercent ?? chancePercent, chancePercent: applier.blocked ? 0 : applier.chancePercent == null ? chancePercent : wholePercentRoll(applier.chancePercent), scale: applier.scale ?? 1, critChancePercent: applier.critChancePercent ?? (crit.criticalChancePercent || 0) }))
+    .map((applier) => ({ ...applier, applicationsPerSecond: Math.max(0, applier.applicationsPerSecond || 0), shownChancePercent: applier.shownChancePercent ?? applier.chancePercent ?? chance.shownPercent ?? chancePercent, chancePercent: applier.blocked ? 0 : applier.chancePercent == null ? chancePercent : applier.cursedChance ? applier.chancePercent : wholePercentRoll(applier.chancePercent), ...(!applier.blocked && applier.chancePercent == null && cursedBuild ? { cursedChance: cursedBuild } : {}), scale: applier.scale ?? 1, critChancePercent: applier.critChancePercent ?? (crit.criticalChancePercent || 0) }))
     .map((applier) => {
-      const notActive = !applier.blocked && applier.notActiveChancePercent > applier.chancePercent ? wholePercentRoll(applier.notActiveChancePercent) : null;
+      const notActive = !applier.blocked && applier.notActiveChancePercent > applier.chancePercent ? (applier.cursedChance ? applier.notActiveChancePercent : wholePercentRoll(applier.notActiveChancePercent)) : null;
       return { ...applier, successesPerSecond: applier.applicationsPerSecond * applier.chancePercent / 100, ...(notActive !== null ? { notActiveChancePercent: notActive, steadyNotActiveChancePercent: applier.chancePercent + (notActive - applier.chancePercent) * (1 - othersShare) } : {}) };
     });
   // An applier that ever attempts: a regular chance, or a chance while the dummy is not Ignited.
@@ -660,7 +662,7 @@ export function calculateAilment({ ailmentKey, modifierTexts = [], shared, crit 
     : seconds ? window(seconds) : steadyStrongest * combatFactor;
   const applierSummary = resolvedAppliers.map((applier) => ({
     key: applier.key, name: applier.name, setupKey: applier.setupKey ?? null, main: Boolean(applier.main), tags: applier.tags || [], level: applier.level ?? null,
-    applicationsPerSecond: applier.applicationsPerSecond, chancePercent: applier.chancePercent, shownChancePercent: applier.shownChancePercent, successesPerSecond: applier.successesPerSecond,
+    applicationsPerSecond: applier.applicationsPerSecond, chancePercent: applier.chancePercent, ...(applier.cursedChance ? { cursedChance: applier.cursedChance } : {}), shownChancePercent: applier.shownChancePercent, successesPerSecond: applier.successesPerSecond,
     ...(applier.notActiveChancePercent !== undefined ? { notActiveChancePercent: applier.notActiveChancePercent, steadyNotActiveChancePercent: applier.steadyNotActiveChancePercent, notActiveChanceSources: applier.notActiveChanceSources || null } : {}),
     share: successesPerSecond > 0 ? applier.successesPerSecond / successesPerSecond : 0,
     scale: applier.scale, scaleSources: applier.scaleSources || [], chanceSources: applier.chanceSources || null, blocked: applier.blocked || null, critChancePercent: applier.critChancePercent,

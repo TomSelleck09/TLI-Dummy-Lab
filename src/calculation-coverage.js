@@ -3,7 +3,7 @@ import { parseBlessingRecovery } from "./blessing-gear-effects.js";
 import { parseBlessingModifier } from "./blessing-model.js";
 import { parseBlockModifier } from "./block-model.js";
 import { namedGearAffixLines } from "./named-gear-affixes.js";
-import { collectNormalizedGearModifiers, splitStatSentences } from "./engine.js";
+import { collectNormalizedGearModifiers, effectiveGearModifierTexts, splitStatSentences } from "./engine.js";
 import { corrosionRemovesBaseAffixes } from "./gear-base-stats.js";
 import { splitJoinedLegendaryLines } from "./legendary-joined-lines.js";
 import { legendaryLineReason } from "./legendary-line-status.js";
@@ -14,7 +14,7 @@ import { allHeroTraitsSs13 } from "./data/heroes/all-hero-traits-ss13.generated.
 import { baseTraitDescriptionForLevel, endsArtificialMoonSection } from "./hero-memory-rules.js";
 import { artificialMoonGate } from "./hero-memory-rules.js";
 import { heroTraitSlotLevel } from "./character-stats.js";
-import { heldStatLineStatus, refineCoverage, engineLineStatus, neutralStatuses, routeStatus, coverageContext, combineStatuses, inForceStatus, dazeStatus, heroModuleLineStatus, skillLevelLineStatus, intelligenceLineStatus, mainStatLineStatus, nameReadCoreStatus, weaponSpeedOnlyBombs, CURSE_LIMIT_LINE, CURSE_LIMIT_LINE_REASON } from "./line-coverage.js";
+import { armorLineStatus, heldStatLineStatus, refineCoverage, engineLineStatus, neutralStatuses, routeStatus, coverageContext, combineStatuses, inForceStatus, dazeStatus, heroModuleLineStatus, skillLevelLineStatus, intelligenceLineStatus, mainStatLineStatus, nameReadCoreStatus, weaponSpeedOnlyBombs, CURSE_LIMIT_LINE, CURSE_LIMIT_LINE_REASON } from "./line-coverage.js";
 import { isNameReadCoreClause, nameReadCoreGrant, slateCoreName, talentGrantLines } from "./granted-core-lines.js";
 import { matchTalentTextClause, talentKeyRoute } from "./talent-text-effects.js";
 import { prismMutationDownside, signedPrismEffect } from "./prism-crafting.js";
@@ -37,7 +37,6 @@ function baseGearLineCoverage(item, text, active, block, lowResources, blurEffec
   const nameRead = nameReadCoreGrant(String(text || "").split(/\r?\n/)[0]);
   if (nameRead) return nameReadCoreStatus(nameRead.name);
   if (corrosionRemovesBaseAffixes(item) && item.baseAffixModifiers?.includes(text)) return "Replaced by corrosion";
-  if (/^\+[\d.]+\s*%\s+(?:damage|Critical Strike Rating) if you have Blocked recently$/i.test(text)) return block?.recentlyActive ? "In calc" : "Inactive";
   // Movement Speed, ±% Armor and two-stat lines: summed by the stat sheet, In calc where the build has a reader (src/line-coverage.js).
   const heldStat = heldStatLineStatus(text);
   if (heldStat) return heldStat;
@@ -727,11 +726,14 @@ export const gearCopyReason = (item, text) => {
   return gearLineCoverage(item, text, true) === "Not modeled" ? copy.reason : "";
 };
 
+const LOCAL_ARMOR = /^[+-][\d.]+% gear Armou?r$/i, OWN_FLAT_ARMOR = /^\+?[\d.]+ gear Armou?r\b/i;
 export function gearLineCoverage(item, text, active, block, lowResources, blurEffects) {
   if (active && duplicateGearCoreCopy(item, text)) return "Inactive";
   // Isomorphic Arms' copy of the main-hand weapon on the Minions (isomorphicArmsCopy above).
   const copy = active ? isomorphicArmsCopy(item, text) : null;
   if (copy && !copy.unread) return copy.status;
+  // A piece's "+X% gear Armor" raises its own flat Armor, so it reads as that line does (src/line-coverage.js armorLineStatus); nothing on a piece without any.
+  if (active && coverageContext() && LOCAL_ARMOR.test(normalizePercentageText(String(text || "")).trim()) && effectiveGearModifierTexts(item).some((line) => OWN_FLAT_ARMOR.test(normalizePercentageText(String(line)).trim()))) return armorLineStatus(text, coverageContext(), { stats: ["armor"] });
   // A two-sentence stat line ("+74% Gear Attack Speed. -10% additional Attack Damage") is judged per sentence, as the engine reads
   // it (src/engine.js splitStatSentences; gear affix audit 2026-10-22).
   const sentences = /\n/.test(String(text || "")) ? [] : splitStatSentences(String(text || "").trim());

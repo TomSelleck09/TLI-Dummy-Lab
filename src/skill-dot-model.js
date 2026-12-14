@@ -195,12 +195,14 @@ export function textSkillDotReading(line, profile) {
  * @param {object} p.shared buildAilmentSharedLayers(...) for this DoT's damage type / resistance
  * @param {object[]} p.auraEntries active aura entries (effectiveEffects)
  * @param {number} p.castsPerSecond uses per second (each use refreshes the status)
+ * @param {{ gapSeconds: number, factor: number }[]|null} p.castPattern repeating casts with uneven gaps (Gash: src/selena-dance.js gashCastPattern), each
+ *   cast's own factor over the ledger's; their mean rate is castsPerSecond
  * @param {object} p.crit beam critical inputs (information only)
  * @param {number} [p.sustainedWindowSeconds]
  * @param {boolean} [p.triggered] an Activation Medium triggers the skill (src/trigger-interval.js): triggered-only lines apply
  * @param {object} [p.lucky] the build's Lucky state (src/lucky-damage.js readLuckyDamage, via src/combat-states.js)
  */
-export function calculateSkillDot({ setup, profile, modifierTexts: allModifierTexts = [], shared, auraEntries = [], castsPerSecond = 0, firstApplicationSeconds = null, crit = {}, aim = null, sustainedWindowSeconds = 20, extraAdditional = [], triggered = false, lucky = null, dotTicksPerSecond = 0, skillEffectDurationPercent = 0 }) {
+export function calculateSkillDot({ setup, profile, modifierTexts: allModifierTexts = [], shared, auraEntries = [], castsPerSecond = 0, firstApplicationSeconds = null, crit = {}, aim = null, sustainedWindowSeconds = 20, extraAdditional = [], triggered = false, lucky = null, dotTicksPerSecond = 0, castPattern = null, skillEffectDurationPercent = 0 }) {
   // A buff for the character's "other skills" (Ice Bond's Euphoria, src/empower-effects.js) skips the skill that grants it.
   const ownKey = setup?.setupKey || setup?.instanceId;
   // The setup's stone-filter tag changes are the skill's own tags (wiring audit W1 gap 1; src/planner.js applies them to the sources too).
@@ -229,7 +231,10 @@ export function calculateSkillDot({ setup, profile, modifierTexts: allModifierTe
   // value × the long-run layers held (meanLayers), and it ticks on `coverage` of the frames. Open question thornfield-area-layers.
   const areaLayers = areaSeconds > 0 && profile.dot.areaLayers ? meanAreaLayers({ ...profile.dot.areaLayers, layerSeconds: profile.dot.durationSeconds, areaSeconds }, castsPerSecond) : null;
   const heldSeconds = areaLayers ? profile.dot.durationSeconds : profile.dot.durationSeconds + areaSeconds;
-  const tickingShare = areaLayers ? areaLayers.coverage : Math.min(1, heldSeconds * castsPerSecond);
+  // Casts with uneven gaps: each holds the status for its own gap at most, at its own factor.
+  const patternSeconds = !areaLayers && castPattern?.length ? castPattern.reduce((sum, cast) => sum + cast.gapSeconds, 0) : 0;
+  const patternShare = (weight) => castPattern.reduce((sum, cast) => sum + weight(cast) * Math.min(cast.gapSeconds, heldSeconds), 0) / patternSeconds;
+  const tickingShare = areaLayers ? areaLayers.coverage : patternSeconds > 0 ? patternShare(() => 1) : Math.min(1, heldSeconds * castsPerSecond);
   const supports = supportLayers(setup, damageType, profile, { triggered, damageEventsPerSecond: dotTicksPerSecond * tickingShare });
   const ledger = shared?.ledger || {};
   // A recipe-placed entry already passed the recipe's scope (the DoT's damage types, DoT / skill tags; never ailment-only tags).
@@ -317,9 +322,9 @@ export function calculateSkillDot({ setup, profile, modifierTexts: allModifierTe
   // Uptime: a status applied less often than it lasts (a cooldown-bound area; a skill-hit Terra's 2 s DoT once per 6 s
   // Terra) is active duration × applications/s of the time; a channeled beam refreshing every use, or a DoT Terra recast
   // whenever a Terra Charge is available (at least every 2 s), keeps it at 1.
-  const uptime = areaLayers ? areaLayers.coverage : Math.min(1, durationSeconds * castsPerSecond);
-  // The value held over one layer's: the layers held (an area's overlapping layers), else the uptime.
-  const held = areaLayers ? areaLayers.meanLayers : uptime;
+  const uptime = areaLayers ? areaLayers.coverage : patternSeconds > 0 ? patternShare(() => 1) : Math.min(1, durationSeconds * castsPerSecond);
+  // The value held over one layer's: the layers held (an area's overlapping layers), else the uptime (uneven casts: each at its own factor).
+  const held = areaLayers ? areaLayers.meanLayers : patternSeconds > 0 ? patternShare((cast) => cast.factor) : uptime;
   // firstApplicationSeconds (src/planner.js dotFirstApplication; user decision 2026-10-22): a triggered recast ready at engagement
   // applies at that time and then at its rate; null keeps the first application one interval in.
   const window = (seconds) => windowAverageStrongest({ ...roll, seconds, applicationsPerSecond: castsPerSecond, firstApplicationSeconds }) * combatFactor * held * windowResistance(seconds);
@@ -328,6 +333,7 @@ export function calculateSkillDot({ setup, profile, modifierTexts: allModifierTe
     key, name: profile.name, damageType, skillDot: true, setupKey: setup?.setupKey, profile, typeRestriction, randomRoll,
     // The area's layer schedule (S1): the recount carries the layers per recast, the tick engine their frames (src/dummy-recount-inputs.js, src/tick-ailments.js).
     ...(areaLayers ? { areaLayers: { meanLayers: areaLayers.meanLayers, coverage: areaLayers.coverage, addsPerUse: areaLayers.addsPerUse, settledPerUse: areaLayers.settledPerUse, removalTicks: areaLayers.removalTicks, gapFrames: areaLayers.gapFrames, layerSeconds: profile.dot.durationSeconds, areaSeconds, checkIntervalSeconds: areaLayers.schedule.checkIntervalSeconds, step: areaLayers.schedule.step, checks: areaLayers.schedule.checks, lifeFrames: areaLayers.schedule.lifeFrames, layerFrames: areaLayers.schedule.layerFrames, buff: profile.dot.areaLayers.buff ?? null, source: profile.dot.areaLayers.source ?? null } } : {}),
+    ...(patternSeconds > 0 ? { castPattern } : {}),
     level, base, chancePercent: 100, rawChancePercent: 100, durationSeconds, stackLimit: 1, applicationsPerSecond: castsPerSecond, firstApplicationSeconds: Number.isFinite(firstApplicationSeconds) && firstApplicationSeconds >= 0 ? firstApplicationSeconds : null,
     town: { perBaseFactor: townFactor, minimumDps: base.min * townFactor, maximumDps: base.max * townFactor },
     fullAfflictionScale: combatRating > 0 ? afflictionFactor(100) / afflictionFactor(combatRating) : 1,

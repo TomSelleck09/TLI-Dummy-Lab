@@ -252,11 +252,11 @@ export function resolveEmpowerEffects({ setups = [], activeNames = new Set(), da
       if (active) lines.push({ text: `+${value}% additional Cold Damage`, source: `Ice Bond: Euphoria (+${base}% × ${round(factor)} Empower Effect; other skills, Frostbitten dummy)`, origin: "derived", multiplier: 1, exceptSetupKey: setup.setupKey, empower: true });
     }
     if (EMPOWER_BUFF_SPECS[setup.name]) {
-      const entry = empowerBuffEntry({ name: setup.name, level: Math.floor(setup.effectiveLevel || 20), clauses, effect, empowerScaled: empowerTag, modifierTexts, ctx: buffContext, multistrikeEventsPerSecond, setupKey: setup.setupKey, charges });
+      const entry = empowerBuffEntry({ name: setup.name, level: Math.floor(setup.effectiveLevel || 20), clauses, effect, empowerScaled: empowerTag, modifierTexts, ctx: buffContext, multistrikeEventsPerSecond, setupKey: setup.setupKey, charges, mobility: setupTagsWithSupportChanges(setup.tags || [], setup).has("Mobility") });
       if (entry) buffCandidates.push(entry);
     }
     if (WARCRY_BUFF_NAMES.includes(setup.name) && (setup.tags || []).includes("Warcry")) {
-      if (warcriesOnCooldown) buffCandidates.push(warcryBuffEntry({ name: setup.name, level: Math.floor(setup.effectiveLevel || 20), setupKey: setup.setupKey, clauses, modifierTexts, effect: warcryEffect, charges, warcriesHeld: setups.filter((item) => item.enabled !== false && activeNames.has(item.name) && (item.tags || []).includes("Warcry")).length, hastyHowl: buffContext.followerHastyHowl || null }));
+      if (warcriesOnCooldown) buffCandidates.push(warcryBuffEntry({ name: setup.name, level: Math.floor(setup.effectiveLevel || 20), setupKey: setup.setupKey, clauses, modifierTexts, effect: warcryEffect, charges, warcriesHeld: setups.filter((item) => item.enabled !== false && activeNames.has(item.name) && (item.tags || []).includes("Warcry")).length, hastyHowl: buffContext.followerHastyHowl || null, demolisherEvents: buffContext.demolisherEvents || null }));
       else entries.push({ setupKey: setup.setupKey, skill: setup.name, kind: "warcry", active: false, status: "Inactive", value: 0, uptime: 0, lines: [], derived: [], timed: [], text: `${setup.name}: not cast (best-case switch "Warcries cast on cooldown" off).` });
     }
     const profile = hitProfiles.get(setup.setupKey);

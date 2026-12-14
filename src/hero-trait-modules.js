@@ -3,7 +3,7 @@ import { normalizePercentageText } from "./percentage-text.js";
 import { yougaClauseKey, yougaLineStatus } from "./youga-ultimate-one.js";
 import { ADVANCED_ELEMENTAL_IMPACT_PERCENT, coldPulseState, cooldownSpeedFactor, frostfireCycle, frostfireLevels, infernalAverageStacks, purgatoryIntervals, stepsOf } from "./gemma-traits.js";
 import { curseEffects } from "./curse-model.js";
-import { ILLUSION_RECENT_SECONDS, TURBULENCE_BASE_SECONDS, endlessManaDamage, illusionRate, makeItQuickDamage, meAndMyselfFrequency, refreshedStacks, stacksHeld, twistedSpacetime } from "./youga-spacetime.js";
+import { ILLUSION_RECENT_SECONDS, TURBULENCE_BASE_SECONDS, endlessManaDamage, illusionRate, makeItQuickDamage, meAndMyselfFrequency, refreshedStacks, twistedSpacetime } from "./youga-spacetime.js";
 import { selenaCompleteSkillLoadoutSs13 } from "./data/skills/selena-complete-skill-loadout-ss13.js";
 import { LIGHTNING_PATTERNS, VENDETTA_PATTERNS, INCISIVE, INCISIVE_CLOSE_CONDITION, NUMBED_STORE_CONDITION, MORTAL_GAMBIT_ATTACK_PERCENT, cleanErika } from "./erika-traits.js";
 import { ORDER_CALLING, CHARGE_CALLING, GROWING_BREEZE, VIGILANT_BREEZE, b6ClauseKey, b6LineStatus, b6RevivedLine, b6Switches } from "./moto-iris-traits.js";
@@ -104,7 +104,7 @@ export const HERO_MODULES = Object.freeze([
   // src/planner.js the Focus God's Boon consumes and the Divine Realm position; these entries carry the badges, the derived lines and
   // the clocked parts).
   { key: "theaWisdom", heroes: /^thea-wisdom-of-the-gods$/, label: "Thea: God's Boon", status: "Provisional",
-    rule: "A Divine Blessing every 2 s (Focus → Agility → Tenacity, a stack of each every 6 s, each stack 10 s, a gain refreshing all: game file Split 879174), held at max stacks; God's Boon cast at max Focus every max(15 s ÷ Cooldown Recovery Speed, Max Focus × 6 s), consuming every Focus stack (Focus refills one stack per 6 s: its time average; another Focus gain source refills it at once), with its own hit (row 90020); its buffs (10 s × Skill Effect Duration) at uptime min(1, their duration ÷ that interval): Wisdom's +52%, Predicted Reincarnation's and Farewell Prophecy's per-Focus stacks (Prophecy of Purity: twice the limit when God's Boons overlap), The Place of Oracle's +2% per Tenacity / Agility stack; Prophecy of Revelation and Punishment for the share of the cycle their Focus condition holds. The 5 s / 20 s windows cast God's Boon at t = 0 (own buffs built)." },
+    rule: "A Divine Blessing every 2 s (Focus → Agility → Tenacity, a stack of each every 6 s, each stack 10 s, a gain refreshing all: game file Split 879174), held at max stacks; God's Boon cast at max Focus every max(15 s ÷ Cooldown Recovery Speed, Max Focus × 6 s), consuming every Focus stack (Focus refills one stack per 6 s: its time average; another Focus gain source refills it at once), with its own hit (row 90020); its buffs (10 s × Skill Effect Duration) at uptime min(1, their duration ÷ that interval): Wisdom's +52%, Predicted Reincarnation's and Farewell Prophecy's per-Focus stacks (Prophecy of Purity, when God's Boons overlap: twice the limit, and a second +52% as a factor of its own), The Place of Oracle's +2% per Tenacity / Agility stack; Prophecy of Revelation and Punishment for the share of the cycle their Focus condition holds. The 5 s / 20 s windows cast God's Boon at t = 0 (own buffs built)." },
   { key: "theaIncarnation", heroes: /^thea-incarnation-of-the-gods$/, label: "Thea: Divine Realm", status: "Provisional",
     rule: "Divine Realm (8 s × Skill Effect Duration; Split cooldown 4 s ÷ Cooldown Recovery Speed) pressed on cooldown (Trait Skill switch) or Prepared by a trait, cast on the dummy from t = 0. Standing inside or outside it is the \"Divine Realm position\" choice (default outside, compared by damage): outside, Tenacity converts to Agility and Tenacity's max-stack change applies to Agility; within, the reverse. The Blessings are held at max. Q-H9 recommended reading: the dummy never loses Life, but Incarnation deems it at Low Life 6.5 s of every 10 s ÷ Cooldown Recovery Speed (\"enemies at Low Life\" lines at that share). Provisional." },
   { key: "theaBlasphemer", heroes: /^thea-blasphemer$/, label: "Thea: Desecration", status: "Provisional",
@@ -346,7 +346,7 @@ export function resolveIllusionState(traitLines = [], state = {}) {
   const moon = moonMatch ? (() => {
     const perCast = num(moonMatch[1]), seconds = num(moonMatch[2]), maxStacks = num(moonMatch[3]);
     const castsPerSecond = Number.isFinite(measured?.castsPerSecond) ? measured.castsPerSecond : null;
-    const stacks = castsPerSecond === null ? maxStacks : stacksHeld(castsPerSecond, seconds, maxStacks);
+    const stacks = castsPerSecond === null ? maxStacks : refreshedStacks(castsPerSecond, seconds, maxStacks);
     return { perCast, seconds, maxStacks, castsPerSecond, stacks, percent: round(perCast * stacks) };
   })() : null;
   // Me and Myself: Cast Frequency per +5% Cooldown Recovery Speed (the stat sheet's plus the moon's) or 2.5% additional (continuous).

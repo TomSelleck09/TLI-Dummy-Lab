@@ -76,6 +76,13 @@ const SPARKLE = { interval: 0.25, duration: 1.5, factor: 1 };
 // false, so all 10 at the one dummy) whose hit rule is brother group −1 with an empty table, bHitBrother 1 and bHitParent 1: no Shotgun
 // falloff, each at 100% (client 0x1423e3d40 returns 1.0 on an empty table). Was the default 30% kept.
 const FANG_VOLLEY_KEPT = 1;
+// Impale (Hound's Fangs: Bone Piercer; config_char_buff 11981): each hit of the skill gives the enemy 1 stack for 5 s (9945869, once a frame), up to 5, all renewed
+// by the next (refresh rule 1). Its affix 7010221 [8, 10] has two rows on trigger 1000041, the bearer taking a hit, each written once per stack on that hit:
+//   row 1, the hit's tags hold 6101381 (Small Fang): attr 5719 mod 4 = 8, so 1.08 ^ stacks;
+//   row 2 asks tag 6101382 (Massive Fang) of the bearer (`mine`), not of the hit (`others`): no enemy has it (SS14 client 0x141d74130 tests `mine` on the victim's
+//   tags), so the record's +10% a stack never applies, against the game's text (open question impale-massive-fang; `massivePercent` is the text's value).
+// Label 3100652: the Massive Fang's Explosion removes the stacks (Split 679413). Volley fires no Massive Fang, so nothing removes them there.
+export const IMPALE = Object.freeze({ buff: 11981, record: 7010221, smallPercent: 8, massivePercent: 10, massiveApplies: false, cap: 5, seconds: 5 });
 // Whirlwind Blade: "deals damage once every 0.25s", "automatically recovered after 5 s" (reference data).
 const WHIRLWIND_BLADE = { interval: 0.25, duration: 5 };
 // Lightning Storm: "strikes once every 0.5 s for 5 s" (reference data; src/skill-hit-profiles.js).
@@ -145,6 +152,8 @@ export const BATCH5_RULES = [
   // Frost Spike: Glaciate (240150160: node 436, the skill's own logic 173720): the Icy Blades also hit the Thrust's target, at 30% Shotgun
   // (here the text's 30% equals the row 402 hit rule's table 30 in Split 173720, the share kept).
   rule(new RegExp(`^Icy Blades launched by the supported skill also deal damage to enemies hit by Thrust, and the Icy Blades have a ${N}% Shotgun Effect$`, "i"), (m) => ({ kind: "glaciate", value: num(m[1]), recipe: 240150160 })),
+  // Hound's Fangs: Bone Piercer (buff effects census item 2, 2026-12-13): the Impale stacks (IMPALE below).
+  rule(/^Inflicts (\d+) stack of Impale when the supported skill hits an enemy$/i, (m) => ({ kind: "impale", value: num(m[1]), recipe: 9945869 })),
   // Hound's Fangs: Volley: 10 Small Fangs instead of each Massive Fang, which can hit the same enemy (default 30% kept).
   rule(/^No longer fires Massive Fangs when Bite Charge reaches 10 stacks or higher, and instead continuously fires a total of (\d+) Small Fangs at nearby enemies$/i, (m) => ({ kind: "fangVolley", value: num(m[1]) })),
   rule(/^Small Fangs fired this way can hit the same enemy$/i, () => ({ kind: "fangVolleyDetail" })),
@@ -251,7 +260,7 @@ export const BATCH5_RATE_SUPPORTS = new Set(["Fire Burst: Violent Blast (Magnifi
 const NEEDS = {
   shotgunGained: { "Split Shot": "hit", Sparkle: "hit", "Electrifying Shot": "shot" }, guidedShell: { Bombard: "explosions" }, drasticShift: { "Charged Pummel": "field" }, batterExplosion: { "Ice Shot": "lance" }, blastQuake: { "Hammer of Ash": "explosion" }, eruptionBombs: { "Flame Jet": "bombs" }, eruptionInterval: { "Flame Jet": "bombs" }, volley: { "Split Shot": "hit" }, coefficientAdd: { Sparkle: "hit", "Rain of Arrows": "arrows" },
   aimAll: { "Rain of Arrows": "arrows" }, splashProjectiles: { "Corrosion Focus": "orb", "Precise: Corrosion Focus": "orb" }, coefficientSet: { "Corrosion Focus": "orb", "Precise: Corrosion Focus": "orb" },
-  chainMerge: { "Chain Lightning": "hit" }, chainWeb: { "Chain Lightning": "hit" }, glaciate: { "Frost Spike": "thrust" }, fangVolley: { "Hound's Fangs": "massive" }, fangVolleyDetail: { "Hound's Fangs": "massive" },
+  chainMerge: { "Chain Lightning": "hit" }, chainWeb: { "Chain Lightning": "hit" }, glaciate: { "Frost Spike": "thrust" }, impale: { "Hound's Fangs": "small" }, fangVolley: { "Hound's Fangs": "massive" }, fangVolleyDetail: { "Hound's Fangs": "massive" },
   totalWaves: { Blizzard: "waves" }, wavesTogether: { Blizzard: "waves" }, allLastWave: { Blizzard: "waves" },
   iceWaves: { "Frost Impact": "waves" }, noWaveBonus: { "Frost Impact": "waves" }, waveBonus: { "Frost Impact": "waves" },
   replenishWave: { "Inexhaustible Barrage": "waves" }, replenishDetail: { "Inexhaustible Barrage": "waves" }, waveProjectiles: { "Inexhaustible Barrage": "waves" },
@@ -276,6 +285,7 @@ const READINGS = {
   coefficientSet: "the Corrosion Orb's projectiles after the first keep 100% − this coefficient (the share lost; linear falloff)",
   chainMerge: "with Web of Lightning's extra chains (one per Jump: J = the skill's 2 + every added Jump) every chain hits the dummy, each after the first keeping 100% − this coefficient (the share lost)",
   glaciate: "the Icy Blades (game damage row 402) also hit the Thrust's target: the first at 100%, each later one keeping this coefficient (their own hit rule, brother group 2; the Thrust's group −1 rule is never counted)",
+  impale: "each hit leaves an Impale stack (5 s, up to 5, all renewed): a Small Fang deals 1.08 ^ stacks, a Massive Fang removes them; its own +10% a stack is off by the game record (open question impale-massive-fang)",
   fangVolley: "10 Small Fangs per 10 casts instead of 1 Massive Fang, all on the dummy at 100% each (their hit rule, brother group −1 with an empty table, takes no Shotgun falloff)",
   totalWaves: "more Blizzard waves per cast (game field 2501030), all landing on the dummy",
   allLastWave: "every wave takes the last wave's Barrage per-wave bonus (src/skill-hit-model.js barrage per-wave reading)",
@@ -325,7 +335,7 @@ const READINGS = {
 };
 // The Enemy Count rule (src/dummy-target.js BOSS_ENEMY_COUNT: each Boss counts as 5), read by Legion's calcCountByRarity (record 506057920).
 export const LEGION_BOSS_ENEMY_COUNT = BOSS_ENEMY_COUNT;
-const PROVISIONAL = new Set(["smash", "shotgunGained", "volley", "coefficientAdd", "splashProjectiles", "coefficientSet", "chainMerge", "glaciate", "fangVolley", "allLastWave", "waveBonus", "replenishWave", "waveProjectiles", "waveInterval", "starfall", "pulse", "dispersed", "convergence", "secondaryExplosion", "ashCount", "largeBlades", "critRetrigger", "converge", "stationary", "fissureLinger", "fissurePulse", "fissureCollapse", "finisherRepeat", "intervalCastSpeed", "durationStacks", "projectileDurationStacks", "maxProjectiles"]);
+const PROVISIONAL = new Set(["smash", "shotgunGained", "volley", "coefficientAdd", "splashProjectiles", "coefficientSet", "chainMerge", "glaciate", "impale", "fangVolley", "allLastWave", "waveBonus", "replenishWave", "waveProjectiles", "waveInterval", "starfall", "pulse", "dispersed", "convergence", "secondaryExplosion", "ashCount", "largeBlades", "critRetrigger", "converge", "stationary", "fissureLinger", "fissurePulse", "fissureCollapse", "finisherRepeat", "intervalCastSpeed", "durationStacks", "projectileDurationStacks", "maxProjectiles"]);
 
 /** Settle the clauses that read the planner's state (src/support-effects.js resolveSupportEffects). */
 export function resolveBatch5Clause(clause, full, setupKey = null) {
@@ -520,6 +530,7 @@ export function applyBatch5ProfileEdits(profile, effects, { weapon = null, chain
       note(clause, `the ${FROST_SPIKE_BLADES} Icy Blades (its Projectile Quantity is not affected by bonuses) hit the Thrust's target too, the first at 100% and each later one at ${clause.value}%: +${round(blades)} Icy Blade hits per use (client repeat multiplier; Split 173720)`);
     }
   }
+  if (first("impale")) { next.impale = IMPALE; note(first("impale"), "Impale: +8% additional damage per stack on the Small Fangs (multiplies), removed by each Massive Fang"); }
   if (first("fangVolley")) {
     const clause = first("fangVolley"), massive = find("massive"), small = find("small");
     const every = typeof massive.perUse === "number" && massive.perUse > 0 ? Math.round(1 / massive.perUse) : 10;

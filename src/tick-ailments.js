@@ -21,6 +21,7 @@ import { heldAttempt, heldExpire, heldGroup, heldRemove, heldStoreLevels, newHel
 import { wholePercentRoll } from "./whole-percent-roll.js";
 import { turbulenceSeries } from "./youga-spacetime.js";
 import { playerBuffSet } from "./unit-buff-set.js";
+import { recountPartFactor, scheduleLevelAt } from "./timed-effects.js";
 
 const EPS = 1e-9;
 // src/tick-engine.js NIGHTFALL_SERIES (the engine keeps no import of this module, nor this module of it).
@@ -34,18 +35,16 @@ const nightfallOf = (inputs) => inputs.nightfall?.percent > 0 && (inputs.reaping
 const FRAME_SECONDS = 1 / 30;
 const ELEMENTAL_TYPES = new Set(["Fire", "Cold", "Lightning"]);
 const AILMENT_TYPE = { ignite: "Fire", scorch: "Fire", trauma: "Physical", wilt: "Erosion" };
-const wholeChance = (share) => wholePercentRoll(share * 100) / 100;
 
 // The recount's timed effects (src/dummy-recount.js timedEffectsFn, which stays private there): a share's factor over time, or null.
 export function timedShareFactor(timed, share) {
   if (!timed?.parts?.length || !share) return null;
   const reaching = timed.parts.filter((part) => (!part.keys || part.keys.includes(share.key)) && (part.reach === "hit" ? share.hit : part.reach === "dot" ? !share.hit : true));
   if (!reaching.length) return null;
-  const factorOf = (part, time) => { let index = 0; while (index + 1 < part.edges.length && part.edges[index + 1] <= time + EPS) index += 1; return part.factors[index]; };
-  const product = (type, time) => reaching.filter((part) => !part.type || part.type === type || (part.type === "Elemental" && ELEMENTAL_TYPES.has(type))).reduce((factor, part) => factor * factorOf(part, time), 1);
+  const product = (type, time, world) => reaching.filter((part) => !part.type || part.type === type || (part.type === "Elemental" && ELEMENTAL_TYPES.has(type))).reduce((factor, part) => factor * recountPartFactor(part, time, world), 1);
   const types = Object.entries(share.types || {}).filter(([, value]) => value > 0);
   const rest = Math.max(0, 1 - types.reduce((sum, [, value]) => sum + value, 0));
-  return (time) => types.reduce((sum, [type, value]) => sum + value * product(type, time), 0) + rest * product(null, time);
+  return (time, world = null) => types.reduce((sum, [type, value]) => sum + value * product(type, time, world), 0) + rest * product(null, time, world);
 }
 
 // The opening channel with own buffs not prebuilt: Supercharge relative to the full channel, as src/dummy-recount.js channelFactorFn.
@@ -65,7 +64,7 @@ const timedFactorOf = (timed, key) => timedShareFactor(timed, keyedShare(timed, 
 // The trigger bus (W10 step 2a, src/trigger-bus.js timedCorrection): a timed part it holds on the loop (Paralysis's damage taken) is put in place of
 // the series' schedule on the dummy's side, read on the tick.
 function timeModifiers(inputs, key, { snapshot = false, bus = null } = {}) {
-  const asModifier = (liveKey, source, factorAt, attacker = false) => ({ source, text: `${source} over time, as the recount reads it${attacker ? ", fixed at each application" : ""}`, liveKey, layer: "additional", steadyAmount: 0, ...(attacker ? { attacker: true } : {}), amount: (world) => (factorAt(world.frame * FRAME_SECONDS) - 1) * 100 });
+  const asModifier = (liveKey, source, factorAt, attacker = false) => ({ source, text: `${source} over time, as the recount reads it${attacker ? ", fixed at each application" : ""}`, liveKey, layer: "additional", steadyAmount: 0, ...(attacker ? { attacker: true } : {}), amount: (world) => (factorAt(world.frame * FRAME_SECONDS, world) - 1) * 100 });
   const timed = inputs.timedEffects, share = keyedShare(timed, key);
   const sideOf = (side) => timed?.parts?.length && share ? timedShareFactor({ parts: timed.parts.filter((part) => (part.target === "self") === (side === "self")) }, share) : null;
   const channel = channelFactorOf(inputs.channel, inputs.rate);
@@ -233,23 +232,41 @@ function dotPath(inputs, ailment, type, timedLayers, blessings = [], bus = null,
 // `othersIgnite` (src/tick-layers.js othersIgniteLayer): an applier's not-Ignited chance ("+X% Ignite Chance against enemies that haven't been
 // Ignited", record 2214789; 10 T Barrier Burst triage L1, 2026-11-18) is the chance an attempt rolls while nothing of yours is held, unless another
 // unit's Ignite is on the dummy: the follower's buff on the tick (`othersBuff`, read by the engine), your Minions' at their static share.
-function streamsOf(planner, ailment, othersIgnite = null) {
-  if (ailment.silent) return [{ key: "beam", name: "Scorching Beam", chance: wholeChance(ailment.chance), notActiveChance: wholeChance(ailment.notActiveChance) }];
+// A curse's chance to be Ignited / Traumatized / Wilted (src/curse-model.js curseAilmentChances; `cursedChance`: the whole-percent roll with it and
+// without it) is in the roll while the curse is on the dummy: a Terrain of Malice curse by its area's schedule, a gear curse your damage casts from the
+// first application after it (`curseOnDamage`, the loop's curse buff), any other from the start. `curseOff`: the chances without it, `curseHeld` the gate.
+function cursedStream(stream, cursed, curseOnDamage) {
+  const schedule = cursed.schedule ?? null;
+  const held = schedule ? (world) => scheduleLevelAt(schedule, world.frame * FRAME_SECONDS) > 0 : curseOnDamage ? (world) => (world.buffs.get(curseOnDamage)?.stacks || 0) > 0 : null;
+  const { off, ...rest } = stream;
+  return held ? { ...rest, curseOff: off, curseHeld: held } : rest;
+}
+function streamsOf(planner, ailment, othersIgnite = null, curseOnDamage = null) {
+  if (ailment.silent) return [{ key: "beam", name: "Scorching Beam", chance: ailment.chance, notActiveChance: ailment.notActiveChance }];
   const own = planner.ailments?.[ailment.key];
   const live = (appliers) => (appliers || []).filter((applier) => !applier.blocked && applier.applicationsPerSecond > 0 && (applier.chancePercent > 0 || applier.notActiveChancePercent > 0));
   const notActive = (applier) => {
     if (applier.notActiveChancePercent === undefined) return {};
-    const chance = wholePercentRoll(applier.chancePercent) / 100, gated = wholePercentRoll(applier.notActiveChancePercent) / 100;
     const minionShare = Math.max(0, Math.min(1, Number(othersIgnite?.minionShare) || 0));
-    return { notActiveChance: chance + (gated - chance) * (1 - minionShare), ...(othersIgnite?.buff ? { othersBuff: othersIgnite.buff } : {}) };
+    const between = (chance, gated) => chance + (gated - chance) * (1 - minionShare), cursed = applier.cursedChance;
+    return { notActiveChance: cursed ? between(cursed.on / 100, cursed.onFresh / 100) : between(wholePercentRoll(applier.chancePercent) / 100, wholePercentRoll(applier.notActiveChancePercent) / 100), ...(othersIgnite?.buff ? { othersBuff: othersIgnite.buff } : {}),
+      ...(cursed ? { offFresh: between(cursed.off / 100, cursed.offFresh / 100) } : {}) };
+  };
+  const chanceOf = (applier) => {
+    const cursed = applier.cursedChance;
+    if (!cursed) return { chance: wholePercentRoll(applier.chancePercent) / 100, ...notActive(applier) };
+    const { offFresh, ...fresh } = notActive(applier);
+    return cursedStream({ chance: cursed.on / 100, ...fresh, off: { chance: cursed.off / 100, notActiveChance: offFresh ?? cursed.off / 100 } }, cursed, curseOnDamage);
   };
   // Stacks per success: the ailment's own plus the skill's expected extra stacks (src/ailment-model.js stacksOf).
-  if (own?.appliers?.length) return live(own.appliers).map((applier) => ({ key: applier.key, name: applier.name, applicationsPerSecond: applier.applicationsPerSecond, chance: wholePercentRoll(applier.chancePercent) / 100, ...notActive(applier), applier, value: applier.averageApplication, stacks: (own.stacksPerApplication ?? 1) + (applier.extraStacks || 0) }));
+  if (own?.appliers?.length) return live(own.appliers).map((applier) => ({ key: applier.key, name: applier.name, applicationsPerSecond: applier.applicationsPerSecond, ...chanceOf(applier), applier, value: applier.averageApplication, stacks: (own.stacksPerApplication ?? 1) + (applier.extraStacks || 0) }));
   if (ailment.key !== "ignite") return [];
   const ignite = planner.theoretical?.combat?.expectedActiveIgnite;
   return live(planner.igniteAppliers).map((applier) => applier.key === "beam"
-    ? { key: "beam", name: applier.name, applicationsPerSecond: applier.applicationsPerSecond, chance: wholePercentRoll(ignite?.applicationChancePercent ?? applier.chancePercent) / 100, notActiveChance: wholePercentRoll(ignite?.notIgnitedApplicationChancePercent ?? applier.chancePercent) / 100, applier }
-    : { key: applier.key, name: applier.name, applicationsPerSecond: applier.applicationsPerSecond, chance: wholePercentRoll(applier.chancePercent) / 100, applier });
+    ? { key: "beam", name: applier.name, applicationsPerSecond: applier.applicationsPerSecond, ...(ignite?.cursedChance
+      ? cursedStream({ chance: ignite.cursedChance.on / 100, notActiveChance: ignite.cursedChance.onFresh / 100, off: { chance: ignite.cursedChance.off / 100, notActiveChance: ignite.cursedChance.offFresh / 100 } }, ignite.cursedChance, curseOnDamage)
+      : { chance: wholePercentRoll(ignite?.applicationChancePercent ?? applier.chancePercent) / 100, notActiveChance: wholePercentRoll(ignite?.notIgnitedApplicationChancePercent ?? applier.chancePercent) / 100 }), applier }
+    : { key: applier.key, name: applier.name, applicationsPerSecond: applier.applicationsPerSecond, ...chanceOf(applier), applier });
 }
 
 // Each stream's roll: the base range with its own scoped base and its own layers (src/ailment-model.js rollFor), its crit chance and Double chance.
@@ -330,8 +347,8 @@ function heldStoreSpec(planner, ailment, streams, weights, aimBuff) {
   };
 }
 
-function compileAilment(planner, ailment, type, timedLayers, inputs, targetBlessings = [], { heldStrength = "dropped", aimBuff = null, bus = null, othersIgnite = null, penetrationStacks = [], stateGates = [], ignitedGate = null, infiltrationGate = null } = {}) {
-  const streams = streamsOf(planner, ailment, othersIgnite), independent = ailment.stacking === "independent";
+function compileAilment(planner, ailment, type, timedLayers, inputs, targetBlessings = [], { heldStrength = "dropped", aimBuff = null, bus = null, othersIgnite = null, penetrationStacks = [], stateGates = [], ignitedGate = null, infiltrationGate = null, curseOnDamage = null } = {}) {
+  const streams = streamsOf(planner, ailment, othersIgnite, curseOnDamage), independent = ailment.stacking === "independent";
   // On the loop when its hit gains landed on a hit or Reaps can build it (with no Reap on the loop src/tick-ledger.js holds it full, the planner's value).
   const blessings = targetBlessings.filter((item) => item.hitPlaced || (item.gains?.reap && inputs.reaping?.length)).map((item) => ({ ...item, percent: targetBlessingPercent(planner, ailment.key, item) }));
   // `relink`: a linked skill DoT is added again by its link the frame after a removal (src/tick-engine.js; Approaching Nightfall).
@@ -353,7 +370,7 @@ function compileAilment(planner, ailment, type, timedLayers, inputs, targetBless
 
 const streamEffect = (ailment, stream, index) => ({
   kind: "ailment", ailment: ailment.key, key: `${ailment.key}:${stream.key}`, stream: index,
-  chance: stream.chance, ...(stream.notActiveChance !== undefined ? { notActiveChance: stream.notActiveChance } : {}), ...(stream.othersBuff ? { othersBuff: stream.othersBuff } : {}),
+  chance: stream.chance, ...(stream.notActiveChance !== undefined ? { notActiveChance: stream.notActiveChance } : {}), ...(stream.othersBuff ? { othersBuff: stream.othersBuff } : {}), ...(stream.curseHeld ? { curseOff: stream.curseOff, curseHeld: stream.curseHeld } : {}),
   ...(ailment.stacking === "independent" && stream.value !== undefined ? { value: stream.value, stacks: stream.stacks } : {})
 });
 
@@ -466,7 +483,7 @@ function hitsIn(item, series) {
  * @returns {{ paths, ailments, affliction, actions, periodics, dotEffect, attach, layers, assumptions, held }} `attach` puts each stream on its
  *   skill's hits and returns what lands on the loop, Reaps included; `dotEffect` is the application effect of a skill DoT
  */
-export function compileAilmentProgram(planner, readings = {}, timerFields = {}, { aimBuff = null, bus = null, othersIgnite = null, penetrationStacks = [], stateGates = [], ignitedGate = null, infiltrationGate = null } = {}) {
+export function compileAilmentProgram(planner, readings = {}, timerFields = {}, { aimBuff = null, bus = null, othersIgnite = null, penetrationStacks = [], stateGates = [], ignitedGate = null, infiltrationGate = null, curseOnDamage = null } = {}) {
   const inputs = planner?.dummyRecount?.inputs;
   if (!inputs) return null;
   const simulated = inputs.options?.afflictionModel === "simulated";
@@ -475,7 +492,7 @@ export function compileAilmentProgram(planner, readings = {}, timerFields = {}, 
   // state's entry in the record's query inferred, as R4's).
   stateGates = simulated ? [...stateGates, { liveKey: "affliction", maxAffliction: true, pattern: /\bagainst enem(?:y|ies) with Max Affliction\b/i }] : stateGates;
   const timedLayers = (inputs.timedDotLayers || []).map((layer, index) => ({ ...layer, buff: `timedDot:${index}` }));
-  const compiled = new Map((inputs.ailments || []).map((ailment) => [ailment.key, { ailment, ...compileAilment(planner, ailment, planner.ailments?.[ailment.key]?.damageType ?? AILMENT_TYPE[ailment.key] ?? null, timedLayers, inputs, readings.targetBlessings || [], { heldStrength: readings.heldStrength, aimBuff, bus, othersIgnite, penetrationStacks, stateGates, ignitedGate, infiltrationGate }) }]));
+  const compiled = new Map((inputs.ailments || []).map((ailment) => [ailment.key, { ailment, ...compileAilment(planner, ailment, planner.ailments?.[ailment.key]?.damageType ?? AILMENT_TYPE[ailment.key] ?? null, timedLayers, inputs, readings.targetBlessings || [], { heldStrength: readings.heldStrength, aimBuff, bus, othersIgnite, penetrationStacks, stateGates, ignitedGate, infiltrationGate, curseOnDamage }) }]));
   const removers = (inputs.reaping || []).filter((source) => source.trigger === "full Affliction").map((source) => ({ key: source.key, label: source.source, baseSeconds: source.timing?.baseSeconds ?? source.recoverySeconds ?? 0, speedFactor: source.timing?.speedFactor ?? 1, removedPercent: Math.max(0, Math.min(100, source.afflictionRemovedPercent ?? 100)), settle: readings.reapSettle ?? "lastDot" }));
   // Magmaskull's first infliction (src/initial-affliction.js): only where the rating builds from 0 (a configured rating holds from the start).
   const initial = simulated && Number.isFinite(inputs.initialAffliction?.value) ? inputs.initialAffliction.value : undefined;

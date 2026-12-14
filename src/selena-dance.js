@@ -23,6 +23,7 @@
 import { activationMediumDotTrigger } from "./trigger-interval.js";
 import { classifyHitLine } from "./skill-hit-lines.js";
 import { cooldownRecoveryLines } from "./recipe-hit-layers.js";
+import { refreshGain, refreshHeld } from "./blessing-layers.js";
 
 export const DANCE_OF_THE_DEEP = "selena-dance-of-the-deep";
 export const TERRA_CHARGE_BASE_PERCENT = 26;
@@ -55,42 +56,106 @@ export const GASH_GAIN_TEXT = /^When consuming Terra Charge, gains (\d+(?:\.\d+)
 const GASH_GAIN = GASH_GAIN_TEXT;
 
 /**
- * Gash held at the recast cadence and the Terra Charge interval it leaves. Each stack lasts 3 s from its gain, so the stacks held =
- * min(8, Gash gained per second × 3 s); Gash per second = stacks per charge × charges consumed per second, with
- * charges per cast = max(minimum, min(Max Terra Charge, cast interval ÷ charge interval)). The charge interval reads the held
- * stacks' −40% each, so the held count is the fixed point (one, as more stacks mean fewer charges). `castIntervalSeconds`
- * null: the cadence is charge-bound (Activation Medium: Terra, a recast at every charge), one charge per charge interval.
+ * Gash and the Terra Charges that feed it, walked on 30 Hz frames (pure; memoised). Crimson Gash's record 10630965: trigger 1001300 (a Terra skill
+ * consuming its charges), node 301 adds buff 35112, charges consumed / M x N stacks, for the record's 3 s. Buff 35112 has cap 8 and refresh rule 1: a
+ * gain renews every stack, and all go together 3 s after the last one (research/blessing-refresh-recheck-2026-12-13.md, client, proven; until then each
+ * stack ran on its own 3 s). Each stack held slows the charges (-40%, affix 69461), so the stacks climb until the next charges take 3 s or longer,
+ * lapse, and start over: a cycle, not a fixed point. Inferred (open question crimson-gash-hits): a cast that finds no whole charge consumes none and
+ * so renews nothing; a cast's Terra reads the stacks with its own gain in.
+ *
+ * `castIntervalSeconds` null: the Terra is cast whenever the charges are full (Activation Medium: Terra), else every that many seconds, consuming
+ * the whole charges held, at least `minimum`. Returns the long-run { stacks, speedFactor, castsPerSecond, damageFactor (the mean of 1.12 ^ stacks over the
+ * casts), pattern (the repeating casts [{ gapSeconds, stacks }], gap to the next cast, when their spacing is uneven) }.
+ */
+const gashWalks = new Map();
+export function gashWalk({ recoverySpeedPercent = 0, perCharge = 1, maxCharges = 1, castIntervalSeconds = null, minimum = 0, onUseGain = 0 } = {}) {
+  const key = [recoverySpeedPercent, perCharge, maxCharges, castIntervalSeconds, minimum, onUseGain].join("|");
+  if (gashWalks.has(key)) return gashWalks.get(key);
+  const FRAMES = 30, warm = 60 * FRAMES, end = warm + 600 * FRAMES, every = castIntervalSeconds > 0 ? castIntervalSeconds * FRAMES : null;
+  const rule = { durationSeconds: GASH.durationSeconds * FRAMES, maxStacks: GASH.maxStacks };
+  const speedAt = (stacks) => Math.max(0.01, 1 + (recoverySpeedPercent + GASH.recoveryPercent * stacks) / 100);
+  let charge = 0, state = null, next = 0, stackSum = 0, speedSum = 0;
+  const casts = [];
+  for (let frame = 0; frame < end; frame += 1) {
+    const speed = speedAt(refreshHeld(state, frame));
+    charge = Math.min(maxCharges, charge + speed / TERRA_CHARGE_INTERVAL_SECONDS / FRAMES);
+    if (every === null ? charge >= maxCharges - 1e-9 : frame >= next - 1e-9) {
+      if (every !== null) next += every;
+      const held = Math.min(maxCharges, charge + (every !== null ? onUseGain : 0)), whole = Math.floor(held + 1e-9);
+      const consumed = Math.max(minimum, whole);
+      charge = Math.max(0, held - whole);
+      if (consumed > 0) state = refreshGain(state, frame, { ...rule, stacks: consumed * perCharge });
+      if (frame >= warm) casts.push({ frame, stacks: refreshHeld(state, frame) });
+    }
+    if (frame >= warm) { stackSum += refreshHeld(state, frame); speedSum += speed; }
+  }
+  const span = end - warm, factor = (stacks) => (1 + GASH.additionalPercent / 100) ** stacks;
+  const steps = casts.slice(0, -1).map((cast, index) => ({ gapSeconds: (casts[index + 1].frame - cast.frame) / FRAMES, stacks: cast.stacks }));
+  // The shortest run of casts that repeats (none within 24 casts: a fixed cadence faster than the charges, read by its averages).
+  const same = (a, b) => a.gapSeconds === b.gapSeconds && Math.abs(a.stacks - b.stacks) < 1e-9;
+  let length = 0;
+  for (let size = 1; size <= 24 && size * 3 <= steps.length; size += 1) if (steps.every((step, index) => index < size || same(step, steps[index - size]))) { length = size; break; }
+  const cycle = steps.slice(0, length), period = cycle.reduce((sum, step) => sum + step.gapSeconds, 0);
+  const result = { stacks: stackSum / span, speedFactor: speedSum / span, castsPerSecond: length ? length / period : casts.length / (span / FRAMES),
+    damageFactor: casts.length ? casts.reduce((sum, cast) => sum + factor(cast.stacks), 0) / casts.length : 1,
+    pattern: length > 1 && cycle.some((step) => step.gapSeconds !== cycle[0].gapSeconds) ? cycle : null };
+  if (length) result.damageFactor = cycle.reduce((sum, step) => sum + factor(step.stacks), 0) / length;
+  if (gashWalks.size > 400) gashWalks.clear();
+  gashWalks.set(key, result);
+  return result;
+}
+
+/**
+ * The Terra Charge state with the Gash its cadence holds (gashWalk) and the charge interval it leaves. `castIntervalSeconds` null: the cadence is
+ * charge-bound (Activation Medium: Terra, a recast whenever the charges are full), so the interval is the time between casts / the max charges.
  */
 export function settleGash(charges, castIntervalSeconds = null, { minimum = 0 } = {}) {
   // recoverySpeedPercent / recoverySources stay the build's stat lines (the character panel's figure); Gash is a combat buff.
   const base = charges.recoverySpeedPercent;
-  const intervalAt = (stacks) => TERRA_CHARGE_INTERVAL_SECONDS / Math.max(0.01, 1 + (base + GASH.recoveryPercent * stacks) / 100);
   const gash = charges.gash;
   if (!gash) return charges;
-  const held = (stacks) => {
-    const interval = intervalAt(stacks);
-    const cast = castIntervalSeconds > 0 ? castIntervalSeconds : interval;
-    // The on-use charge (TERRA_CHARGE_ON_USE) joins a fixed recast's charges; a charge-bound recast already holds its charges.
-    const consumed = Math.max(minimum, Math.min(charges.maxCharges, cast / interval + (castIntervalSeconds > 0 ? charges.onUseGain || 0 : 0)));
-    return Math.min(GASH.maxStacks, gash.perCharge * consumed / cast * GASH.durationSeconds);
-  };
-  let low = 0, high = GASH.maxStacks;
-  if (held(high) >= high) low = high;
-  else for (let step = 0; step < 60; step++) { const mid = (low + high) / 2; if (held(mid) > mid) low = mid; else high = mid; }
-  const stacks = round(low);
-  const recoveryPercent = round(GASH.recoveryPercent * stacks);
-  return { ...charges, combatRecoverySpeedPercent: round(base + recoveryPercent), chargeIntervalSeconds: intervalAt(stacks),
-    gash: { ...gash, stacks, recoveryPercent, castIntervalSeconds, detail: `${GASH.recoveryPercent}% Terra Charge Recovery Speed per Gash stack × ${stacks} held (${round(gash.perCharge)} per charge consumed, ${GASH.durationSeconds} s each, up to ${GASH.maxStacks})` } };
+  const walk = gashWalk({ recoverySpeedPercent: base, perCharge: gash.perCharge, maxCharges: charges.maxCharges, castIntervalSeconds: castIntervalSeconds > 0 ? castIntervalSeconds : null, minimum, onUseGain: charges.onUseGain || 0 });
+  const stacks = round(walk.stacks), combatRecoverySpeedPercent = round((walk.speedFactor - 1) * 100);
+  return { ...charges, combatRecoverySpeedPercent, chargeIntervalSeconds: castIntervalSeconds > 0 ? TERRA_CHARGE_INTERVAL_SECONDS / walk.speedFactor : 1 / (walk.castsPerSecond * charges.maxCharges),
+    gash: { ...gash, stacks, damageFactor: walk.damageFactor, pattern: walk.pattern, recoveryPercent: round(combatRecoverySpeedPercent - base), castIntervalSeconds, detail: `${GASH.recoveryPercent}% Terra Charge Recovery Speed per Gash stack, ${stacks} held on average (${round(gash.perCharge)} per charge consumed, up to ${GASH.maxStacks}; a gain renews every stack for ${GASH.durationSeconds} s, and they go together when the slowed charges take longer)` } };
 }
 
 // Gash's damage (buff 35112: affix 145146720 [12], the same write as the base trait's line, attr 5719 mod 4 on the Terra tag; user decision
-// 2026-10-31): on a Terra skill's hits and its own DoT, one factor per held stack (official patch notes: "multiplies"), so (1 + 12%) ^ stacks.
+// 2026-10-31): on a Terra skill's hits and its own DoT, one factor per held stack (official patch notes: "multiplies"), so (1 + 12%) ^ stacks, averaged over the casts.
 /** The additional-damage line of the Gash held in `charges` (settleGash output), or null without Gash. */
 export function gashDamageLine(charges) {
   const stacks = charges?.gash?.stacks;
   if (!(stacks > 0)) return null;
-  const value = ((1 + GASH.additionalPercent / 100) ** stacks - 1) * 100;
-  return { source: "Gash", text: `+${GASH.additionalPercent}% additional Terra Skill Damage (multiplies) per Gash stack × ${stacks} held = +${round(value)}%`, value, category: "Additional damage" };
+  const value = ((charges.gash.damageFactor ?? (1 + GASH.additionalPercent / 100) ** stacks) - 1) * 100;
+  return { source: "Gash", text: `+${GASH.additionalPercent}% additional Terra Skill Damage (multiplies) per Gash stack × ${stacks} held on average = +${round(value)}% over the casts`, value, category: "Additional damage" };
+}
+
+/**
+ * The Main Terra's casts when Gash leaves them unevenly spaced (gashWalk's pattern): [{ gapSeconds, factor }], the gap to the next cast and the cast's
+ * Gash over the line's. The cast with the fewest stacks comes first: the charges are full at engagement, but Gash needs a cast that consumes them, and
+ * Activation Medium: Terra casts only with an enemy within 25 m, so no Gash is there before the first cast.
+ */
+export function gashCastPattern(charges) {
+  const { pattern, damageFactor } = charges?.gash || {};
+  if (!pattern?.length || !(damageFactor > 0)) return null;
+  const casts = pattern.map((step) => ({ gapSeconds: step.gapSeconds, factor: (1 + GASH.additionalPercent / 100) ** step.stacks / damageFactor }));
+  const first = casts.reduce((best, cast, index) => cast.factor < casts[best].factor ? index : best, 0);
+  return [...casts.slice(first), ...casts.slice(0, first)];
+}
+
+/**
+ * Each cast's own Gash on the loop (src/tick-engine.js fixes an attacker's timed part at the DoT's application): a steps schedule over `horizonSeconds`
+ * whose level changes halfway between two casts, the first cast at `firstSeconds` (null: one gap in). Sustained 0, the ledger's line being the mean.
+ */
+export function castPatternSchedule(pattern, firstSeconds = null, horizonSeconds = 130) {
+  const points = [[0, pattern[0].factor - 1]];
+  let at = Number.isFinite(firstSeconds) ? firstSeconds : pattern[pattern.length - 1].gapSeconds;
+  for (let index = 1; at < horizonSeconds; index += 1) {
+    const gap = pattern[(index - 1) % pattern.length].gapSeconds;
+    points.push([at + gap / 2, pattern[index % pattern.length].factor - 1]);
+    at += gap;
+  }
+  return { kind: "steps", points, sustained: 0 };
 }
 
 /** Terra Charge state from the build's lines (any hero; the Dance traits supply most of them). */
@@ -133,9 +198,11 @@ export function resolveTerraCharges(modifierTexts = [], { maxSpellBurst = 0 } = 
   return settleGash(charges);
 }
 
-/** The Terra Charge state at a fixed recast interval (Gash depends on the cadence; without Gash it is unchanged). */
+/** The Terra Charge state at a fixed recast interval (Gash depends on the cadence; without Gash, or at the charge-bound cadence, it is unchanged). */
 export function terraChargesAtInterval(charges, castIntervalSeconds, { minimum = 1 } = {}) {
-  return charges?.gash && castIntervalSeconds > 0 ? settleGash(charges, castIntervalSeconds, { minimum }) : charges;
+  if (!charges?.gash || !(castIntervalSeconds > 0)) return charges;
+  if (charges.gash.castIntervalSeconds === null && Math.abs(castIntervalSeconds / activationMediumTerraInterval(charges) - 1) < 1e-9) return charges;
+  return settleGash(charges, castIntervalSeconds, { minimum });
 }
 
 // A setup's own support clauses on Terra Charge (src/support-effects.js family "terraCharge"; Ground Divide: "+1 Max Terra Charge

@@ -21,6 +21,8 @@
 //
 // Gain rates come from the existing models; a source whose rate is not modeled is named, never guessed. Pure module.
 
+import { gainNeedsDummy, periodicGainStream } from "./blessing-layers.js";
+
 const round = (value) => Math.round(value * 10000) / 10000;
 const num = (value) => Number(String(value).replace(/[()]/g, ""));
 export const WAITING_ATTACK_SECONDS = 8;
@@ -167,6 +169,36 @@ function agilityTextRate(clean, facts) {
   return { unmodeled: "its gain rate is not modeled" };
 }
 
+/**
+ * One available Blessing gain as gain events (Repentance, src/repentance.js: trigger 1000112 fires once per gain, however many stacks it adds):
+ * { ratePerSecond, chance (1: evenly spaced), how }, ratePerSecond null with the reason when no event rate is read here. A "random Blessing" or "in
+ * turn" row keeps its share, so the three Blessings' events add up to the line's. Reaps read `facts.ownReapsPerSecond`; an unmeasured rate is Infinity.
+ */
+export function blessingSourceEvents(source, facts) {
+  const text = String(source?.text || "").replace(/\s+/g, " ").trim();
+  const stream = periodicGainStream(source), chance = textChance(text);
+  if (stream) return { ratePerSecond: 1 / stream.intervalSeconds, chance: Number.isFinite(chance) ? Math.min(1, chance / 100) : 1, how: `one every ${round(stream.intervalSeconds)} s` };
+  if (/Mobility Skill/i.test(text)) return facts?.mobilityUsesPerSecond > 0 ? { ratePerSecond: facts.mobilityUsesPerSecond, chance: 1, how: `${round(facts.mobilityUsesPerSecond)} Mobility Skill uses/s` } : { ratePerSecond: null, how: "using Mobility Skills (held)" };
+  const read = (source?.record?.rows || []).map((row) => {
+    if (row.trigger === 1000032) return { rate: Number.isFinite(facts?.ownReapsPerSecond) ? facts.ownReapsPerSecond * (row.chancePercent ?? 100) / 100 : Infinity, sure: (row.chancePercent ?? 100) >= 100, how: `your Reaps, ${round(facts?.ownReapsPerSecond ?? 0)}/s` };
+    // (A target state the row needs, "to a Frostbitten enemy", is on the dummy where the Blessing model holds the gain available.)
+    const item = recordRowRate({ ...row, others: [], stacks: 1, stacksUnbound: false }, text, facts, 1, source.ratePerSecond ?? null);
+    const interval = row.cooldownSeconds ?? (row.cooldownUnbound ? textInterval(text) : null);
+    // At its interval's cap the gain is evenly spaced, else at random.
+    return { ...item, sure: interval > 0 && item.rate >= (row.share ?? 1) / interval - 1e-9 };
+  });
+  const rated = read.filter((item) => item.rate !== undefined);
+  if (!rated.length) return { ratePerSecond: null, how: `${text} (held: ${read.find((item) => item.unmodeled)?.unmodeled || "its event rate is not read here"})` };
+  return { ratePerSecond: rated.reduce((sum, item) => sum + item.rate, 0), ...(rated.length === 1 && rated[0].sure ? { chance: 1 } : {}), how: rated.map((item) => item.how).join(" + ") };
+}
+
+/** Every gain event of the Blessings on this build (src/blessing-model.js entries, each source bound to its record by the caller). */
+export function blessingGainEvents(entries = [], facts = null) {
+  return entries.filter((entry) => entry.stacks > 0 || entry.heldBeforeConsumption > 0 || entry.convertedTo || entry.consumptionCycle).flatMap((entry) =>
+    (entry.gainSources || []).filter((source) => source.available).map((source) => ({ source: source.source, text: source.text, blessing: entry.name, needsDummy: gainNeedsDummy(source.text), ...blessingSourceEvents(source, facts) })))
+    .filter((gain) => gain.ratePerSecond === null || gain.ratePerSecond > 0);
+}
+
 /** The extra facts the available Agility gains' records read: "nonCrit", "tags", "dot", "regain". */
 export function agilityRecordNeeds(entry) {
   const needs = new Set();
@@ -278,6 +310,43 @@ function settle(gain, castsPerSecond, what) {
  * @param {number} p.castsPerSecond     Main Skill casts per second (the hit pass's measured rate, else the early estimate)
  * @param {object|null} p.facts         measured rates (hitsPerSecond, critHitsPerSecond, reapsPerSecond, wiltSuccessesPerSecond)
  */
+/**
+ * Banquet (End Night Banquet, record 263589; buff effects census item 4, 2026-12-13): "Loses P stack(s) of Agility Blessing and gains Banquet when Agility Blessing
+ * reaches max stacks". Trigger 1000110, a layer of an Agility-tagged buff added, behind node 227, buff 320 at its max: node 304 takes P layers off and node 301
+ * gives buff 35078 for 2 s (one at a time, renewed: refresh rule 1). So it fires again each time P layers have come back; Agility never rests at its max, so no
+ * gain at the cap is ever seen. While it is up: field 2006247 +30 (492264), both Regain Intervals x0.7 (200000241: attrs 1320 / 1610 mod 4 = -30) and Armor
+ * fixed at 0 (33479: node 336 on attr 4001).
+ */
+export const BANQUET = Object.freeze({ record: 263589, buff: 35078, seconds: 2, armorPenetration: 30, regainInterval: -30 });
+export const BANQUET_LINE = /^Loses (\d+(?:\.\d+)?) stack\(s\) of Agility Blessing and gains Banquet when Agility Blessing reaches max stacks$/i;
+// Seconds of every fire interval with a fire in the last `window`: an even stream of layers fires every P ÷ rate; a random one after P of them (Erlang).
+const firedWithin = (rate, layers, window, even) => {
+  if (even) return Math.min(1, window * rate / layers);
+  // E[min(X, w)] ÷ E[X], X the sum of `layers` exponential waits: ∫₀ʷ P(N(t) < layers) dt × rate ÷ layers.
+  const steps = 400, dt = window / steps; let sum = 0;
+  for (let step = 0; step < steps; step++) { const mean = rate * (step + 0.5) * dt; let term = Math.exp(-mean), below = 0; for (let k = 0; k < layers; k++) { below += term; term *= mean / (k + 1); } sum += below * dt; }
+  return Math.min(1, sum * rate / layers);
+};
+/** Banquet's share of the time and the Agility it leaves, from Agility's gain rate less what the build's other cores spend of it (`spent`, layers a second). */
+export function banquetState({ stacks, agility = null, facts = null, spentPerSecond = 0, resetSeconds = null } = {}) {
+  const maxStacks = agility?.maxStacks ?? 0;
+  if (!(maxStacks > 0) || !(agility?.gainSources || []).some((source) => source.available)) return { active: false, reason: "no Agility Blessing source in the build" };
+  if (!agility.stacks) return { active: false, reason: "Agility Blessing cannot be gained" };
+  const gain = agilityGainRate(agility, facts), layers = Math.max(1, Math.min(maxStacks, Math.round(stacks)));
+  if (!gain.modeled.length) return { active: null, reason: `Agility gain rate not modeled (${gain.unmodeled.map((item) => `${item.source}: ${item.unmodeled}`).join("; ")})` };
+  if (!Number.isFinite(gain.perSecond)) return { active: null, reason: "the Agility gain rate is not measured yet" };
+  const rate = gain.perSecond - spentPerSecond;
+  if (!(rate > 1e-9)) return { active: false, reason: `Agility never reaches its max: ${round(gain.perSecond)} gained a second, ${round(spentPerSecond)} spent by another line` };
+  const even = gain.modeled.length === 1 && Boolean(periodicGainStream((agility.gainSources || []).find((source) => source.available && source.source === gain.modeled[0].source && source.text === gain.modeled[0].text)));
+  // Waiting Attack takes every layer each 8 s: Banquet fires only once Agility has climbed back.
+  const climbed = resetSeconds > 0 ? Math.max(0, 1 - maxStacks / rate / resetSeconds) : 1;
+  const uptime = firedWithin(rate, layers, BANQUET.seconds, even) * climbed, held = Math.max(0, maxStacks - (layers + 1) / 2);
+  // Gained from the dummy alone, Agility starts at 0 there: Banquet's first fire is its first climb to the max.
+  const startSeconds = (agility.gainSources || []).filter((source) => source.available).every((source) => gainNeedsDummy(source.text)) ? maxStacks / rate : 0;
+  return { active: uptime > 0, uptime: round(uptime), ...(startSeconds > 0 ? { startSeconds: round(startSeconds) } : {}), held, layers, maxStacks, gainPerSecond: round(rate),
+    reason: `Agility reaches its max of ${maxStacks} each time ${layers} layer(s) come back (${round(rate)} a second: ${gain.modeled.map((item) => `${item.source}: ${item.how}`).join("; ")}): Banquet's 2 s up ${round(uptime * 100)}% of the time, ${round(held)} Agility stacks held` };
+}
+
 export function resolveConsumption({ texts = [], agility = null, blurSources = [], blurActive = false, castsPerSecond = 0, facts = null, regainSpends = [] } = {}) {
   const has = (pattern) => texts.some((text) => pattern.test(text));
   const thunderclap = has(/^If you have Agility Blessing stacks when casting the Main Skill, consumes \d+ stack/i);
@@ -290,7 +359,16 @@ export function resolveConsumption({ texts = [], agility = null, blurSources = [
   // Node 623 on a Regain (W10 step 4a, regainAgilitySpend): its held stacks, the lower of it and a consumption core's when both spend Agility.
   result.regainSpend = regainAgilitySpend({ agility, spends: regainSpends, facts });
   const regainHeld = result.regainSpend?.active ? { stacks: result.regainSpend.held, reason: `Regains spend Agility (node 623): ${result.regainSpend.reason}`, regain: true } : null;
-  if (!thunderclap && !waiting && !stab) { result.agilityHeld = regainHeld; return result; }
+  const banquetLine = texts.map((text) => text.match(BANQUET_LINE)).filter(Boolean);
+  // Banquet reads what the other cores below leave of the gains, and caps the held stacks under the max.
+  const withBanquet = () => {
+    if (!banquetLine.length) return result;
+    const spent = (result.agility?.active ? Math.min(result.agility.gainPerSecond, castsPerSecond) : 0) + (result.regainSpend?.active ? result.regainSpend.regainsPerSecond * result.regainSpend.spendPerRegain * result.regainSpend.findShare : 0);
+    result.banquet = !facts || facts.pending ? { active: null, reason: "rates not measured yet (held for this pass)" } : banquetState({ stacks: Math.max(...banquetLine.map((match) => Number(match[1]))), agility, facts, spentPerSecond: spent, resetSeconds: result.waitingAttack?.active ? WAITING_ATTACK_SECONDS : null });
+    if (result.banquet.active && (!result.agilityHeld || result.banquet.held < result.agilityHeld.stacks)) result.agilityHeld = { stacks: round(result.banquet.held), cap: true, reason: `End Night Banquet takes ${result.banquet.layers} stack(s) each time Agility reaches its max (game record ${BANQUET.record}): ${result.banquet.reason}` };
+    return result;
+  };
+  if (!thunderclap && !waiting && !stab) { result.agilityHeld = regainHeld; return withBanquet(); }
   const maxStacks = agility?.maxStacks ?? 0;
   const cannotGain = agility && agility.gainSources?.some((source) => source.available) && !agility.stacks;
   if (thunderclap) {
@@ -323,5 +401,5 @@ export function resolveConsumption({ texts = [], agility = null, blurSources = [
     result.blur = !blurActive ? { active: false, reason: gain.any ? "Blur is off (condition 'Blur')" : "no Blur source in the build" } : settle(gain, castsPerSecond, "Blur");
   }
   if (regainHeld && (!result.agilityHeld || regainHeld.stacks < result.agilityHeld.stacks)) result.agilityHeld = regainHeld;
-  return result;
+  return withBanquet();
 }

@@ -14,6 +14,8 @@
 //   Spacetime Speed-up  1310011: 98606 [1, 11, 5]; Spacetime Pause 1310031: 364421504 [100] to recorded damage
 //   Spacetime Upheaval  1310012: 415967 [58] attr 5719 add while buff 81601 (Twisted Spacetime) is up
 
+import { refreshLayerStats } from "./blessing-layers.js";
+
 export const ILLUSION_RECENT_SECONDS = 4;
 // Buff 81602 (Spacetime Turbulence): base duration 2 s in its config_char_buff record, keyword 631 "for 2s".
 export const TURBULENCE_BASE_SECONDS = 2;
@@ -32,21 +34,14 @@ export function meAndMyselfFrequency({ increasedPercent = 0, additionalPercent =
   return { steps, fromIncreased, fromAdditional, percent: steps * perStepPercent };
 }
 
-/** Stacks held from a steady event rate: min(max, rate × seconds) (expected events in the window; provisional). */
-export function stacksHeld(eventsPerSecond, seconds, maxStacks) {
-  if (!(eventsPerSecond > 0) || !(seconds > 0)) return 0;
-  return Math.min(maxStacks, eventsPerSecond * seconds);
-}
-
 /**
- * I'm Out of Mana (game affix 103010051): each gain adds a stack (node 374) and renews every stack (node 626, the node of "Refreshes
- * Trauma Duration on hit"), so the stacks climb to the cap whenever the gaps are shorter than the duration. With longer gaps one
- * stack is up for that share of the time.
+ * Stacks held from a steady event rate, each gain renewing every stack (src/blessing-layers.js): the cap whenever the gaps are shorter than the
+ * duration, else one stack for that share of the time. I'm Out of Mana (game affix 103010051: node 374 adds a stack, node 626, the node of "Refreshes
+ * Trauma Duration on hit", renews them) and the Illusion's moon (buff 110046's refresh rule 1, research/blessing-refresh-recheck-2026-12-13.md).
  */
 export function refreshedStacks(eventsPerSecond, seconds, maxStacks) {
   if (!(eventsPerSecond > 0) || !(seconds > 0)) return 0;
-  const inWindow = eventsPerSecond * seconds;
-  return inWindow >= 1 ? maxStacks : inWindow;
+  return refreshLayerStats([{ intervalSeconds: 1 / eventsPerSecond }], seconds, maxStacks).mean;
 }
 
 /**

@@ -190,21 +190,14 @@ export function collectBlockSources({ equipment, talents = [], slates = [], memo
   return { sources, conditionalSources, unsupported };
 }
 
-/** The "Blocked recently" lines the block model reads (blockFromSources), applied or not (src/best-case-readers.js names them). */
-export const BLOCKED_RECENTLY_LINE = /^\+[\d.]+\s*%\s+(?:damage|Critical Strike Rating) if you have Blocked recently$/i;
+/** "+X% damage / Critical Strike Rating if you have Blocked recently": no block stat, read by the line resolver (src/line-conditions.js blockedRecently). */
+const BLOCKED_RECENTLY_LINE = /^\+[\d.]+\s*%\s+(?:damage|Critical Strike Rating) if you have Blocked recently$/i;
 
-/** The block walk's reduction: the block totals and the "Blocked recently" damage / rating lines, from the walk's three lists. */
+/** The block walk's reduction: the block totals from the walk's three lists, and whether "Blocked recently" holds (the best case, with Block chance). */
 export function blockFromSources({ sources = [], conditionalSources = [], unsupported = [] } = {}, { blockedRecently = false } = {}) {
-  const damageSources = [], ratingSources = [];
   const { attackChance, spellChance, attackRaw, spellRaw, ratioCap, ratio, blockedHitTakenFactor } = summarizeBlock(sources);
   const recentlyActive = blockedRecently && (attackChance > 0 || spellChance > 0);
-  for (const line of unsupported) {
-    const damage = line.text.match(/^\+([\d.]+)\s*%\s+damage if you have Blocked recently$/i);
-    const rating = line.text.match(/^\+([\d.]+)\s*%\s+Critical Strike Rating if you have Blocked recently$/i);
-    if (recentlyActive && damage) damageSources.push({ ...line, value: Number(damage[1]) * line.multiplier, stat: "damagePercent" });
-    if (recentlyActive && rating) ratingSources.push({ ...line, value: Number(rating[1]) * line.multiplier, stat: "spellCriticalStrikeRatingPercent" });
-  }
-  return { sources, conditionalSources, unsupported: unsupported.filter(line => !BLOCKED_RECENTLY_LINE.test(line.text)), damageSources, ratingSources, attackChance, spellChance, attackRaw, spellRaw, ratioCap, ratio, blockedHitTakenFactor, blockedHitMitigationPercent: (1 - blockedHitTakenFactor) * 100, averageAttackMitigationPercent: attackChance * (1 - blockedHitTakenFactor), averageSpellMitigationPercent: spellChance * (1 - blockedHitTakenFactor), recentlyActive };
+  return { sources, conditionalSources, unsupported: unsupported.filter(line => !BLOCKED_RECENTLY_LINE.test(line.text)), attackChance, spellChance, attackRaw, spellRaw, ratioCap, ratio, blockedHitTakenFactor, blockedHitMitigationPercent: (1 - blockedHitTakenFactor) * 100, averageAttackMitigationPercent: attackChance * (1 - blockedHitTakenFactor), averageSpellMitigationPercent: spellChance * (1 - blockedHitTakenFactor), recentlyActive };
 }
 
 // reference data Block (help text, read 2026-10-13): Block Chance 0% by default, up to 100%; Block Ratio 30% by default; "the maximum

@@ -196,6 +196,15 @@ export function numbedShareAtLeast(held, n) {
   return Math.min(1, distribution.reduce((total, p, count) => total + (count >= n ? p : 0), 0));
 }
 
+/**
+ * Thundercloud: Thunderous Blow in a support's text: { stacks, intervalSeconds } or null. Its Split 590939 holds buff 10091 on every unit in the cloud, whose affix
+ * 502121024 is node 347 on each of the holder's hits (trigger 1000033 with no tag: any skill of yours, once a frame), behind node 6, a 1 s cooldown (no Cooldown
+ * Recovery Speed: calcIncress false, ready at once), 3 layers (buffCount 3, bUseAdditinal: plus your "additional stack(s)" lines), Numbed or not.
+ */
+export function areaNumbed(text) {
+  const match = clean(text).match(/All units within the supported skill's area gains a buff: Inflicts (\d+) stacks of Numbed on hit\. The effect has a ([\d.]+) ?s Interval for each/i);
+  return match ? { stacks: Number(match[1]), intervalSeconds: Number(match[2]) } : null;
+}
 /** Thunder Spike: Numb's chance in a support's text (record 705160704): { chancePercent, stacks } or null. */
 export function shadowNumbedChance(text) {
   const match = clean(text).match(NUMBED_LINES.shadowChance);

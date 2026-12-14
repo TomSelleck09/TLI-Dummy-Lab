@@ -127,9 +127,9 @@ export function amEventInterval(trigger, facts, setupKey) {
 }
 
 // Genius Battlegear (legendary; game text): "When activating Spell Burst, +40% Spell Critical Strike Rating for every 1 Spell Burst
-// Charge stack consumed. Lasts 10s. Stacks up to 10 times". Each activation adds one stack worth +40% × the stacks it consumed (Max
-// Spell Burst); stacks held = min(10, activations/s × 10 s), each on its own timer (provisional; open question
-// spell-burst-activation-buffs). Read by src/line-conditions.js key "spellBurstConsumedStacks" from the hit pass's activations.
+// Charge stack consumed. Lasts 10s. Stacks up to 10 times". Record 510238944 (trigger 1000076, node 301): each activation adds one layer of
+// buff 35101 per charge it consumed, +40% each (101010087), 10 layers in all, every activation renewing them for 10 s (the buff's refresh rule 1;
+// 2026-12-13; read until then as 10 stacks each worth 40% × the charges consumed; open question spell-burst-activation-buffs). Read by src/line-conditions.js key "spellBurstConsumedStacks" from the hit pass's activations.
 export const GENIUS_BATTLEGEAR_LINE = /^When activating Spell Burst ?, (\+?[\d.]+% Spell Critical Strike Rating) for every 1 Spell Burst Charge stack consumed\. Lasts ([\d.]+) ?s\. Stacks up to (\d+) times$/i;
 
 // Solid River (legendary): "For every +(40–50)% Spell Burst Charge Speed, +(25–30)% additional Hit Damage for skills cast by Spell

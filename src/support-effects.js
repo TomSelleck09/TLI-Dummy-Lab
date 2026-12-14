@@ -7,7 +7,7 @@ import { resolveLineCondition } from "./line-conditions.js";
 import { allSkillEffectsSs13 } from "./data/skills/all-skill-effects-ss13.generated.js";
 import { specialSupportTierData, progressionSupportTierData, progressionSupportText, specialSupportStarBonusFor, isActivationMedium } from "./data/skills/special-support-tiers-ss13.js";
 import { EMPOWER_MODELED_SKILLS, EMPOWER_BUFF_SKILLS } from "./empower-effects.js";
-import { WARCRY_BUFF_NAMES } from "./empower-buffs.js";
+import { EMPOWER_BUFF_NAMES, WARCRY_BUFF_NAMES } from "./empower-buffs.js";
 import { readsFocusBuffRecord } from "./focus-buffs.js";
 import { supportDataMode, supportGameLine, supportLineAffix, supportStoneAffixes, skillBuffValue, supportHasStarDamage } from "./game-skill-data.js";
 // Movement rate for per-metre support lines (Hunting Tempo, 2026-10-15 patch update): the player's movement speed, src/dummy-target.js
@@ -29,6 +29,8 @@ import { classifyMechanic, FAMILY_RULES } from "./mechanic-classifier.js";
 import { stoneTagChanges } from "./stone-tag-registry.js";
 import { BOSS_ENEMY_COUNT, recordCountsBossAsFive } from "./boss-enemy-count.js";
 import { atLeastShare, enemyBuffSet, ownCombatHeld, playerBuffSet } from "./unit-buff-set.js";
+import { EXTERMINATION_RECORD } from "./area-debuffs.js";
+import { areaNumbed } from "./numbed-stacks.js";
 import { SKILL_HIT_DEBUFFS } from "./data/game/skill-hit-debuffs.generated.js";
 import { skillHitDebuffClauseStatus } from "./skill-hit-debuffs.js";
 // Your held buffs on your unit buff set (W9 step 2; the support state's `playerBuffs`), else the support state's flat fields (TLI_BUFF_SET=off).
@@ -286,7 +288,7 @@ const CENSUS_SUPPORT_RULES = [
   { family: "censusCrit", pattern: new RegExp(`^${N} Critical Strike Rating against Frozen enemies for the supported skill$`, "i"), build: (m) => ({ value: num(m[1]), critKind: "ratingFlat", condition: "frozenTarget", census: true, recipe: 758886208 }) },
   // Nether Grasp: Devour (Magnificent; game affix 10990381): +X% per enemy inside the Nether Terra's central area: the one dummy (best
   // case: it stands in the centre). Nether Grasp: Extermination (Noble; game affix 2809405): +X% additional damage taken by enemies inside
-  // the central area, read on the supported skill's damage (provisional: the debuff on the dummy also raises the build's other damage).
+  // the central area: a debuff on the dummy, so every source takes it (src/area-debuffs.js; 2026-12-13, read on the supported skill alone before).
   { family: "conditionalAdditional", pattern: new RegExp(`^${N}% additional damage for this skill for each enemy inside the Nether Terra's central area, up to ${N}% additional damage$`, "i"), build: (m) => ({ value: num(m[1]), cap: num(m[2]), condition: "terraCentre", census: true, recipe: 10990381 }) },
   { family: "conditionalAdditional", pattern: new RegExp(`^The supported skill creates a fan-shaped Nether Grasp\\.\\s*\\+?\\s*(\\d+(?:\\.\\d+)?)% additional damage taken by enemies inside the Nether Terra's central area$`, "i"), build: (m) => ({ value: num(m[1]), condition: "terraCentre", census: true, recipe: 2809405 }) },
   // Corrosion Focus: Clustering (Magnificent): "+X% additional damage for the Projectile" while the character is within 6 m of it: the
@@ -507,6 +509,11 @@ export const SUPPORT_CLAUSE_RULES = [
   { family: "empower", pattern: new RegExp(`^${N}% effect for the supported skill for every \\+?(\\d+) Charge, up to ${N}%$`, "i"), build: (m) => ({ value: num(m[1]), per: num(m[2]), cap: num(m[3]), kind: "perCharge" }) },
   { family: "empower", pattern: /^\+?(\d+) Max Charges for the supported skill$/i, build: (m) => ({ value: num(m[1]), kind: "charges" }) },
   { family: "empower", pattern: new RegExp(`^The supported skill ${N}% Effect every time it is cast, stacking up to (\\d+) time\\(s\\)$`, "i"), build: (m) => ({ value: num(m[1]), cap: num(m[2]), kind: "perCast" }) },
+  // Lion's Roars (records 373852 / 850856): a stack per cast of the supported Warcry, each one increased Warcry Effect on that Warcry's own buff
+  // (src/empower-buffs.js ownEffectStacks). Its Warcry Cast Speed is the Warcry's own use time.
+  { family: "ownEffectStacks", pattern: new RegExp(`^Gains 1 stack of buff for ${N} ?s when casting the supported skill\\. Stacks up to (\\d+) times$`, "i"), build: (m) => ({ seconds: num(m[1]), cap: num(m[2]), kind: "gain", recipe: 373852 }) },
+  { family: "ownEffectStacks", pattern: new RegExp(`^${N}% Warcry Effect to the supported skill per buff stack$`, "i"), build: (m) => ({ value: num(m[1]), kind: "perStack", recipe: 850856 }) },
+  { family: "warcryCastSpeed", pattern: new RegExp(`^${N}% Warcry Cast Speed for the supported skill$`, "i"), build: (m) => ({ value: num(m[1]), recipe: 518815 }) },
   { family: "empower", pattern: new RegExp(`^${N}% additional Empower Effect for the supported skill$`, "i"), build: (m) => ({ value: num(m[1]), kind: "additional" }) },
   { family: "empower", pattern: /^Debuffs inflicted when the supported skill hits are now affected by Empower Effect$/i, build: () => ({ kind: "debuffs" }) },
   { family: "empower", pattern: new RegExp(`^The cooldown of the supported skill becomes ${N} s, and the duration of inflicted debuffs becomes ${N} s$`, "i"), build: (m) => ({ cooldown: num(m[1]), duration: num(m[2]), kind: "timing" }) },
@@ -607,6 +614,7 @@ export const SUPPORT_CLAUSE_RULES = [
   { family: "critBuff", pattern: new RegExp(`^The supported skill gains a buff on Critical Strike: ${N}% Numbed Effect for ${N}\\s*s$`, "i"), build: (m) => ({ value: num(m[1]), seconds: num(m[2]), kind: "numbedEffect" }) },
   // Thunder Spike: Numb (Magnificent) (record 705160704: node 347 on each Shadow hit, a chance each; Rosa bug report check 2026-12-07): a
   // Numbed source read by src/planner.js resolveNumbedHeld at the Shadows' landings a second (src/numbed-stacks.js kind "direct").
+  { family: "areaNumbed", pattern: /^All units within the supported skill's area gains a buff: Inflicts \d+ stacks of Numbed on hit\. The effect has a [\d.]+ ?s Interval for each target$/i, build: (m) => areaNumbed(m[0]) },
   { family: "shadowNumbed", pattern: new RegExp(`^${N}% chance to inflict (\\d+) stack of Numbed on enemies within a [\\d.]+ ?m radius when the supported skill's Shadows hit an enemy$`, "i"), build: (m) => ({ value: num(m[1]), stacks: num(m[2]) }) },
   // Periodic Burst (reference data): "Gains a stack of buff when using the supported skill every 6s: +20.5% Attack and Cast Speed after
   // using a Mobility Skill" / "The buff lasts 2s". src/planner.js applies it to every skill at uptime duration ÷ max(6 s,
@@ -976,7 +984,7 @@ function clauseStatus(clause, support, ctx) {
     }
     if (engine !== "skill-dot") return s("Inactive", "the buff raises the supported skill's damage over time (attr 5902); the supported skill deals none modeled");
     const what = clause.kind === "lifeLost" ? "a stack per P1% of Max Life and Energy Shield taken, from the Terra's own True Damage" : clause.kind === "reap" ? "a stack chance on each Reap of yours against the dummy (an Elite inside the Terra)" : "each stack's lifetime and the cap";
-    return s("Provisional", `${what}: read in the per-stack line's held stacks (src/support-conditional-batch4.js sacrificeStacks; record 778012032; each stack its own lifetime: inferred)`, ["skill-dot"]);
+    return s("Provisional", `${what}: read in the per-stack line's held stacks (src/support-conditional-batch4.js sacrificeStacks; record 778012032; a gain renews every stack)`, ["skill-dot"]);
   }
   // A skill whose own buff model reads its supports' Effect clauses (Aim, src/aim-model.js: Mass Effect's per-charge Effect and +1 Max
   // Charges, Well-Fought Battle's stacks, and every other "this skill" 3401 write inside its buff 10320's tags by its record, Thrive in
@@ -1008,7 +1016,19 @@ function clauseStatus(clause, support, ctx) {
   if (!engine && WARCRY_BUFF_NAMES.includes(ctx.skillName) && (tags.has("Warcry") || !tags.size)) {
     if (clause.family === "cooldown") return s("Provisional", `shortens the Warcry's cooldown, raising the uptime of ${ctx.skillName}'s buff (src/empower-buffs.js warcryBuffEntry; cast on cooldown, best case)`, ["empower"]);
     if (clause.family === "duration") return s("Provisional", `lengthens ${ctx.skillName}'s buff, raising its uptime (src/empower-buffs.js warcryBuffEntry)`, ["empower"]);
+    if (clause.family === "ownEffectStacks") return s("Provisional", clause.kind === "gain" ? `one stack per cast of ${ctx.skillName}, each cast renewing every stack (buff 16190's refresh rule, client), up to ${clause.cap}: casts less than its duration apart hold the cap, a longer gap loses them all; read in the per-stack line (src/empower-buffs.js ownEffectStacks; provisional, open question warcry-own-effect-stacks)`
+      : `increased Warcry Effect on ${ctx.skillName}'s own buff only (record 850856 on [Warcry, this skill]), summed with the build's Warcry Effect, at the stacks each cast finds (from 0, its own included; src/empower-buffs.js perCastEffect; provisional, open question warcry-own-effect-stacks)`, ["empower"]);
+    if (clause.family === "empower" && clause.kind === "charges") {
+      const media = (ctx.setupSupportNames ? [...ctx.setupSupportNames] : []).filter((item) => /^(?:Activation Medium|Preparation)\b/.test(item));
+      if (ctx.conditions?.demolisherEvents && media.includes("Activation Medium: Demolisher")) return s("Provisional", `${ctx.skillName} spends a stored charge on each Demolisher Charge gained that finds one, and recovers one per cooldown on one timer: with a spare charge its casts keep the cooldown's long-run rate on the charges' own frames, with none they wait for the next charge gained after it (src/demolisher-events.js; provisional, open question demolisher-event-casts)`, ["empower"]);
+      if (media.length) return s("Not modeled", `${ctx.skillName} is cast by its Activation Medium, whose casts do not spend stored charges here (src/empower-buffs.js storedChargeSchedule)`);
+      return s("Provisional", `${ctx.skillName} opens the fight with its Max Charges stored and recovers one per cooldown (src/max-charges.js): while the cooldown outlasts the buff the stored casts keep it up in the 5 s / 20 s windows and the recount; the long-run uptime stays duration ÷ cooldown`, ["empower"]);
+    }
   }
+  if (clause.family === "ownEffectStacks") return s("No DPS effect", `Warcry Effect on ${ctx.skillName || "the supported skill"}'s own buff, which raises no damage the planner reads`);
+  // As the build-wide "+X% Warcry Cast Speed" lines (src/line-families.js): the Warcry's own use time, which a triggered cast does not have and a pressed
+  // one does not take from the Main Skill here; the buff's cadence is its cooldown or its trigger.
+  if (clause.family === "warcryCastSpeed") return s("No DPS effect", "the Warcry's own cast time: a triggered cast has none, a pressed one takes none of the Main Skill's time here, and the buff's cadence is the cooldown or the trigger");
   // A curse support's enemy debuff (Deepened Curse): the planner adds it while the supported curse is on the dummy (src/planner.js).
   if (clause.family === "curseTaken") return !tags.size || tags.has("Curse") ? s("Provisional", `+${clause.value}% additional damage taken by the dummy once the supported curse has been on it for ${clause.delaySeconds} s (skill hits; the 5 s / 20 s windows start it at ${clause.delaySeconds} s)`, ["planner"]) : s("Inactive", "the supported skill is not a Curse");
   // Focus Buff on a Focus skill: its own buff's effect (src/build-mechanics.js collectFocusBuffs; game affix 163793).
@@ -1200,6 +1220,13 @@ function clauseStatus(clause, support, ctx) {
       if (!numbed) return s("Inactive", "the build inflicts no Numbed (enemy-ailment model), so there is no Numbed for the buff to raise");
       if (!types.includes("Lightning")) return s("Inactive", "the supported skill deals no Lightning hits, so it inflicts no Numbed here");
       return s("Provisional", `+${clause.value}% Numbed Effect on the Numbed the supported skill inflicts, at uptime min(1, crit hits per second × ${clause.seconds} s); the dummy keeps the stronger Numbed (src/planner.js)`, ["combat-states"]);
+    }
+    case "areaNumbed": {
+      // Thundercloud: Thunderous Blow (record 502121024): the Numbed layers of your hits while you stand in the cloud (src/planner.js resolveNumbedHeld).
+      if (engine !== "skill-hit") return s("Not modeled", "read for skill hits only");
+      const facts = ctx.conditions?.critHitsBySetup?.get?.(ctx.statusSetupKey);
+      if (facts?.inactive || (ctx.conditions?.critHitsBySetup && !facts)) return s("Inactive", `${ctx.skillName || "the supported skill"} never lands a hit on the dummy`);
+      return s("Provisional", `you stand in the cloud (best case): any hit of yours adds ${clause.stacks} Numbed layers + the "additional stack(s)" lines every ${clause.intervalSeconds} s, Numbed or not (game affix 502121024, node 347; src/numbed-stacks.js; open question thundercloud-area-numbed)`, ["numbed"]);
     }
     case "shadowNumbed": {
       // Thunder Spike: Numb (record 705160704): its Numbed layers from the supported skill's Shadow landings (src/planner.js resolveNumbedHeld).
@@ -1543,6 +1570,8 @@ function amEventStatus(clause, ctx) {
       : clause.event === "resonance" ? "each use of this skill activates Resonance" : "each use of this skill Locks On the dummy";
     return s("Provisional", `${what}: an event source for the build's ${clause.event === "instruction" ? "Activation Medium: Instruction" : clause.event === "resonance" ? "Activation Medium: Resonance" : "Activation Medium: Track"} skills (src/activation-medium-events.js; provisional)`, ["planner"]);
   }
+  // A Warcry or an Empower buff cast on each Demolisher Charge gained (src/demolisher-events.js; Thea Groundshaker audit F6, 2026-12-13).
+  if (clause.event === "demolisher" && ctx.conditions?.demolisherEvents && (WARCRY_BUFF_NAMES.includes(ctx.skillName) || EMPOWER_BUFF_NAMES.includes(ctx.skillName))) return s("Provisional", `${ctx.skillName} is cast on the frame a Demolisher Charge is gained, if it has a charge of its own ready (record 420453504: a collector on the charges gained, node 2320 with the cooldown checked, gate ${clause.interval || 0} s): its buff's uptime, value and opening come from one walk of the charges and the casts they trigger (src/demolisher-events.js; provisional, open question demolisher-event-casts)`, ["empower"]);
   // kind "amEvent": the supported skill is triggered by the event.
   if (engine === "minion") return s("Not modeled", SUMMON_ACTIVATION_MEDIUM_REASON);
   const notHit = engine !== "skill-hit";
@@ -1705,8 +1734,9 @@ function resolveCensusCondition(clause, full, siblings, setupKey) {
       return rating >= 100 ? on(`the dummy is Frozen (Frostbite Rating ${r(rating)} ≥ 100, user-confirmed 2026-10-18): +${clause.value} Critical Strike Rating (game affix ${clause.recipe})`, { appliedValue: clause.value }) : off(`the dummy is not Frozen (Frostbite Rating ${r(rating)} < 100)`);
     }
     case "terraCentre": {
+      if (clause.recipe === EXTERMINATION_RECORD) return on(`the dummy stands inside the Nether Terra's central area (best case): every source of damage takes the debuff while an area stands (buff 11782, src/area-debuffs.js; game affix ${clause.recipe}; provisional)`, { appliedValue: 0, provisional: true });
       // Devour's per-enemy line (record 10990381: node 700 with calcCountByRarity) counts the Boss dummy as 5 enemies (src/boss-enemy-count.js;
-      // G1d 2026-11-13); Extermination's debuff (2809405) has no count.
+      // G1d 2026-11-13).
       const enemies = clause.cap != null && recordCountsBossAsFive(clause.recipe) ? BOSS_ENEMY_COUNT : 1;
       const who = enemies === 1 ? "one enemy, the training dummy," : `the Boss dummy, counted as ${enemies} enemies (calcCountByRarity, the game's Enemy Count rule),`;
       return on(`${who} inside the Nether Terra's central area (best case; game affix ${clause.recipe}${clause.cap ? `; ${clause.value}% × ${enemies}, up to +${clause.cap}%` : ""}; provisional)`, { appliedValue: Math.min(clause.cap ?? Infinity, clause.value * enemies), provisional: true });
@@ -1724,8 +1754,7 @@ function resolveCensusCondition(clause, full, siblings, setupKey) {
       return on(`the Terra's stacks at its age when recast (one per ${clause.everySeconds} s, up to ${clause.cap}) on its damage over time (src/terra-supports.js; game affix ${clause.recipe}; provisional)`, { appliedValue: 0, provisional: true });
     case "wintersBite":
       if (full.engine !== "skill-dot" || !(full.terra || full.profile?.recast || full.profile?.delivery === "spell-terra")) return off("read on a Terra skill's damage over time only (src/terra-supports.js)");
-      if (full.damageType && full.damageType !== "Cold") return off(`the Terra deals ${full.damageType} damage; the debuff raises Cold Damage taken`);
-      return on(`+${clause.value}% additional Cold Damage taken × (1 + ${clause.perCharge}% per Terra Charge consumed per cast, up to ${clause.cap}) on the Terra's Cold damage over time; the charges no longer add the skill's own per-charge damage (src/terra-supports.js; game affix ${clause.recipe}; provisional)`, { appliedValue: 0, provisional: true });
+      return on(`+${clause.value}% additional Cold Damage taken × (1 + ${clause.perCharge}% per Terra Charge consumed per cast, up to ${clause.cap}) on every source of Cold damage while a Terra stands under the dummy (src/area-debuffs.js); the charges no longer add the skill's own per-charge damage (src/terra-supports.js; game affix ${clause.recipe}; provisional)`, { appliedValue: 0, provisional: true });
     // ---- Condition-unread batch 3 (2026-10-28) ----
     case "crowdControlAtLeast": {
       if (!hits && full.engine !== "skill-dot") return off("the supported skill deals no hits and no damage over time");

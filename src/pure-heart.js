@@ -13,8 +13,9 @@ import { KEYWORD_RADII_METERS, DISTANT_STANDING_METERS } from "./dummy-target.js
 // KEYWORD_RADII_METERS.nearby m) in the close distance choice; the Distant alternative stands DISTANT_STANDING_METERS m away,
 // outside the radius, so the damage is off there. Damage: (1.05)^stacks − 1 as one "+X% additional Attack Damage" line on
 // the skill hits only. Attack is a skill-type tag on the hit event (src/damage-line-classifier.js): such lines never reach
-// ailments or other damage over time, so Pure Heart does not either. The extra-stack chance and the duration change nothing
-// at held max stacks; the damage-taken line is defence (src/effective-hp.js reads it while Pure Heart is active).
+// ailments or other damage over time, so Pure Heart does not either. The extra-stack chance and the duration change no
+// stack at held max stacks, but they lengthen the window a Mobility skill is pressed for (src/press-schedule.js pureHeartPressLines), so where
+// that sets its press interval they move its presses' time (pureHeartWithPresses); the damage-taken line is defence (src/effective-hp.js reads it while Pure Heart is active).
 
 export const PURE_HEART_BASE_MAX_STACKS = 5;
 export const PURE_HEART_PERCENT_PER_STACK = 5;
@@ -68,6 +69,9 @@ export function resolvePureHeart({ modifierTexts = [], setups = [], mobilityUsed
   const stacksPerUse = gainSources.reduce((sum, item) => sum + Number(clean(item.text).match(LINE_KINDS[0][1])[1]), 0)
     + lines.filter((item) => item.kind === "extraChance").reduce((sum, { line }) => { const match = clean(line.text).match(/there is a ([\d.]+)% chance to gain (\d+) additional/i); return sum + (match ? Math.min(100, Number(match[1])) / 100 * Number(match[2]) : 0); }, 0);
   const holdIntervalSeconds = maxStacks > 0 && stacksPerUse > 0 ? durationSeconds * stacksPerUse / maxStacks : null;
+  // The same window without each of those two lines (a build carrying one): whether the line sets a press interval.
+  const gained = gainSources.reduce((sum, item) => sum + Number(clean(item.text).match(LINE_KINDS[0][1])[1]), 0);
+  const holdWithout = holdIntervalSeconds ? { ...(stacksPerUse > gained && gained > 0 ? { extraChance: durationSeconds * gained / maxStacks } : {}), ...(durationPercent ? { duration: PURE_HEART_BASE_SECONDS * stacksPerUse / maxStacks } : {}) } : {};
   const skills = attackMobilitySkillNames(setups);
   const reason = !gainSources.length ? "no Pure Heart gain line (\"Gains 1 stack of Pure Heart when using an Attack Mobility Skill\")"
     : !skills.length ? "no Attack Mobility Skill on the skill board"
@@ -85,9 +89,23 @@ export function resolvePureHeart({ modifierTexts = [], setups = [], mobilityUsed
   const text = active
     ? `Pure Heart (Azure Gunslinger): ${stackText}; ${damageApplies ? `+5% additional Attack Damage per stack (multiplies) → ×${round(factor, 6)} on attack hits against the Nearby dummy (not ailments: Attack is a hit-event tag)` : damageReason}; the extra-stack chance and duration change nothing at held max stacks.`
     : `Pure Heart (Azure Gunslinger): inactive, ${reason}.`;
-  const resolved = { active, damageApplies, stacks, maxStacks, factor, percent, skills, gainSources, maxSources, durationSeconds, stacksPerUse, holdIntervalSeconds, reason, damageReason, hitLines, text };
+  const resolved = { active, damageApplies, stacks, maxStacks, factor, percent, skills, gainSources, maxSources, durationSeconds, stacksPerUse, holdIntervalSeconds, holdWithout, reason, damageReason, hitLines, text };
   resolved.lines = lines.map(({ line, kind }) => ({ source: line.source, text: line.text, kind, ...pureHeartLineStatus(line.text, resolved) }));
   return resolved;
+}
+
+/**
+ * The resolved state with the skills whose press interval the extra-stack chance or duration line sets (`skills`: the press rotation's, their
+ * pureHeartLines): that line reads In calc. No such skill: the state unchanged.
+ */
+export function pureHeartWithPresses(pureHeart, skills = []) {
+  const pressedFor = {};
+  for (const skill of pureHeart?.active ? skills || [] : []) for (const kind of skill.pureHeartLines || []) (pressedFor[kind] ||= []).push(skill.name);
+  const names = [...new Set(Object.values(pressedFor).flat())];
+  if (!names.length) return pureHeart;
+  const next = { ...pureHeart, pressedFor, text: pureHeart.text.replace("change nothing at held max stacks", `set how often ${names.join(", ")} is pressed`) };
+  next.lines = pureHeart.lines.map((line) => ({ ...line, ...pureHeartLineStatus(line.text, next) }));
+  return next;
 }
 
 /**
@@ -100,7 +118,9 @@ export function pureHeartLineStatus(text, pureHeart) {
   if (!pureHeart) return { status: "Inactive", reason: "no Pure Heart gain line in the build" };
   if (!pureHeart.active) return { status: "Inactive", reason: pureHeart.reason };
   if (kind === "taken") return { status: "No DPS effect", reason: "defence only: Pure Heart is active, so Effective HP takes it" };
-  if (kind === "extraChance" || kind === "duration") return { status: "No DPS effect", reason: "stacks held at max" };
+  if (kind === "extraChance" || kind === "duration") return pureHeart.pressedFor?.[kind]
+    ? { status: "In calc", reason: `stacks held at max; the line lengthens the ${round(pureHeart.holdIntervalSeconds)} s window ${pureHeart.pressedFor[kind].join(", ")} is pressed for: fewer presses` }
+    : { status: "No DPS effect", reason: "stacks held at max" };
   if (!pureHeart.damageApplies) return { status: "Inactive", reason: pureHeart.damageReason };
   const factor = round(pureHeart.factor, 6);
   return { status: "In calc", reason: kind === "maxStacks" ? `Pure Heart max stacks ${pureHeart.maxStacks}: ×${factor} on attack hits` : `Pure Heart ${pureHeart.stacks} stacks held: ×${factor} additional Attack Damage on attack hits` };

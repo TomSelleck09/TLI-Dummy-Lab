@@ -1,4 +1,6 @@
+import { MOBILITY_COOLDOWN_LINE } from "./mobility-cooldown.js";
 import { enemyBuffSet } from "./unit-buff-set.js";
+import { REPENTANCE_PATTERNS } from "./repentance.js";
 import { arenaLineKey } from "./soldier-arena.js";
 import { normalizePercentageText } from "./percentage-text.js";
 import { defencesRaised, parseItemDefenceLine } from "./item-defence-lines.js";
@@ -25,7 +27,8 @@ import { parseBlurSource } from "./blur-sources.js";
 import { blockedAilmentsOf } from "./ailment-blocks.js";
 import { classifyTaggedCritLine } from "./scorching-beam-critical.js";
 import { classifyMinionLine, nourishmentLineKind } from "./minion-damage-model.js";
-import { classifySkillCoverage } from "./skill-coverage.js";
+import { classifySkillCoverage, idleBuffReason } from "./skill-coverage.js";
+import { isEmpowerDefensiveDurationLine, isWarcryDurationLine } from "./empower-buffs.js";
 import { parseItemTrigger, itemTriggerEvent } from "./item-triggered-skills.js";
 import { inferDamageProfile } from "./skill-damage-profiles.js";
 import { refdataSkillCatalogSs13, refdataSupportCatalogSs13 } from "./data/catalogs/refdata-ss13.js";
@@ -95,10 +98,10 @@ function focusDurationRead(planner, held) {
   const live = (engine.liveLayers || []).some((layer) => layer.key === "blessings" && /\bFocus [1-9]/.test(String(layer.events || "")));
   return live && Boolean(buff) && (buff.expiries > 0 || (buff.peakStacks ?? 0) < (focus?.stacks ?? 0));
 }
-// A Mobility skill pressed for its buffs keeps a Blessing gained on its use at max: the gap is duration × stacks per use ÷ max stacks
-// (src/press-schedule.js mobilityNeeds), so the duration sets the press cadence (Erika's Spiral Strike). The cadence takes whole presses
-// (mobilityPressInterval), so the line counts where taking its own share of the duration out changes the interval: +50% Agility Blessing
-// Duration does on Erika, +10% does not (3 presses per Periodic Burst period either way).
+// A Mobility skill pressed for its buffs keeps a Blessing gained on its use: a press renews every stack, so the gap is the Blessing's duration
+// (src/press-schedule.js blessingUseWindow) and the duration sets the press cadence where no shorter window does. The cadence takes whole presses
+// (mobilityPressInterval), so the line counts where taking its own share of the duration out changes the interval (on Erika it does not: Pure
+// Heart's 3 s and Periodic Burst's 6 s are shorter than any Agility duration).
 function pressWindowRead(planner, held, text) {
   const value = Number(String(text || "").match(/^\+([\d.]+)%/)?.[1]);
   const entries = planner.blessings.entries.filter((entry) => held.includes(entry.name.toLowerCase()));
@@ -239,9 +242,24 @@ const LABEL_PREFIX = new RegExp(`^${LABEL_WORD}(?: ${LABEL_WORD})*(?::\\s*${LABE
 // read No DPS effect while they moved damage). The Warcry Skills' own buffs scale with Warcry Effect and their uptime with the
 // Warcry cooldown (src/empower-buffs.js, census #7); an Elixir's uptime on the dummy comes only from Charging Progress per second
 // (src/elixir-model.js). In calc where such a buff is in the calculation; otherwise the generic families decide (null).
+// "+X% Warcry Skill Effect Duration" (src/empower-buffs.js; Thea Groundshaker audit F1): In calc where it changes a Warcry buff's uptime, the build's
+// Warcry Duration lines taken together when it carries them (they can lift the uptime to 1 between them), the line itself as a preview otherwise.
+function warcryDurationMoves(line, planner) {
+  const value = Number.parseFloat(line) || 0;
+  return (planner.empowerEffects?.entries || []).some((entry) => {
+    const timing = entry.euphoria;
+    if (entry.kind !== "warcry" || !entry.active || entry.status === "Inactive" || entry.status === "Not modeled" || !(timing?.periodSeconds > 0) || (!entry.item && idleBuffReason(planner, entry.skill))) return false;
+    const increased = (timing.durationLines || []).filter((item) => !item.additional), sum = (list) => list.reduce((total, item) => total + item.value, 0) / 100;
+    const carried = sum(increased.filter((item) => isWarcryDurationLine(item.text))), all = sum(increased);
+    if (!(1 + all > 0)) return false;
+    const uptime = (pool) => Math.min(1, timing.durationSeconds * Math.max(0, 1 + pool) / (1 + all) / timing.periodSeconds);
+    return Math.abs(uptime(carried ? all - carried : all + value / 100) - uptime(all)) > 1e-9;
+  });
+}
 function buffTimingLineStatus(text, planner) {
   if (!planner) return null;
   const line = normalizePercentageText(String(text || "")).trim();
+  if (isWarcryDurationLine(line)) return warcryDurationMoves(line, planner) ? "In calc" : null;
   if (/Warcry (?:Skill )?(?:Effect|Cooldown Recovery Speed)\b/i.test(line) && !/Cast Speed/i.test(line)) {
     const warcry = (planner.empowerEffects?.entries || []).some((entry) => entry.kind === "warcry" && entry.active && entry.status !== "Inactive" && entry.status !== "Not modeled");
     return warcry ? "In calc" : null;
@@ -249,9 +267,6 @@ function buffTimingLineStatus(text, planner) {
   // "Adds X - Y Base Ailment Damage" writes Ignite, Trauma and Wilt bases (src/ailment-model.js): a Trauma / Wilt build with chance
   // reads it (the gear copy: src/calculation-coverage.js gearStatStatus; badge movement probe 2026-10-27, slate and talent copies).
   if (/^Adds [\d.]+\s*[-–]\s*[\d.]+ Base Ailment Damage$/i.test(line) && ["trauma", "wilt"].some((key) => planner.ailments?.[key]?.chancePercent > 0)) return "In calc";
-  // "Blocked recently" lines (best case held, user-confirmed 2026-10-12): the gear badge's rule (src/calculation-coverage.js) for
-  // every other source too; a talent copy read Not modeled while it moved damage (badge movement probe 2026-10-27).
-  if (/^\+[\d.]+\s*%\s+(?:damage|Critical Strike Rating) if you have Blocked recently$/i.test(line)) return planner.block?.recentlyActive ? "In calc" : "Inactive";
   // Barrier Burst (Necklace of Firebird's item Main Skill) deals 75% of the full Barrier Shield (src/barrier-sources.js), so a
   // Barrier Shield line is damage there.
   if (/Barrier Shield/i.test(line) && !/Barrier Shield gained|when you have a Barrier/i.test(line)) {
@@ -331,6 +346,8 @@ export function engineLineStatus(text, planner = context) {
     if (found) break;
   }
   if (found === null) for (const clause of [whole, ...rest]) { found = familyStatus(clause); if (found) break; }
+  // Armor and Defense on every other origin (kismets, pacts, memories, prisms): In calc with a per-Armor reader, as on gear, talents and slates.
+  if ((found === null || found === "No DPS effect") && [whole, ...rest].some(armorLine)) return armorLineStatus([whole, ...rest].find(armorLine), planner);
   if ((found === null || found === "No DPS effect") && isCharacterStatLine(text)) return "Counted in stats";
   return found;
 }
@@ -496,6 +513,19 @@ const DEFENCE_READERS = {
   evasion: (planner) => (planner?.lineEffects?.lines || []).some((line) => line.active && line.status === "In calc" && ["perEvasion", "evadedRecently"].includes(line.condition)),
   maxEnergyShield: (planner) => (planner?.skillHits || []).some((hit) => hit.modeled && hit.itemMainSkill?.kind === "barrierBurst")
 };
+// The Armor a plain line writes: "+N / +X% (additional) Armor", "+N Armor and Evasion", "+X% Defense" (Armor, Evasion and Max Energy Shield). One rule
+// for all of them, held conditional bodies and a piece's own "+N gear Armor" included: In calc where a defence the line raises has a damage reader, else
+// Counted in stats (Thea Groundshaker audit §7, 2026-12-13: the percent Armor lines read In calc and the flat ones, "+X% Defense" and "+35% Armor if
+// you have Blocked recently" Counted in stats, though each moved the figure).
+const ARMOR_BODY = /^[+-][\d.]+%? (?:additional )?(Armor|Armor and Evasion|Defense)(?: \(multiplies\))?$/i;
+// A piece's own flat Armor always counts; its "+X% gear Armor" raises the piece's flat Armor, which the gear badge checks (src/calculation-coverage.js).
+const FLAT_GEAR_ARMOR = /^\+[\d.]+ gear Armor$/i;
+const ARMOR_LINE_STATS = { armor: ["armor"], "armor and evasion": ["armor", "evasion"], defense: ["armor", "evasion", "maxEnergyShield"] };
+/** The defences a plain line writing Armor raises, or null for any other line. */
+const armorLineStats = (text) => { const clean = normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim(), body = clean.match(ARMOR_BODY); return body ? ARMOR_LINE_STATS[body[1].toLowerCase()] : FLAT_GEAR_ARMOR.test(clean) ? ["armor"] : null; };
+const armorLine = (text) => armorLineStats(text) !== null;
+/** Its badge; null for a line that writes no Armor. `stats`: the defences, where the caller knows them (a piece's "+X% gear Armor" beside its flat Armor). */
+export const armorLineStatus = (text, planner = context, { stats = armorLineStats(text) } = {}) => (stats ? (planner && stats.some((stat) => DEFENCE_READERS[stat](planner)) ? "In calc" : "Counted in stats") : null);
 const itemDefenceLineStatus = (text, planner) => {
   const parsed = parseItemDefenceLine(text);
   if (!parsed) return null;
@@ -515,7 +545,7 @@ export const armorSourceLineStatus = (text, planner = context) => {
 
 /**
  * A plain stat line with a reader on some builds only (badge movement probe 2026-11-01: each moved Erika under a neutral badge): Movement
- * Speed (the Mobility attacks' 75% share, Wind Stalker's Interest and Cat Dive, Feline Figure), ±% Armor (the build's per-Armor and
+ * Speed (the Mobility attacks' 75% share, Wind Stalker's Interest and Cat Dive, Feline Figure), Armor and Defense (the build's per-Armor and
  * Armor-threshold lines; "+X% additional Armor" was No DPS effect, plain Armor Counted in stats), and two-stat main-stat lines. Null: not one.
  */
 // A held conditional line whose bodies are all Movement Speed that a Movement Speed reader takes (heldStatLineStatus below; src/planner.js
@@ -551,7 +581,8 @@ export function heldStatLineStatus(text, planner = context) {
   // "+X% additional Movement Speed" is its own factor on the player's movement speed only (src/character-stats.js; the stat sheet's increased
   // row and the Mobility attacks' 75% share of increased Movement Speed leave it out).
   if (/^[+-][\d.]+% additional Movement Speed$/i.test(clean) && perMetre()) return "In calc";
-  if (/^[+-][\d.]+% (?:additional )?Armor(?: \(multiplies\))?$/i.test(clean)) return armorReader(planner) ? "In calc" : "Counted in stats";
+  const armor = armorLineStatus(clean, planner);
+  if (armor) return armor;
   const itemDefence = itemDefenceLineStatus(clean, planner);
   if (itemDefence) return itemDefence;
   // "Your Evasion and Max Energy Shield are fixed at 0" (record 113804): In calc where a line of the build reads Evasion (the fix is what
@@ -1016,6 +1047,10 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
   if (aimTiming && youga?.active && (youga.coreShare?.valuePercent > 0 || youga.traitSkills?.vault || youga.traitSkills?.selves)) return "In calc";
   // Erika – Wind Stalker: Stalker's 4 s reads Skill Effect Duration (src/erika-wind-stalker.js; Erika ×1.028 at +40%).
   if (aimTiming && /Duration/i.test(aimTiming[2]) && planner?.lineEffects?.state?.windStalker?.stalker?.durationSeconds > 0) return "In calc";
+  // Thea – Wisdom of The Gods (src/thea-traits.js wisdomState): God's Boon's buffs read Skill Effect Duration (tag 5100310) while they are up part of
+  // the time or their stacks sit below the cap they read, and its cadence Cooldown Recovery Speed where the cooldown, not the Focus refill, binds.
+  const boon = planner?.lineEffects?.state?.thea?.wisdom;
+  if (aimTiming && boon?.cycle && (/Duration/i.test(aimTiming[2]) ? boon.cycle.uptime < 1 || (boon.boonLayers && boon.boonLayers.layers < boon.boonLayers.max) || [boon.reincarnation, boon.farewell].some((buff) => buff && buff.stacks < buff.capWithPurity) : boon.cooldownBinds)) return "In calc";
   // The badge probe of chunk 2 (2026-11-01) found both moving under Counted in stats: Moto's and Iris's trait skill clocks read them
   // (src/moto-iris-traits.js facts), and Skill Effect Duration lengthens Empower and Warcry buffs up part-time (src/empower-buffs.js) and a Terra.
   // A Terra skill, not another skill's Terra part ("Flame Jet: Flame Terra" keeps its own hit count: badge movement probe 2026-11-15).
@@ -1527,6 +1562,8 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
     // into the one Max Mana pool, src/static-held-stats.js; Rosa bug report check 2026-12-07): In calc where a Max Mana reader moves damage,
     // the stat rule below otherwise.
     if (lineEffect.active && lineEffect.status !== "Inactive" && lineEffect.bodies?.length && lineEffect.bodies.every((body) => MAX_MANA_BODY.test(normalizePercentageText(String(body.derivedText || body.body || "")).trim())) && maxManaReaderInBuild(planner)) return "In calc";
+    // A held Armor or Defense body joins the combat Armor (src/planner.js): In calc where a per-Armor line moves damage, the stat rule below otherwise.
+    if (lineEffect.active && lineEffect.status !== "Inactive" && lineEffect.bodies?.length && lineEffect.bodies.every((body) => armorLineStatus(body.derivedText || body.body, planner) === "In calc")) return "In calc";
     if (["Inactive", "Not modeled", "No DPS effect"].includes(lineEffect.status) && !lineEffect.enemyDebuff && lineEffect.bodies?.length && lineEffect.bodies.every((body) => isNonDamageBody(body.body))) return lineEffect.status !== "Inactive" && lineEffect.active && lineEffect.bodies.every((body) => isCharacterStatLine(body.body)) ? "Counted in stats" : "No DPS effect";
     // A Minion body in a build without a modeled Minion (P9: "+2% Minion Fire Penetration against Ignited enemies").
     // The Minion copies of player lines (core audit B7: Focused Strike, Dirty Tricks, Reflection; bodies "… for Minions") read like the
@@ -1860,7 +1897,8 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
     return aim || empower ? "In calc" : "Inactive";
   }
   // Multi-Coupling Equation (recipe 359477504): lengthens the Empower buffs the planner models; Defensive Skill effects are defence only.
-  if (/^[+-]?[\d.]+% Empower and Defensive Skill Effect Duration$/i.test(text) && planner?.activation) return (planner.empowerEffects?.entries || []).some((entry) => entry.active && entry.uptime < 1) ? "In calc" : "No DPS effect";
+  // Only a buff whose record carries one of its tags reads it (src/empower-buffs.js; no Warcry's, 2026-12-13).
+  if (isEmpowerDefensiveDurationLine(text) && planner?.activation) return (planner.empowerEffects?.entries || []).some((entry) => entry.active && entry.uptime < 1 && (entry.euphoria?.durationLines || []).some((line) => isEmpowerDefensiveDurationLine(line.text))) ? "In calc" : "No DPS effect";
   // Blessing duration: since chunk 15 the windows run a held Focus or Agility Blessing's real timer (src/tick-layers.js blessingLayer, blessingSeconds), so the
   // duration reaches them. An Agility Blessing its crits keep at 100% uptime never lapses, and Tenacity has no timer: No DPS effect while held. Inactive when nothing holds it.
   const blessingDuration = text.match(/^\+[\d.]+% (Tenacity|Focus|Agility) Blessing Duration$/i);
@@ -2047,17 +2085,19 @@ function isomorphicTwoHandedRead(planner) {
   return (planner?.minions || []).some((minion) => minion.modeled && (minion.lines?.added || []).some((line) => line.twoHandedBase) && (minion.skills || []).some((skill) => (skill.tags || []).includes("Attack") && skill.steadyDps > 0));
 }
 
-// A Repentance stack source ("Gains 1 stack of Repentance when gaining any Blessing", "+3 Max Repentance Stacks"; no Repentance model): No DPS
-// effect where every "per stack of Repentance" line of the build has a body with no damage reader (Portrait of a Fallen Saintess grants only
-// Erosion Resistance: 10 T Hammer of Ash line sweep L13, 2026-12-05, ×1); Not modeled while any such body would move damage.
-const REPENTANCE_PER_STACK = /^(.+?) (?:per|for each|for every) stack of Repentance$/i;
+// A Repentance stack source ("Gains 1 stack of Repentance when gaining any Blessing", "+3 Max Repentance Stacks"; src/repentance.js): In calc where
+// the stacks are held and some damage of yours is Erosion (a hit part, a damage over time, Wilt), No DPS effect without any, Inactive with no Blessing
+// gained. Its "+N% Erosion Resistance per stack" line is your own defence: No DPS effect while held.
+const REPENTANCE_LINE = new RegExp([REPENTANCE_PATTERNS.gain, REPENTANCE_PATTERNS.max, REPENTANCE_PATTERNS.erosionResistance].map((pattern) => pattern.source).join("|"), "i");
+export function dealsErosion(planner) {
+  return (planner?.skillHits || []).some((hit) => hit.modeled && (hit.components || []).some((component) => component.type === "Erosion" && component.perUse > 0))
+    || (planner?.skillDots || []).some((dot) => dot.modeled && dot.damageType === "Erosion") || Boolean(planner?.ailments?.wilt?.modeled) || (planner?.theoretical?.directHit?.typed || []).some((part) => part.type === "Erosion");
+}
 function repentanceSourceStatus(text, planner) {
   const clean = normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim();
-  if (!/Repentance/i.test(clean) || REPENTANCE_PER_STACK.test(clean) || !planner?.activation) return null;
-  if (!/^(?:Gains? \d+ stacks? of Repentance\b|\+\d+ Max Repentance Stacks?$)/i.test(clean)) return null;
-  const bodies = (planner.modifierTexts || []).map((line) => normalizePercentageText(String(line.text || "")).replace(/\s+/g, " ").trim().match(REPENTANCE_PER_STACK)?.[1]).filter(Boolean);
-  if (!bodies.length) return "No DPS effect";
-  return bodies.every((body) => neutralStatuses.has(refineCoverage("Not modeled", body, planner))) ? "No DPS effect" : null;
+  if (!REPENTANCE_LINE.test(clean) || !planner?.activation) return null;
+  if (!(planner.lineEffects?.state?.repentance?.stacks > 0)) return "Inactive";
+  return !REPENTANCE_PATTERNS.erosionResistance.test(clean) && dealsErosion(planner) ? "In calc" : "No DPS effect";
 }
 const FERVOR_GRANT_LINE =/^(?:Have|Has|Gains) Fervor(?: when there are enemies Nearby)?$/i;
 const FIXED_FERVOR_LINE = /^(?:\[[^\]]+\] ?)?Has \d+ point\(s\) of fixed Fervor Rating$/i;
@@ -2145,6 +2185,9 @@ export function refineCoverage(status, text, planner = context, baseForClause = 
     const cooldown = /^Cooldown/i.test(mobilityShare[2]), recipe = cooldown ? "256691184" : "970091904";
     return planner.skillHits.some((hit) => hit.modeled && (cooldown ? hit.rate?.cooldownSeconds > 0 && (hit.rate?.cooldownSources || []).some((line) => String(line.text || "").includes(recipe)) : (hit.rate?.castSpeedSources || []).some((line) => String(line.text || "").includes(recipe)))) ? "In calc" : "No DPS effect";
   }
+  // "+X% [additional] Cooldown Recovery Speed for Mobility Skills" (records 101010055 / 577532; src/mobility-cooldown.js): In calc where a modeled Mobility
+  // skill's cooldown takes it, else No DPS effect.
+  if (planner?.skillHits && MOBILITY_COOLDOWN_LINE.test(normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim())) return planner.skillHits.some((hit) => hit.modeled && hit.rate?.cooldownSeconds > 0 && (hit.rate?.cooldownSources || []).some((line) => MOBILITY_COOLDOWN_LINE.test(normalizePercentageText(String(line.text || "")).replace(/\s+/g, " ").trim()))) ? "In calc" : "No DPS effect";
   // Magmaskull's "Affliction gains an additional effect: +X% additional Hit Fire Damage taken, up to +Y%" (game recipe 16021013; src/affliction-fire-hits.js,
   // 2026-10-28): In calc where a modeled skill hit takes it, else Inactive (no Affliction on the dummy, or no Fire hit).
   if (planner?.afflictionFireHits && MAGMASKULL_AFFLICTION_FIRE_LINE.test(normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim())) {

@@ -9,6 +9,7 @@
 //   chunk8Max        additional Max Damage (src/skill-hit-model.js)
 // Every other rule is a census family (conditionalAdditional, censusCrit, censusSpeed) settled in resolveChunk8Condition.
 import { DISTANT_STANDING_METERS } from "./dummy-target.js";
+import { refreshLayerStats } from "./blessing-layers.js";
 import { resolveMark } from "./mark-effect.js";
 import { enemyBuffSet, ownCombatHeld } from "./unit-buff-set.js";
 import { summonMinionRows } from "./summon-support-minion.js";
@@ -19,7 +20,16 @@ const round = (value) => Math.round(value * 10000) / 10000;
 const rule = (family, pattern, build) => ({ family, pattern, build: (m, text) => ({ ...build(m, text), census: true, chunk8: true }) });
 const own = (family, pattern, build) => ({ family, pattern, build: (m, text) => ({ ...build(m, text), chunk8Own: true }) });
 
+// Vigilance (Vigilant Guard; config_char_buff 11940; buff effects census item 9, 2026-12-13). Record 313463680 holds the buff while a Shield is held (tag
+// 5000611, no duration). Its affix 715417536 [10, 1.5, 15]: l0 = GetMaxMin(0, (GetAttr(4800) + GetAttr(4801)) ÷ 10 × 1.5, 15), attr 5719 mod 4 = l0 ×
+// GetEffectScale on "this skill" (tag 5000002, no Hit tag): one additional factor on the supported skill's hits, damage over time and ailments. The chances are
+// the plain GetAttr, uncapped, and linear (no GetFloorInt), as Wield My Sword reads them. The support's second clause (115102648: trigger 1000040, taking damage,
+// an 8 s buff of attr 3401 mod 3 on the Vigilance tag 5200085 and this skill) scales it past the 15%.
+export const VIGILANCE = Object.freeze({ buff: 11940, per: 10, percent: 1.5, cap: 15 });
+const VIGILANCE_EFFECT = /^\+?(\d+(?:\.\d+)?)% Vigilance Effect gained by the supported skill if damage was taken in the last (\d+(?:\.\d+)?) ?s$/i;
 export const CHUNK8_SUPPORT_RULES = [
+  rule("conditionalAdditional", /^Gains Vigilance while holding a Shield$/i, () => ({ value: VIGILANCE.cap, condition: "vigilance", recipe: 313463680 })),
+  rule("conditionalAdditional", VIGILANCE_EFFECT, (m) => ({ value: 0, effectPercent: num(m[1]), condition: "vigilanceEffect", recipe: 115102648 })),
   // Tangle Surge (recipe 483047712: node 119 from stat 90, activated Tangles, per 1 → attr 57191 additional, this skill, one term).
   rule("conditionalAdditional", new RegExp(`^${N}% additional damage for the supported skill for each active Tangle$`, "i"), (m) => ({ value: num(m[1]), condition: "activeTangles", recipe: 483047712 })),
   // Honed Edge (recipe 388115392: node 119 from stat 73, the weapon's base damage, per P1 → attr 48021 increased, this skill and the Two-Handed
@@ -212,6 +222,16 @@ export function resolveChunk8Condition(clause, full, siblings = [], setupKey = n
       if (!(count > 0)) return off("no activated Tangle: the build has no Tangle attached to the dummy");
       return on(`${count} activated Tangle${count === 1 ? "" : "s"} (src/tangle-model.js) × ${clause.value}%, one term (${recipe})`, { appliedValue: round(clause.value * count) });
     }
+    case "vigilance": {
+      if (!state.shieldHeld) return off("no Shield held");
+      const block = state.blockRaw || {}, total = Math.max(0, (Number(block.attack) || 0) + (Number(block.spell) || 0)), base = Math.min(VIGILANCE.cap, total / VIGILANCE.per * VIGILANCE.percent);
+      if (!(base > 0)) return off("a Shield held, but no Block Chance");
+      const effect = state.damageTakenRecently !== false ? siblings.reduce((sum, text) => sum + (Number(String(text).trim().match(VIGILANCE_EFFECT)?.[1]) || 0), 0) : 0;
+      return on(`a Shield held: ${round(block.attack || 0)}% Attack + ${round(block.spell || 0)}% Spell Block Chance ÷ ${VIGILANCE.per} × ${VIGILANCE.percent}%, up to +${VIGILANCE.cap}%: +${round(base)}%${effect ? ` × (1 + ${round(effect)}% Vigilance Effect, damage taken in the last 8 s: best case, "Hit or blocked recently")` : ""} (${recipe}: buff 11940, affix 715417536)`, { appliedValue: round(base * (1 + effect / 100)), provisional: effect > 0 });
+    }
+    case "vigilanceEffect":
+      if (!state.shieldHeld || !((Number(state.blockRaw?.attack) || 0) + (Number(state.blockRaw?.spell) || 0) > 0)) return off(state.shieldHeld ? "a Shield held, but no Block Chance, so no Vigilance to scale" : "no Shield held, so no Vigilance");
+      return state.damageTakenRecently !== false ? on(`read on the Vigilance the support gives (best case: damage taken in the last 8 s, the "Hit or blocked recently" switch; ${recipe})`, { provisional: true }) : off("Hit or blocked recently is off: no damage taken in the last 8 s");
     case "honedEdge": {
       if (!state.twoHanded) return off("no Two-Handed Weapon held");
       const base = Math.max(0, Number(state.weaponBaseDamage) || 0);
@@ -238,8 +258,8 @@ export function resolveChunk8Condition(clause, full, siblings = [], setupKey = n
     case "explosionDebuff": {
       if (!hits) return off("the supported skill deals no hits");
       const uses = usesOf(state, setupKey);
-      const stacks = uses == null ? clause.cap : Math.min(clause.cap, uses * clause.seconds);
-      return stacks > 0 ? on(`${round(stacks)} debuff stacks on the dummy (one per explosion, ${clause.seconds} s each, up to ${clause.cap}): +${clause.value}% × stacks on the explosion's hits (${recipe}, 194006160; each stack its own timer, provisional)`, { componentParts: [{ component: clause.component, value: round(clause.value * stacks) }], provisional: true }) : off("the supported skill is not used");
+      const stacks = uses == null ? clause.cap : uses > 0 ? refreshLayerStats([{ intervalSeconds: 1 / uses }], clause.seconds, clause.cap).mean : 0;
+      return stacks > 0 ? on(`${round(stacks)} debuff stacks on the dummy (one per explosion, each renewing them all for ${clause.seconds} s: buff 11030's refresh rule 1; up to ${clause.cap}): +${clause.value}% × stacks on the explosion's hits (${recipe}, 194006160; provisional)`, { componentParts: [{ component: clause.component, value: round(clause.value * stacks) }], provisional: true }) : off("the supported skill is not used");
     }
     case "perSplitQuantity": {
       const quantity = Number(state.splitQuantityBuild) || 0;

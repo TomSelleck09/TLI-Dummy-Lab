@@ -235,6 +235,24 @@ export function moduleAffixReading(record, context = {}) {
       reading.parts.push(part(record.text[0], "In calc", `game affix ${record.affix}: attr 6007 additional on this module's Minions`), part(record.text[1], "In calc", "your Cooldown Recovery Speed (Injury Buffer: no DPS effect)"));
       break;
     }
+    case 2042: {
+      // Source Code: Condensation (record 12435317): row 1 gives the summoner (target 4) buff 11640 (field 2007015 +30) while the Minion is out; its other
+      // rows write the Minions' own field 2007015 -10 and add yours (node 126), as the Frost Magus summon's 11905909 does (moduleFrostbiteShare below).
+      const rating = buffValue(record, 13154149);
+      if (rating) player(`+${rating} to Max Frostbite Rating`, record.buffs[0].buff);
+      reading.parts.push(part(record.text[0], "In calc", `game affix ${record.affix}: a Frostbite these Minions inflict (Elemental Protocol's) takes your Frostbite Rating`), part(record.text[1], "In calc", `game buff ${record.buffs[0]?.buff} on you: field 2007015 +${rating}`));
+      if (!context.inflictsFrostbite) reading.parts[0] = part(record.text[0], "Inactive", "this module's Minions inflict no Frostbite (only Elemental Protocol gives a module the chance)");
+      break;
+    }
+    case 2044: {
+      // Source Code: Power Surge (record 5641341): row 2 runs on the Minion behind node 610 (the distance it moved, data type 10000100, in the last 4 s
+      // is 10 m or more) and puts buff 11670 (affix 919705: attr 5108 mod 4) on its allies and itself for 4 s. The Minions' own +500% Movement Speed
+      // is row 3. Best case: they reposition with you (the "Moved recently" switch, src/line-conditions.js movedRecently).
+      const value = buffValue(record, 919705), gate = "if this module's Minions have recently moved more than 10 m";
+      if (value) { player(`+${value}% additional Lightning Damage ${gate}`, record.buffs[0].buff); reading.allMinions.push({ text: `+${value}% additional Lightning Damage for Minions ${gate}`, buff: record.buffs[0].buff }); }
+      reading.parts.push(part(record.text[0], "No DPS effect", "Movement Speed"), part(record.text[1], "In calc", `game buff ${record.buffs[0]?.buff} on you and allies while these Minions moved 10 m in the last 4 s (best case, the "Moved recently" switch; provisional)`, { provisional: true }));
+      break;
+    }
     case 2043: case 2045:
       reading.parts.push(part(record.text[0], "Not on dummy", "the training dummy is never defeated"));
       break;
@@ -288,6 +306,12 @@ export function moduleMinionContext(profile) {
   return { types: [...new Set(skills.map((skill) => skill.type).filter(Boolean))], baseTypes: [...new Set(skills.map((skill) => skill.baseType).filter(Boolean))], tags: [...new Set(skills.flatMap((skill) => skill.tags || []))], cooldownBound: skills.length > 0 && skills.every((skill) => (skill.timing?.cooldown || 0) > 0) };
 }
 
+/** Source Code: Condensation's "+N Max Frostbite Rating for these Minions per +M of yours" as src/minion-frostbite.js summonFrostbiteShare's shape, or null. */
+export function moduleFrostbiteShare(setups = []) {
+  for (const setup of setups) for (const record of setup?.moduleAffixes || []) if (record?.link === 2042) return { per: record.values[0], value: record.values[1], source: `${setup.name}: ${record.name} (game affix ${record.affix}: the Minion's field 2007015 -10, then node 126 adds yours)` };
+  return null;
+}
+
 export const ELEMENTAL_PROTOCOL_LINK = 2027;
 const ELEMENTAL_PROTOCOL_AILMENTS = Object.freeze(["Ignite", "Frostbite", "Numbed"]);
 /**
@@ -321,7 +345,8 @@ export function resolveModuleProtocols({ setups = [], isActive = () => true, pro
     const records = setup.moduleAffixes || [];
     if (!records.length) continue;
     const active = setup.enabled !== false && isActive(setup);
-    const context = { ...moduleMinionContext(profileOf(setup)), boardAuras };
+    const base = moduleMinionContext(profileOf(setup));
+    const context = { ...base, boardAuras, inflictsFrostbite: records.some((record) => record.link === ELEMENTAL_PROTOCOL_LINK) && (base.baseTypes.includes("Physical") || base.types.includes("Physical")) };
     const affixes = records.map((record) => {
       const reading = moduleAffixReading(record, context);
       const parts = active ? reading.parts : reading.parts.map((entry) => ({ ...entry, status: "Inactive", reason: "the module is not on the skill board, switched off or its Minion is not modeled" }));

@@ -62,9 +62,7 @@ export function handledElsewhere(text) {
   // The crit model reads "For every 1% Fire Resistance, +X% Critical Strike Damage, up to +Y%" (src/scorching-beam-critical.js
   // perFireResistance); the other per-resistance lines resolve here (legendary audit batch 1, key perResistance).
   if (/^For every 1 ?% Fire Resistance, \+[\d.]+ ?% Critical Strike Damage, up to \+[\d.]+ ?%$/i.test(text)) return true;
-  // The block model reads "+X% damage / Critical Strike Rating if you have Blocked recently" (src/block-model.js); other bodies
-  // with that condition resolve here (legendary audit batch 1, 2026-10-22).
-  if (/^\+[\d.]+\s*%\s+(?:damage|Critical Strike Rating) if you have Blocked recently$|Affliction.*(?:at|on) Full Life\.?$|with Max Affliction/i.test(text)) return true;
+  if (/Affliction.*(?:at|on) Full Life\.?$|with Max Affliction/i.test(text)) return true;
   return false;
 }
 

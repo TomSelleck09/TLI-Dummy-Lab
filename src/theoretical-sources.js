@@ -1,4 +1,4 @@
-import { wholePercentRoll } from "./whole-percent-roll.js";
+import { cursedChanceRoll, wholePercentRoll } from "./whole-percent-roll.js";
 import { firesAllureDurationSources } from "./fires-allure.js";
 import { blessingRecoverySources } from "./blessing-gear-effects.js";
 import { normalizePercentageText } from "./percentage-text.js";
@@ -41,7 +41,7 @@ export function slateAdditionalFireLines(talentSlate, total = talentSlate?.candi
 // `recipeLists` in the result holds each list as built (before the hook), which the patch is computed from.
 export const BARD_IGNITE_SOURCE = "Selena: Bard state (Channeled Ignite)";
 
-export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = null, blurEffects, blessings = { damageSources: [] }, block = { damageSources: [] }, coreTalents = { lines: [] }, enemyOnTideDamageTakenPercent = 20, tideEffectFactor = 1, waveAriaPercent = 16, idyllPerStackPercent = 1.6, heroMemories = { lines: [], totals: {} }, main, setups = [], activeNames, talentSlate, equipment, pact, pactState = {}, aura, igniteLimit, combat, conditions, heroId = "selena-sing-with-the-tide", useEffectiveSupportLevels = false, reapingApplicationAttemptsPerSecond, extraSources = {}, ledgerHook = null }) {
+export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = null, blurEffects, blessings = { damageSources: [] }, coreTalents = { lines: [] }, enemyOnTideDamageTakenPercent = 20, tideEffectFactor = 1, waveAriaPercent = 16, idyllPerStackPercent = 1.6, heroMemories = { lines: [], totals: {} }, main, setups = [], activeNames, talentSlate, equipment, pact, pactState = {}, aura, igniteLimit, combat, conditions, heroId = "selena-sing-with-the-tide", useEffectiveSupportLevels = false, reapingApplicationAttemptsPerSecond, extraSources = {}, ledgerHook = null }) {
   const recipeLists = {};
   const hook = (key, list) => { recipeLists[key] = list; return ledgerHook ? ledgerHook(key, list) : list; };
   const hookInPlace = (key, list) => { const next = hook(key, [...list]); list.splice(0, list.length, ...next); return list; };
@@ -130,7 +130,6 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
   // Spell-scoped Blessing lines (`skillTags`, e.g. Bunch) are hit-only: never Ignite (Spell Damage never reaches ailments).
   additionalSources.push(...blessings.damageSources.filter(line => !line.skillTags).map(line => entry(line.source, line.value, "Additional damage", "Maximum stacks with verified gain condition", line.text ? { text: line.text } : undefined)));
   increasedSources.push(...(blessings.increasedSources || []).map(line => entry(line.source, line.value, "Increased damage", "Maximum stacks with verified gain condition", { text: line.text })));
-  increasedSources.push(...block.damageSources.map(line => entry(line.source + ": Blocked recently", line.value, "Increased damage", "conditional")));
   // Stealth Stab's after-end damage beside Blur active (src/blur-effects.js `blurLoss`, user decision 2026-12-07) is not a Blur-held line: the
   // loop's Blur readers (src/trigger-bus.js) leave it alone.
   for (const line of blurEffects?.damageSources || []) (line.additional ? additionalSources : increasedSources).push(entry(line.source, line.value, line.additional ? "Additional damage" : "Increased damage", line.blurLoss ? "Blur lost and held again" : "Configured Blur state"));
@@ -331,6 +330,10 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
   const additionalDurationFactor = durationSources.filter((item) => item.category === "Additional Ignite duration")
     .reduce((factor, item) => factor * Math.max(0, 1 + item.value / 100), 1);
   const durationSeconds = Math.max(0, 4 * Math.max(0, 1 + increasedDurationPercent / 100) * additionalDurationFactor);
+  // Scorch on the dummy adds its chance to be Ignited to the roll (src/curse-model.js curseAilmentChances), beside your own and the not-Ignited chance.
+  const ownChancePercent = chanceSources.reduce((sum, item) => sum + item.value, 0), freshChancePercent = ownChancePercent + notIgnitedChanceSources.reduce((sum, item) => sum + item.value, 0);
+  const cursedRoll = extraSources.igniteBlocked ? null : cursedChanceRoll(ownChancePercent, curses.ailmentChance?.ignite), cursedFresh = cursedRoll && cursedChanceRoll(freshChancePercent, curses.ailmentChance.ignite);
+  const cursedChance = cursedRoll ? { ...cursedRoll, onFresh: cursedFresh.on, offFresh: cursedFresh.off } : null;
   const commonInput = {
     baseIgniteDamage: { min: enabled ? baseRange.min : 0, max: enabled ? baseRange.max : 0 },
     addedDamageEffectivenessPercent: main?.databaseLevel20?.addedDamageEffectivenessPercent || 41,
@@ -346,11 +349,11 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
     // A build-wide "Cannot inflict Ignite" (gear, kismet; residual batch) stops every application (src/ailment-applications.js).
     // The whole-percent roll (src/whole-percent-roll.js; game code 0x141da832d): 91.89% acts as 91%. The real figure stays in
     // totals.shownApplicationChancePercent for the stat sheet; Fiery Fantasy and "for every +X% chance" lines read the raw sum above.
-    applicationChancePercent: extraSources.igniteBlocked ? 0 : wholePercentRoll(chanceSources.reduce((sum, item) => sum + item.value, 0)),
+    applicationChancePercent: extraSources.igniteBlocked ? 0 : cursedRoll ? cursedRoll.percent : wholePercentRoll(ownChancePercent),
     maximumActiveStacks: igniteLimit
   };
-  const shownApplicationChancePercent = extraSources.igniteBlocked ? 0 : Math.min(100, Math.max(0, chanceSources.reduce((sum, item) => sum + item.value, 0)));
-  const notIgnitedApplicationChancePercent = extraSources.igniteBlocked ? 0 : wholePercentRoll(chanceSources.reduce((sum, item) => sum + item.value, 0) + notIgnitedChanceSources.reduce((sum, item) => sum + item.value, 0));
+  const shownApplicationChancePercent = extraSources.igniteBlocked ? 0 : Math.min(100, Math.max(0, ownChancePercent));
+  const notIgnitedApplicationChancePercent = extraSources.igniteBlocked ? 0 : cursedFresh ? cursedFresh.percent : wholePercentRoll(freshChancePercent);
   const calculation = calculateTheoreticalIgnite({ ...commonInput, afflictionRating: 0, targetResistancePercent: 0, penetrationPercents: [] });
   const totalAfflictionEffectPercent = afflictionEffectSources.reduce((sum, item) => sum + item.value, 0);
   const gearAfflictionFromEffect = value(gear, "afflictionPerSecondPerAfflictionEffectPercent", "ratio") * totalAfflictionEffectPercent;
@@ -508,7 +511,7 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
       landedPerSecond,
       durationSeconds: input.durationSeconds,
       applicationChancePercent: input.applicationChancePercent,
-      notIgnitedApplicationChancePercent,
+      notIgnitedApplicationChancePercent, ...(cursedChance ? { cursedChance } : {}),
       maxAffliction,
       confidence: "experimental strongest-active-Ignite expectation; damage rolls again at each tick"
     };
@@ -537,7 +540,7 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
       // The Reaps' basis (activeDotDps): the held stacks, with no expiry-tick remainder.
       dpsRange: { min: reapBasisDps, max: reapBasisDps },
       applicationChancePercent: input.applicationChancePercent,
-      notIgnitedApplicationChancePercent,
+      notIgnitedApplicationChancePercent, ...(cursedChance ? { cursedChance } : {}),
       maxAffliction,
       applicationAttempts,
       ...(held ? { landedPerSecond: held.landed } : {}),

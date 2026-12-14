@@ -36,6 +36,7 @@
 // Thresholds: Low Life at most 35% of Max Life (manual 1000010125), Full Life at least 95% (manual 1000010126; the user-confirmed rule:
 // sealed Life counts against it).
 
+import { scheduleLevelAt } from "./timed-effects.js";
 import { lifeRegainIntervalSeconds } from "./regain-model.js";
 import { fixedIntervalSeconds } from "./frame-snapping.js";
 
@@ -86,17 +87,43 @@ const lineTexts = (modifierTexts) => modifierTexts.filter((line) => line.origin 
 /**
  * The build's Life Regain for the balance from the character-stat totals (`stats`: lifeRegain, lifeRegainInterval,
  * energyShieldRegainInterval, game:regainToRestorationOverTime) and its label lines; null without Life Regain. `sources` names the lines.
+ * `extraRegainPercent` / `intervalFactor`: what a recovery buff held at the frame adds (lifeBalanceBuffs below).
  */
-export function lifeBalanceRegainFromBuild({ modifierTexts = [], stats = {}, restorationSeconds = RESTORATION_SECONDS } = {}) {
+export function lifeBalanceRegainFromBuild({ modifierTexts = [], stats = {}, restorationSeconds = RESTORATION_SECONDS, extraRegainPercent = 0, intervalFactor = 1 } = {}) {
   const texts = lineTexts(modifierTexts);
   const find = (pattern) => texts.filter((item) => pattern.test(item.text));
   const doubled = find(DOUBLE_LIFE_REGAIN), noHit = find(NO_HIT_LIFE_REGAIN), gates = find(LIFE_REGAIN_GATE);
   const interval = lifeRegainIntervalSeconds({ lifeIntervalStat: stats.lifeRegainInterval, shieldIntervalStat: stats.energyShieldRegainInterval, modifierTexts });
   const gateBelowPercent = gates.length ? Math.min(...gates.map((item) => Number(item.text.match(LIFE_REGAIN_GATE)[1]))) : null;
-  const regain = lifeBalanceRegain({ regainPercent: Number(stats.lifeRegain?.value) || 0, doubled: doubled.length > 0, intervalSeconds: interval.seconds, noHit: noHit.length > 0, gateBelowPercent,
+  const regain = lifeBalanceRegain({ regainPercent: (Number(stats.lifeRegain?.value) || 0) + extraRegainPercent, doubled: doubled.length > 0, intervalSeconds: interval.seconds * intervalFactor, noHit: noHit.length > 0, gateBelowPercent,
     toRestorationPercent: Number(stats["game:regainToRestorationOverTime"]?.value) || 0, restorationSeconds });
   if (!regain) return null;
   return { ...regain, sources: { doubled: doubled.map((item) => item.source), noHit: noHit.map((item) => item.source), gate: gates.map((item) => item.source), shieldInterval: interval.shield } };
+}
+
+// Buffs on you that change the recovery or drain Life while they last (buff effects census item 18, 2026-12-13), each { source, text, heldAt(seconds),
+// regainPercent, intervalFactor, regenerationPercent, drainPercent }:
+//   - the follower's (src/follower-model.js followerRecoveryBuffs, on its ring's cast times): Resurrection Warcry (buff 12060: 8666277 field 2010220 Life
+//     Regain +12, 10429621 attribute 1320 mod 4 −12%), Life Tonic (12120: 101010431 attribute 1004 +3% of Max Life a second);
+//   - Origin of Ice on a Summon Frost Magus (buff 10610: 101010433 attribute 1004, its level map × the Origin effect), held;
+//   - Burst of Anger's own second buff (10251: 400494400, every 0.09 s (gate 206, 3 frames) node 103 takes 2 ÷ 1000 of Max Life and Max Energy Shield, so
+//     2% of Max Life a second), a loss and not Life consumed (node 103, not the consume node 122).
+// Prayer's buff (10560, 481887) is not one: its Split 451765 adds it to units found by the tag 6000320 Synthetic Troop, not to you.
+const BURST_OF_ANGER_DRAIN_PERCENT = 2;
+export function lifeBalanceBuffs({ follower = [], origins = [], empowers = [] } = {}) {
+  const held = () => true;
+  const out = [...follower];
+  for (const origin of origins.filter((item) => item.magus === "Frost")) {
+    // (its text at the summon's level reads the record's level map: src/origin-of-spirit-magus.js originTextAt)
+    const percent = (Number(String(origin.originText || "").match(/restoring ([\d.]+)% of Max Life/i)?.[1]) || 0) * (origin.effectFactor ?? 1);
+    if (percent > 0) out.push({ source: `Origin of Ice (Lv.${origin.level})`, text: `+${round(percent)}% of Max Life a second`, regenerationPercent: percent, heldAt: held, uptime: 1 });
+  }
+  const burst = empowers.filter((entry) => entry.skill === "Burst of Anger" && entry.active !== false && entry.uptime > 0).sort((a, b) => b.uptime - a.uptime)[0];
+  if (burst) {
+    const schedule = burst.uptime < 1 ? (burst.timed || []).find((part) => part.schedule)?.schedule ?? null : null;
+    out.push({ source: "Burst of Anger", text: `loses ${BURST_OF_ANGER_DRAIN_PERCENT}% of Max Life a second`, drainPercent: BURST_OF_ANGER_DRAIN_PERCENT * (schedule ? 1 : burst.uptime), uptime: burst.uptime, heldAt: schedule ? (time) => scheduleLevelAt(schedule, time) > 0 : held });
+  }
+  return out;
 }
 
 // Losses of current Life the balance takes beside the consumes (each a loss stream, not a use):
@@ -140,8 +167,10 @@ export function lifeLossStreams({ modifierTexts = [], ownAilments = [], hasFervo
  * @param {object|null} p.regain lifeBalanceRegain(...)
  * @param {number} p.hitsPerSecond the build's hits per second (a Regain without label 3010233 waits for a frame with a hit)
  * @param {number} p.regenerationPerSecond Life Regeneration per second (absolute Life)
+ * @param {object[]} p.buffs lifeBalanceBuffs(...): each held or not at a frame; `regainWith({ regainPercent, intervalFactor })` gives the Regain with the held
+ *   ones' parts, `regenerationSpeed` the Life Regeneration Speed their regeneration takes
  */
-export function settleLifeBalance({ maxLife = 0, unsealedPercent = 100, streams = [], fixedLifePerSecond = 0, regain = null, hitsPerSecond = 0, regenerationPerSecond = 0, notFullRegenerationPerSecond = 0, seconds = 60, warmupSeconds = 4, lowLifePercent = LOW_LIFE_AT_MOST_PERCENT, fullLifePercent = FULL_LIFE_AT_LEAST_PERCENT } = {}) {
+export function settleLifeBalance({ maxLife = 0, unsealedPercent = 100, streams = [], fixedLifePerSecond = 0, regain = null, hitsPerSecond = 0, regenerationPerSecond = 0, notFullRegenerationPerSecond = 0, buffs = [], regainWith = null, regenerationSpeed = 1, seconds = 60, warmupSeconds = 4, lowLifePercent = LOW_LIFE_AT_MOST_PERCENT, fullLifePercent = FULL_LIFE_AT_LEAST_PERCENT } = {}) {
   const max = Math.max(0, Number(maxLife) || 0);
   const live = streams.filter((stream) => stream.percentOfCurrent > 0 && stream.eventsPerSecond > 0);
   if (!(max > 0) || !live.length) return { settled: false, reason: !(max > 0) ? "no Max Life" : "no consume of current Life" };
@@ -160,6 +189,18 @@ export function settleLifeBalance({ maxLife = 0, unsealedPercent = 100, streams 
   const regenNotFull = Math.max(0, Number(notFullRegenerationPerSecond) || 0) / max * dt;
   const fixed = Math.max(0, Number(fixedLifePerSecond) || 0) / max * dt;
   let life = cap, timer = 0;
+  // The recovery buffs' state at a frame: the Regain with the held ones' parts (one object per set of held buffs), their regeneration and their drain.
+  const states = new Map();
+  const baseRegain = regain;
+  const stateAt = (frame) => {
+    const on = buffs.filter((buff) => buff.heldAt(frame * dt)), key = on.map((buff) => buffs.indexOf(buff)).join();
+    if (!states.has(key)) {
+      const add = (name) => on.reduce((sum, buff) => sum + (Number(buff[name]) || 0), 0);
+      const regainPercent = add("regainPercent"), intervalFactor = on.reduce((product, buff) => product * (buff.intervalFactor ?? 1), 1);
+      states.set(key, { regain: (regainPercent || intervalFactor !== 1) && regainWith ? regainWith({ regainPercent, intervalFactor }) : baseRegain, regen: add("regenerationPercent") / 100 * regenerationSpeed * dt, drain: add("drainPercent") / 100 * dt });
+    }
+    return states.get(key);
+  };
   let restorations = [];
   const stats = { frames: 0, timeLife: 0, uses: 0, useLife: 0, low: 0, notFull: 0, below50: 0, consumedLife: 0, consumedPercentRate: 0, lossLife: 0, regains: 0, regained: 0, restored: 0, regenerated: 0, min: Infinity, max: -Infinity };
   for (let frame = 0; frame < frames; frame += 1) {
@@ -180,6 +221,7 @@ export function settleLifeBalance({ maxLife = 0, unsealedPercent = 100, streams 
     hitStream.acc -= hits;
     // Regain (the resource update, before the net): the timer counts down a frame; out, missing against the cap, field not zeroed.
     let gain = 0;
+    const state = buffs.length ? stateAt(frame) : null, regain = state ? state.regain : baseRegain;
     timer -= 1;
     if (regain && timer <= 0 && (regain.noHit || hits > 0) && life < cap - EPS && (regain.gateBelowFraction === null || life < regain.gateBelowFraction - EPS)) {
       const amount = regain.amountFraction * (1 - life);
@@ -191,11 +233,11 @@ export function settleLifeBalance({ maxLife = 0, unsealedPercent = 100, streams 
     }
     for (const entry of restorations) { const part = Math.min(entry.left, entry.perFrame); entry.left -= part; gain += part; if (counting) stats.restored += part; }
     restorations = restorations.filter((entry) => entry.left > EPS);
-    const regenerated = regen + (life < 1 - EPS ? regenNotFull : 0);
+    const regenerated = regen + (life < 1 - EPS ? regenNotFull : 0) + (state?.regen || 0);
     gain += regenerated;
     if (counting) stats.regenerated += regenerated;
     // Consumes and losses read the frame's current Life; the pending loss leaves 1 Life.
-    const wanted = (consumeShare + lossShare) * life + fixed;
+    const wanted = (consumeShare + lossShare) * life + fixed + (state?.drain || 0);
     const loss = Math.max(0, Math.min(wanted, life - minimum));
     const consumedPart = wanted > 0 ? loss * (consumeShare * life + fixed) / wanted : 0;
     if (counting) {
@@ -229,6 +271,7 @@ export function settleLifeBalance({ maxLife = 0, unsealedPercent = 100, streams 
     usesPerSecond: round(stats.uses / time),
     streams: live.map((stream) => ({ source: stream.source, percentOfCurrent: round(stream.percentOfCurrent), eventsPerSecond: round(stream.eventsPerSecond), consumed: stream.consumed !== false })),
     fixedLifePerSecond: round(Math.max(0, Number(fixedLifePerSecond) || 0)), regain, hitsPerSecond: round(hitStream.rate), regenerationPerSecond: round(Math.max(0, Number(regenerationPerSecond) || 0) + Math.max(0, Number(notFullRegenerationPerSecond) || 0)),
+    ...(buffs.length ? { buffs: buffs.map((buff) => ({ source: buff.source, text: buff.text, uptime: round(buff.uptime ?? 1) })) } : {}),
     seconds: round(frames * dt), warmupSeconds: round(warm * dt), frameSeconds: dt
   };
   result.text = lifeBalanceText(result);
@@ -242,5 +285,5 @@ export function lifeBalanceText(balance) {
   const regainText = !regain ? "no Life Regain" : `Life Regain ${regain.cappedPercent}%${regain.doubled ? " × 2" : ""} of missing Life every ${regain.intervalFrames} frame(s) (${regain.intervalSeconds} s)${regain.noHit ? " without a hit" : " on a hit"}${regain.gateBelowFraction !== null ? ` while Life is under ${round(regain.gateBelowFraction * 100)}%` : ""}${regain.toRestorationShare ? `, ${round(regain.toRestorationShare * 100)}% of it as Restoration Over Time` : ""}`;
   const consumes = balance.streams.filter((stream) => stream.consumed).map((stream) => `${stream.source} ${stream.percentOfCurrent}% × ${stream.eventsPerSecond}/s`).join(", ");
   const losses = balance.streams.filter((stream) => !stream.consumed).map((stream) => `${stream.source} ${stream.percentOfCurrent}% × ${stream.eventsPerSecond}/s`).join(", ");
-  return `current Life settles at ${balance.useWeightedLifePercent}% of Max Life at your uses (${balance.meanLifePercent}% on average, ${balance.minLifePercent}–${balance.maxLifePercent}%; the consumes read ${balance.consumeWeightedLifePercent}%): consumes of current Life ${consumes}${losses ? `; losses ${losses}` : ""}${balance.fixedLifePerSecond ? `; ${balance.fixedLifePerSecond} Life/s of Life costs` : ""}; against ${regainText}${balance.regenerationPerSecond ? ` and ${balance.regenerationPerSecond} Life/s of Regeneration` : ""} (30 Hz frames, SS14 client order)`;
+  return `current Life settles at ${balance.useWeightedLifePercent}% of Max Life at your uses (${balance.meanLifePercent}% on average, ${balance.minLifePercent}–${balance.maxLifePercent}%; the consumes read ${balance.consumeWeightedLifePercent}%): consumes of current Life ${consumes}${losses ? `; losses ${losses}` : ""}${balance.fixedLifePerSecond ? `; ${balance.fixedLifePerSecond} Life/s of Life costs` : ""}; against ${regainText}${balance.regenerationPerSecond ? ` and ${balance.regenerationPerSecond} Life/s of Regeneration` : ""} (30 Hz frames, SS14 client order)${balance.buffs?.length ? `; ${balance.buffs.map((buff) => `${buff.source}: ${buff.text}${buff.uptime < 1 ? ` (${round(buff.uptime * 100)}% of the time)` : ""}`).join("; ")}` : ""}`;
 }

@@ -350,11 +350,11 @@ function splitPathValue(world, path) {
 /** Stacks of a buff on this tick (0 when it is not active). */
 export const buffStacks = (world, key) => world.buffs.get(key)?.stacks || 0;
 
-// Layered buffs (the Blessings; user decision 2026-11-04, research/oq-blessing-refresh-2026-11-04.md, SS14 client): every gain adds layers with
-// their own full duration (the layer add 0x141d02810) and refreshes nothing; the layer timer pass (0x141d15bc0) counts each layer down on its own
+// Layered buffs (refresh rule 0: a skill's own Skill Area buff 10060, a Terrain of Malice curse's areas, Collapse's fissures): every gain adds layers
+// with their own full duration (the layer add 0x141d02810) and renews nothing; the layer timer pass (0x141d15bc0) counts each layer down on its own
 // and removes it on its own expiry tick (the buffExpiryFrame rule); at the cap the subtype-2 strategy (0x141d01450) removes the oldest layer, then
 // adds the new one. The stacks are the live layers. A layer carries an amount, so an expected gain (a share of a stack) is a share of a layer.
-// A consumption (node 623) takes the oldest layers first (provisional: which layers node 623 takes is not traced; blessing-layer-timers).
+// Refresh-all buffs (refresh rule 1: the Blessings; research/blessing-refresh-recheck-2026-12-13.md, SS14 client, proven) are refreshBuff below.
 const LAYER_EPS = 1e-12;
 // The sum of the layers, a whole count kept whole (shares of a layer would leave 3.9999999999999996 for 4).
 const layerTotal = (layers) => { const sum = layers.reduce((total, layer) => total + layer.amount, 0); const whole = Math.round(sum); return Math.abs(sum - whole) < 1e-9 ? whole : sum; };
@@ -365,9 +365,9 @@ function takeOldest(layers, amount) {
     if (oldest.amount <= rest + LAYER_EPS) { rest -= oldest.amount; layers.shift(); } else { oldest.amount -= rest; rest = 0; }
   }
 }
-function layeredEntry(layers, startFrame) {
+function layeredEntry(layers, startFrame, refresh = false) {
   const live = layers.filter((layer) => layer.amount > LAYER_EPS);
-  return { stacks: layerTotal(live), layers: live, startFrame, expiryFrame: live.reduce((top, layer) => Math.max(top, layer.expiryFrame), 0) };
+  return { stacks: layerTotal(live), layers: live, startFrame, expiryFrame: live.reduce((top, layer) => Math.max(top, layer.expiryFrame), 0), ...(refresh ? { refresh: true } : {}) };
 }
 /** A layered gain: `amount` new layers ending on `expiryFrame`, the oldest removed first at the cap. Returns the entry (null when capped at 0). */
 export function addBuffLayers(entry, { amount, expiryFrame, maxStacks = 1, frame = 0 }) {
@@ -379,9 +379,31 @@ export function addBuffLayers(entry, { amount, expiryFrame, maxStacks = 1, frame
   layers.push({ expiryFrame, amount: add });
   return layeredEntry(layers, entry?.startFrame ?? frame);
 }
-/** A buff held at engagement: plain (one count, one expiry), or layered ({ layered, layers: [{ seconds, stacks }] }, else all `stacks` ending at `seconds`). */
+/**
+ * A gain of a refresh-all buff (src/blessing-layers.js refreshGain on whole frames): `amount` stacks more, up to the cap, every stack held lasting until
+ * `expiryFrame`. What ran out by this frame is gone first (a gap as long as the duration is too late). `share` is the probability of the gain (a
+ * Reap that fired in part): only that share of what is held is renewed, so the entry keeps its expected stacks by expiry frame (one layer after a
+ * certain gain). Stacks held for the fight (an expiry at Infinity) stay so.
+ */
+export function refreshBuff(entry, { amount, expiryFrame, maxStacks = 1, frame = 0, share = 1 }) {
+  const held = (entry ? entry.layers ?? [{ expiryFrame: entry.expiryFrame, amount: entry.stacks }] : []).filter((layer) => layer.expiryFrame > frame);
+  const chance = Math.min(1, Math.max(0, share)), gained = chance * amount;
+  if (!(gained > LAYER_EPS) || !(maxStacks > 0)) return entry ?? null;
+  const total = Math.min(maxStacks, layerTotal([...held, { amount: gained }]));
+  const until = held.some((layer) => layer.expiryFrame === Infinity) ? Infinity : expiryFrame;
+  const kept = chance < 1 ? held.map((layer) => ({ ...layer, amount: layer.amount * (1 - chance) })) : [];
+  const renewed = { expiryFrame: until, amount: total - kept.reduce((sum, layer) => sum + layer.amount, 0) };
+  return { ...layeredEntry([...kept, renewed], held.length ? entry.startFrame : frame, true), stacks: total };
+}
+// A consumption of a refresh-all buff: every stack has the same time left, so each share of it gives its part.
+function consumeRefreshed(entry, amount) {
+  const left = Math.max(0, entry.stacks - amount);
+  return layeredEntry(entry.layers.map((layer) => ({ ...layer, amount: layer.amount * left / entry.stacks })), entry.startFrame, true);
+}
+/** A buff held at engagement: plain (one count, one expiry), refresh-all ({ refresh }), or layered ({ layered, layers: [{ seconds, stacks }] }, else all `stacks` ending at `seconds`). */
 function initialBuffEntry(item) {
   const stacks = item.stacks ?? 1;
+  if (item.refresh) return layeredEntry([{ expiryFrame: buffExpiryFrame(0, item.seconds), amount: stacks }], 0, true);
   if (!item.layered) return { stacks, startFrame: 0, expiryFrame: buffExpiryFrame(0, item.seconds) };
   const layers = (item.layers || [{ seconds: item.seconds, stacks }]).map((layer) => ({ expiryFrame: buffExpiryFrame(0, layer.seconds), amount: layer.stacks ?? 1 }));
   // Oldest first: the layer ending first goes first at the cap.
@@ -508,6 +530,8 @@ function createWorld(spec, frames, trace) {
     periodics: byActor(spec.periodics).map((item) => ({ spec: item, gate: newGate(), fires: 0 })),
     gauges: byActor(spec.gauges).map((item) => ({ spec: item, progress: item.initial ?? 0, fires: 0 })),
     triggers: byActor(spec.triggers).map((item) => ({ spec: item, gate: newGate(), cooldown: item.cooldown ? newCooldown(item.cooldown) : null, fires: 0 })),
+    // Skills cast on an event of the loop (src/demolisher-events.js: an Activation Medium: Demolisher on each Demolisher Charge gained).
+    eventCasts: byActor(spec.eventCasts).map((item) => ({ spec: item, caster: item.create(), frames: [] })), eventCastBuffs: new Set((spec.eventCasts || []).map((item) => item.buff)),
     accumulators: new Map(), buffTicks: new Map(), buffExpiries: new Map(), buffWindowTicks: new Map(),
     dotSpecs: new Map([...(spec.dots || []), ...(spec.ailments || [])].map((item) => [item.key, item])),
     reaps, reapByKey: new Map(reaps.map((reap) => [reap.spec.key, reap])),
@@ -521,6 +545,19 @@ function createWorld(spec, frames, trace) {
     // layers. It also sees the Reaps on the loop (whose events it will hear; W10 step 3a).
     bus: spec.bus ? spec.bus.create({ buffExpiryFrame, fixedIntervalFrames, ticksPerSecond: TICKS_PER_SECOND, reaps: spec.reaps || [] }) : null
   };
+}
+
+// An event a skill may be cast on (an effect's or a gauge's `event`): its caster checks the gate and the stored charges; the cast's buff starts now, at
+// the level the cast fixes, and replaces the last cast's.
+function raiseCastEvent(world, event, origin) {
+  for (const item of world.eventCasts) {
+    if (item.spec.event !== event) continue;
+    const cast = item.caster.cast(world.frame);
+    if (!cast) continue;
+    item.frames.push(world.frame);
+    note(world, "eventCast", { cast: item.spec.key, by: origin });
+    fireEffects(world, [{ kind: "buff", buff: item.spec.buff, seconds: item.spec.seconds, stacks: cast.level, replace: true }, ...(item.spec.effects || [])], item.spec.label || item.spec.key);
+  }
 }
 
 const note = (world, event, fields = {}) => { if (world.trace) world.trace.push({ frame: world.frame, stage: world.stage, event, ...fields }); };
@@ -736,6 +773,8 @@ const notActiveChanceOf = (world, effect) => effect.othersBuff && buffStacks(wor
 // An application: the attempts of one event, each at the whole percent, its own when the ailment is absent. A fractional attempt is one attempt
 // at that share of the chance, so the expected count holds.
 function applyAilment(world, effect, origin) {
+  // A curse's chance on the dummy, out of the roll while the curse is not there (`curseHeld`; src/tick-ailments.js cursedStream).
+  if (effect.curseOff && !effect.curseHeld(world)) effect = { ...effect, ...effect.curseOff };
   const spec = world.ailmentSpecs.get(effect.ailment);
   if (!spec) throw new RangeError(`tick engine: unknown ailment ${effect.ailment}`);
   const key = effect.key ?? effect.ailment, run = world.ailmentRuns.get(spec.key);
@@ -1040,7 +1079,8 @@ function settleReap(world, reap, mass = 1, triggerBase = null, rating = undefine
   // Approaching Nightfall answers the same 1000032 of yours: the share of the remaining DoT, then no DoT record is left.
   if (world.nightfall && spec.holder !== "follower" && mass > 0) nightfallOnReap(world, spec, mass);
   // What a Reap grants (a Blessing gained when Reaping): the share of a Reap that fired, in expectation.
-  if (spec.onFire) fireEffects(world, spec.onFire.map((effect) => ({ ...effect, stacks: (effect.stacks ?? 1) * mass })), spec.label || spec.key);
+  // (A refresh-all buff's gain in that share: it renews only that share of the stacks held.)
+  if (spec.onFire) fireEffects(world, spec.onFire.map((effect) => effect.refresh ? { ...effect, share: (effect.share ?? 1) * mass } : { ...effect, stacks: (effect.stacks ?? 1) * mass }), spec.label || spec.key);
   // The trigger bus (W10 step 2b): the Reap raises 1000032 on its holder and 1000030 (SS14 client: a Reap's fixed amount is a settled damage
   // event), in the share of the Reap that fired, after its damage as the onFire gains.
   if (world.bus) world.bus.emitReap(world, spec, mass, (effects) => fireEffects(world, effects, spec.label || spec.key));
@@ -1108,9 +1148,17 @@ function fireEffects(world, effects = [], origin) {
           note(world, "buff", { buff: effect.buff, stacks: entry?.stacks ?? 0, by: origin, layered: true });
           break;
         }
-        const stacks = Math.min(effect.maxStacks ?? 1, (buff?.stacks || 0) + (effect.stacks ?? 1));
+        if (effect.refresh) {
+          const entry = refreshBuff(buff, { amount: effect.stacks ?? 1, expiryFrame: buffExpiryFrame(world.frame, effect.seconds), maxStacks: effect.maxStacks ?? 1, frame: world.frame, share: effect.share ?? 1 });
+          if (entry) world.buffs.set(effect.buff, entry);
+          note(world, "buff", { buff: effect.buff, stacks: entry?.stacks ?? 0, by: origin, refresh: true });
+          break;
+        }
+        const stacks = effect.replace ? effect.stacks ?? 1 : Math.min(effect.maxStacks ?? 1, (buff?.stacks || 0) + (effect.stacks ?? 1));
         world.buffs.set(effect.buff, { stacks, startFrame: world.frame, expiryFrame: buffExpiryFrame(world.frame, effect.seconds) });
         note(world, "buff", { buff: effect.buff, stacks, by: origin });
+        // A held resource gained where none was (a Demolisher Charge): the skills cast on the gain.
+        if (effect.event && !(buff?.stacks > 0)) raiseCastEvent(world, effect.event, origin);
         break;
       }
       case "whenBuff":
@@ -1122,9 +1170,9 @@ function fireEffects(world, effects = [], origin) {
         const buff = world.buffs.get(effect.buff);
         if (!buff) break;
         if (buff.layers) {
-          // A layered buff: the oldest layers go first (provisional, blessing-layer-timers).
-          takeOldest(buff.layers, effect.stacks ?? 1);
-          const entry = layeredEntry(buff.layers, buff.startFrame);
+          // A layered buff: the oldest layers go first (provisional: which layers node 623 takes is not traced). A refresh-all one has one time.
+          if (!buff.refresh) takeOldest(buff.layers, effect.stacks ?? 1);
+          const entry = buff.refresh ? consumeRefreshed(buff, effect.stacks ?? 1) : layeredEntry(buff.layers, buff.startFrame);
           if (entry.stacks > LAYER_EPS) world.buffs.set(effect.buff, entry); else world.buffs.delete(effect.buff);
           note(world, "buffConsumed", { buff: effect.buff, by: origin });
           break;
@@ -1169,6 +1217,7 @@ function fireEffects(world, effects = [], origin) {
       case "reduceCooldowns":
         // All of the player's skills: the follower is another unit.
         for (const holder of [...world.actions, ...world.triggers]) if (holder.cooldown && holder.cooldown.startFrame !== null && (holder.spec.actor ?? "player") === "player") holder.cooldown.creditSeconds += effect.seconds;
+        for (const item of world.eventCasts) if ((item.spec.actor ?? "player") === "player") item.caster.credit(effect.seconds);
         note(world, "cooldownReduced", { seconds: effect.seconds, by: origin });
         break;
       case "area": {
@@ -1327,10 +1376,12 @@ const STAGES = {
       if (buffStacks(world, gauge.spec.buff) > 0) { gauge.progress = 0; continue; }
       gauge.progress += Math.max(0, resolve(gauge.spec.perFrame, world));
       if (gauge.progress < 1 - 1e-9) continue;
+      // One held at engagement (`initial`) is no gain: it raises no event.
+      const opening = gauge.fires === 0 && gauge.spec.initial >= 1 - 1e-9;
       gauge.progress = 0;
       gauge.fires += 1;
-      note(world, "gauge", { gauge: gauge.spec.key });
-      fireEffects(world, [{ kind: "buff", buff: gauge.spec.buff, seconds: Infinity, stacks: 1, maxStacks: 1 }], gauge.spec.label || gauge.spec.key);
+      note(world, "gauge", { gauge: gauge.spec.key, ...(opening ? { opening } : {}) });
+      fireEffects(world, [{ kind: "buff", buff: gauge.spec.buff, seconds: Infinity, stacks: 1, maxStacks: 1, ...(gauge.spec.event && !opening ? { event: gauge.spec.event } : {}) }], gauge.spec.label || gauge.spec.key);
     }
   },
   // 5. Skill: advance phases, fire events.
@@ -1370,7 +1421,7 @@ const STAGES = {
     for (const [key, buff] of world.buffs) {
       // A layered buff loses each layer on its own expiry tick; it ends with its last layer.
       if (buff.layers && buff.layers.some((layer) => world.frame >= layer.expiryFrame)) {
-        const entry = layeredEntry(buff.layers.filter((layer) => world.frame < layer.expiryFrame), buff.startFrame);
+        const entry = layeredEntry(buff.layers.filter((layer) => world.frame < layer.expiryFrame), buff.startFrame, buff.refresh);
         if (entry.layers.length) { world.buffs.set(key, entry); note(world, "buffLayerExpired", { buff: key, stacks: entry.stacks }); continue; }
       }
       if (world.frame < buff.expiryFrame) continue;
@@ -1574,7 +1625,9 @@ export const firstHitTimeline = (run) => ({ ...run, firstDamageSeconds: Number.i
  * @param {object[]} [spec.periodics] fixed-interval nodes: { key, label, actor, intervalSeconds (number or world => number), startFrame,
  *   requiresBuff, effects }
  * @param {object[]} [spec.gauges] a held buff that restores only while it is not held: { key, label, actor, buff, perFrame (the part of one restored a
- *   frame, number or world => number), initial (1: held at engagement) }
+ *   frame, number or world => number), initial (1: held at engagement), event (raised on each gain) }
+ * @param {object[]} [spec.eventCasts] skills cast on an event: { key, label, actor, event, buff, seconds, create() → { cast(frame) → { level } | null,
+ *   credit(seconds) } (src/demolisher-events.js createEventCaster), effects }: each cast sets `buff` to its level for `seconds`
  * @param {object[]} [spec.dots] { key, path } (the path's value is its DPS)
  * @param {object[]} [spec.ailments] { key, path (null: no damage of its own, a chain another path reads), stacking ("shared" | "independent"),
  *   seconds; shared: retainedBase (n successes → the run's base), or retainedOf(counts per stream) with topCount, or store (a held store:
@@ -1590,14 +1643,14 @@ export const firstHitTimeline = (run) => ({ ...run, firstDamageSeconds: Number.i
  *   the series NIGHTFALL_SERIES, then removes every DoT record (in the share of the Reap that fired); a held store needs `store.remove`
  * @param {object[]} [spec.derived] a series made from others when the run ends: { key, label, factor, builders: [series key], reason }
  * @param {object[]} [spec.collectors] { key, windowSeconds, seed: [{ frame, value }] (ticks ≤ 0, oldest first) }
- * @param {object[]} [spec.initialBuffs] buffs held at engagement: { buff, stacks, seconds, layered, layers: [{ seconds, stacks }] (a layered buff's layers) }
+ * @param {object[]} [spec.initialBuffs] buffs held at engagement: { buff, stacks, seconds, refresh, layered, layers: [{ seconds, stacks }] (a layered buff's layers) }
  * @param {Record<string, {increasedPercent, additionalFactor, modifiers}>} [spec.speeds] named speeds, built like a path of base 1
  * @param {object[]} [spec.averaged] { key, label, dps, fromSeconds, reason }
  * @param {object} [spec.bus] the trigger bus (src/trigger-bus.js compileTriggerBus): { create(helpers) } giving the run's state { emit(world, hit, fire),
  *   emitDot(world, record, fire), emitReap(world, reapSpec, mass, fire), expire(world), sample(world), share(name), report() }; each hit of a path
  *   with a `busEvent` raises that event, each DoT record dealt raises its DoT's event (the bus knows which are yours) in the share of the tick it is
  *   on the dummy (`record.presence`), and each Reap its Reap event (its spec's `holder`) in the share that fired
- * Effects: { kind: "hit", path, count, weight (a use's share, for the trace), onHit, landings (a Minion hit's landings for the trigger bus, W10 step 3c) } | { kind: "event", effects } | { kind: "buff", buff, seconds, stacks, maxStacks, layered (each gain its own layers and timers, the oldest out at the cap: the Blessings) } |
+ * Effects: { kind: "hit", path, count, weight (a use's share, for the trace), onHit, landings (a Minion hit's landings for the trigger bus, W10 step 3c) } | { kind: "event", effects } | { kind: "buff", buff, seconds, stacks, maxStacks, refresh (a gain renews every stack held: the Blessings; share, its probability), layered (each gain its own layers and timers, the oldest out at the cap), replace (the stacks set, not added), event (raised when the buff was not held) } |
  * { kind: "dot", dot, seconds } | { kind: "collect", collector, value, seconds (an entry's own life; default the collector's window) } | { kind: "delay", seconds, effects } |
  * { kind: "chance", key, probability, gate: { fixedSeconds }, requiresAny: [buff], unlessCollector, requiresCollector, effects } | { kind: "reduceCooldowns", seconds } |
  * { kind: "use", event, units } (a skill use for the trigger bus, W10 step 3b) | { kind: "consume", buff, stacks } | { kind: "whenBuff", buff, effects } (only while the buff is held) | { kind: "ailment", ailment, key, chance, notActiveChance, attempts, stream, stacks, value, reapUses: [reap key] } |
@@ -1661,6 +1714,8 @@ export function runTickEngine(spec, { seconds = spec?.seconds ?? 54, trace = fal
     ...(world.nightfall ? { nightfall: { fires: world.nightfall.fires, removals: world.nightfall.removed } } : {}),
     // The trigger bus's listeners, the events each heard and the expected successes, the average share of each buff it holds.
     ...(world.bus ? { bus: world.bus.report() } : {}),
+    // The frames each event cast landed on.
+    ...(world.eventCasts.length ? { eventCasts: Object.fromEntries(world.eventCasts.map((item) => [item.spec.key, item.frames])) } : {}),
     trace: world.trace
   };
 }

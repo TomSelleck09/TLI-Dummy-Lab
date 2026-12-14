@@ -21,7 +21,7 @@ import { recentlySummonedLines, recentlySummonedState } from "./recently-summone
 const MECHANICAL_PARTS_MAX_STACKS = 99;
 // Census batch 6 (src/minion-sentry-batch6.js): Minion, Spirit Magus and module support clauses and the Minion skills' own text.
 import { minionBatch6Early, minionBatch6Plan, applyBatch6SkillMechanics, dedupeBatch6Clauses } from "./minion-sentry-batch6.js";
-import { moduleElementalProtocol, moduleMinionEntries } from "./module-protocols.js";
+import { moduleElementalProtocol, moduleFrostbiteShare, moduleMinionEntries } from "./module-protocols.js";
 // Supports on a summon read on its Minion skills (2026-10-28; provisional, open question summon-support-minion-tags).
 import { summonSupportReading } from "./summon-support-minion.js";
 import { minionFrostbiteHold, minionFrostbiteRating, minionSkillFrostbiteChance, summonFrostbiteShare, MINION_FROSTBITE } from "./minion-frostbite.js";
@@ -412,7 +412,7 @@ const typeApplies = (lineType, componentTypes) => !lineType || (lineType === "El
 // Combine the self buffs active at a moment for one skill: additional factors multiply (typed buffs only for their types),
 // crit rating / crit rating % / crit damage add, attack-speed additional multiplies.
 function combineBuffs(active, skillType, skill = null) {
-  const combined = { additionalFactor: 1, critRating: 0, critRatingPercent: 0, critDamagePercent: 0, attackSpeedAdditionalFactor: 1, enhancedExtraHits: 0, enhancedAdditionalPercent: 0, labels: [] };
+  const combined = { additionalFactor: 1, critRating: 0, critRatingPercent: 0, critDamagePercent: 0, attackSpeedAdditionalFactor: 1, maxDamageFactor: 1, luckyDamage: false, enhancedExtraHits: 0, enhancedAdditionalPercent: 0, labels: [] };
   for (const buff of active) {
     // Census batch 6 (src/minion-sentry-batch6.js): a buff for named skills only (Pummel's Overpower buff) and a tag-scoped damage part
     // (Impaling Thrust's "+40% additional Area Damage"); a Magus's Empower buff can add Enhanced-skill hits (Withering Payback's spike,
@@ -429,6 +429,9 @@ function combineBuffs(active, skillType, skill = null) {
     combined.critRating += buff.critRating || 0;
     combined.critRatingPercent += buff.critRatingPercent || 0;
     combined.critDamagePercent += buff.critDamagePercent || 0;
+    // A buff on the damage rolls (Divine Judgment, buff 11680: label 3000090 Lucky Damage and attr 5806 mod 4, no tags).
+    if (buff.maxDamageAdditionalPercent) combined.maxDamageFactor *= 1 + buff.maxDamageAdditionalPercent / 100;
+    if (buff.luckyDamage) combined.luckyDamage = true;
     if (buff.attackSpeedAdditionalPercent) combined.attackSpeedAdditionalFactor *= 1 + buff.attackSpeedAdditionalPercent / 100;
     combined.labels.push(buff.skill || buff.source || "buff");
   }
@@ -931,8 +934,11 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
     const addedMin = added.reduce((total, line) => total + line.min * line.effectiveness / 100, 0), addedMax = added.reduce((total, line) => total + line.max * line.effectiveness / 100, 0);
     // Lucky (gear affix batch A): the added flat roll is the better of two, min + 2/3 (max − min).
     const rollAverage = maxOnly.length || minOnly.length ? ((base + addedMin) * minFactor + (base + addedMax) * maxFactor) / 2 : base + addedAverage;
+    // A roll between `low` and `high` (the Min / Max lines in) under an active buff's own "+X% additional Max Damage" and Lucky Damage (the better of
+    // two rolls: 2/3 of the way); without one the plain average, as before.
+    const rollUnder = (buff, average, low, high) => (buff?.luckyDamage || (buff?.maxDamageFactor ?? 1) !== 1) ? low + (high * (buff.maxDamageFactor ?? 1) - low) * (buff.luckyDamage ? 2 / 3 : 1 / 2) : average;
     // `extraFlat`: added flat damage of a per-stack effect (Nature's Party's Rock Magus, B6), at the skill's added-damage effectiveness.
-    const beforeTargetNoCrit = (buff, extraAdditionalPercent = 0, extraFlat = 0) => (rollAverage + extraFlat * addedEffectiveness / 100) * (entry.primaryShare ?? 1) * increasedFactor * additionalFactor * (buff?.additionalFactor ?? 1) * (1 + extraAdditionalPercent / 100);
+    const beforeTargetNoCrit = (buff, extraAdditionalPercent = 0, extraFlat = 0) => (rollUnder(buff, rollAverage, (base + addedMin) * minFactor, (base + addedMax) * maxFactor) + extraFlat * addedEffectiveness / 100) * (entry.primaryShare ?? 1) * increasedFactor * additionalFactor * (buff?.additionalFactor ?? 1) * (1 + extraAdditionalPercent / 100);
     // Minion Double Damage (gear affix audit 2026-10-22): hits only, × (1 + min(100, Σ chance) / 100) as for the player's hits.
     // A skill-tag-scoped chance (the follower's Tidewell for allies' Spell Skills, G9) reaches the skills with that tag only.
     const doubleChance = entry.kind === "hit" && !entry.buffOnly ? wholePercentRoll(sum(lines.doubleDamage.filter((line) => !line.skillTag || skillTags.has(line.skillTag)))) : 0;
@@ -967,7 +973,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
       const average = (min * partMin + max * partMax) / 2;
       const partArmour = armourMitigationPercent({ physical: type === "Physical", armourPercent, nonPhysicalArmourPercent, penetrationPercent: sum(armourPenetration) });
       const partResistance = Math.max(0, 1 - (resistanceOf(type) - sum(lines.penetration.filter((line) => line.types.includes(type)))) / 100);
-      return { type, min, max, average, effectiveness: addedEffectiveness, sources: group.map((line) => line.source), ...(convertedFrom ? { convertedFrom, sharePercent: round(share * 100), conversionSources } : {}), increasedFactor: Math.max(0, 1 + sum(partIncreased) / 100), additionalFactor: product(partAdditional), targetFactor: takenFactorFor(scopeTypes, skillTags).factor * partArmour.factor * partResistance };
+      return { type, min, max, average, low: min * partMin, high: max * partMax, effectiveness: addedEffectiveness, sources: group.map((line) => line.source), ...(convertedFrom ? { convertedFrom, sharePercent: round(share * 100), conversionSources } : {}), increasedFactor: Math.max(0, 1 + sum(partIncreased) / 100), additionalFactor: product(partAdditional), targetFactor: takenFactorFor(scopeTypes, skillTags).factor * partArmour.factor * partResistance };
     };
     const addedParts = [
       ...groupByType(otherAdded.filter((line) => line.summonSupport)).flatMap(([type, group]) => { const share = 1 - conversionInto(type).share; return share > 0 ? [addedPart(type, group, { share })] : []; }),
@@ -979,7 +985,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
       const scoped = (line) => typeApplies(line.type, scopeTypes) && (!line.skillTag || skillTags.has(line.skillTag)) && (!line.skillRole || line.skillRole === entry.role) && (!line.skillName || line.skillName === entry.name) && (!line.rowKind || line.rowKind === entry.kind);
       const partArmour = armourMitigationPercent({ physical: type === "Physical", armourPercent, nonPhysicalArmourPercent, penetrationPercent: sum(armourPenetration) });
       const partResistance = Math.max(0, 1 - (resistanceOf(type) - sum(lines.penetration.filter((line) => line.types.includes(type)))) / 100);
-      return { type, share, average: rollAverage * share, increasedFactor: Math.max(0, 1 + sum([...lines.increased.filter(scoped), ...(entry.extraIncreased || [])]) / 100), additionalFactor: product([...lines.additional.filter(scoped), ...levelLine, ...perMinionAdditional, ...(entry.extraAdditional || []), ...stageAdditional]), targetFactor: takenFactorFor(scopeTypes, skillTags).factor * partArmour.factor * partResistance };
+      return { type, share, average: rollAverage * share, low: (base + addedMin) * minFactor * share, high: (base + addedMax) * maxFactor * share, increasedFactor: Math.max(0, 1 + sum([...lines.increased.filter(scoped), ...(entry.extraIncreased || [])]) / 100), additionalFactor: product([...lines.additional.filter(scoped), ...levelLine, ...perMinionAdditional, ...(entry.extraAdditional || []), ...stageAdditional]), targetFactor: takenFactorFor(scopeTypes, skillTags).factor * partArmour.factor * partResistance };
     });
     // Elemental Protocol's gained element (attr 5126; G1, 2026-12-01): the gain pass runs before the conversion pass (client 0x141e14330),
     // so the hit's whole Physical record (the base and the added Physical flat, after the Min / Max lines) gains p0% as one random element per
@@ -996,12 +1002,12 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
         const partArmour = armourMitigationPercent({ physical: false, armourPercent, nonPhysicalArmourPercent, penetrationPercent: sum(armourPenetration) });
         const partResistance = Math.max(0, 1 - (resistanceOf(type) - sum(lines.penetration.filter((line) => line.types.includes(type)))) / 100);
         const share = elementalProtocol.gainPercent / 100 * elementalProtocol.randomShare;
-        return { type, gainedFrom: "Physical", share: round(share), average: physicalRoll * share, source: elementalProtocol.source,
+        return { type, gainedFrom: "Physical", share: round(share), average: physicalRoll * share, low: (base + physMin) * minFactor * share, high: (base + physMax) * maxFactor * share, source: elementalProtocol.source,
           increasedFactor: Math.max(0, 1 + sum([...lines.increased.filter(scoped), ...(entry.extraIncreased || [])]) / 100), additionalFactor: product([...lines.additional.filter(scoped), ...levelLine, ...perMinionAdditional, ...(entry.extraAdditional || []), ...stageAdditional, ...(lines.onlyType.length && !lines.onlyType.some((line) => line.types.includes(type)) ? [{ value: -100 }] : [])]), targetFactor: takenFactorFor(scopeTypes, skillTags).factor * partArmour.factor * partResistance };
       });
     })() : [];
     const hitParts = [...addedParts, ...convertedParts, ...gainedParts];
-    const partsDamage = (buff, extraAdditionalPercent) => hitParts.reduce((total, part) => total + part.average * part.increasedFactor * part.additionalFactor * (buff?.additionalFactor ?? 1) * (1 + extraAdditionalPercent / 100) * part.targetFactor, 0);
+    const partsDamage = (buff, extraAdditionalPercent) => hitParts.reduce((total, part) => total + rollUnder(buff, part.average, part.low, part.high) * part.increasedFactor * part.additionalFactor * (buff?.additionalFactor ?? 1) * (1 + extraAdditionalPercent / 100) * part.targetFactor, 0);
     const perHit = hitParts.length
       ? (buff, extraAdditionalPercent = 0, extraFlat = 0) => (beforeTargetNoCrit(buff, extraAdditionalPercent, extraFlat) * taken.factor * armourFactor * resistanceFactor + partsDamage(buff, extraAdditionalPercent)) * critFactor(buff) * doubleFactor
       : (buff, extraAdditionalPercent = 0, extraFlat = 0) => beforeTargetNoCrit(buff, extraAdditionalPercent, extraFlat) * critFactor(buff) * doubleFactor * taken.factor * armourFactor * resistanceFactor;
@@ -1229,11 +1235,11 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   const frostbiteChances = new Map(skills.filter((item) => !item.buffOnly && item.percent > 0 && (item.type === "Cold" || (item.baseType === "Cold" && (item.conversion?.percent ?? 100) < 100))).map((item) => [item.name, minionSkillFrostbiteChance(item.name)]).filter(([, chance]) => chance > 0));
   // Elemental Protocol (G1, 2026-12-01; src/module-protocols.js moduleElementalProtocol, provisional): this module's Minions' Frostbite chance
   // (field 2006490 +p1) on a hit that carries Cold, which the random element (attr 5126) gives a third of the hits: each hit rolls c × 1/3,
-  // its rating the Minion's own field 2007015 (10: no share of yours reaches a module); a row converted to Cold carries Cold on every hit.
+  // its rating the Minion's own field 2007015 (10, or yours with Source Code: Condensation); a row converted to Cold carries Cold on every hit.
   // The summary keeps the chance's source.
   const protocolFrostbite = new Map(elementalProtocol ? skills.filter((item) => item.gainedParts?.length && item.percent > 0).map((item) => [item.name, { chance: wholePercentRoll(Math.min(100, elementalProtocol.chances.Frostbite)), share: item.type === "Cold" ? 1 : elementalProtocol.randomShare }]).filter(([, item]) => item.chance > 0) : []);
   for (const [name, item] of protocolFrostbite) if (!frostbiteChances.has(name)) frostbiteChances.set(name, item.chance);
-  const frostbiteShare = frostbiteChances.size ? summonFrostbiteShare(resolved.summon) : null;
+  const frostbiteShare = frostbiteChances.size ? summonFrostbiteShare(resolved.summon) ?? moduleFrostbiteShare(setups) : null; // (a module's: Source Code: Condensation)
   const frostbitePerStack = frostbiteChances.size && party?.frost && resolved.key === "frost-magus" ? Number(party.frost.maxFrostbitePerStack) || 0 : 0;
   const frostbiteOwnerField = Number(frostbite?.ownerField ?? MINION_FROSTBITE.baseRating);
   const frostbiteInflictions = [];
@@ -1301,7 +1307,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
     const enhancedFactor = skill.role === "enhanced" && combined?.enhancedAdditionalPercent ? 1 + combined.enhancedAdditionalPercent / 100 : 1;
     const hitsHere = (skill.hitsPerUse + extraHits) * enhancedFactor;
     const perHitHere = (buff, extraPercent) => skill.multiCast ? (1 - skill.multiCast.share) * skill.perHit(buff, extraPercent) + skill.multiCast.share * skill.perHit({ ...(buff || { additionalFactor: 1, critRating: 0, critRatingPercent: 0, critDamagePercent: 0, attackSpeedAdditionalFactor: 1, labels: [] }), critDamageFactor: (buff?.critDamageFactor ?? 1) * skill.multiCast.critFactor }, extraPercent) : skill.perHit(buff, extraPercent);
-    const buffed = Boolean(combined && (combined.additionalFactor !== 1 || combined.critRating || combined.critRatingPercent || combined.critDamagePercent)) || extraAdditionalPercent > 0;
+    const buffed = Boolean(combined && (combined.additionalFactor !== 1 || combined.critRating || combined.critRatingPercent || combined.critDamagePercent || combined.luckyDamage || (combined.maxDamageFactor ?? 1) !== 1)) || extraAdditionalPercent > 0;
     const partyPerHit = Boolean((partyFire || partyRock) && nourishment.dist);
     const castDamage = (partyPerHit ? nourishedDamage(skill, combined, extraAdditionalPercent, nourishment) * hitsHere * count * weight : perHitHere(combined, extraAdditionalPercent) * hitsHere * count * weight * nourishment.factor) * bondDamageRatio(skill, landAt) * bloom * ramp;
     const eventBase = { skill: skill.name, type: skill.type, weight, buffed, buff: buffed ? combined?.labels.join(" + ") || "next-use bonus" : null, ...nourishTag, ...useTag };

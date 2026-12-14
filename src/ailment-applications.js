@@ -2,6 +2,7 @@ import { ailmentChanceLines, combineAilmentChance, ailmentDefinitions, collectAi
 import { supportEffectsFor } from "./support-effects.js";
 import { collectSkillScopedAilmentLines } from "./build-mechanics.js";
 import { skillLevelDamageMultiplier } from "./engine.js";
+import { cursedChanceRoll } from "./whole-percent-roll.js";
 import { normalizePercentageText } from "./percentage-text.js";
 import { buildWideAilmentBlock } from "./ailment-blocks.js";
 import { overlyModifiedLine } from "./sentry-cores.js";
@@ -135,7 +136,7 @@ export function skillAilmentDuration(setup, ailmentKey) {
 // triage L1, 2026-11-18): the chance an attempt adds while the dummy is not Ignited. Each non-beam applier then carries a second chance,
 // `notActiveChancePercent` (its regular chance plus these lines, one whole-percent roll), read by src/ailment-model.js and the tick engine on
 // the attempts that find the dummy not Ignited by anyone. The beam keeps its ledger's own not-Ignited chance.
-export function ailmentAppliersFor({ ailmentKey, candidates = [], modifierTexts = [], shared = {}, mainSetupKey = null, auraChancePercent = 0, globalChanceSources = null, notActiveChanceSources = [], overlyModified = null, channeledAilmentLine = null }) {
+export function ailmentAppliersFor({ ailmentKey, candidates = [], modifierTexts = [], shared = {}, mainSetupKey = null, auraChancePercent = 0, globalChanceSources = null, notActiveChanceSources = [], overlyModified = null, channeledAilmentLine = null, curseChance = null }) {
   const globalChance = globalChanceSources || textGlobalChanceSources(ailmentKey, modifierTexts, auraChancePercent);
   const mainScopedFactor = shared.mainScopedFactor || 1;
   return candidates.map((candidate) => {
@@ -179,7 +180,8 @@ export function ailmentAppliersFor({ ailmentKey, candidates = [], modifierTexts 
     const overly = overlyModified && candidate.setup ? overlyModifiedLine(overlyModified, candidate.setup) : null;
     if (overly) { scale *= 1 + overly.value / 100; scaleSources.push({ source: overly.source, text: `${overly.text}; the ailment inherits the inflicting skill's classification (user-supplied 2026-10-19)`, factor: 1 + overly.value / 100, overlyModified: overly.overlyModified }); }
     // Rehan – Anger: the factors on the ailments Burst itself inflicts (src/rehan-traits.js burstAilmentScale).
-    for (const line of candidate.hit?.ownAilmentScale || []) { scale *= line.factor; scaleSources.push({ source: line.source, text: line.text, factor: line.factor, ...(line.selfDebuff ? { selfDebuff: true } : {}) }); }
+    // (`ailments`: a typed write reaches the ailments of its type alone: Wilt Spike's Erosion stacks its Wilt.)
+    for (const line of candidate.hit?.ownAilmentScale || []) { if (line.ailments && !line.ailments.includes(ailmentKey)) continue; scale *= line.factor; scaleSources.push({ source: line.source, text: line.text, factor: line.factor, ...(line.selfDebuff ? { selfDebuff: true } : {}) }); }
     // Bard's −20% (src/selena-tide.js channeledLine, Sing with the Tide only): game affix 311410880 attr 3604 on [Channeled, Ignite / Trauma / Wilt,
     // Bard], so only the ailments a Channeled skill inflicts. The beam's Ignite takes it in its ledger (src/theoretical-sources.js).
     if (channeledAilmentLine && tags.has("channeled") && !(candidate.beam && ailmentKey === "ignite")) { const factor = 1 + channeledAilmentLine.value / 100; scale *= factor; scaleSources.push({ source: channeledAilmentLine.source, text: `${channeledAilmentLine.text}, on the ailments a Channeled skill inflicts (game affix 311410880)`, factor }); }
@@ -230,10 +232,15 @@ export function ailmentAppliersFor({ ailmentKey, candidates = [], modifierTexts 
     // The chance while the dummy is not Ignited (record 2214789: node 108 on field 2006480, gated on the target not in state 4000130): the
     // regular sources plus the not-Ignited lines, one roll.
     const notActive = !candidate.beam && notActiveChanceSources?.length ? skillAilmentChance({ ailmentKey, globalSources: [...globalChance, ...attackChance, ...critChance, ...notActiveChanceSources], setup: candidate.setup }) : null;
+    // A curse's chance to be Ignited / Traumatized / Wilted joins the roll (src/curse-model.js curseAilmentChances), not the skill's own chance.
+    const cursed = chancePercent === null || blocked ? null : cursedChanceRoll(rawChancePercent, curseChance);
+    const cursedFresh = cursed && notActive ? cursedChanceRoll(notActive.rawPercent, curseChance) : null;
+    if (cursed) chancePercent = cursed.percent;
+    const notActivePercent = cursedFresh?.percent ?? notActive?.percent;
     // B8: the skill's own scoped base and its supports' extra stacks belong to its applications only.
     const ownBase = skillScopedAilmentBase(candidate.setup, ailmentKey);
     const extraStacks = skillExtraAilmentStacks(candidate.setup, ailmentKey);
-    return { key: candidate.key, name: candidate.name, setupKey: candidate.setupKey, main: isMain, beam: candidate.beam, tags: candidate.tags || [], level: candidate.level, ownDuration: skillAilmentDuration(candidate.setup, ailmentKey), applicationsPerSecond: candidate.applicationsPerSecond, critChancePercent: candidate.critChancePercent, chancePercent, shownChancePercent, rawChancePercent, chanceSources, ...(notActive && notActive.percent > (chancePercent ?? 0) ? { notActiveChancePercent: notActive.percent, notActiveChanceSources: notActive.sources } : {}), blocked, scale, scaleSources, baseExtra: ownBase, extraStacks: extraStacks.value, extraStackSources: extraStacks.sources };
+    return { key: candidate.key, name: candidate.name, setupKey: candidate.setupKey, main: isMain, beam: candidate.beam, tags: candidate.tags || [], level: candidate.level, ownDuration: skillAilmentDuration(candidate.setup, ailmentKey), applicationsPerSecond: candidate.applicationsPerSecond, critChancePercent: candidate.critChancePercent, chancePercent, shownChancePercent, rawChancePercent, chanceSources, ...(cursed ? { cursedChance: { ...cursed, ...(cursedFresh ? { onFresh: cursedFresh.on, offFresh: cursedFresh.off } : {}) } } : {}), ...(notActive && notActivePercent > (chancePercent ?? 0) ? { notActiveChancePercent: notActivePercent, notActiveChanceSources: notActive.sources } : {}), blocked, scale, scaleSources, baseExtra: ownBase, extraStacks: extraStacks.value, extraStackSources: extraStacks.sources };
   });
 }
 

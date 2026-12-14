@@ -389,7 +389,7 @@ export function collectDummyRecountInputs({
     skillHits: hitSources,
     scheduledHits: scheduled,
     timedDotLayers: timed.map((layer) => ({ startSeconds: layer.startSeconds, durationSeconds: layer.durationSeconds, factor: layer.factor })),
-    ...(timedParts.length ? { timedEffects: { parts: timedParts.map((part) => ({ type: part.type || null, reach: part.reach || "all", ...(part.target === "self" || part.target === "enemy" ? { target: part.target } : {}), ...(Array.isArray(part.keys) ? { keys: [...part.keys] } : {}), edges: [...part.edges], factors: [...part.factors] })), shares: timedShares } } : {}),
+    ...(timedParts.length ? { timedEffects: { parts: timedParts.map((part) => ({ type: part.type || null, reach: part.reach || "all", ...(part.eventCast ? { eventCast: part.eventCast, percent: part.percent, sustained: part.sustained } : {}), ...(part.target === "self" || part.target === "enemy" ? { target: part.target } : {}), ...(Array.isArray(part.keys) ? { keys: [...part.keys] } : {}), edges: [...part.edges], factors: [...part.factors] })), shares: timedShares } } : {}),
     channel: ramp ? { minStacks: channel.minStacks, maxStacks: channel.maxStacks, perStackSupercharge: channel.perStackSupercharge, superchargeFlat: channel.superchargeFlat } : null,
     ailments: recountAilments,
     afflictionPerSecond: Math.max(0, Number(afflictionPerSecond) || 0),

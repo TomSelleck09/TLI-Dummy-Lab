@@ -21,9 +21,23 @@ export function craftTypeIcon(bases) {
   return bases.reduce((best, entry) => (!best || entry.level > best.level ? entry : best), null)?.icon || "";
 }
 
+/** A type tile's background class: red, green or blue for an STR, DEX or INT type, the slates' dark one for every other. */
+export const craftTypeTint = (type) => `type-${/^(STR|DEX|INT) /.exec(type)?.[1].toLowerCase() || "plain"}`;
+
 /** The cards a search leaves: a type stays when every word is in its own name or its card's. The two functions give a name's search text. */
 export function searchTypeGroups(groups, query, { typeText = String, groupText = String } = {}) {
   return groups.map((group) => ({ ...group, types: group.types.filter((type) => affixSearchMatches(query, `${typeText(type)} ${groupText(group.name)}`)) })).filter((group) => group.types.length);
+}
+
+/**
+ * The picker's way through a NEW rare item, before its dialog opens: "type" → "base" → the dialog. `event` is "pick" or "close" (×, Esc,
+ * the backdrop, the phone's Back). Returns the next step and what to do: "bases" (show the type's bases), "crafter" (open the dialog),
+ * "strip" (the focus goes back to the strip button) or "" (nothing: closing the type step cancels). Step "" is a picker that a strip
+ * button opened; "done" is the moment between the last pick and the close that pick causes.
+ */
+export function craftPickerStep(step, event) {
+  if (event === "pick") return step === "type" ? { step: "base", action: "bases" } : step === "base" ? { step: "done", action: "crafter" } : { step: "", action: "" };
+  return { step: "", action: step === "base" ? "crafter" : step ? "" : "strip" };
 }
 
 const LEVEL_QUERY = /(?:^|\s)(?:lv|level)\.?\s*(\d+)(?=\s|$)/i;

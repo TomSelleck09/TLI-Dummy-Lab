@@ -95,7 +95,7 @@ import { lunarPhaseHero, lunarPhaseConflict, mismatchedLunarSlots } from "./hero
 import { rolledNumberIndexes, rolledPieceMarker } from "./rolled-numbers.js";
 import { isCorrodedLine, markCorrodedChips, slotCorroded } from "./corroded-line.js";
 import { carriedRolls, graftFormChips, storedGraftTier, typedTierChoices, voraxTierChips } from "./vorax-corrosion-view.js";
-import { craftTypeGroups, craftTypeIcon, searchCraftBases, searchTypeGroups } from "./craft-item-picker.js";
+import { craftPickerStep, craftTypeGroups, craftTypeIcon, craftTypeTint, searchCraftBases, searchTypeGroups } from "./craft-item-picker.js";
 import { CARD_VALUE_RANKS, cardFixedLineMarkup, cardRowMarkup, cardSectionMarkup, cardSummaryMarkup, cardTabChain, cardTabKey, cardTabNeighbour, cardTabTarget, chooseSlottedTier, chooseTierAndValue, mergeTabChains, numberTabChain, numberTabTarget, rangeSlotIndexes, setOpenCardPicker, syncCardValueInputs, syncTierChips, tierChipsMarkup } from "./craft-item-card.js";
 import { towerSequencesSs13 } from "./data/gear/tower-sequences-ss13.generated.js";
 import { towerSequenceOptionMarkup } from "./tower-sequence-options.js";
@@ -135,7 +135,7 @@ import { baseTraitDescriptionForLevel, withoutArtificialMoonLines, baseTraitLeve
 import { baseTraitReducedLine, baseTraitReductionLabel, baseTraitSlotFit, baseTraitSlotNoteHtml, baseTraitSlotReduction } from "./base-trait-memory-preview.js";
 import { MAX_TALENT_POINTS, TALENT_THRESHOLDS, allocateTalentToMaxWithPrerequisites, allocateTalentWithPrerequisites, canAllocateTalent, pruneInvalidTalentRanks, removeTalentWithDependents, talentEffectText, talentPointTotals } from "./talent-rules.js";
 import { godTalentTreesSs13, talentFamiliesSs13, talentPickerGroups } from "./talent-selection-rules.js";
-import { SLATE_BOARD_ROWS, adjacentSlateIds, autoPlaceSlates, canPlaceSlate, isCopySlate, netherKingPreviewGrowth, repairSlatePlacements, slateArtTransform, slateGrownIndexes, slateOffsets, slateSize, slateTransformRules } from "./slate-board.js";
+import { SLATE_BOARD_ROWS, adjacentSlateIds, autoPlaceSlates, canPlaceSlate, isCopySlate, netherKingPreviewGrowth, repairSlatePlacements, slateArtTransform, slateGrownIndexes, slateOffsets, slateSize, slateThumbnail, slateTransformRules } from "./slate-board.js";
 import { downloadBackup, isSafeMode, setSafeMode } from "./recovery-core.js";
 import { buildCodeFromFileText, buildFileName, buildFileText, copyBuildCodeToClipboard, downloadTextFile, shareableBuildCode } from "./build-file.js";
 import { restoreLatestRevision } from "./planner-state.js";
@@ -365,7 +365,7 @@ let selectedSkillIndex = 0;
 let selectorKind = "skill";
 let selectorQuery = "";
 let heroSelectorQuery = "";
-let craftItemPickerKind = "type", craftItemPickerQuery = "";
+let craftItemPickerKind = "type", craftItemPickerQuery = "", craftItemStep = ""; // the step: craftPickerStep, "" when a strip button opened it
 let activeHeroDetailTab = "traits";
 let followerSelectorQuery = "";
 let sageScentSelectorKind = "elixir";
@@ -458,17 +458,33 @@ const craftedSlateForBoard=(slate)=>({ ...slate, icon:craftedSlateIcon(slate), s
 // rule 2026-11-11): the other cells get no tile, and the art is masked to the grown cells in the drawing's own unturned frame, so the
 // piece's turn and flips apply to the mask as to the art. Each tile keeps its drawn index for the drag code.
 const slatePieceTiles=(slate,offsets,grown)=>offsets.map(([column,row],index)=>grown&&!grown.includes(index)?"":`<i data-cell-index="${index}" style="--piece-column:${column};--piece-row:${row}">${slate.cellIcon?`<img class="slate-cell-art" src="${slate.cellIcon}" alt="">`:""}</i>`).join("");
-const slatePieceArtMask=(slate,grown)=>{
+const slatePieceArtMask=(slate,grown)=>{ const mask=slateArtMaskCss(slate,grown); return mask?` style="${mask}"`:""; };
+const slateArtMaskCss=(slate,grown)=>{
   const base=slateOffsets(slate,0);
   if(!grown||grown.length===base.length)return "";
   const [width,height]=slateSize(slate,0),at=(value,size)=>size>1?`${value/(size-1)*100}%`:"0%";
   const layers=grown.map((index)=>`linear-gradient(#000,#000) ${at(base[index][0],width)} ${at(base[index][1],height)}/${100/width}% ${100/height}% no-repeat`).join(",");
-  return ` style="-webkit-mask:${layers};mask:${layers}"`;
+  return `-webkit-mask:${layers};mask:${layers}`;
 };
 // The art's own pose (src/slate-board.js slateArtTransform: Pedigree of Gods' portrait never turns upside down), as CSS variables
 // on the piece; the drag code sets the same variables when a dragged slate turns or flips.
 const slateArtVars=(slate,rotation,flipX,flipY)=>{ const art=slateArtTransform(slate,rotation,flipX,flipY); return `;--slate-art-rotation:${art.rotation}deg;--slate-art-flip-x:${art.flipX};--slate-art-flip-y:${art.flipY}`; };
 const setSlateArtVars=(element,slate,rotation,flipX,flipY)=>{ const art=slateArtTransform(slate,rotation,flipX,flipY); element.style.setProperty("--slate-art-rotation",`${art.rotation}deg`); element.style.setProperty("--slate-art-flip-x",art.flipX); element.style.setProperty("--slate-art-flip-y",art.flipY); };
+// The pose a slate is shown in: where it is placed, else parked beside the board, else its own stored pose.
+const slateCurrentPose=(slate)=>(equippedSlateIds.has(slate.id)&&slatePlacements[slate.id])||parkedSlates[slate.id]||slate;
+// An art pose (slateArtTransform) as an inline transform, in the board's order: turned first, then flipped.
+const slateArtCss=(art)=>`scale(${art.flipX}, ${art.flipY}) rotate(${art.rotation}deg)`;
+// An owned slate's picture in the Slate Inventory list, in its current pose as on the board (user request 2026-12-14).
+const slateListArtMarkup=(slate)=>{
+  const board=craftedSlateForBoard(slate),pose=slateCurrentPose(slate),thumb=slateThumbnail(board,pose,36),vars=slateArtVars(board,pose.rotation||0,pose.flipX||1,pose.flipY||1).slice(1);
+  if(!board.icon)return `<span class="slate-list-art" style="${vars}">${slateShapeArt(slate.shape,slate.god)}</span>`;
+  return `<img class="slate-list-art" src="${escapeHtml(board.icon)}" alt="" style="width:${thumb.width}px;height:${thumb.height}px;${vars};${slateArtMaskCss(board,thumb.grown)}">`;
+};
+// A slate turned, moved or taken off the board while the list is open.
+function refreshSlateListArt(){
+  if(!$("#slate-inventory")?.open)return;
+  document.querySelectorAll("#slate-inventory [data-crafted-slate-inventory]").forEach((row)=>{ const slate=(plannerState.slates?.inventory||[]).find((item)=>item.id===row.dataset.craftedSlateInventory),frame=row.querySelector(".crafted-slate-icon"); if(slate&&frame)frame.innerHTML=slateListArtMarkup(slate); });
+}
 // The crafter's preview card for a Nether King's Divinity (user request 2026-11-12): only the cells grown from the Brand talent nodes
 // filled in the editor (src/slate-board.js netherKingPreviewGrowth: 0-1 the Source, 2 and the first Offspring, 3 all), art masked to them
 // as on the board, in the drawing's unturned frame; the shape preview's turn and flips apply to the whole card art.
@@ -3308,8 +3324,9 @@ function syncCraftStripPickers(body){
 function renderCraftItemPicker(){
   const body=$("#equipment-crafter-body"), type=body.querySelector("[data-craft-type]")?.value, grid=$("#craft-item-picker-grid"), kind=craftItemPickerKind;
   if(kind==="type"){
+    const chosen=craftItemStep?"":type; // a new item has no type yet
     const groups=searchTypeGroups(craftTypeGroups(craftItemTypes,TWO_HANDED_WEAPON_TYPES),craftItemPickerQuery,{typeText:(name)=>gameSearchText("itemType",name),groupText:(name)=>`${name} ${t(name)}`});
-    grid.innerHTML=groups.map((group)=>`<section class="hero-select-group${group.types.includes(type)?" current":""}" data-type-group="${group.key}" role="group" aria-label="${escapeHtml(t(group.name))}"><h3 class="hero-select-group-name">${escapeHtml(t(group.name))}</h3><div class="hero-select-loadouts">${group.types.map((name)=>`<button type="button" class="hero-loadout-tile${name===type?" selected":""}" data-pick-craft-item="${escapeHtml(name)}" aria-pressed="${name===type}"><img src="${escapeHtml(craftTypeIcon(rareBasesForType(name)))}" alt=""><small>${gameName("itemType",name)}</small></button>`).join("")}</div></section>`).join("")||`<p class="hero-selector-empty">${t("No item types match that search.")}</p>`;
+    grid.innerHTML=groups.map((group)=>`<section class="hero-select-group${group.types.includes(chosen)?" current":""}" data-type-group="${group.key}" role="group" aria-label="${escapeHtml(t(group.name))}"><h3 class="hero-select-group-name">${escapeHtml(t(group.name))}</h3><div class="hero-select-loadouts">${group.types.map((name)=>`<button type="button" class="hero-loadout-tile ${craftTypeTint(name)}${name===chosen?" selected":""}" data-pick-craft-item="${escapeHtml(name)}" aria-pressed="${name===chosen}"><img src="${escapeHtml(craftTypeIcon(rareBasesForType(name)))}" alt=""><small>${gameName("itemType",name)}</small></button>`).join("")}</div></section>`).join("")||`<p class="hero-selector-empty">${t("No item types match that search.")}</p>`;
     return;
   }
   const baseId=body.querySelector("[data-craft-base]")?.value, bases=searchCraftBases(rareBasesForType(type),craftItemPickerQuery,{nameText:(name)=>gameSearchText("item",name),lineText:(line)=>gameSearchText("affix",line,{partial:true})});
@@ -3319,15 +3336,22 @@ function openCraftItemPicker(kind){
   const dialog=$("#craft-item-picker"), search=$("#craft-item-picker-search"), type=$("#equipment-crafter-body [data-craft-type]")?.value, label=t(kind==="type"?"Search item types...":"Search base items...");
   craftItemPickerKind=kind; craftItemPickerQuery=""; search.value=""; search.placeholder=label; search.setAttribute("aria-label",label); dialog.dataset.picker=kind;
   $("#craft-item-picker-title").textContent=kind==="type"?t("Select Item Type"):t("Select {name}",{name:displayGameText("itemType",type)});
-  renderCraftItemPicker(); dialog.showModal(); if(!phoneTouch())search.focus();
+  renderCraftItemPicker(); if(!dialog.open)dialog.showModal(); if(!phoneTouch())search.focus(); else if(craftItemStep==="base")dialog.focus({preventScroll:true});
   $("#craft-item-picker-grid").scrollTop=0; $("#craft-item-picker-grid .selected")?.scrollIntoView({block:"nearest"});
 }
 // A pick sets the dialog's own select and lets its handlers do the rest, as choosing in the select did; the current value only closes.
+// For a new rare item the picker comes before the dialog (craftPickerStep): the type leads on to its bases, the base opens the dialog.
 function pickCraftItem(value){
-  const select=$(`#equipment-crafter-body [data-craft-${craftItemPickerKind}]`); $("#craft-item-picker").close();
+  const {step,action}=craftPickerStep(craftItemStep,"pick"); craftItemStep=step; if(action!=="bases")$("#craft-item-picker").close();
+  setCraftItem(craftItemPickerKind,value);
+  if(action==="bases")openCraftItemPicker("base"); else if(action==="crafter")showEquipmentCrafter();
+}
+function setCraftItem(kind,value){
+  const select=$(`#equipment-crafter-body [data-craft-${kind}]`);
   if(!select||select.value===value)return;
   select.value=value; select.dispatchEvent(new Event("input",{bubbles:true})); select.dispatchEvent(new Event("change",{bubbles:true}));
 }
+function showEquipmentCrafter(){ $("#equipment-crafter").showModal(); focusLegendarySearch(); if(!$("#equipment-crafter-body [data-legendary-search]"))focusPanelSearch($("#equipment-crafter-body")); }
 function updateCraftPreview(){ const body=$("#equipment-crafter-body"), card=body?.querySelector("[data-craft-item-card]:not([data-legendary-card])"), item=card&&currentCraftPreview(); if(item)refreshCraftCard(body,card,item); }
 // ---------------------------------------------------------------------------------------------------------------------------------
 // The Craft dialogs' item card (src/craft-item-card.js; orchestrator design 2026-12-03): the card is the editor. The pickers hold the
@@ -4008,7 +4032,7 @@ function renderSlateInventory(){
   const inventory=plannerState.slates?.inventory||[];
   $("#slate-inventory").classList.remove("slate-crafting");
   $("#slate-inventory-header").innerHTML=`<strong id="slate-inventory-title">${t("Slate Inventory")}</strong><button type="button" class="picker-close" data-close-slate-inventory aria-label="${t("Close slate inventory")}">×</button>`;
-  $("#slate-crafter-body").innerHTML=`<div class="crafted-slate-inventory"><div class="crafted-slate-list">${inventory.length?inventory.map((slate)=>{const icon=craftedSlateIcon(slate),equipped=equippedSlateIds.has(slate.id),staged=!!parkedSlates[slate.id];return `<article class="crafted-slate-item ${equipped?"equipped":staged?"staged":""}" data-crafted-slate-inventory="${escapeHtml(slate.id)}"><span class="crafted-slate-icon">${icon?`<img src="${escapeHtml(icon)}" alt="">`:slateShapeArt(slate.shape,slate.god)}</span><span><strong>${gameName("slate",slate.name)}${equipped?'<em class="crafted-slate-equipped-badge">Equipped</em>':staged?'<em class="crafted-slate-equipped-badge">Workspace</em>':""}</strong><small>${slate.affixes.filter(Boolean).length} affix${slate.affixes.filter(Boolean).length===1?"":"es"} · ${gameName("talent",slate.god)}</small></span><span class="crafted-slate-tools"><button type="button" data-duplicate-crafted-slate="${escapeHtml(slate.id)}" title="${t("Duplicate")}">▢</button><button type="button" data-edit-crafted-slate="${escapeHtml(slate.id)}" title="${t("Edit")}">✎</button><button type="button" data-remove-crafted-slate="${escapeHtml(slate.id)}" title="${t("Remove from grid")}" ${equipped||staged?"":"disabled"}>⊘</button><button type="button" data-delete-crafted-slate="${escapeHtml(slate.id)}" title="${t("Delete")}">×</button></span></article>`;}).join(""):`<div class="crafted-slate-empty"><strong>${t("No crafted slates yet")}</strong><span>${t("Craft a slate to add it to this build's inventory.")}</span></div>`}</div><button type="button" class="button crafted-slate-create" data-open-slate-crafter>${t("Craft Slate")}</button></div>`;
+  $("#slate-crafter-body").innerHTML=`<div class="crafted-slate-inventory"><div class="crafted-slate-list">${inventory.length?inventory.map((slate)=>{const equipped=equippedSlateIds.has(slate.id),staged=!!parkedSlates[slate.id];return `<article class="crafted-slate-item ${equipped?"equipped":staged?"staged":""}" data-crafted-slate-inventory="${escapeHtml(slate.id)}"><span class="crafted-slate-icon">${slateListArtMarkup(slate)}</span><span><strong>${gameName("slate",slate.name)}${equipped?'<em class="crafted-slate-equipped-badge">Equipped</em>':staged?'<em class="crafted-slate-equipped-badge">Workspace</em>':""}</strong><small>${slate.affixes.filter(Boolean).length} affix${slate.affixes.filter(Boolean).length===1?"":"es"} · ${gameName("talent",slate.god)}</small></span><span class="crafted-slate-tools"><button type="button" data-duplicate-crafted-slate="${escapeHtml(slate.id)}" title="${t("Duplicate")}">▢</button><button type="button" data-edit-crafted-slate="${escapeHtml(slate.id)}" title="${t("Edit")}">✎</button><button type="button" data-remove-crafted-slate="${escapeHtml(slate.id)}" title="${t("Remove from grid")}" ${equipped||staged?"":"disabled"}>⊘</button><button type="button" data-delete-crafted-slate="${escapeHtml(slate.id)}" title="${t("Delete")}">×</button></span></article>`;}).join(""):`<div class="crafted-slate-empty"><strong>${t("No crafted slates yet")}</strong><span>${t("Craft a slate to add it to this build's inventory.")}</span></div>`}</div><button type="button" class="button crafted-slate-create" data-open-slate-crafter>${t("Craft Slate")}</button></div>`;
 }
 // The Divinity Slate crafter on the gear item card's layout (user request 2026-12-04, "now update the slate crafting"): a strip on top
 // (the gods, the Nether King types or the legendary templates as picture tiles; the shape tiles with Rotate / Flip), the slate card on
@@ -4042,7 +4066,7 @@ function renderSlateCrafter(){
     tiles=`<div class="slate-strip-tiles" role="group" aria-label="${escapeHtml(t("Legendary Template"))}">${LEGENDARY_SLATE_TEMPLATES.map(([art,template])=>slateStripTile(`data-slate-template="${escapeHtml(template)}"`,template===name,slateAsset(art),gameName("slate",template),"slate-template-tile")).join("")}</div>`;
     if(!noTemplate){
       const rules=slateTransformRules(name), shapeKey=name==="Sparks of Moth Fire"?"single":name==="Residence of Stars"?"residence":"legendary";
-      shapes=`<div class="slate-shape-options slate-strip-shapes"><button type="button" class="active" data-craft-shape="${shapeKey}"><img src="${icon}" alt="${gameName("slate",name)} shape"></button><span class="slate-shape-preview"><img src="${icon}" alt=""></span><div class="slate-transform-options">${name==="Residence of Stars"?`<small class="slate-transform-note">${t("Orientation is fixed")}</small>`:name==="Sparks of Moth Fire"?slateTransformButtons():slateTransformButtons(rules)}</div></div>`;
+      shapes=`<div class="slate-shape-options slate-strip-shapes"><button type="button" class="active" data-craft-shape="${shapeKey}"><img src="${icon}" alt="${gameName("slate",name)} shape"></button><span class="slate-shape-preview"><img src="${icon}" alt=""></span><div class="slate-transform-options">${slateTransformButtons(rules)}</div></div>`;
       if(name==="Sparks of Moth Fire")form=affixRow(t("Slot 1"),`<select data-sparks-copy-rule aria-label="${t("Sparks of Moth Fire copy direction")}">${sparksOfMothFireCopyRules.map((rule,index)=>`<option value="${escapeHtml(rule)}">${sparksOfMothFireDirections[index]} · ${escapeHtml(rule)}</option>`).join("")}</select>`);
       else if(name==="Space Rift")form=affixRow(t("Slot 1"),`<select data-legendary-copy-rule aria-label="${t("Space Rift copy direction")}">${spaceRiftCopyRules.map((rule,index)=>`<option value="${escapeHtml(rule)}">${index?"→ Right":"← Left"} · ${escapeHtml(rule)}</option>`).join("")}</select>`);
       else if(legendaryTalentSlotTypes[name])form=(legendaryTalentSlotTypes[name]||[]).map((types,index)=>affixRow(`Slot ${index+1}`,`<select data-legendary-affix="${index}" aria-label="${gameName("slate",name)} affix ${index+1}"><option value="">Select ${escapeHtml(types.join(" or "))}…</option></select>`)).join("");
@@ -4201,6 +4225,7 @@ $("#slate-crafter-body")?.addEventListener("contextmenu",(event)=>{ const key=ev
 $("#slate-crafter-body")?.addEventListener("input",(event)=>{ if(event.target.matches?.("[data-slate-panel] [data-affix-panel-search]")){ slateCraftQuery=event.target.value; applyPanelSearch(event.target.closest("[data-slate-panel]")); } });
 document.addEventListener("change",(event)=>{if(event.target.matches("#slate-crafter-body .slate-affix-row select"))updateSlateCraftPreview();});
 function openCraftedSlateEditor(slate){
+  const pose=slateCurrentPose(slate);
   editingCraftedSlateId=slate.id;
   selectedNetherSlateType=slate.name.split("Nether King's Divinity: ")[1]||"Judgment";
   selectedSlateGod=slate.god==="Nether King"?"Goddess of Deception":slate.god;
@@ -4221,14 +4246,14 @@ function openCraftedSlateEditor(slate){
       if(affix&&![...select.options].some((option)=>option.value===affix))select.add(new Option(affix,affix));
       select.value=affix;
     });
-    if(preview?.firstElementChild){ preview.dataset.rotation=String(slate.rotation||0); preview.dataset.flipX=String(slate.flipX||1); preview.dataset.flipY=String(slate.flipY||1); const art=slateArtTransform(selectedLegendarySlateName,slate.rotation||0,slate.flipX||1,slate.flipY||1); preview.firstElementChild.style.transform=`rotate(${art.rotation}deg) scale(${art.flipX}, ${art.flipY})`; }
+    if(preview?.firstElementChild){ preview.dataset.rotation=String(pose.rotation||0); preview.dataset.flipX=String(pose.flipX||1); preview.dataset.flipY=String(pose.flipY||1); preview.firstElementChild.style.transform=slateArtCss(slateArtTransform(selectedLegendarySlateName,pose.rotation||0,pose.flipX||1,pose.flipY||1)); }
     const template=[...document.querySelectorAll("[data-slate-template]")].find((button)=>button.dataset.slateTemplate===slate.name);
     if(template&&!preview){ template.classList.add("active"); const card=$(".slate-empty-preview"),image=template.querySelector("img"); card.className="slate-craft-card"; card.innerHTML=`${image?.outerHTML||""}<strong>${gameName("slate",slate.name)}</strong><small>${t("DIVINITY SLATE")} · ${t("LEGENDARY")}</small>`; }
     updateSlateCraftPreview();
     return;
   }
   const banishmentEffect=$("[data-banishment-effect]"); if(banishmentEffect&&slate.authorityEffect)banishmentEffect.value=slate.authorityEffect;
-  const shape=[...document.querySelectorAll("[data-craft-shape]")].find((button)=>button.dataset.craftShape===slate.shape); if(shape){ document.querySelectorAll("[data-craft-shape]").forEach((button)=>button.classList.toggle("active",button===shape)); const art=shape.querySelector("img,.god-slate-shape"),preview=$(".slate-shape-preview"); if(art&&preview){ preview.innerHTML=art.outerHTML; preview.dataset.rotation=String(slate.rotation); preview.dataset.flipX=String(slate.flipX); preview.dataset.flipY=String(slate.flipY); preview.firstElementChild.style.transform=`rotate(${slate.rotation}deg) scale(${slate.flipX}, ${slate.flipY})`; } }
+  const shape=[...document.querySelectorAll("[data-craft-shape]")].find((button)=>button.dataset.craftShape===slate.shape); if(shape){ document.querySelectorAll("[data-craft-shape]").forEach((button)=>button.classList.toggle("active",button===shape)); const art=shape.querySelector("img,.god-slate-shape"),preview=$(".slate-shape-preview"); if(art&&preview){ preview.innerHTML=art.outerHTML; preview.dataset.rotation=String(pose.rotation||0); preview.dataset.flipX=String(pose.flipX||1); preview.dataset.flipY=String(pose.flipY||1); preview.firstElementChild.style.transform=slateArtCss(slateArtTransform(slate,pose.rotation||0,pose.flipX||1,pose.flipY||1)); } }
   [...document.querySelectorAll("#slate-crafter-body .slate-affix-row select:not([data-banishment-effect])")].forEach((select,index)=>{
     const savedGroups=slateCraftedAffixGroups(slate);
     const savedSlots=[...savedGroups.fixed,...Array(Math.max(0,2-savedGroups.fixed.length)).fill(""),...(savedGroups.random||savedGroups.brand||[])];
@@ -4239,9 +4264,9 @@ function openCraftedSlateEditor(slate){
   updateSlateCraftPreview();
 }
 function renderSlateEditor(slate) {
-  const affixes=slateAffixes(slate),rules=slateTransformRules(slate);
+  const affixes=slateAffixes(slate),rules=slateTransformRules(slate),pose=slateCurrentPose(slate),art=slateArtTransform(slate,pose.rotation||0,pose.flipX||1,pose.flipY||1);
   $("#slate-editor-title").textContent=`Edit ${titleCase(slate.rarity)} Slate`;
-  $("#slate-editor-content").innerHTML=`<div class="slate-editor-layout"><section><p class="eyebrow">${t("Legendary template")}</p><h2>${gameName("slate",slate.name)}</h2><div class="slate-editor-shape"><img src="${slate.icon||slate.cellIcon||""}" alt=""><div>${rules.rotate?`<button type="button" data-slate-rotate="${slate.id}" data-slate-rotate-dir="1">↻ Rotate</button><button type="button" data-slate-rotate="${slate.id}" data-slate-rotate-dir="-1">↶ Rotate back</button>`:""}${rules.flip?`<button type="button" data-slate-flip="${slate.id}" data-slate-flip-axis="x">↔ Flip H</button><button type="button" data-slate-flip="${slate.id}" data-slate-flip-axis="y">↕ Flip V</button>`:""}${!rules.rotate&&!rules.flip?"Orientation is fixed":""}</div></div><fieldset><legend>Affixes (${affixes.length})</legend>${affixes.map((effect,index)=>`<label class="slate-affix-row"><span>Slot ${index+1}</span><input type="text" data-slate-affix="${index}" value="${escapeHtml(effect)}"></label>`).join("")}<button type="button" class="button button-secondary add-affix" data-add-slate-affix>${t("Add affix")}</button></fieldset></section><aside><span>${t("Preview")}</span><div class="slate-craft-card"><strong>${gameName("slate",slate.name)}</strong><small>${t("DIVINITY SLATE")} · ${t(slate.rarity.toUpperCase())}</small></div></aside></div><div class="slate-editor-footer"><button type="button" class="button button-secondary" data-close-slate-editor>${t("Cancel")}</button><button type="button" class="button" data-save-slate-editor="${slate.id}">${t("Save Changes")}</button></div>`;
+  $("#slate-editor-content").innerHTML=`<div class="slate-editor-layout"><section><p class="eyebrow">${t("Legendary template")}</p><h2>${gameName("slate",slate.name)}</h2><div class="slate-editor-shape"><img src="${slate.icon||slate.cellIcon||""}" alt="" style="transform:${slateArtCss(art)}"><div>${rules.rotate?`<button type="button" data-slate-rotate="${slate.id}" data-slate-rotate-dir="1">↻ Rotate</button><button type="button" data-slate-rotate="${slate.id}" data-slate-rotate-dir="-1">↶ Rotate back</button>`:""}${rules.flip?`<button type="button" data-slate-flip="${slate.id}" data-slate-flip-axis="x">↔ Flip H</button><button type="button" data-slate-flip="${slate.id}" data-slate-flip-axis="y">↕ Flip V</button>`:""}${!rules.rotate&&!rules.flip?"Orientation is fixed":""}</div></div><fieldset><legend>Affixes (${affixes.length})</legend>${affixes.map((effect,index)=>`<label class="slate-affix-row"><span>Slot ${index+1}</span><input type="text" data-slate-affix="${index}" value="${escapeHtml(effect)}"></label>`).join("")}<button type="button" class="button button-secondary add-affix" data-add-slate-affix>${t("Add affix")}</button></fieldset></section><aside><span>${t("Preview")}</span><div class="slate-craft-card"><strong>${gameName("slate",slate.name)}</strong><small>${t("DIVINITY SLATE")} · ${t(slate.rarity.toUpperCase())}</small></div></aside></div><div class="slate-editor-footer"><button type="button" class="button button-secondary" data-close-slate-editor>${t("Cancel")}</button><button type="button" class="button" data-save-slate-editor="${slate.id}">${t("Save Changes")}</button></div>`;
 }
 
 function centerSlateGridInPanel(){
@@ -4285,6 +4310,7 @@ function renderSlates() {
   markExteriorEdges("#slate-board .slate-piece.judgment-affected","judgment","6px","2px");
   markExteriorEdges("#slate-board .slate-piece.max-active-limited","max-active","0px","3px");
   if(quickTools) $("#slate-board .slate-stage").insertAdjacentHTML("beforeend",quickTools);
+  refreshSlateListArt();
   const slate = slates.find((item) => item.id === selectedSlateId) || slates[0];
   const equipped = equippedSlateIds.has(slate.id);
   const copyResolved = slate.copyStatus === "resolved-from-talents-affected-popup";
@@ -5934,8 +5960,9 @@ document.addEventListener("contextmenu", (event) => {
   if(slateDrag){
     event.preventDefault();
     const slate=slatesForBoard().find((item)=>item.id===slateDrag.id); if(!slate)return;
-    if(!slateTransformRules(slate).rotate){
-      if(slate.template!=="Pedigree of Gods"&&slate.name!=="Pedigree of Gods")return;
+    const rules=slateTransformRules(slate);
+    if(!rules.rotate){
+      if(!rules.flip)return;
       slateDrag.placement.flipX=-(slateDrag.placement.flipX||1);
     } else slateDrag.rotation=(slateDrag.rotation+90)%360;
     slateDrag.moved=true; slateDrag.element.classList.add("dragging"); hidePlannerTooltip();
@@ -6414,10 +6441,10 @@ document.addEventListener("click", (event) => {
     } else renderEquipment();
   }
   const openEquipmentCraft=event.target.closest("[data-open-equipment-craft]");
-  const craftItemPicker=event.target.closest("[data-open-craft-item-picker]"); if(craftItemPicker){ openCraftItemPicker(craftItemPicker.dataset.openCraftItemPicker); return; }
+  const craftItemPicker=event.target.closest("[data-open-craft-item-picker]"); if(craftItemPicker){ craftItemStep=""; openCraftItemPicker(craftItemPicker.dataset.openCraftItemPicker); return; }
   if(event.target.closest("[data-close-craft-item-picker]")){ $("#craft-item-picker").close(); return; }
   const craftItemChoice=event.target.closest("[data-pick-craft-item]"); if(craftItemChoice){ pickCraftItem(craftItemChoice.dataset.pickCraftItem); return; }
-  if(openEquipmentCraft){ editingCraftItemId=null; legendaryCardEdit=null; equipmentCraftMode=openEquipmentCraft.dataset.openEquipmentCraft; selectedVoraxBaseName=""; selectedLegendaryIndex=-1; selectedLegendaryBase=""; selectedLegendaryBeltBlendId=""; selectedLegendaryTowerSequenceId=""; selectedCorrosionIndex=-1; selectedLegendaryCorrodedModifiers=new Set(); selectedLegendaryPlaceholderChoices=new Map(); selectedLegendaryTierChoices=new Map(); selectedFolkloreRingOption="left"; craftAemberTargetId=""; editingAemberLines=[]; equipmentSearch=""; legendaryListType=""; legendaryTypesScroll=0; openCardPicker=null; renderEquipmentCrafter(); $("#equipment-crafter").showModal(); focusLegendarySearch(); if(!$("#equipment-crafter-body [data-legendary-search]"))focusPanelSearch($("#equipment-crafter-body")); }
+  if(openEquipmentCraft){ editingCraftItemId=null; legendaryCardEdit=null; equipmentCraftMode=openEquipmentCraft.dataset.openEquipmentCraft; selectedVoraxBaseName=""; selectedLegendaryIndex=-1; selectedLegendaryBase=""; selectedLegendaryBeltBlendId=""; selectedLegendaryTowerSequenceId=""; selectedCorrosionIndex=-1; selectedLegendaryCorrodedModifiers=new Set(); selectedLegendaryPlaceholderChoices=new Map(); selectedLegendaryTierChoices=new Map(); selectedFolkloreRingOption="left"; craftAemberTargetId=""; editingAemberLines=[]; equipmentSearch=""; legendaryListType=""; legendaryTypesScroll=0; openCardPicker=null; renderEquipmentCrafter(); if(equipmentCraftMode==="rare"){ craftItemStep="type"; openCraftItemPicker("type"); } else showEquipmentCrafter(); }
   const voraxBaseChoice=event.target.closest("[data-select-vorax-base]");
   if(voraxBaseChoice){ selectedVoraxBaseName=voraxBaseChoice.dataset.selectVoraxBase; openCardPicker=null; renderEquipmentCrafter(); }
   if(event.target.closest("[data-change-vorax-base]")){ selectedVoraxBaseName=""; openCardPicker=null; renderEquipmentCrafter(); }
@@ -6514,7 +6541,7 @@ document.addEventListener("click", (event) => {
   const craftShape=event.target.closest("[data-craft-shape]");
   if(craftShape){ document.querySelectorAll("[data-craft-shape]").forEach((button)=>button.classList.toggle("active",button===craftShape)); const art=craftShape.querySelector("img,.god-slate-shape"), preview=document.querySelector(".slate-shape-preview"); if(art&&preview){ preview.innerHTML=art.outerHTML; preview.dataset.rotation="0"; preview.dataset.flipX="1"; preview.dataset.flipY="1"; updateSlateCraftPreview(); } }
   const craftTransform=event.target.closest("[data-craft-transform]");
-  if(craftTransform){ const rules=slateTransformRules(activeSlateCrafterTab==="legendary"?selectedLegendarySlateName:""),operation=craftTransform.dataset.craftTransform; if((operation==="rotate"&&!rules.rotate)||(operation!=="rotate"&&!rules.flip))return; const preview=document.querySelector(".slate-shape-preview"), art=preview?.querySelector("img,.god-slate-shape"); if(preview&&art){ let rotation=Number.parseInt(preview.dataset.rotation||"0",10), flipX=Number.parseInt(preview.dataset.flipX||"1",10), flipY=Number.parseInt(preview.dataset.flipY||"1",10); if(operation==="rotate") rotation=(rotation+90)%360; if(operation==="flip-h") flipX*=-1; if(operation==="flip-v") flipY*=-1; preview.dataset.rotation=String(rotation); preview.dataset.flipX=String(flipX); preview.dataset.flipY=String(flipY); const pose=slateArtTransform(activeSlateCrafterTab==="legendary"?selectedLegendarySlateName:"",rotation,flipX,flipY); art.style.transform=`rotate(${pose.rotation}deg) scale(${pose.flipX}, ${pose.flipY})`; updateSlateCraftPreview(); } }
+  if(craftTransform){ const rules=slateTransformRules(activeSlateCrafterTab==="legendary"?selectedLegendarySlateName:""),operation=craftTransform.dataset.craftTransform; if((operation==="rotate"&&!rules.rotate)||(operation!=="rotate"&&!rules.flip))return; const preview=document.querySelector(".slate-shape-preview"), art=preview?.querySelector("img,.god-slate-shape"); if(preview&&art){ let rotation=Number.parseInt(preview.dataset.rotation||"0",10), flipX=Number.parseInt(preview.dataset.flipX||"1",10), flipY=Number.parseInt(preview.dataset.flipY||"1",10); if(operation==="rotate") rotation=(rotation+90)%360; if(operation==="flip-h") flipX*=-1; if(operation==="flip-v") flipY*=-1; preview.dataset.rotation=String(rotation); preview.dataset.flipX=String(flipX); preview.dataset.flipY=String(flipY); art.style.transform=slateArtCss(slateArtTransform(activeSlateCrafterTab==="legendary"?selectedLegendarySlateName:"",rotation,flipX,flipY)); updateSlateCraftPreview(); } }
   if(event.target.closest("[data-add-crafted-slate]")){
     const activeShape=$("[data-craft-shape].active"), preview=$(".slate-shape-preview"), template=$("[data-slate-template].active");
     const fallbackName=activeSlateCrafterTab==="judgment"?`Nether King's Divinity: ${selectedNetherSlateType}`:template?.dataset.slateTemplate||selectedSlateGod;
@@ -6531,9 +6558,12 @@ document.addEventListener("click", (event) => {
     if(editedIndex>=0){
       crafted.id=editingCraftedSlateId;
       plannerState.slates.inventory[editedIndex]=crafted;
+      if(parkedSlates[crafted.id])parkedSlates={...parkedSlates,[crafted.id]:{...parkedSlates[crafted.id],rotation:crafted.rotation||0,flipX:crafted.flipX||1,flipY:crafted.flipY||1}};
       if(equippedSlateIds.has(crafted.id)){
-        const boardSlate=craftedSlateForBoard(crafted),current=slatePlacements[crafted.id];
-        if(current&&!canPlaceSlate(boardSlate,current,slatePlacements,slatesForBoard())){
+        // The board piece takes the turn and flips it was saved with, at its place where they fit, else at the first place that takes them.
+        const boardSlate=craftedSlateForBoard(crafted),placed=slatePlacements[crafted.id],current=placed&&{...placed,rotation:crafted.rotation||0,flipX:crafted.flipX||1,flipY:crafted.flipY||1};
+        if(current&&canPlaceSlate(boardSlate,current,slatePlacements,slatesForBoard()))slatePlacements={...slatePlacements,[crafted.id]:current};
+        else if(current){
           let placement=null;
           for(let row=1;row<=6&&!placement;row+=1)for(let column=1;column<=6&&!placement;column+=1){
             const candidate={...current,row,column};
@@ -6564,12 +6594,13 @@ document.addEventListener("click", (event) => {
   if (slateRotateButton) {
     const slate=slatesForBoard().find((item)=>item.id===slateRotateButton.dataset.slateRotate);
     const result=transformSlate(slate,{rotate:Number(slateRotateButton.dataset.slateRotateDir||1)},(current,candidate)=>pickUpTransformedSlate(slate,current,candidate,event.clientX,event.clientY,"Rotated"));
-    if(result==="placed"&&$("#slate-editor").open)renderSlateEditor(slate);
+    if(result&&$("#slate-editor").open)renderSlateEditor(slate);
   }
   const slateFlipButton=event.target.closest("[data-slate-flip]");
   if(slateFlipButton){
     const slate=slatesForBoard().find((item)=>item.id===slateFlipButton.dataset.slateFlip);
-    transformSlate(slate,{flip:slateFlipButton.dataset.slateFlipAxis},(current,candidate)=>pickUpTransformedSlate(slate,current,candidate,event.clientX,event.clientY,"Flipped"));
+    const result=transformSlate(slate,{flip:slateFlipButton.dataset.slateFlipAxis},(current,candidate)=>pickUpTransformedSlate(slate,current,candidate,event.clientX,event.clientY,"Flipped"));
+    if(result&&$("#slate-editor").open)renderSlateEditor(slate);
   }
   const slateRemoveButton=event.target.closest("[data-slate-remove]");
   if (slateRemoveButton) { const id=slateRemoveButton.dataset.slateRemove; if (equippedSlateIds.has(id)||parkedSlates[id]) { equippedSlateIds.delete(id); delete parkedSlates[id]; const next={...slatePlacements}; delete next[id]; slatePlacements=next; selectedSlateId=null; slateToolsPosition=null; } else { slatePlacementTarget=id; slateEditMode=true; } persistPlannerState(); renderCandidateViews(); }
@@ -6856,17 +6887,17 @@ document.addEventListener("auxclick",(event)=>{ if(slateDrag&&[1,3,4].includes(e
 $("#slate-board").addEventListener("wheel",(event)=>{
   if(!slateDrag){
     if(!selectedSlateId||!document.querySelector(".slate-quick-tools")||!event.target.closest(".slate-stage"))return;
-    const slate=slatesForBoard().find((item)=>item.id===selectedSlateId);
-    if(!slate||(!slateTransformRules(slate).rotate&&!slateTransformRules(slate).flip))return;
+    const slate=slatesForBoard().find((item)=>item.id===selectedSlateId), rules=slate&&slateTransformRules(slate);
+    if(!rules||(!rules.rotate&&!rules.flip))return;
     event.preventDefault();
     const now=performance.now(); if(now-slateMenuLastWheelAt<80)return; slateMenuLastWheelAt=now;
     const parked=!!parkedSlates[selectedSlateId],current=parked?parkedSlates[selectedSlateId]:slatePlacements[selectedSlateId]; if(!current)return;
-    const pedigree=slate.template==="Pedigree of Gods"||slate.name==="Pedigree of Gods";
+    const flipOnly=!rules.rotate;
     const axis=event.deltaY>=0?"flipX":"flipY";
-    const candidate=pedigree?{...current,[axis]:-(current[axis]||1)}:{...current,rotation:((current.rotation||0)+(event.deltaY>=0?90:-90)+360)%360};
+    const candidate=flipOnly?{...current,[axis]:-(current[axis]||1)}:{...current,rotation:((current.rotation||0)+(event.deltaY>=0?90:-90)+360)%360};
     if(parked){parkedSlates={...parkedSlates,[selectedSlateId]:candidate};persistPlannerState();renderSlates();}
     else if(canPlaceSlate(slate,candidate,slatePlacements,slatesForBoard())){ slatePlacements={...slatePlacements,[selectedSlateId]:candidate}; persistPlannerState();renderSlates(); }
-    else pickUpTransformedSlate(slate,current,candidate,event.clientX,event.clientY,pedigree?"Flipped":"Rotated");
+    else pickUpTransformedSlate(slate,current,candidate,event.clientX,event.clientY,flipOnly?"Flipped":"Rotated");
     return;
   }
   event.preventDefault();
@@ -7161,7 +7192,10 @@ $("#sage-scent-search").addEventListener("input",(event)=>{ sageScentQuery=event
 $("#hero-selector").addEventListener("click",(event)=>{ if(event.target===event.currentTarget) event.currentTarget.close(); });
 $("#craft-item-picker-search").addEventListener("input",(event)=>{ craftItemPickerQuery=event.target.value; renderCraftItemPicker(); });
 $("#craft-item-picker").addEventListener("click",(event)=>{ if(event.target===event.currentTarget) event.currentTarget.close(); });
-$("#craft-item-picker").addEventListener("close",()=>{ $(`#equipment-crafter-body [data-open-craft-item-picker="${craftItemPickerKind}"]`)?.focus({preventScroll:true}); });
+// Esc closes it as × does: the browser's own close gives the focus back only after the observer below has opened the next dialog.
+$("#craft-item-picker").addEventListener("cancel",(event)=>{ event.preventDefault(); event.currentTarget.close(); });
+// Its open attribute, not its close event: that one waits for the next frame, which would show the page with neither dialog.
+new MutationObserver(()=>{ if($("#craft-item-picker").open)return; const {step,action}=craftPickerStep(craftItemStep,"close"); craftItemStep=step; if(action==="crafter")showEquipmentCrafter(); else if(action==="strip")$(`#equipment-crafter-body [data-open-craft-item-picker="${craftItemPickerKind}"]`)?.focus({preventScroll:true}); }).observe($("#craft-item-picker"),{attributes:true,attributeFilter:["open"]});
 $("#sage-scent-selector").addEventListener("click",(event)=>{ if(event.target===event.currentTarget) event.currentTarget.close(); });
 $("#carino-ammo-selector").addEventListener("click",(event)=>{ if(event.target===event.currentTarget) event.currentTarget.close(); });
 $("#carino-ammo-search").addEventListener("input",(event)=>{ carinoAmmoQuery=event.target.value.trim(); renderCarinoAmmoSelector(); });

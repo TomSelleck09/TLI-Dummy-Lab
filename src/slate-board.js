@@ -8,8 +8,10 @@ const key = (column, row) => `${column},${row}`;
 export const SLATE_BOARD_CELLS = new Set(SLATE_BOARD_ROWS.flatMap((columns, row) => columns.map((column) => key(column, row + 1))));
 export function slateTransformRules(slate) {
   const name=typeof slate==="string"?slate:slate?.template||slate?.name;
-  if(name==="Space Rift"||name==="Residence of Stars")return {rotate:false,flip:false};
-  if(name==="Pedigree of Gods")return {rotate:false,flip:true};
+  if(name==="Space Rift")return {rotate:false,flip:false};
+  // Residence of Stars drops in two mirrored shapes (client shape ids 2100 / 2101, rotation forbidden on both), so a flip picks the one
+  // dropped. Its pinwheel is the same at every quarter turn: a horizontal and a vertical flip give the same cells.
+  if(name==="Pedigree of Gods"||name==="Residence of Stars")return {rotate:false,flip:true};
   return {rotate:true,flip:true};
 }
 // How a slate's art is drawn for its pose (user request 2026-11-11). The shape always turns and flips as placed. Pedigree of Gods'
@@ -20,6 +22,15 @@ export function slateArtTransform(slate, rotation = 0, flipX = 1, flipY = 1) {
   const fx=Number(flipX)===-1?-1:1,fy=Number(flipY)===-1?-1:1;
   if(name==="Pedigree of Gods")return {rotation:0,flipX:fx*fy,flipY:1};
   return {rotation:Number(rotation)||0,flipX:fx,flipY:fy};
+}
+/**
+ * A slate's thumbnail in a square frame of `size` (the Slate Inventory list), drawn in `pose` as its board piece: the unturned drawing's
+ * box (its longer side `size`, so a quarter turn stays in the frame), the art's turn and flips, and the grown cells of a Nether King's
+ * Divinity (null: all). The box is turned about its centre, flips after the turn, as the board's art.
+ */
+export function slateThumbnail(slate, pose, size) {
+  const [columns,rows]=slateSize(slate,0),cell=size/Math.max(columns,rows);
+  return {width:columns*cell,height:rows*cell,...slateArtTransform(slate,pose?.rotation||0,pose?.flipX||1,pose?.flipY||1),grown:slateGrownIndexes(slate,pose)};
 }
 // Every slate blocks the cells it occupies, a Nether King's Divinity: Judgment too (2026-11-30, user report: slates added from the
 // inventory landed on a Judgment). Its grown cells block like any other Nether King's Divinity's (the client occupies GrownCells,

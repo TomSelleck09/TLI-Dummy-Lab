@@ -45,13 +45,15 @@ export const LEGENDARY_SLATE_GEOMETRY = {
   "Fallen Starlight": { shapeIds: [2020], anchor: [0,0] },
   "A Corner of Divinity": { shapeIds: [2030], anchor: [1,0] },
   "Pedigree of Gods": { shapeIds: [2090], anchor: [1,1] },
-  // Never logged yet; neither turns in the planner. Footprints match the in-game previews (reference/slates, 2026-09-20);
-  // Residence of Stars' is the same at every quarter turn (turnKeepsFootprint), its pivot unknown. Space Rift from the client's
+  // Never logged yet; neither turns in the planner. Footprints match the in-game previews (reference/slates, 2026-09-20). Space Rift from the client's
   // shape table (encrypted-scripts survey 2026-11-03, finding 8): id 2080, the upright column with rotation forbidden, turning
   // about its third cell from the top here. Shape 2081 (a row of six) is not Space Rift's: it belongs to Last God's Revelation, a
   // retired template (full pass 2026-11-03, finding 7).
   "Space Rift": { shapeIds: [2080], anchor: [0,2] },
-  "Residence of Stars": { shapeIds: [], anchor: null },
+  // Residence of Stars, from the client's tables too (read 2026-12-14): its template drops in two shapes of equal weight, rotation
+  // forbidden on both. Turned half way round, 2100 is this drawing turning about [2,1] and 2101 its left-right mirror image turning about
+  // the mirrored cell ([1,1] there), so 2101 is placed flipped (mirroredShapeIds). The footprint is the same at every quarter turn.
+  "Residence of Stars": { shapeIds: [2100, 2101], mirroredShapeIds: [2101], anchor: [2,1] },
   // Game text (config_multi_language, SS13 and SS14): a Nether King's Divinity is placed by its Source, "the grid where the
   // Anchor is located", and "automatically changes shape according to the location of the Source"; each Offspring (the
   // Source counts as one) is one cell holding one Brand Talent. Judgment's pivot is calibrated; the others are not.
@@ -108,7 +110,8 @@ const indexOfCell = (shape, cell) => shape.findIndex(([column, row]) => column =
 /**
  * True when turning `shape` clockwise by `turn` degrees leaves its footprint unchanged (the same cells up to a shift): Space
  * Rift's column at half turns; Residence of Stars at every quarter turn (its eight-cell pinwheel, as in the in-game preview
- * reference/slates/residence of stars.png, is the same at all four). A slate the planner never turns can take such a turn.
+ * reference/slates/residence of stars.png, is the same at all four; its mirror image's too). A slate the planner never turns can take
+ * such a turn.
  */
 export const turnKeepsFootprint = (shape, turn) => setKey(slateOffsets({ shape }, turn)) === setKey(slateOffsets({ shape }, 0));
 
@@ -129,6 +132,16 @@ export function slatePlacementCandidates(shape, turn, pivot, index) {
     seen.add(key);
     return [{ cells, pivotKnown: Boolean(pivot) }];
   });
+}
+
+/**
+ * A legendary slate's cells and pivot for a logged ShapeId, in the planner's drawing frame: the drawing itself, or its left-right mirror
+ * image (pivot mirrored with it) for an id in the slate's mirroredShapeIds. `mirrored` overrides the id (a log with no ShapeId).
+ */
+export function legendaryShapeReading(geometry, shape, shapeId, mirrored = Boolean(geometry.mirroredShapeIds?.includes(Number(shapeId)))) {
+  if (!mirrored) return { cells: shape, pivot: geometry.anchor, mirrored };
+  const cells = slateOffsets({ shape }, 0, -1, 1);
+  return { cells, pivot: geometry.anchor ? cells[indexOfCell(shape, geometry.anchor)] : null, mirrored };
 }
 
 const FLIPS = [[1, 1], [-1, 1], [1, -1], [-1, -1]];

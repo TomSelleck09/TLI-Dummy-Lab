@@ -831,7 +831,6 @@ export const ZH_CN = Object.freeze({
   "Not rolled": "未随机",
   "One effect per line": "每行一个效果",
   "Open safe mode": "打开安全模式",
-  "Orientation is fixed": "方向固定",
   "Other captured character sources": "其他采集的角色来源",
   "Pactspirit overview": "契灵总览",
   "Predicted Ignite DPS": "预测点燃 DPS",

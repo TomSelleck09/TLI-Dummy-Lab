@@ -54,7 +54,7 @@ import { netherKingUltimateAffixesSs13 } from "./data/nether-king-ultimate-affix
 import { netherKingNodesSs14, retiredNetherKingNodesSs14 } from "./data/nether-king-nodes-ss14.generated.js";
 import { craftedSlateShape, legendarySlateShapes } from "./slate-judgment.js";
 import { canPlaceSlate, netherKingFilledBrands, netherKingGrowCount, netherKingGrowthFor, slateCells, slateTransformRules } from "./slate-board.js";
-import { DEFAULT_GAME_DIRECTION, GAME_SLATE_NAME_ALIASES, LEGENDARY_SLATE_GEOMETRY, UNDRAWN_GAME_SLATES, craftedSlateGod, craftedSlateShapeForId, gameDirectionTurn, netherDirectionTurn, plannerGodKey, plannerPlacementForCells, slatePlacementCandidates, solveSlateBoard, turnKeepsFootprint } from "./slate-shape-ids.js";
+import { DEFAULT_GAME_DIRECTION, GAME_SLATE_NAME_ALIASES, LEGENDARY_SLATE_GEOMETRY, UNDRAWN_GAME_SLATES, craftedSlateGod, craftedSlateShapeForId, gameDirectionTurn, netherDirectionTurn, plannerGodKey, plannerPlacementForCells, legendaryShapeReading, slatePlacementCandidates, solveSlateBoard, turnKeepsFootprint } from "./slate-shape-ids.js";
 import { isValidPedigreeAffix } from "./pedigree-slots.js";
 import { etherealPrismBases, prismAffixes, prismHazeBaseAffixes, prismMutationAffix, prismMutationDownsides } from "./prism-crafting.js";
 
@@ -1197,9 +1197,8 @@ function resolveSkills(tree, others, idMap, report, state) {
 
 // Placement (src/slate-shape-ids.js): the logged cell is the shape's pivot and Direction its clockwise quarter turns
 // (missing: 0). Crafted slates read their ShapeId table entry, legendary slates the planner's drawing (Direction 2) and
-// Nether King slates the planner's drawing with no turn. A calibrated pivot gives one position; an uncalibrated one (Residence
-// of Stars, Contamination) gives one per cell, and the board solver keeps such a slate only where a
-// single position fits beside the others. Nothing is placed illegally: a slate that does not fit, or fits in several places,
+// Nether King slates the planner's drawing with no turn. A calibrated pivot gives one position; an uncalibrated one
+// (Contamination) gives one per cell, and the board solver keeps such a slate only where a single position fits beside the others. Nothing is placed illegally: a slate that does not fit, or fits in several places,
 // is parked beside the board with the reason. Calibrated on the 2026-10-12 fixture and the 2026-10-19 boards (one legal
 // tiling each; research/slate-shape-import-2026-10-19.md).
 
@@ -1208,7 +1207,9 @@ const GOD_SLATE_CAPTURES = { hunting: "goddess-of-hunting", knowledge: "goddess-
 export const craftedSlateIconPath = (godKey, index) => `./src/assets/tli/slates/game-captures/${index ? `${godKey}-${["Z1", "L1", "O1", "T1"][index]}.png` : godKey === "deception" ? "goddess-of-deception-divinity.webp" : `${GOD_SLATE_CAPTURES[godKey]}.svg`}`;
 const CRAFTED_DIRECTION_RULE = `A crafted Divinity Slate with no logged Direction is read as direction ${DEFAULT_GAME_DIRECTION}, the game's default turn (the dump never prints Direction 0; this reading fits both 2026-10-19 boards)`;
 const LEGENDARY_DIRECTION_RULE = `A legendary Divinity Slate with no logged Direction is read as direction ${DEFAULT_GAME_DIRECTION} (its planner drawing turned half way round), as for crafted slates; not yet seen on a multi-cell legendary slate`;
-const UNCALIBRATED_ANCHOR_RULE = "Slates whose anchor cell is not calibrated (Residence of Stars, Nether King's Contamination) are placed only where a single position fits beside the other slates, otherwise parked";
+const UNCALIBRATED_ANCHOR_RULE = "Slates whose anchor cell is not calibrated (Nether King's Contamination) are placed only where a single position fits beside the other slates, otherwise parked";
+const RESIDENCE_ANCHOR_RULE = "Residence of Stars is placed from its logged cell by the client's shape table (shape ids 2100 and its mirror image 2101); not yet seen in a log";
+const RESIDENCE_NO_SHAPE_REASON = "no ShapeId logged, so which of its two mirrored shapes it is is unknown";
 const NETHER_DIRECTION_RULE = "A Nether King's Divinity slate with a logged Direction is read as that many clockwise quarter turns of the planner's drawing (never seen in a log)";
 const BANISHMENT_RULE = "The game's Nether King's Divinity: Banishment is imported as the planner's Offspring slate and parked beside the board (its board rules are unconfirmed)";
 const provisionalOnce = (report, text) => { if (!report.provisional.includes(text)) report.provisional.push(text); };
@@ -1338,7 +1339,13 @@ function legendarySlateRecord({ entry, item, id, gameName, idMap, record }) {
       record.messages.push(["notes", `${title}: logs the ${effect} effect (stored on the slate; the Banishment model reads it, see the open questions)`]);
     }
   }
-  if (geometry.shapeIds?.length && item.ShapeId != null && item.ShapeId !== "" && !geometry.shapeIds.includes(Number(item.ShapeId))) record.messages.push(["notes", `${title}: logs ShapeId ${item.ShapeId} (seen so far: ${geometry.shapeIds.join(", ")}); placed from the planner's drawing`]);
+  // Residence of Stars: one of two mirrored shapes by its ShapeId (src/slate-shape-ids.js legendaryShapeReading).
+  const shapeReading = legendaryShapeReading(geometry, shape, item.ShapeId);
+  if (geometry.mirroredShapeIds) {
+    record.provisional.push(RESIDENCE_ANCHOR_RULE);
+    record.mirrorNote = `${title}${item.ShapeId ? ` (shape ${item.ShapeId})` : ""}: the mirror image of the planner's drawing, so it is placed flipped`;
+  }
+  if (geometry.shapeIds?.length && item.ShapeId != null && item.ShapeId !== "" && !geometry.shapeIds.includes(Number(item.ShapeId))) record.messages.push(["notes", `${title}: logs ShapeId ${item.ShapeId} (${geometry.mirroredShapeIds ? "the client's table has" : "seen so far"}: ${geometry.shapeIds.join(", ")}); placed from the planner's drawing`]);
   if (geometry.parkReason) { record.parkReason = `${geometry.parkReason}; parked beside the board`; return record; }
   const rules = slateTransformRules(boardSlate);
   if (isNether) {
@@ -1347,11 +1354,18 @@ function legendarySlateRecord({ entry, item, id, gameName, idMap, record }) {
     if (!missing) { record.provisional.push(NETHER_DIRECTION_RULE); record.messages.push(["notes", `${title}: logs Direction ${item.Direction}, never seen on a Nether King slate; read as ${turn}° clockwise`]); }
     record.readings = [{ cells: shape, turn, pivot: geometry.anchor, cost: geometry.anchor && missing ? 0 : 1, preferredRotation: turn }];
   } else if (!rules.rotate && !rules.flip) {
-    // Space Rift / Residence of Stars: the planner never turns them, so only a logged turn that leaves the footprint unchanged
-    // can be drawn (Space Rift: half turns; Residence of Stars: every quarter turn, its footprint being four-fold symmetric).
+    // Space Rift: the planner never turns it, so only a logged turn that leaves the footprint unchanged (a half turn) can be drawn.
     const turn = gameDirectionTurn(item.Direction);
     if (turn == null || !turnKeepsFootprint(shape, turn)) { record.parkReason = `logs Direction ${item.Direction}, a turn the planner cannot draw for this slate; parked beside the board`; return record; }
     record.readings = [{ cells: shape, turn, pivot: geometry.anchor, cost: geometry.anchor ? 0 : 1, preferredRotation: 0 }];
+  } else if (geometry.mirroredShapeIds) {
+    // Every quarter turn keeps its footprint and only moves the turning cell. No ShapeId (never expected): either shape, where one fits.
+    const turn = gameDirectionTurn(item.Direction);
+    if (turn == null) { record.parkReason = `direction ${item.Direction} is not a quarter turn; parked beside the board`; return record; }
+    const known = item.ShapeId != null && item.ShapeId !== "";
+    const shapes = known ? [shapeReading] : [false, true].map((mirrored) => legendaryShapeReading(geometry, shape, null, mirrored));
+    if (!known) Object.assign(record, { calibrated: false, uncertainReason: RESIDENCE_NO_SHAPE_REASON });
+    record.readings = shapes.map(({ cells, pivot }) => ({ cells, turn, pivot, cost: known ? 0 : 1, preferredRotation: 0 }));
   } else {
     const turn = gameDirectionTurn(item.Direction);
     if (turn == null) { record.parkReason = `direction ${item.Direction} is not a quarter turn; parked beside the board`; return record; }
@@ -1430,8 +1444,8 @@ function resolveSlates(tree, idMap, report, state) {
       if (mirrored) add(report, "slates", "notes", record.mirrorNote);
       if (fallback) add(report, "slates", "notes", `${title}: direction 0 does not fit the board here; placed with its drawing unturned`);
       else if (cost > 0) {
-        add(report, "slates", "notes", `${title}: its anchor cell is not calibrated; placed at the only position that fits beside the other slates`);
-        provisionalOnce(report, UNCALIBRATED_ANCHOR_RULE);
+        add(report, "slates", "notes", `${title}: ${record.uncertainReason || "its anchor cell is not calibrated"}; placed at the only position that fits beside the other slates`);
+        if (!record.uncertainReason) provisionalOnce(report, UNCALIBRATED_ANCHOR_RULE);
       }
       add(report, "slates", "imported", `${title} at column ${column}, row ${row}${rotation ? `, rotated ${rotation}°` : ""}${mirrored ? ", mirrored" : ""}${record.talentSuffix ? `: ${crafted.affixes.length} talents` : ""}`);
       return;
@@ -1440,11 +1454,11 @@ function resolveSlates(tree, idMap, report, state) {
     Object.assign(crafted, { rotation: orientation.rotation, flipX: orientation.flipX, flipY: orientation.flipY });
     state.slates.parked[record.id] = { x: 2, y: Math.min(90, 4 + record.position * 10), rotation: orientation.rotation, flipX: orientation.flipX, flipY: orientation.flipY };
     let reason = record.parkReason;
-    if (!reason && result.status === "ambiguous") reason = record.calibrated && record.candidates.length === 1 ? "overlaps another slate at the computed cell, and the log does not say which of the two is right; parked beside the board" : `its anchor cell is not calibrated and ${result.options} positions fit the board around the logged cell; parked beside the board`;
+    if (!reason && result.status === "ambiguous") reason = record.calibrated && record.candidates.length === 1 ? "overlaps another slate at the computed cell, and the log does not say which of the two is right; parked beside the board" : `${record.uncertainReason || "its anchor cell is not calibrated"} and ${result.options} positions fit the board around the logged cell; parked beside the board`;
     else if (!reason && record.onBoard && !record.candidates.length) reason = record.noMatchReason;
     else if (!reason && !record.onBoard) reason = record.calibrated ? "does not fit the board at the computed cell; parked beside the board" : "no position around the logged cell fits the board; parked beside the board";
     else if (!reason) reason = record.calibrated ? "overlaps another slate at the computed cell; parked beside the board" : "every position around the logged cell overlaps another slate; parked beside the board";
-    if (!record.calibrated && !record.parkReason) provisionalOnce(report, UNCALIBRATED_ANCHOR_RULE);
+    if (!record.calibrated && !record.uncertainReason && !record.parkReason) provisionalOnce(report, UNCALIBRATED_ANCHOR_RULE);
     add(report, "slates", "unresolved", `${title} placement (game cell ${record.entry.Index}, direction ${record.entry.Item?.Direction ?? "none"})`, reason);
   });
   state.slates.placements = placements;

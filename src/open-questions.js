@@ -2865,17 +2865,16 @@ export const OPEN_QUESTIONS = Object.freeze([
   },
   {
     id: "slate-import-unlogged-legendaries",
-    title: "Import from game: Residence of Stars and Contamination anchors",
-    question: "Residence of Stars and Contamination have not been seen in a game log yet. Which of their cells does the game log as the anchor?",
+    title: "Import from game: Contamination's anchor",
+    question: "Contamination has not been seen in a game log yet. Which of its cells does the game log as the anchor?",
     evidence: "game data (partial)",
-    current: "Game data (encrypted-scripts survey 2026-11-03, finding 8): the client's shape table gives Space Rift one shape (2080, a column of six turning about its fourth cell from the top as the game logs it, rotation forbidden); the importer places it from its logged cell. The flat row of six (2081) is Last God's Revelation's, a retired template (full pass 2026-11-03, finding 7), not a flat Space Rift. Residence of Stars (an eight-cell pinwheel, the same at every quarter turn) and Contamination (three cells in a column, the Source in the middle, since 2026-11-12) have unknown anchors: the importer tries every cell as the anchor and places the slate only when one position fits beside the other slates; otherwise it is parked. Game text: a Nether King's Divinity is placed by its Source cell (the anchor) and changes shape with the Source's location.",
+    current: "Game data (encrypted-scripts survey 2026-11-03, finding 8): the client's shape table gives Space Rift one shape (2080, a column of six turning about its fourth cell from the top as the game logs it, rotation forbidden); the importer places it from its logged cell. The flat row of six (2081) is Last God's Revelation's, a retired template (full pass 2026-11-03, finding 7), not a flat Space Rift. Contamination (three cells in a column, the Source in the middle, since 2026-11-12) has an unknown anchor: the importer tries every cell as the anchor and places the slate only when one position fits beside the other slates; otherwise it is parked. Game text: a Nether King's Divinity is placed by its Source cell (the anchor) and changes shape with the Source's location.",
     alternatives: [
-      { reading: "A fixed anchor cell for Residence of Stars and Contamination", effect: "these slates would always be placed from the log" },
       { reading: "The game logs Contamination's Source (the middle cell of its column: the client's config_devil_block_shape_s15, read 2026-11-11, grows it from the Source to the cell below, then the cell above; the planner draws all three since 2026-11-12)", effect: "Contamination would always be placed from the log" }
     ],
     test: "Log in with one of these slates equipped, then send a screenshot of the board with the import report's slate lines.",
     source: SLATE_IMPORT,
-    appliesWhen: (ctx) => importedSlateNamed(ctx, ["Space Rift", "Residence of Stars", "Nether King's Divinity: Contamination"])
+    appliesWhen: (ctx) => importedSlateNamed(ctx, ["Space Rift", "Nether King's Divinity: Contamination"])
   },
   {
     id: "slate-import-banishment",

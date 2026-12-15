@@ -3815,13 +3815,13 @@ body.recovery-mode main.recovery-screen{display:block;width:auto;max-width:680px
 .dummy-recount-mix-note{margin:0;color:#8fa1b0;font-size:.68rem}
 /* Recount panel tabs and the Damage over time chart (src/dummy-recount-panel.js; display only, 2026-12-01). */
 .dummy-recount-tabs{display:flex;align-items:stretch;gap:0 1.1rem;min-width:0}
-.dummy-recount-tab-help{display:flex;align-items:center;margin-left:-.7rem}
+.dummy-recount-tab-help{display:flex;align-items:center;margin-left:auto;align-self:center}
 .stat-sheet-banner .dummy-recount-tabs .dummy-recount-tab{margin:0;border:0;background:none;font-family:inherit;cursor:pointer;color:#8fa1b0}
 .stat-sheet-banner .dummy-recount-tabs .dummy-recount-tab:hover{color:#d7dde4}
 .stat-sheet-banner .dummy-recount-tabs .dummy-recount-tab[aria-selected="true"]{color:#fff3e2}
 .stat-sheet-banner .dummy-recount-tabs .dummy-recount-tab[aria-selected="false"]:after{display:none}
 .stat-sheet-banner .dummy-recount-tabs .dummy-recount-tab:focus-visible{outline:1px solid #f09a42;outline-offset:-2px}
-.stat-sheet-banner .dummy-recount-head .dummy-recount-duration{margin-left:auto}
+.stat-sheet-banner .dummy-recount-head .dummy-recount-duration{margin-left:-.7rem}
 .dummy-recount-views.has-chart{min-height:calc(220px + 2.6rem)}
 .dummy-recount-views.has-chart>.dummy-recount-view:not([hidden]){display:grid;min-height:inherit}
 .dummy-recount-view[hidden]{display:none}
@@ -4549,6 +4549,7 @@ body.layout-tabs .header-menu{position:absolute;top:calc(100% + 8px);right:0;z-i
 body.layout-tabs .site-header .header-menu>button:not(.qol-help),body.layout-tabs .build-switcher-entry{display:flex;align-items:center;gap:8px;width:100%;padding:8px 10px;border:1px solid transparent;border-radius:4px;background:transparent;box-shadow:none;color:#e9dcc0;font:inherit;font-size:.8rem;text-align:left;cursor:pointer}
 body.layout-tabs .site-header .header-menu>button:not(.qol-help):hover,body.layout-tabs .site-header .header-menu>button:not(.qol-help):focus-visible,body.layout-tabs .build-switcher-entry:hover,body.layout-tabs .build-switcher-entry:focus-visible{border-color:#554a3a;color:#fff1bd;background:linear-gradient(145deg,#1d252d,#151b23);outline:none}
 body.layout-tabs .site-header .header-menu>button svg{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+body.layout-tabs .site-header .header-menu>button img.header-menu-icon{width:18px;height:18px;margin:0 -2px 0 -1px;flex:none}
 
 /* Section tabs: the Hero / Follower tab style (gold text, gold underline on the active tab). */
 body.layout-tabs .section-tabs{position:sticky;top:66px;z-index:25;display:flex;flex:none;grid-template-columns:none;gap:0;height:46px;padding:0 var(--page-gutter);overflow-x:auto;border-bottom:1px solid #343944;background:rgba(13,16,22,.97);scrollbar-width:none}

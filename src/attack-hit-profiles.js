@@ -251,7 +251,7 @@ const DEFINITIONS = [
   { name: "Ice Shot", delivery: "attack-ranged", weaponScaling: { baseTypes: ["Physical"], restriction: restriction("Limited to Bows, Crossbows, Firearms and Cannons") },
     conversion: convert("Cold"),
     components: [{ key: "lance", label: "Icy Lances", groupId: 21, perUse: 1, ...text("one projectile per shot; the Explosion (group 22) does not hit the unit the projectile hit (game description), so it misses a single dummy") }],
-    notes: [CONVERSION_NOTE("Ice Shot", "Cold"), "Ice Shot: \"Inflicts Frostbite when this skill deals Hit Cold Damage\" is skill text the enemy-ailment model does not read (it reads supports); Frostbite only slows. The game description reads 50% Physical→Cold; the reference data's 100% is used."] },
+    notes: [CONVERSION_NOTE("Ice Shot", "Cold"), "Ice Shot: \"Inflicts Frostbite when this skill deals Hit Cold Damage\" (game affix 4826069: a 100% Frostbite chance on its own hits) keeps the dummy Frostbitten at your Frostbite Rating from its first Cold hit (src/enemy-ailments.js). The game description reads 50% Physical→Cold; the reference data's 100% is used."] },
   { name: "Bombard", delivery: "attack-ranged", parabolicSplit: { components: ["explosions"], additionalPercent: -50, text: "The skill's Projectiles' effect after splitting -50% additional damage (skill text)" }, weaponScaling: { baseTypes: ["Physical"], restriction: restriction("Limited to cannons") },
     conversion: convert("Fire"),
     components: [

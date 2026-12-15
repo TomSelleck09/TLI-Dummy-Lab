@@ -11,7 +11,8 @@
 // What the actor keeps from the planner: the time of each use, and its damage. The k-th use of a skill reads the planner's k-th use, so what the
 // planner computes per use (Nourishment stacks, Empower and next-use buffs, Bond, the hero ramps) stays the event's own value and is listed in
 // `held`. A hit that takes no use time (a triggered special, Frequent Quake, Soft Storm) stays on its planner tick beside the actor. A Minion whose
-// cycle the actor cannot replay stays on "events", with the reason in `held`.
+// cycle the actor cannot replay stays on "events", with the reason in `held` (an Ultimate's windows; a Synthetic Troop that Overload Program defeats
+// and a summon cast brings back: src/minion-lives.js).
 //
 // The Synthetic Troop ramp (own buffs not prebuilt) is live on the actor: each summon adds Minions, and a hit reads the share out on its tick.
 import { buffStacks, framesAtOrAfter } from "./tick-engine.js";
@@ -31,6 +32,8 @@ export const minionEventFrame = (seconds) => Math.max(1, framesAtOrAfter(Math.ma
 function actorBlock(minion, skills) {
   const uses = minion.cycle?.uses;
   if (!uses?.length) return "its events are a rate, not uses (Charge Calling's explosion loop)";
+  // Its births are the planner's (src/minion-lives.js): an actor here has one cooldown per skill for the whole run and would not start over.
+  if (minion.cycle.lives) return `it dies every ${minion.cycle.lives.lifeSeconds} s and starts over at its next summon: births, cut uses and fresh cooldowns are the planner's cycle`;
   if (uses.some((use) => use.skills.some((name) => skills.get(name)?.role === "ultimate"))) return "its Ultimate's cooldown and windows belong to the planner's cycle";
   return null;
 }
@@ -39,11 +42,13 @@ function actorBlock(minion, skills) {
 // A list whose last event lands on a whole second (end = that second) already holds the first repeat's first event: the window
 // [20 s, end) shifted by end − 20 s starts at end, so a shifted copy at or before the list's last event is left out (2026-11-23: Charge
 // Calling's explosions on a 1 s grid from 1 s read the 59 s and 60 s explosions twice).
-function repeatedEvents(events, seconds) {
+// A troop's lives (src/minion-lives.js) repeat by whole lives: the last ones of the list.
+function repeatedEvents(events, seconds, lifePeriodSeconds = null) {
   const last = events[events.length - 1]?.time ?? 0;
-  const end = Math.ceil(last), period = end - STEADY_FROM_SECONDS;
+  const end = Math.ceil(last), lives = lifePeriodSeconds > 0 ? Math.floor((end - STEADY_FROM_SECONDS) / lifePeriodSeconds) : 0;
+  const period = lives ? lives * lifePeriodSeconds : end - STEADY_FROM_SECONDS;
   if (!(seconds > end) || !(period > 0)) return events;
-  const steady = events.filter((event) => event.time >= STEADY_FROM_SECONDS), repeated = [...events];
+  const steady = events.filter((event) => event.time >= end - period), repeated = [...events];
   for (let shift = period; end + shift - period < seconds; shift += period) repeated.push(...steady.filter((event) => event.time + shift > last + 1e-9).map((event) => ({ ...event, time: event.time + shift })));
   return repeated;
 }
@@ -86,7 +91,7 @@ function compileMinion(minion, scheduled, timedEffects, { seconds, readings, tim
   const hitOf = (event) => ({ kind: "hit", path: `${key}:${event.skill}`, count: event.value / bases.get(event.skill), ...((event.weight ?? 1) !== 1 ? { weight: event.weight } : {}), ...(bus?.minionEventFor && paths[`${key}:${event.skill}`]?.busEvent ? { landings: landingsOf(event) } : {}) });
   const timelineOf = (list) => {
     const frames = new Map();
-    for (const event of repeatedEvents(list, seconds)) {
+    for (const event of repeatedEvents(list, seconds, cycle.lives?.periodSeconds)) {
       const frame = minionEventFrame(event.time);
       frames.set(frame, [...(frames.get(frame) || []), hitOf(event)]);
     }

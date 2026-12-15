@@ -189,6 +189,9 @@ const noDpsRules = [
   /Warden's Cache|Torture Instrument refresh/i, /Bond Gaining Speed/i, /^\+\d+ Max Bond stacks$/i, /^Can obtain Bond$/i, /Pickup Range/i, /Light Radius/i, /Cooldown Recovery Speed/i, /Charge Speed/i, /Sealed Mana$/i
 ];
 
+/** Whether a gained part ("Adds X% of A Damage as B Damage" on a Minion, src/minion-damage-model.js lineGains) that fits `test` deals damage. */
+export const minionGainTook = (planner, test) => (planner?.minions || []).some((minion) => minion.modeled && (minion.skills || []).some((skill) => skill.inCycle && (skill.lineGains || []).some((part) => part.average > 0 && part.additionalFactor > 0 && test(part))));
+
 /**
  * Status of an Ill Omen line (src/ill-omen.js), or null for other lines (and without a planner, where the generic
  * "Not on dummy" rule answers). No Ominous in the build: Inactive. Nether King's extra effect: Not modeled. The training dummy is immune
@@ -1406,6 +1409,21 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
     // A "for you and your Minions" line also reaches you: the player side decides when no Minion takes it (Deepfreeze, 2026-11-14).
     if (minions.length && listed(["inactive"]) && !/ for you and your Minions\b/i.test(text)) return "Inactive";
   }
+  // "Adds X% of Physical Damage as <Type> Damage for Minions": In calc where a modeled Minion's hit gained something from it, Inactive otherwise.
+  if (minionRoll?.kind === "gain" && (planner.minions || []).some((minion) => minion.modeled)) {
+    const cleanText = (value) => normalizePercentageText(String(value)).replace(/\s+/g, " ").trim();
+    return minionGainTook(planner, (part) => cleanText(part.text) === cleanText(text)) ? "In calc" : "Inactive";
+  }
+  // "+X% Minion Attack and Cast Speed for N s when your Synthetic Troops deal Double Damage": In calc where a modeled troop holds it.
+  if (minionRoll?.kind === "doubleDamageSpeed" && (planner.minions || []).some((minion) => minion.modeled)) {
+    const cleanText = (value) => normalizePercentageText(String(value)).replace(/\s+/g, " ").trim();
+    return (planner.minions || []).some((minion) => minion.modeled && (minion.lines?.doubleDamageSpeed || []).some((line) => cleanText(line.text) === cleanText(text))) ? "In calc" : "Inactive";
+  }
+  // Skill Area on the Minions: In calc where a modeled Minion's per-Skill-Area line takes it (Module: Punisher, 2026-12-14), else no DPS effect.
+  if (minionRoll?.kind === "skillArea") {
+    const cleanText = (value) => normalizePercentageText(String(value)).replace(/\s+/g, " ").trim();
+    return (planner.minions || []).some((minion) => minion.modeled && (minion.lines?.skillArea || []).some((line) => cleanText(line.text) === cleanText(text))) ? "In calc" : "No DPS effect";
+  }
   // Minion added flat damage, penetration, crit and Double Damage lines (gear affix audit 2026-10-22: "Adds X - Y Fire Damage to
   // Minions" read Not modeled while it moved the Huge Ember): In calc where a modeled Minion skill in the cycle takes the line
   // (added flat and penetration of the types it deals; Double Damage on its hits), Inactive where every one leaves it out.
@@ -1417,8 +1435,9 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
       const own = (list) => (list || []).some((line) => cleanText(line.text) === cleanText(text));
       const dealing = (minion) => (minion.skills || []).filter((skill) => skill.inCycle && !skill.buffOnly);
       const took = minions.some((minion) => {
-        if (minionRoll.kind === "added") return dealing(minion).some((skill) => own(skill.added));
-        if (minionRoll.kind === "penetration") return dealing(minion).some((skill) => own(skill.penetration));
+        // A type the row does not deal is its own hit part (addedParts, lineGains: 2026-12-14); its penetration lines act on that part.
+        if (minionRoll.kind === "added") return dealing(minion).some((skill) => own(skill.added)) || (own(minion.lines?.added) && dealing(minion).some((skill) => (skill.addedParts || []).some((part) => (part.convertedFrom || part.type) === minionRoll.type && part.average > 0 && part.additionalFactor > 0)));
+        if (minionRoll.kind === "penetration") return dealing(minion).some((skill) => own(skill.penetration) || (own(minion.lines?.penetration) && [...(skill.addedParts || []), ...(skill.lineGains || [])].some((part) => minionRoll.types.includes(part.type) && part.average > 0 && part.additionalFactor > 0)));
         if (minionRoll.kind === "doubleDamage") return own(minion.lines?.doubleDamage) && dealing(minion).some((skill) => skill.doubleDamageChancePercent > 0);
         return own(minion.lines?.[minionRoll.kind]);
       });

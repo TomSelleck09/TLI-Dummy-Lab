@@ -273,7 +273,7 @@ export const nourishmentEffectFactor = ({ empowerFactor = 1, empowerSharePercent
  * @param {object} p.facts { cooldownRecoverySpeedPercent, additionalCooldownRecoverySpeedPercent, skillEffectDurationPercent } (the trait skills' clocks)
  * @param {number} p.playerHitsPerSecond your own hits per second (Machine's Joy), from the hit pass
  */
-export function motoIrisState({ heroId = "", modifierTexts = [], requestedConditions = {}, command = null, stats = {}, castSpeedPercent = 0, minions = [], traitSupports = {}, traitSlot = null, facts = {}, playerHitsPerSecond = 0 } = {}) {
+export function motoIrisState({ heroId = "", modifierTexts = [], requestedConditions = {}, command = null, stats = {}, castSpeedPercent = 0, minions = [], summonCasts = [], traitSupports = {}, traitSlot = null, facts = {}, playerHitsPerSecond = 0 } = {}) {
   if (!B6_HEROES.has(heroId)) return null;
   const lines = linesOf(modifierTexts, heroId);
   const M = MOTO_PATTERNS, I = IRIS_PATTERNS;
@@ -314,7 +314,7 @@ export function motoIrisState({ heroId = "", modifierTexts = [], requestedCondit
       const damageMatch = firstOf(lines, M.overloadDamage);
       const basePercent = damageMatch ? Number(damageMatch.match[1]) : 0;
       out.overload = {
-        grant: Boolean(grant), held, programSeconds: program ? Number(program.match[1]) : null,
+        grant: Boolean(grant), held, ...((summonCasts || []).some((cast) => cast.castsPerSecond > 0) ? { castBy: summonCasts.find((cast) => cast.castsPerSecond > 0).text } : {}), programSeconds: program ? Number(program.match[1]) : null,
         windowSeconds: grant ? Number(grant.match[1]) : null, cooldownSeconds: grant ? Number(grant.match[2]) : null, clock, uptime: held ? clock.uptime : 0,
         basePercent, factor: round(factor), increasedPercent: round(increased), forward: forward ? { perStepPercent: Number(forward.match[1]), every: Number(forward.match[2]), capPercent: Number(forward.match[3]), commandPoints, percent: forwardPercent } : null,
         additional: effectAdditional, empower, joy,
@@ -329,7 +329,7 @@ export function motoIrisState({ heroId = "", modifierTexts = [], requestedCondit
       // own lines hold for a Program Troop; 2165317 and Veteran's speed read buff 81801, Order Calling's clock only.
       out.overload.layersFor = (family) => {
         const value = basePercent * factor, always = programHolds(family);
-        const label = `Overload (Order Calling: +${basePercent}% × ${round(factor)} Overload Effect${held ? `; up ${round(out.overload.uptime * 100)}% of the time` : "; Overload Program"})`;
+        const label = `Overload (Order Calling: +${basePercent}% × ${round(factor)} Overload Effect${always ? "; Overload Program: up for the troop's whole life" : held ? `; up ${round(out.overload.uptime * 100)}% of the time` : ""})`;
         const u = out.overload.uptime;
         return [
           ...(value ? [{ kind: "additional", value: round(value), source: label, text: `+${round(value)}% additional Minion Damage (Overload: +${basePercent}% × ${round(factor)} Overload Effect)`, overloadClocked: !always }] : []),
@@ -494,6 +494,8 @@ export function minionHeroTraits(state, { family = "", setupKeys = [], mainSetup
     const layers = o.layersFor(family);
     out.layers.push(...layers);
     out.overload = true;
+    // "Synthetic Troop Minions will be defeated N s after spawning" (12604117): the Minion model runs the troop's lives (src/minion-lives.js).
+    if (o.programSeconds && TROOPS.has(family)) out.programSeconds = o.programSeconds;
     // Between Overload windows the clocked layers come off: `offRatio` is the off-state damage against the on-state one (src/minion-damage-model.js).
     const clocked = layers.filter((layer) => layer.overloadClocked);
     if (o.held && o.uptime < 1 && clocked.length) out.overloadCycle = { durationSeconds: o.clock.durationSeconds, periodSeconds: o.clock.cooldownSeconds, uptime: o.uptime, offRatio: 1 / clocked.reduce((product, layer) => product * (1 + layer.value / 100), 1) };
@@ -551,14 +553,22 @@ export function b6LineStatus(heroId, text, state) {
     const parts = [o.forward?.percent ? `Charge Forward +${o.forward.percent}%` : "", o.empower.increased ? `Empower Skill Effect +${round(o.empower.increased)}% (keyword Overload)` : "", ...o.additional.map((item) => `+${round(item.value)}% ${item.label}`), o.joy ? `Machine's Joy ×${round(o.joy.averageFactor)} (from your own hits, ${round(o.joy.hitsPerSecond)}/s, cleared at each Overload)` : ""].filter(Boolean);
     const effect = `×${round(o.factor)} Overload Effect${parts.length ? ` (${parts.join(", ")})` : ""}`;
     const clockText = `${round(o.clock.durationSeconds)} s of every ${round(o.clock.cooldownSeconds)} s`;
-    const held = `Overload on ${pending ? "the Minions" : list(covered)} (${o.held ? `${clockText}: ${round(o.uptime * 100)}% of the time, a Summon Skill cast each time the cooldown ends: best case` : `Overload Program: ${o.programSeconds} s on each Synthetic Troop spawned`})`;
+    const held = `Overload on ${pending ? "the Minions" : list(covered)} (${o.held ? `${clockText}: ${round(o.uptime * 100)}% of the time, a Summon Skill cast each time the cooldown ends: ${o.castBy || "best case"}` : `Overload Program: ${o.programSeconds} s on each Synthetic Troop spawned`})`;
+    // The lines of buff 81800 itself hold on an Overload Program troop for its whole life, whatever Order Calling's clock does (layersFor).
+    const heldOwn = o.held && o.programSeconds && covered.length && covered.every((minion) => TROOPS.has(minion.family)) ? `Overload on ${list(covered)} (Overload Program: up for the troop's whole life)` : held;
     const heldOnly = !o.held ? "these lines read buff 81801, Order Calling's own Overload, which is switched off" : "";
     switch (key) {
       case "overloadGrant": return covered.length ? inCalc(held) : inactive(none);
-      case "overloadDamage": return covered.length ? inCalc(`+${o.basePercent}% ${effect} = +${round(o.basePercent * o.factor)}% additional damage; ${held}`) : inactive(none);
+      case "overloadDamage": return covered.length ? inCalc(`+${o.basePercent}% ${effect} = +${round(o.basePercent * o.factor)}% additional damage; ${heldOwn}`) : inactive(none);
       case "overloadRefresh": return neutral("a Summon cast inside the window finds the Trait Skill on cooldown, so no refresh on the dummy changes a figure");
       case "overloadMinionDamage": return covered.length && !o.minionDamagePercent ? neutral("+0% at this base trait level") : covered.length && o.held ? inCalc(`+${o.minionDamagePercent}% additional Minion Damage while Overloaded (a separate affix on the Minions, not scaled by Overload Effect; game record 2165317); ${held}`) : inactive(heldOnly || none);
-      case "modularization": return neutral("a Module's own 4 s cooldown already allows the Summon cast each Overload needs; with Overload Program the Troops are held at their max (best case)");
+      case "modularization": {
+        // Where the casts of a module count (an Activation Medium's, or the refill after Overload Program's kill) the shorter cooldown sets them.
+        const modules = modeled.filter((minion) => minion.family === "module");
+        if (modules.length && o.castBy) return inCalc(`the module's 4 s cooldown no longer holds its Activation Medium back: ${o.castBy}`);
+        if (modules.length && o.programSeconds) return inCalc("a module that Overload Program defeated can be summoned again at once (its own cooldown would be 4 s)");
+        return neutral("a Module's own 4 s cooldown already allows the Summon cast each Overload needs");
+      }
       case "overloadDuration": {
         if (!covered.length) return inactive(none);
         const line = cleanB6(text).match(new RegExp(`^${N}% (additional )?Overload Duration$`, "i"));
@@ -569,11 +579,11 @@ export function b6LineStatus(heroId, text, state) {
       case "veteranSpeed": return covered.length && o.held ? inCalc(`+${o.speedPercent}% Minion Attack and Cast Speed while Overloaded, time-averaged; ${held}`) : inactive(heldOnly || none);
       case "allIn": return covered.length ? inCalc(`+${sumAllIn(o)}% additional Overload Effect on average: 7 s from the Minion's creation (recipe 200000101), each Overload's Summon cast bringing fresh Minions (best case, provisional)`) : inactive(none);
       case "regen": return neutral("Minion Life regeneration: the dummy never attacks");
-      case "selfReconstruct": return covered.length ? inCalc(`+${o.selfReconstructPercent}% additional Minion Damage: Overloaded and not at Low Life (the dummy never attacks); ${held}`) : inactive(none);
+      case "selfReconstruct": return covered.length ? inCalc(`+${o.selfReconstructPercent}% additional Minion Damage: Overloaded and not at Low Life (the dummy never attacks); ${heldOwn}`) : inactive(none);
       case "programGain": {
         const troops = modeled ? modeled.filter((minion) => TROOPS.has(minion.family)) : state.hasTroop ? [1] : [];
         if (!troops.length) return inactive("no modeled Synthetic Troop / Module Minion");
-        return o.held && o.uptime >= 1 ? neutral("Order Calling's Overload already holds every Minion") : inCalc(`each Synthetic Troop Minion spawns with ${o.programSeconds} s of Overload and is defeated after ${o.programSeconds} s: Overloaded for its whole life`);
+        return o.held && o.uptime >= 1 ? neutral("Order Calling's Overload already holds every Minion") : inCalc(`each Synthetic Troop Minion spawns with ${o.programSeconds} s of Overload and is defeated after ${o.programSeconds} s: Overloaded for its whole life, then a fresh one at the next summon cast (src/minion-lives.js)`);
       }
       case "overloadEffect": return covered.length ? inCalc(`additional Overload Effect: ${effect}`) : inactive(none);
       case "chargeForward": return !covered.length ? inactive(none) : o.forward?.percent ? inCalc(`${o.forward.commandPoints} Command ÷ ${o.forward.every} × ${o.forward.perStepPercent}% = +${o.forward.percent}% Overload Effect (cap ${o.forward.capPercent}%; Command from a "+N Command per second" line, Mighty Guard, full: best case)`) : inactive("no Command held (a \"+N Command per second\" line, Mighty Guard, with Full Command on)");

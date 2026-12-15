@@ -24,6 +24,7 @@
 // Minion ailments, damage over time, conversions, triggers and the player-state conditions stay Not modeled with their reason.
 import { MINION_PROFILES } from "./minion-profiles.js";
 import { enemyBuffSet } from "./unit-buff-set.js";
+import { minionStatReaders } from "./minion-sentry-batch6.js";
 
 export const SUMMON_SUPPORT_QUESTION = "summon-support-minion-tags";
 const NOTE = `provisional, open question ${SUMMON_SUPPORT_QUESTION}`;
@@ -58,18 +59,117 @@ function rowsInScope(rows, scope) {
   return rows.filter((row) => (!scope.rowKind || row.kind === scope.rowKind) && typeApplies(scope.type, rowTypes(row)) && (!scope.skillTag || (row.tags || []).includes(scope.skillTag)));
 }
 const listTypes = (rows) => [...new Set(rows.flatMap(rowTypes))].join(" / ") || "nothing";
+// A damage-type scope on a summon (support review 2026-12-14). The profile's rows miss the build's own types (a "Converts X% of Minion Physical
+// Damage" line, Wicked's conversion, added flat damage of another type), so calculateMinion asks with `openTypes`: the line is handed over whatever
+// the rows' types and each hit part takes it by its own type chain; `open` marks one the static rows would not reach. The badge is settled from the
+// Minion's own hit parts (`dealtShares`: type → share of its damage whose chain carries the type; settleSummonSupportBadges).
+const percent = (share) => `${Math.round(share * 1e4) / 100}%`;
+const dealtText = (shares) => Object.entries(shares).filter(([, share]) => share > 0).map(([type, share]) => `${type} ${percent(share)}`).join(", ") || "nothing";
+const shareOfType = (shares, type) => type === "Elemental" ? Math.max(0, ...ELEMENTAL.map((item) => shares[item] || 0)) : shares[type] || 0;
+function typedScopeReading(clause, scope, rows, ctx, { kind, status = "In calc", calc, out }) {
+  const reached = rowsInScope(rows, scope), line = { kind, value: clause.value, ...scope };
+  const note = clause.family === "conditionalTyped" ? ` (game affix 201178: × the target's Life share, linear; the dummy read at full Life, so the full +${clause.value}%; hits and damage over time alike)` : "";
+  const say = (reason, lines) => { const reading = calc(reason, lines); return status === "In calc" ? reading : { ...reading, status }; };
+  if (ctx.openTypes) return say(`${scope.type} damage of the Minion skills${note}`, [reached.length ? line : { ...line, open: true }]);
+  if (ctx.dealtShares) {
+    const share = shareOfType(ctx.dealtShares, scope.type);
+    if (!(share > 0)) return out("Inactive", `none of the summon's Minion damage is ${scope.type} (by type: ${dealtText(ctx.dealtShares)}; a converted part counts for each type in its chain)`);
+    return say(`${kind === "additional" ? "additional" : "increased"} damage on the ${scope.type} part of the Minion skills' damage${scope.type === "Elemental" ? "" : `, ${percent(share)} of it`}${note}`, [line]);
+  }
+  if (!reached.length) return out("Inactive", `the Minion skills deal ${listTypes(rows)}`);
+  return say(`${kind === "additional" ? "additional" : "increased"} damage on ${scopeText(scope)} (${reached.map((row) => row.name).join(", ")})${note}`, [line]);
+}
+
+const titled = (word) => word[0].toUpperCase() + word.slice(1).toLowerCase();
+/** The ailments the summon's supports stop its Minions from inflicting ("The supported skill cannot inflict Wilt"), by name. */
+export function summonAilmentBlocks(setups = []) {
+  return [...new Set((setups || []).flatMap((setup) => (setup?.supportEffects?.clauses || []).filter((clause) => clause.family === "ailmentBlock").flatMap((clause) => (clause.ailments || []).map(titled))))];
+}
+const TYPED_FAMILIES = new Set(["additional", "increased", "conditionalTyped"]);
+/**
+ * Settles the summon clauses whose badge needs the Minions' results: a damage-type scope (the Minion's `dealtShares`) and an ailment block
+ * (`minionAilments`: the types it stopped, src/minion-ailment-types.js `blockedMinions`). Called after the final Minion pass (src/planner.js).
+ */
+export function settleSummonSupportBadges(minions = [], setups = [], { minionAilments = null } = {}) {
+  for (const minion of minions || []) for (const key of minion?.setupKeys || []) {
+    const setup = (setups || []).find((item) => item?.setupKey === key);
+    for (const clause of setup?.supportEffects?.clauses || []) {
+      if (clause.family === "ailmentBlock") {
+        const names = (clause.ailments || []).map(titled);
+        const stopped = (minionAilments?.types || []).filter((type) => names.includes(type.name) && (type.blockedMinions || []).includes(minion.name)).map((type) => type.name);
+        const unread = names.filter((name) => (name === "Frostbite" && minion.frostbite) || (name === "Numbed" && minion.heroTraits?.party?.inflictedStacks > 0));
+        Object.assign(clause, stopped.length ? { status: "In calc", reason: `the ${minion.name}'s hits inflict no ${stopped.join(" or ")}, so they hold none on the dummy for the lines that count or need it (src/minion-ailment-types.js)`, consumers: ["minion"] }
+          : unread.length ? { status: "Not modeled", reason: `the ${minion.name}'s own ${unread.join(" and ")} is not stopped by a support yet`, consumers: [] }
+            : { status: "No DPS effect", reason: `the ${minion.name} would put no ${names.join(", ")} on the dummy anyway (no Minion base or chance for it, or it is there from your own hits)`, consumers: [] });
+        continue;
+      }
+      if (!minion.dealtShares || !TYPED_FAMILIES.has(clause.family) || !(clause.typed === "Elemental" || DAMAGE_TYPES.has(clause.typed))) continue;
+      const { status, reason, consumers } = summonSupportReading(clause, { minionProfile: MINION_PROFILES[minion.minionKey], tags: new Set(setup.tags || []), dealtShares: minion.dealtShares });
+      Object.assign(clause, { status, reason, consumers });
+    }
+  }
+}
 
 /**
  * One support clause on a summon setup (engine "minion", family other than "minion"): { status, reason, consumers, lines }.
  * `lines` are Minion-model lines ({ kind, value, type?, skillTag?, rowKind?, … }), empty unless the clause applies.
  */
-// An Activation Medium on a summon (interval, position and event triggers alike; the event ones are badged by src/support-effects.js
-// amEventStatus): the game lets it support a module or Synthetic Troop summon (the NPC's stone 402031 carries tag 6400000, an include
-// group of the Activation Mediums; user report 2026-11-09, Module: Trog 2nd General with Activation Medium: Spell Burst in game), but what a
-// triggered summon cast does with the Minions already out is not in the readable records (open question summon-activation-medium-trigger).
-export const SUMMON_ACTIVATION_MEDIUM_REASON = "an Activation Medium on a summon triggers the summon cast, and its Minions are already out: whether a triggered cast resummons (replacing a Minion, restarting its cycle) or only fires the summon's \"when cast\" lines is unconfirmed (open question summon-activation-medium-trigger)";
+// An Activation Medium on a summon (2026-12-14, research/activation-mediums-on-summons-2026-12-14.md; game records and the SS14 client): the game
+// lets it support a module or Synthetic Troop summon (the NPC's stone 402031 carries tag 6400000, an include group of the mediums; user report
+// 2026-11-09). It casts the summon (node 2320, checkCD), and that is all it does:
+//   - at the Max Minion Quantity the cast summons nothing (the summon Split's plain spawn counts first; text 27302, proven), so it only fills a
+//     free place; the cast itself, its cooldown and its "when a Summon Skill is cast" events happen all the same;
+//   - its own lines never reach the Minions: a summon's supports are handed to the Minion skills, the mediums (stone type 5) are skipped, and the
+//     cast's bonuses (node 624: -80%, the Instructions', Rhythm's and Root Attack's bonus) are written on the cast (proven). The one exception names
+//     the Minions: Activation Medium: Minion's "+X% additional damage for Minions summoned by the supported skill" (family "minion").
+// Before, "+X% additional Cooldown Recovery Speed" shortened the Minion skills' own cooldowns.
+export const isActivationMedium = (clause) => /^Activation Medium:/i.test(String(clause?.support ?? "").trim());
+const MEDIUM_NOTE = "game records and client, 2026-12-14; src/summon-support-minion.js";
+/** The reading of an Activation Medium's clause on a summon (never a Minion-model line): { status, reason, consumers, lines: [] }. */
+export function summonMediumReading(clause) {
+  const out = (status, reason, consumers = []) => ({ status, reason, consumers, lines: [] });
+  const neutral = (reason) => out("No DPS effect", `${reason} (${MEDIUM_NOTE})`);
+  switch (clause.family) {
+    case "trigger":
+    case "triggerDetail":
+      if (clause.kind === "summon") return out("No DPS effect", "the Minions are summoned before the window starts");
+      return neutral("casts the summon; at the Max Minion Quantity a cast summons nothing more, and no line on this build reads the cast");
+    case "cooldown": return neutral("shortens the summon's own cooldown, not its Minion skills': a Minion is never handed an Activation Medium's lines");
+    case "manualPenalty": return neutral("on a summon cast you press; its Minions do not read it (record 81423384, written on the cast)");
+    case "conditionalAdditional": return neutral("a bonus on the triggered summon cast, not on its Minions (written on the cast, node 624)");
+    case "duration": return neutral("the Minions' own lifetime, which does not end them here: a held Synthetic Troop's clock stands still, and a Spirit Magus has none");
+    case "additional":
+    case "increased":
+    case "critOnlyAdditional": return neutral("on the summon cast itself, which deals no damage; its Minions are not handed an Activation Medium's lines");
+    default: return out("Not modeled", "an Activation Medium's line on a summon whose route to the Minions was not read");
+  }
+}
+
+/**
+ * Settles the mediums' trigger and cooldown badges once the Minions are resolved (src/planner.js): what the casts (src/summon-casts.js) do on this
+ * build. In calc where a reader takes them; else the neutral reading with their rate.
+ */
+export function settleSummonMediumBadges(setups = [], casts = [], { minions = [], empowerEntries = [], blessings = null } = {}) {
+  const heard = [];
+  if ((minions || []).some((minion) => minion?.modeled && minion.recentlySummoned?.uptime > 0)) heard.push("the \"recently summoned\" lines");
+  if ((empowerEntries || []).some((entry) => entry.skill === "Rising Edge" && entry.active)) heard.push("Rising Edge's stacks");
+  if ((blessings?.entries || []).some((entry) => (entry.gainSources || []).some((source) => source.available && /when casting a (?:Summon )?skill\b/i.test(String(source.text))))) heard.push("a Blessing gained on a Summon cast");
+  for (const cast of casts || []) {
+    const setup = (setups || []).find((item) => item?.setupKey === cast.setupKey);
+    const minion = (minions || []).find((item) => item?.modeled && item.minionKey === cast.minionKey);
+    const readers = [...(cast.castsPerSecond > 0 ? heard : []), ...(cast.castsPerSecond > 0 && minion?.cycle?.lives ? [`the place of each ${minion.name} that Overload Program defeated`] : []), ...(minion?.cycle?.openedBy === cast.setupKey ? [`the first ${minion.name} at ${minion.cycle.summonCastSeconds} s`] : [])];
+    for (const clause of (setup?.supportEffects?.clauses || []).filter(isActivationMedium)) {
+      if (clause.family === "trigger" && clause.kind !== "eventSource" && clause.kind !== "eventDetail") {
+        const what = cast.castsPerSecond > 0 ? cast.text : `casts the summon: ${cast.text}`;
+        if (readers.length) Object.assign(clause, { status: "In calc", reason: `${what}; at the Max Minion Quantity a cast summons nothing more; read by ${readers.join(", ")} (${MEDIUM_NOTE})`, consumers: ["minion"] });
+        else Object.assign(clause, { status: "No DPS effect", reason: `${what}; at the Max Minion Quantity a cast summons nothing more, and no line on this build reads the cast (${MEDIUM_NOTE})`, consumers: [] });
+      } else if (clause.family === "cooldown" && cast.cooldownBound && cast.castsPerSecond > 0 && heard.length) Object.assign(clause, { status: "In calc", reason: `the summon's own cooldown sets how often the medium casts it (${cast.text}), read by ${heard.join(", ")}; its Minion skills' cooldowns stay (${MEDIUM_NOTE})`, consumers: ["minion"] });
+    }
+  }
+}
 
 export function summonSupportReading(clause, ctx = {}) {
+  if (isActivationMedium(clause)) return summonMediumReading(clause, ctx);
   const rows = summonMinionRows(ctx);
   const hits = rows.filter((row) => row.kind === "hit");
   const out = (status, reason, lines = []) => ({ status, reason, consumers: lines.length ? ["minion"] : [], lines });
@@ -80,6 +180,7 @@ export function summonSupportReading(clause, ctx = {}) {
     case "increased": {
       const scope = scopeOf(clause.typed);
       if (!scope) return out("Not modeled", `"${clause.typed}" scope on a Minion skill is not read`);
+      if (scope.type) return typedScopeReading(clause, scope, rows, ctx, { kind: clause.family, calc, out });
       const reached = rowsInScope(rows, scope);
       if (!reached.length) return out("Inactive", scope.skillTag ? `no Minion skill of the summon has the ${scope.skillTag} tag` : scope.rowKind ? "the summon's Minion skills deal no hits" : `the Minion skills deal ${listTypes(rows)}`);
       return calc(`${clause.family === "additional" ? "additional" : "increased"} damage on ${scopeText(scope)} (${reached.map((row) => row.name).join(", ")})`, [{ kind: clause.family, value: clause.value, ...scope }]);
@@ -153,6 +254,11 @@ export function summonSupportReading(clause, ctx = {}) {
       if (held && !held.length) return out("Inactive", `your Minions hold no ${line.ailment === "ignite" ? "Ignite" : "ailment"} on the dummy whose duration this scales`);
       return { status: "Provisional", reason: `the duration of the ailments the summon's Minions inflict${held ? ` (${held.join(", ")} on the dummy)` : ""}: base duration × (1 + Σ increased) × Π additional Ailment Duration (attr 3601 on the Minion that casts the inheriting skill; src/minion-damage-model.js; provisional, open question summon-support-ailment-duration)`, consumers: ["minion"], lines: [line] };
     }
+    // "more damage to enemies with more Life, up to +X% additional <Type> Damage" (Passivation, record 201178): the same write as a typed additional
+    // line on "this skill", at the dummy's full Life.
+    case "conditionalTyped": return typedScopeReading(clause, { type: clause.typed }, rows, ctx, { kind: "additional", status: "Provisional", calc, out });
+    // "The supported skill cannot inflict <Ailment>" (Passivation 562487, Elemental Fusion): the Minions' ailment types (src/minion-ailment-types.js).
+    case "ailmentBlock": return out("In calc", "the summon's Minions inflict none of it on the dummy (src/minion-ailment-types.js)");
     case "affliction":
       if (clause.kind === "recentDamage") return out("In calc", `+${clause.value} Affliction per second while the summon's Minions deal damage to the dummy (src/planner.js: a modeled damage source of the setup; joins the build's Affliction per second)`);
       return out("Not modeled", MINION_AILMENTS);
@@ -160,10 +266,8 @@ export function summonSupportReading(clause, ctx = {}) {
     case "ailmentChance":
     case "ailmentExtraStacks":
     case "ailmentBase":
-    case "ailmentBlock":
     case "dotAdditional":
     case "maxAfflictionDot":
-    case "conditionalTyped":
     case "paralysis":
     case "selfDebuff":
     case "reaping":
@@ -175,15 +279,16 @@ export function summonSupportReading(clause, ctx = {}) {
       return out("Not modeled", "a support's conversion on a Minion hit is not modeled (each Minion row carries its own conversion)");
     case "fervorScaled":
       return out("Not modeled", "Fervor on a Minion is not modeled");
-    case "trigger":
-      if (clause.kind === "summon") return out("No DPS effect", "the Minions are summoned before the window starts");
-      return out("Not modeled", SUMMON_ACTIVATION_MEDIUM_REASON);
-    case "manualPenalty":
-      return out("Not modeled", "the Minion skills are used by the Minion; whether the summon's manual-use penalty reaches them is unconfirmed");
     case "duration":
       return out("Not modeled", "a summon's or Minion skill's duration is not read (the Minions are held out; ground effects use their assumed duration)");
-    case "nonDamage":
+    case "nonDamage": {
+      // "+X% Skill Area for the supported skill" (record 386395: attr 6201 mod 3 on "this skill": Increased Area, Precision Strike's -30%) on a
+      // summon whose own text turns its Minions' Skill Area into damage (Module: Punisher, record 15577197; 2026-12-14).
+      const area = String(clause.text || "").match(/^([+-]?\d+(?:\.\d+)?) ?% Skill Area for (?:the supported skill|Minions summoned by the supported skill)$/i);
+      const profile = ctx.minionProfile || MINION_PROFILES[ctx.profile?.minionKey];
+      if (area && minionStatReaders([profile?.summon]).has("skillArea")) return calc("the Minions' increased Skill Area, which the summon's per-Skill-Area damage line reads", [{ kind: "skillArea", value: Number(area[1]) }]);
       return out("No DPS effect", "Skill Area, knockback, projectile speed or a Life cost: no damage to the one dummy");
+    }
     case "blind":
       return out("No DPS effect", "Blind only lowers the enemy's accuracy; the dummy never attacks");
     case "refractions":

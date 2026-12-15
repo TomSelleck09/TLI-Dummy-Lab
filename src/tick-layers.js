@@ -995,7 +995,20 @@ export function frostbiteLayer(ctx) {
     any = true;
   }
   if (!any) return;
-  addAilmentEvent(ctx, "Frostbite", { kind: "buff", buff: "frostbite", seconds: AILMENT_SECONDS.Frostbite }, "Cold");
+  const frostbiteEvent = { kind: "buff", buff: "frostbite", seconds: AILMENT_SECONDS.Frostbite };
+  // A skill's own Frostbite ("Inflicts Frostbite when this skill deals Hit Cold Damage", affix 4826069 on [this skill]; src/enemy-ailments.js): when
+  // every holder of yours is such a skill, only its own hits inflict it (src/enemy-ailments.js checked they deal the type), not every Cold hit of the
+  // build.
+  const holders = (enemyBuffSet(ctx.planner.lineEffects?.state)?.list || []).filter((entry) => entry.name === "Frostbite" && entry.stage === "model" && entry.share > 0);
+  const scoped = holders.length && holders.every((entry) => entry.setupKey) ? new Set(holders.map((entry) => entry.setupKey)) : null;
+  const scopedTargets = scoped ? ctx.targets.filter((target) => scoped.has(target.hit?.setupKey)) : [];
+  if (scopedTargets.length) {
+    for (const target of scopedTargets) target.onHit.push(frostbiteEvent);
+    ctx.reported("frostbite").events = "the first Cold hit of the skill that inflicts it (its own \"when this skill deals Hit Cold Damage\", affix 4826069) inflicts the fixed rating, so Frozen too at 100+; each of its hits renews it";
+    driveDotState(ctx, "frostbite", "frostbite", DOT_STATE_WORDS.frostbite);
+    return;
+  }
+  addAilmentEvent(ctx, "Frostbite", frostbiteEvent, "Cold");
   // The DoTs' copies of "against Frozen / Frostbitten enemies", fixed at each application (R4; src/tick-ailments.js).
   driveDotState(ctx, "frostbite", "frostbite", DOT_STATE_WORDS.frostbite);
   ctx.reported("frostbite").events = "the first Cold hit inflicts the fixed rating (manual), so Frozen too at 100+; each hit renews it";

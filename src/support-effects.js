@@ -23,7 +23,7 @@ import { BATCH5_RULES, resolveBatch5Clause, batch5Status, BATCH5_DURATION_SKILLS
 // Census batch 6 (Minion, Spirit Magus, module and Sentry mechanics; src/minion-sentry-batch6.js).
 import { BATCH6_SUPPORT_RULES, batch6Status, resolveBatch6Clause, BATCH6_DURATION_SKILLS } from "./minion-sentry-batch6.js";
 // Supports on a summon read on its Minion skills (2026-10-28; src/summon-support-minion.js).
-import { SUMMON_ACTIVATION_MEDIUM_REASON, summonMinionRows, summonSupportReading } from "./summon-support-minion.js";
+import { summonMediumReading, summonMinionRows, summonSupportReading } from "./summon-support-minion.js";
 // Chunk 8 (2026-11-01): the clauses the census left unread, from their game records (src/support-chunk8.js).
 import { CHUNK8_SUPPORT_RULES, resolveChunk8Condition, chunk8OwnStatus } from "./support-chunk8.js";
 import { classifyMechanic, FAMILY_RULES } from "./mechanic-classifier.js";
@@ -1287,7 +1287,9 @@ function clauseStatus(clause, support, ctx) {
     case "conditionalTyped":
       if (engine === "skill-dot") return clause.typed === ctx.damageType ? s("In calc", "full value assumed (the dummy's Life share is not tracked)", ["skill-dot"]) : s("Inactive", `the damage over time is ${ctx.damageType || "untyped"}`);
       if (engine === "skill-hit") return types.includes(clause.typed) ? s("Provisional", "full value assumed on the hits (the dummy's Life share is not tracked)", ["skill-hit"]) : s("Inactive", `does not reach this skill's ${types.join("/") || "hits"}`);
-      return s("Not modeled", "read on skill hits and skill DoTs only");
+      // The beam's added-damage hit part of the type (src/planner.js beamTypedSupportClauses settles it once the parts are known).
+      if (beam) return s("Inactive", `Scorching Beam's packets and Ignite are Fire: only an added ${clause.typed} hit part takes it`);
+      return s("Not modeled", "read on skill hits, skill DoTs and Minion skills only");
     case "affliction":
       // Fire Explosion (condition-unread batch 3): +N Affliction Per Second while the supported skill deals damage (src/planner.js adds it
       // to the build's Affliction per second, which every DoT path reads).
@@ -1555,6 +1557,8 @@ function amEventStatus(clause, ctx) {
   const engine = ctx.engine;
   const facts = ctx.conditions?.amEvents || null;
   const label = AM_EVENT_LABELS[clause.event] || clause.event;
+  // On a summon an event medium casts the summon (src/summon-support-minion.js); its event sources (Instructions, Lock On, Resonance) apply below.
+  if (engine === "minion" && clause.kind !== "eventSource" && clause.kind !== "eventDetail" && clause.family !== "spellBurstConsume") { const reading = summonMediumReading(clause, ctx); return s(reading.status, reading.reason, reading.consumers); }
   if (clause.family === "spellBurstConsume") {
     if (engine !== "skill-hit") return s("Not modeled", "read on skill hits only");
     if (ctx.conditions && !(ctx.conditions.maxSpellBurst >= 1)) return s("Inactive", "the build has no Max Spell Burst (game manual: Spell Burst needs Max Spell Burst of at least 1)");
@@ -1583,7 +1587,6 @@ function amEventStatus(clause, ctx) {
   // A Warcry or an Empower buff cast on each Demolisher Charge gained (src/demolisher-events.js; Thea Groundshaker audit F6, 2026-12-13).
   if (clause.event === "demolisher" && ctx.conditions?.demolisherEvents && (WARCRY_BUFF_NAMES.includes(ctx.skillName) || EMPOWER_BUFF_NAMES.includes(ctx.skillName))) return s("Provisional", `${ctx.skillName} is cast on the frame a Demolisher Charge is gained, if it has a charge of its own ready (record 420453504: a collector on the charges gained, node 2320 with the cooldown checked, gate ${clause.interval || 0} s): its buff's uptime, value and opening come from one walk of the charges and the casts they trigger (src/demolisher-events.js; provisional, open question demolisher-event-casts)`, ["empower"]);
   // kind "amEvent": the supported skill is triggered by the event.
-  if (engine === "minion") return s("Not modeled", SUMMON_ACTIVATION_MEDIUM_REASON);
   const notHit = engine !== "skill-hit";
   if (notHit && !(engine === "skill-dot" && !ctx.channeled && clause.event !== "burstFull")) return s("Not modeled", "event triggers are modeled for skill hits and non-channeled skill DoTs only");
   if (!notHit && (ctx.channeled || ctx.rateModel || ctx.combo)) return s("Not modeled", "triggering a channeled, rate-driven or Combo skill is not modeled");

@@ -331,7 +331,8 @@ export const MODULE_MECHANICS = {
   // Projectile Speed for Minions summoned by this skill for every +1% Projectile Speed" (the summoner's Projectile Speed lines).
   "Module: Ichi Storm": { kind: "projectileSpeedShare", share: 45, recipe: 4906773, text: "45% of the Projectile Speed bonus of Minions summoned by this skill is also applied to the additional bonus for Projectile Damage, read from the Minion and summoner Projectile Speed lines" },
   // Module: Punisher "+2% additional damage for every +5% Skill Area of Minions summoned by this skill" (recipe 15577197: attr 62011
-  // increased ÷ 5 × 2 → 57191 additional): the Minion Skill Area lines plus Impaling Thrust's +60% Skill Area buff for its 4 s.
+  // increased ÷ 5 × 2 → 57191 additional, no GetFloorInt and no limit: linear): the Minion's own increased Skill Area, plus Impaling Thrust's +60%
+  // on the hits inside its 4 s (research/build-6t-punisher-audit-2026-12-14.md F2).
   "Module: Punisher": { kind: "skillAreaShare", per: 5, percent: 2, recipe: 15577197, text: "+2% additional damage for every +5% Skill Area of Minions summoned by this skill, read from the Minion Skill Area lines and Impaling Thrust's buff" },
   // Module: Sand Giant "+2 to Parabolic Projectile Split Quantity for Minions summoned by this skill" (recipe 8363485: field 2006214) with
   // Gravelshot "The skill's Projectiles' effect after splitting -50% additional damage": each split lands on the dummy at −50% (the
@@ -346,6 +347,11 @@ export const MODULE_MECHANICS = {
   // 1245021: the summoner's attr 20110022 (total) ÷ 1 → 57191 additional): the summoner's own "+X% Steep Strike chance" lines.
   "Module: Tyrant": { kind: "summonerSteep", per: 1, percent: 1, recipe: 1245021, text: "+1% additional damage for Minions summoned by this skill for every +1% Steep Strike chance the summoner has, read from the summoner's Steep Strike chance lines" }
 };
+/** The Minion stats a summon's own text turns into damage: "skillArea" (Punisher), "projectileSpeed" (Ichi Storm). Every other summon reads neither. */
+export function minionStatReaders(summons = []) {
+  const kinds = { skillAreaShare: "skillArea", projectileSpeedShare: "projectileSpeed" };
+  return new Set(summons.map((summon) => kinds[MODULE_MECHANICS[summon]?.kind]).filter(Boolean));
+}
 export const MINION_SKILL_MECHANICS = {
   // Blazing Spin "When at Stage 4 or higher, while the skill lasts, hitting an enemy affected by this skill grants a stack of buff.
   // Interval: 0.01s. Each stack of the buff +14% Critical Strike Damage for 2 s, stacking up to 15 time(s)" (game affix 83835, recipe
@@ -683,7 +689,7 @@ export function estimateMinionRates({ entries = [], attackSpeedFactor = 1, castS
  * Blow's next-punch share, Heavy Arrow, Withering Payback's spike, Steamroll's Pulse).
  * @returns {{ entries, additional, inactive, notes, rates }} entries: edited copies (the profile's are frozen)
  */
-export function applyBatch6SkillMechanics({ plan, profile, entries: rawEntries = [], context = null, modifierTexts = [], stage = 1, enhancedShare = 0, critChance = 0.05, attackSpeedFactor = 1, castSpeedFactor = 1, attackSpeedIncreasedPercent = 0, cooldownFactor = 1 }) {
+export function applyBatch6SkillMechanics({ plan, profile, entries: rawEntries = [], context = null, modifierTexts = [], stage = 1, enhancedShare = 0, critChance = 0.05, attackSpeedFactor = 1, castSpeedFactor = 1, attackSpeedIncreasedPercent = 0, cooldownFactor = 1, skillArea = [] }) {
   const out = { additional: [], inactive: [], notes: [], entries: rawEntries, rates: null };
   if (!plan) return out;
   const entries = rawEntries.map((raw) => {
@@ -737,6 +743,8 @@ export function applyBatch6SkillMechanics({ plan, profile, entries: rawEntries =
   // A damaging profile entry (a damage row with a non-zero percent; buff-only Empower skills deal none).
   const deals = (item) => !item.buffOnly && (item.percentByLevel || []).some((value) => value > 0);
   const extra = (skill, value, source, text) => skill.extraAdditional.push({ source, text, value: round(value), batch6: true });
+  // The per-Skill-Area reader's line of each damaging skill ({ perPoint, of: skill name -> its value }), for Impaling Thrust's buff below.
+  let areaShare = null;
   const inactive = (source, text, reason) => out.inactive.push({ source, text, value: 0, reason, origin: "skill" });
   for (const mech of plan.skillMechanics) {
     const label = mech.summon || mech.skill;
@@ -767,13 +775,18 @@ export function applyBatch6SkillMechanics({ plan, profile, entries: rawEntries =
         break;
       }
       case "skillAreaShare": {
-        const area = summonerSumMinion(modifierTexts, /^\+?([+-]?\d+(?:\.\d+)?)% Skill Area for Minions(?: summoned by the supported skill)?$/i);
-        const impaling = find("Impaling Thrust");
-        const share = impaling && rates.usesPerSecond(impaling.name) > 0 ? Math.min(1, MINION_SKILL_MECHANICS["Impaling Thrust"].seconds * rates.usesPerSecond(impaling.name)) : 0;
-        const steps = (bonus) => Math.floor(Math.max(0, bonus) / mech.per + 1e-9) * mech.percent;
-        const value = round(steps(area) * (1 - share) + steps(area + MINION_SKILL_MECHANICS["Impaling Thrust"].skillAreaPercent) * share);
-        if (value) out.additional.push({ kind: "additional", value, source: `${label}: Skill Area`, text: `+${mech.percent}% additional damage per +${mech.per}% Skill Area: ${round(area)}% from Minion Skill Area lines${share ? `, +${MINION_SKILL_MECHANICS["Impaling Thrust"].skillAreaPercent}% while Impaling Thrust's buff lasts (${round(share * 100)}% of the time)` : ""} (game recipe ${mech.recipe}; time-averaged)` });
-        else inactive(label, "+2% additional damage for every +5% Skill Area of Minions summoned by this skill", "no Skill Area bonus on the Minions");
+        // Node 114 reads the Minion's increased Skill Area with the hit's own tags, linear, into one additional factor on that hit.
+        areaShare = { perPoint: mech.percent / mech.per, of: new Map(), source: `${label}: Skill Area` };
+        const read = new Set();
+        for (const skill of skills.filter(deals)) {
+          const own = skillArea.filter((line) => !line.skillTag || (skill.tags || []).includes(line.skillTag));
+          const area = own.reduce((total, line) => total + line.value, 0), value = round(Math.max(-100, area * areaShare.perPoint));
+          own.forEach((line) => read.add(line));
+          areaShare.of.set(skill.name, value);
+          if (value) extra(skill, value, areaShare.source, `+${mech.percent}% additional damage per +${mech.per}% Skill Area: ${round(area)}% increased Skill Area on the Minion (${[...new Set(own.map((line) => line.source))].join(", ")}; game recipe ${mech.recipe}, linear)`);
+        }
+        out.skillArea = [...read];
+        if (!read.size && !find("Impaling Thrust")) inactive(label, "+2% additional damage for every +5% Skill Area of Minions summoned by this skill", "no Skill Area bonus on the Minions");
         break;
       }
       case "splits": {
@@ -857,7 +870,15 @@ export function applyBatch6SkillMechanics({ plan, profile, entries: rawEntries =
       }
       case "areaBuff": {
         const skill = find(mech.skill);
-        if (skill?.selfBuff == null && skill) skill.selfBuff = { additionalPercent: mech.additionalPercent, skillTags: ["Area"], durationSeconds: mech.seconds, source: `Impaling Thrust: +${mech.additionalPercent}% additional Area Damage for ${mech.seconds} s after casting` };
+        if (skill?.selfBuff == null && skill) {
+          skill.selfBuff = { additionalPercent: mech.additionalPercent, skillTags: ["Area"], durationSeconds: mech.seconds, source: `Impaling Thrust: +${mech.additionalPercent}% additional Area Damage for ${mech.seconds} s after casting` };
+          // The same buff (config_char_buff 11530: 101010005 [60], attr 6201 mod 3 untagged, beside 871242 [40] on Area) lifts the Skill Area the
+          // per-Skill-Area line reads on a hit inside it: that line's one factor goes from 1 + A to 1 + A + 60% x its rate.
+          if (areaShare) {
+            skill.selfBuff.parts = [...areaShare.of].map(([name, value]) => ({ skills: [name], additionalPercent: ((1 + (value + mech.skillAreaPercent * areaShare.perPoint) / 100) / Math.max(1e-9, 1 + value / 100) - 1) * 100, source: `${areaShare.source}, +${mech.skillAreaPercent}% inside the buff` }));
+            out.notes.push(`${mech.skill}: +${mech.skillAreaPercent}% Skill Area for ${mech.seconds} s after its cast (buff 11530): ${[...areaShare.of].map(([name, value]) => `${name} +${round(value + mech.skillAreaPercent * areaShare.perPoint)}% for +${value}%`).join(", ")} from the per-Skill-Area line on the hits inside it.`);
+          }
+        }
         break;
       }
       case "extraSpike": {

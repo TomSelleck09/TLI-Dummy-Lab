@@ -182,9 +182,12 @@ export function empowerGlobalLines(modifierTexts = [], name = null) {
 }
 
 // Rising Edge's stacks (chunk 9): the casts per second of the other Summon-tagged skills on the board (active slots: an Aura-slot Magus is summoned once),
-// each cast whenever ready, 1 ÷ max(use time, cooldown).
-function summonCastRate(setups, activeNames) {
+// each cast whenever ready, 1 ÷ max(use time, cooldown); one an Activation Medium casts at that medium's rate (`mediumCasts`, src/summon-casts.js:
+// record 758568064 counts every cast, trigger 1000069, one at the Max Minion Quantity included; 2026-12-14).
+function summonCastRate(setups, activeNames, mediumCasts = []) {
+  const scheduled = new Map((mediumCasts || []).filter((cast) => cast.castsPerSecond > 0).map((cast) => [cast.setupKey, cast.castsPerSecond]));
   return setups.filter((setup) => setup.enabled !== false && activeNames.has(setup.name) && setup.name !== "Rising Edge" && setup.role !== "aura" && (setup.tags || []).includes("Summon")).reduce((total, setup) => {
+    if (scheduled.has(setup.setupKey)) return total + scheduled.get(setup.setupKey);
     const timing = skillTimingSs13[setup.name];
     return total + 1 / Math.max(Number(timing?.useTime) || 1, Number(timing?.cooldown) || 0);
   }, 0);
@@ -213,7 +216,7 @@ export function resolveEmpowerEffects({ setups = [], activeNames = new Set(), da
   // hit pass), whether Attack Aggression is already held, whether the build hits, Numbed on the dummy.
   // Numbed / Frostbitten from the dummy's unit buff set (W8 step 2; `enemyBuffs`), else the names list.
   const buffs = enemyBuffSet(enemyBuffs);
-  const buffContext = { prebuiltSelfBuffs, numbed: buffs?.holds("Numbed") ?? enemyAilments.includes("Numbed"), summonCastsPerSecond: summonCastRate(setups, activeNames), ...context };
+  const buffContext = { prebuiltSelfBuffs, numbed: buffs?.holds("Numbed") ?? enemyAilments.includes("Numbed"), summonCastsPerSecond: summonCastRate(setups, activeNames, context.summonMediumCasts), ...context };
   const boardWarcries = setups.filter((setup) => setup.enabled !== false && activeNames.has(setup.name) && (setup.tags || []).includes("Warcry")).map((setup) => ({ name: setup.name, setupKey: setup.setupKey }));
   const warcryEffect = warcryEffectFactor(modifierTexts, { castsRecently: warcriesOnCooldown ? warcryCastsRecently(boardWarcries, modifierTexts) : 0 });
   const globalSources = [];

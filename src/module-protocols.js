@@ -1,5 +1,6 @@
 import { MODULE_AFFIXES, MODULE_ITEMS, MODULE_POOL_SLOTS } from "./data/skills/module-affixes-ss14.generated.js";
 import { auraValuesAtLevel } from "./data/skills/aura-scaling-ss13.js";
+import { minionStatReaders } from "./minion-sentry-batch6.js";
 
 // Module skill affixes (2026-10-28, user report "I don't have the affix selectors for module skills"; the in-game Module: Ratlin
 // Stormer Captain tooltip lists "Resistance Protocol" and "Haste Protocol" as orange-diamond lines).
@@ -20,7 +21,9 @@ import { auraValuesAtLevel } from "./data/skills/aura-scaling-ss13.js";
 //   Minion part: the planner's Minion-line wording, read by src/minion-damage-model.js for this module's Minions only.
 //   Ally buff: the buff's lines join the build's lines (origin "buff") once per buff id while the module's Minion is modeled and
 //     active: your stat lines, and "… for Minions" copies where the buff changes every Minion's damage (Agile Protocol's Attack and
-//     Cast Speed: you and allies, every Minion included; best case: every ally in range).
+//     Cast Speed: you and allies, every Minion included; best case: every ally in range). Area Protocol's Skill Area and Projectile
+//     Protocol's Projectile Speed (records 4285693, 209093: buffs 11590 / 11580 on targets [9, 1], the Minion itself among them) are such
+//     copies, read by the Punisher and Ichi Storm modules (2026-12-14, research/build-6t-punisher-audit-2026-12-14.md F2).
 //   Enemy debuff: Cold / Fire / Lightning Protocol inflict that Infiltration (game buffs 3451 / 3441 / 3461: +13% additional <type>
 //     Damage taken) when this module's Minions deal that damage type (after the module's conversion); read through the existing
 //     "When Minions deal damage, inflicts X Infiltration" rule (src/combat-states.js; uptime 1, one Infiltration whoever inflicts it).
@@ -121,6 +124,8 @@ export function moduleAffixReading(record, context = {}) {
   const minion = (text, extra = {}) => reading.minion.push({ text, ...extra });
   const player = (text, buff) => reading.player.push({ text, buff });
   const tagged = (tag, text) => tags.has(tag) ? [part(text, "In calc", `the module's Minion skills carry the ${tag} tag`)] : [part(text, "Inactive", `no ${tag} skill among the module's Minion skills`)];
+  // An ally buff's Minion stat that a module on the board turns into damage (`context.minionStatReaders`).
+  const minionStat = (text, stat, label) => context.minionStatReaders?.has(stat) ? part(text, "In calc", `game buff ${record.buffs[0]?.buff} on you and allies, the Minions among them: a module on the board reads its Minions' ${label} (src/minion-sentry-batch6.js; provisional: every ally in range)`, { provisional: true }) : part(text, "No DPS effect", label);
   switch (record.link) {
     case 2001: case 2002: case 2003: case 2004: case 2005: {
       const type = record.name.split(": ")[1];
@@ -182,15 +187,15 @@ export function moduleAffixReading(record, context = {}) {
     }
     case 2019: {
       const speed = buffValue(record, 101010065);
-      if (speed) player(`+${speed}% Projectile Speed`, record.buffs[0].buff);
-      reading.parts.push(part(record.text[0], "Not on dummy", "one dummy: extra projectiles and pierces do not hit it again (the Minion skills' hits per use are their profile's; provisional)", { provisional: true }), part(record.text[1], "No DPS effect", "Projectile Speed"));
+      if (speed) { player(`+${speed}% Projectile Speed`, record.buffs[0].buff); reading.allMinions.push({ text: `+${speed}% Projectile Speed for Minions`, buff: record.buffs[0].buff }); }
+      reading.parts.push(part(record.text[0], "Not on dummy", "one dummy: extra projectiles and pierces do not hit it again (the Minion skills' hits per use are their profile's; provisional)", { provisional: true }), minionStat(record.text[1], "projectileSpeed", "Projectile Speed"));
       break;
     }
     case 2020: {
       if (tags.has("Area")) minion(`+${v1}% additional Area Damage for Minions`);
       const area = buffValue(record, 101010005);
-      if (area) player(`+${area}% Skill Area`, record.buffs[0].buff);
-      reading.parts.push(...tagged("Area", record.text[0]), part(record.text[1], "No DPS effect", "Skill Area"));
+      if (area) { player(`+${area}% Skill Area`, record.buffs[0].buff); reading.allMinions.push({ text: `+${area}% Skill Area for Minions`, buff: record.buffs[0].buff }); }
+      reading.parts.push(...tagged("Area", record.text[0]), minionStat(record.text[1], "skillArea", "Skill Area"));
       break;
     }
     case 2021: {
@@ -341,12 +346,13 @@ export function moduleElementalProtocol(setups = []) {
  */
 export function resolveModuleProtocols({ setups = [], isActive = () => true, profileOf = () => null, boardAuras = [] } = {}) {
   const modules = [], playerLines = [], infiltrationLines = [], buffsSeen = new Set(), infiltrationSeen = new Set();
+  const readers = minionStatReaders(setups.filter((setup) => setup.enabled !== false && isActive(setup)).map((setup) => setup.name));
   for (const setup of setups) {
     const records = setup.moduleAffixes || [];
     if (!records.length) continue;
     const active = setup.enabled !== false && isActive(setup);
     const base = moduleMinionContext(profileOf(setup));
-    const context = { ...base, boardAuras, inflictsFrostbite: records.some((record) => record.link === ELEMENTAL_PROTOCOL_LINK) && (base.baseTypes.includes("Physical") || base.types.includes("Physical")) };
+    const context = { ...base, boardAuras, minionStatReaders: readers, inflictsFrostbite: records.some((record) => record.link === ELEMENTAL_PROTOCOL_LINK) && (base.baseTypes.includes("Physical") || base.types.includes("Physical")) };
     const affixes = records.map((record) => {
       const reading = moduleAffixReading(record, context);
       const parts = active ? reading.parts : reading.parts.map((entry) => ({ ...entry, status: "Inactive", reason: "the module is not on the skill board, switched off or its Minion is not modeled" }));

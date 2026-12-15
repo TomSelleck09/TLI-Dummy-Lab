@@ -16,7 +16,10 @@ import { fixedIntervalSeconds } from "./frame-snapping.js";
 import { poissonLayerMean } from "./blessing-layers.js";
 import { minionMaxLife, minionLifeAsShieldLines } from "./minion-life.js";
 import { isVerdantOriginLine } from "./origin-of-spirit-magus.js";
-import { recentlySummonedLines, recentlySummonedState } from "./recently-summoned.js";
+import { bondWithDeaths, hitsBeforeEnd, minionLives } from "./minion-lives.js";
+import { summonCooldownSeconds } from "./summon-casts.js";
+import { recentlySummonedLines, recentlySummonedState, recentlySummonedWindows } from "./recently-summoned.js";
+import { COMMAND_GATED, COMMAND_SPEED } from "./command-lines.js";
 // Buff 81842 (Mechanical Parts): config_char_buff cap 99 (the buff-header census).
 const MECHANICAL_PARTS_MAX_STACKS = 99;
 // Census batch 6 (src/minion-sentry-batch6.js): Minion, Spirit Magus and module support clauses and the Minion skills' own text.
@@ -122,6 +125,15 @@ const PATTERNS = [
   // "+X% Armor DMG Mitigation Penetration for Minions" (game affix 467574 → char field 2006247 on the Minions): points off the
   // dummy's armour mitigation of Minion hits (src/target-hit-mitigation.js armourMitigationPercent).
   [new RegExp(`^${NUM}% Armor DMG Mitigation Penetration for Minions$`, "i"), (m) => ({ kind: "armourPenetration", value: number(m[1]) })],
+  // "+X% Minion Attack and Cast Speed for N s when your Synthetic Troops deal Double Damage" (F10, 2026-12-14; Mechanical Throne: 552477 row 3 and
+  // 789300 row 2): routed to the Synthetic Troops, on each one's own Double Damage a buff on itself, refreshed (trigger 1000030 on the Double
+  // Damage tag 5200010, node 306 mode 2, attrs 6001 / 6002 mod 3). Its share of the time is the cycle's (doubleDamageSpeed below).
+  [new RegExp(`^${NUM}% Minion Attack and Cast Speed for (\\d+(?:\\.\\d+)?) ?s when your Synthetic Troops?(?: Minions)? deal Double Damage$`, "i"), (m) => ({ kind: "doubleDamageSpeed", value: number(m[1]), seconds: number(m[2]), troop: true })],
+  // Skill Area on the Minions (2026-12-14, research/build-6t-punisher-audit-2026-12-14.md F2): increased writes of attr 6201 on the Minion tag
+  // (101010687 "+X% Minion Skill Area", 200000391 "… for Minions summoned by the supported skill", 588580's body under its Focus Blessing gate),
+  // 749992 on [Minion, Area]. One reader: Module: Punisher's per-Skill-Area line (src/minion-sentry-batch6.js skillAreaShare).
+  [new RegExp(`^${NUM}% (?:Minion Skill Area|Skill Area for (?:you and your )?Minions(?: summoned by the supported skill)?)$`, "i"), (m) => ({ kind: "skillArea", value: number(m[1]) })],
+  [new RegExp(`^[+-]?\\d+ Minion Skill Level, ${NUM}% Minion Skill Area$`, "i"), (m) => ({ kind: "skillArea", value: number(m[1]), skillTag: "Area" })],
   // Minion Multistrike (core audit B7; game affixes 314249 "+X% Minion Multistrike chance" field 2006240 on Minions, 868709
   // "Minions' Multistrikes deal X% increasing damage" attr 6350 flat on Minions (Quick Advancement's copy), 942960896 "The damage of
   // Minion Multistrikes increments by an additional X%" attr 6350 additional). Read on Minion Attack skills like the player's
@@ -157,6 +169,9 @@ const PATTERNS = [
   [new RegExp(`^Minion Damage penetrates ${NUM}% Elemental Resistance$`, "i"), (m) => ({ kind: "penetration", value: number(m[1]), types: ELEMENTAL })],
   // "Converts X% of Minion Physical Damage to Fire Damage" (rowConversion below).
   [new RegExp(`^Converts ${NUM}% of Minion (Physical|Lightning|Cold|Fire) Damage to (Lightning|Cold|Fire|Erosion) Damage$`, "i"), (m) => ({ kind: "conversion", value: number(m[1]), from: m[2], to: m[3] })],
+  // "Adds X% of Physical Damage as <Type> Damage for Minions" (lineGains below; F1, 2026-12-14): 585528 Erosion (attr 5410), 562181504 Lightning
+  // (5132), 967925 Cold, Fire and Lightning (5130 / 5131 / 5132, each p0), 783349 the same on Synthetic Troops, 438368 a random element (5126).
+  [new RegExp(`^Adds ${NUM}% of Physical Damage (?:as|to) (Fire|Cold|Lightning|Erosion|random Elemental|Fire, Cold, and Lightning|Cold, Fire, and Lightning) Damage (?:for|to) (Synthetic Troop )?Minions$`, "i"), (m) => ({ kind: "gain", value: number(m[1]), from: "Physical", types: /random|,/i.test(m[2]) ? [...ELEMENTAL] : [m[2][0].toUpperCase() + m[2].slice(1).toLowerCase()], ...(/random/i.test(m[2]) ? { random: true } : {}), ...(m[3] ? { troop: true } : {}) })],
   // "Minions deal X% additional damage to Life" (slates; game affix 614520704: field 2010024 routed to the Minions): every copy adds into
   // one field, so one 1 + Σ term on Minion damage, the player's rule (src/damage-to-life.js; user decision 2026-10-25 by the recipe rule,
   // research/recipe-interpreter-step1-2026-10-25.md §16). It read nothing before.
@@ -211,6 +226,20 @@ export function minionCountOut(profile, level = 20, modifierTexts = [], { troopM
 }
 // "Max Synthetic Troop Quantity +N" and the craft wording "+N to Max Summonable Synthetic Troops" (gear affix batch A, 2026-10-22).
 const TROOP_RAISE = /^(?:Max Synthetic Troop Quantity \+?(\d+)|\+(\d+) to Max Summonable Synthetic Troops)$/i;
+
+// Lines that name Minions and are read outside this model's line list: not "unread" in the Minion's notes (B1, 2026-12-14,
+// research/build-6t-punisher-audit-2026-12-14.md): the summon's level (src/skill-level-bonuses.js), the copied weapon and belt and Warden's
+// Breastpin's crit share (src/minion-cores.js, src/planner.js: handed over as lines of their own), Command (src/minion-cores.js commandState), Rally
+// (rallyLines below), the Minions' ailments on the dummy (src/minion-ailment-types.js) and a curse your Minions' damage triggers (src/curse-model.js).
+const READ_ELSEWHERE = [
+  /^[+-]?\d+(?:\.\d+)? Minion Skill Level$/i, /^Minions gain the (?:Main-Hand Weapon|Belt)'s bonuses\.?$/i, /% of Critical Strike Rating and Critical Strike Damage are also applied to Minions$/i,
+  COMMAND_GATED, COMMAND_SPEED, /^Synthetic Troop Minions summoned at a time \+?\d+$/i,
+  /^Adds .+ Base (?:Ailment|Ignite|Trauma|Wilt) Damage to Minions$|% chance for Minions to inflict |% (?:Ignite|Trauma|Wilt|Numbed|Frostbite) chance for Minions$/i, /^Triggers Lv\. ?\d+ .+ when you or your Minions deal damage/i
+];
+
+/** Whether every hit of a Minion skill (its result row) carries a damage type: the row's own, or a part it gained or was added by a line. */
+export const minionSkillCarries = (skill, type) => skill.type === type || (skill.lineGains || []).some((part) => !part.random && part.average > 0 && part.scopeTypes.includes(type))
+  || (skill.addedParts || []).some((part) => part.average > 0 && [part.type, part.convertedFrom].includes(type));
 
 /** Minion-named modifier line → { kind, ... } or null (anything else, including conditional Minion lines). */
 export function classifyMinionLine(text) {
@@ -425,7 +454,7 @@ function combineBuffs(active, skillType, skill = null) {
     // A support's "+X% additional damage while the Empower Skill lasts" joined to the buff (all damage types; condition-unread batch 3).
     if (buff.extraAdditionalFactor) combined.additionalFactor *= buff.extraAdditionalFactor;
     // A buff's scoped parts, each its own additional factor (Withering Payback's "+50% additional Ultimate Damage" at Stage 4+; G5 2026-11-12).
-    for (const part of buff.parts || []) if (part.additionalPercent && (!part.skillTags || Boolean(skill && part.skillTags.some((tag) => (skill.tags || []).includes(tag)))) && (!part.types || part.types.includes(skillType))) combined.additionalFactor *= 1 + part.additionalPercent / 100;
+    for (const part of buff.parts || []) if (part.additionalPercent && (!part.skills || Boolean(skill && part.skills.includes(skill.name))) && (!part.skillTags || Boolean(skill && part.skillTags.some((tag) => (skill.tags || []).includes(tag)))) && (!part.types || part.types.includes(skillType))) combined.additionalFactor *= 1 + part.additionalPercent / 100;
     combined.critRating += buff.critRating || 0;
     combined.critRatingPercent += buff.critRatingPercent || 0;
     combined.critDamagePercent += buff.critDamagePercent || 0;
@@ -457,6 +486,11 @@ function combineBuffs(active, skillType, skill = null) {
  *   Unstoppable Wave …), overloadCycle, extraCount, nourish (Growing Breeze extras), troopNourish, vigilant, selfDestruct, magiCount }.
  * @param {{ ownerField: number }|null} p.frostbite the summoner's Frostbite Rating field (10 + its Max Frostbite Rating lines), which the
  *   Frost Magus's summon shares (src/minion-frostbite.js); default 10. Read only by a Minion whose skills inflict Frostbite.
+ * @param {object[]} p.summonCasts the Activation Medium casts of every summon on the board (src/summon-casts.js summonMediumCasts): this Minion's own set
+ *   its first summon and refills the place of one that died, every one is heard by the "recently summoned" lines.
+ * @param {number|null} p.countLevel the highest level among the equipped copies of this summon, for its Minion count (src/summon-copies.js)
+ * @param {{ deaths: number[], out: { from, until }[], sampleSeconds: number }|null} p.bondDeaths the deaths of your other Minions and when one is out
+ *   (src/planner.js): each takes your Bond (src/minion-lives.js); the sustained figure is then read over those lives' own sample.
  */
 // Bond from 0 (user decision 2026-11-30): the windows and the 60 s recount read the cycle whose Bond stacks build from 0 while a Minion is
 // out; the sustained figure keeps the max stacks, read from the cycle that holds them from the start (a deterministic 60 s steady sample is
@@ -464,6 +498,8 @@ function combineBuffs(active, skillType, skill = null) {
 export function calculateMinion(input = {}) {
   const result = calculateMinionOnce(input);
   if (!result?.cycle?.bond || result.cycle.bond.prebuilt) return result;
+  // Deaths take the Bond again and again (src/minion-lives.js): the sustained figure is the ramping cycle's own, never the full stacks'.
+  if (result.cycle.lives || input.bondDeaths?.deaths?.length) return result;
   const full = calculateMinionOnce({ ...input, bondFull: true });
   if (!full) return result;
   const fullSkill = new Map((full.skills || []).map((item) => [item.name, item]));
@@ -476,7 +512,7 @@ export function calculateMinion(input = {}) {
   };
 }
 
-function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLines = [], target = {}, timelineSeconds = 60, setups = [], windows = [5, 20], extraTaken = [], traitSkill = "cooldown", extraCritOnly = [], handledTexts = null, extraLines = [], bond = null, summonCastSpeed = null, heroTraits = null, prebuilt = true, troopMaxMinions = true, moduleMaxMinions = true, targetLife = true, batch6 = null, extraMinions = null, frostbite = null, lifeLines = [], statPool = null, statReader = null, bondFull = false } = {}) {
+function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLines = [], target = {}, timelineSeconds = 60, setups = [], windows = [5, 20], extraTaken = [], traitSkill = "cooldown", extraCritOnly = [], handledTexts = null, extraLines = [], bond = null, summonCastSpeed = null, heroTraits = null, prebuilt = true, troopMaxMinions = true, moduleMaxMinions = true, targetLife = true, batch6 = null, extraMinions = null, frostbite = null, lifeLines = [], statPool = null, statReader = null, bondFull = false, summonCasts = [], bondDeaths = null, countLevel = null } = {}) {
   const resolved = typeof profile === "string" ? MINION_PROFILES[profile] : profile;
   if (!resolved) return null;
   const capped = Math.max(1, Math.min(MINION_BASE_DAMAGE_FROZEN_LEVEL, Math.floor(level || 20)));
@@ -489,7 +525,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   const isSpiritMagus = resolved.family === "spirit-magus";
 
   // Minion lines from the build and the hero's traits; other Minion-mentioning lines are listed as not read.
-  const lines = { conversion: [], tripleDamage: [], onlyType: [], increased: [], additional: [], speed: [], critRating: [], critDamage: [], penetration: [], armourPenetration: [], added: [], unread: [], support: [], maxDamage: [], minDamage: [], multistrikeChance: [], multistrikeIncrement: [], multistrikeIncrementAdditional: [], doubleDamage: [], lucky: [], damageToLife: [], cooldownRecovery: [], inactive: [], critOnly: [], numbedEffect: [], ailmentDuration: [] };
+  const lines = { conversion: [], gain: [], tripleDamage: [], onlyType: [], increased: [], additional: [], speed: [], critRating: [], critDamage: [], penetration: [], armourPenetration: [], added: [], unread: [], support: [], maxDamage: [], minDamage: [], multistrikeChance: [], multistrikeIncrement: [], multistrikeIncrementAdditional: [], doubleDamage: [], lucky: [], damageToLife: [], cooldownRecovery: [], skillArea: [], doubleDamageSpeed: [], inactive: [], critOnly: [], numbedEffect: [], ailmentDuration: [] };
   // Conditional lines the shared resolver reads (src/line-effects.js: an active one reaches this model as a derived plain line, an
   // inactive one keeps its reason on the badge) are not "unread" here, nor are the originals of derived copies (core audit B7).
   const handled = new Set([...[...(handledTexts || [])].map(clean), ...modifierTexts.filter((line) => line.derivedFrom).map((line) => clean(line.derivedFrom)), ...[...(bond?.readTexts || [])].map(clean), ...[...(heroTraits?.readTexts || [])].map(clean)]);
@@ -501,7 +537,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
     const reading = minionLineReading(line, textParsed, { resolvedInto });
     const entry = { source: line.source, text: clean(line.text), origin: line.origin || "gear" };
     const multiplier = line.multiplier ?? 1;
-    if (!reading.parsed.length) { if (/\bMinions?\b/i.test(line.text) && !handled.has(clean(line.text)) && !isVerdantOriginLine(line.text) &&!/Minion Max Life|Minion Movement|Minion Life|Minion Energy Shield|Minion Armou?r|Minion Evasion|Skill Area for Minions|Duration for Minions|avoid damage|Aggressiveness|Max Minion|Minion Quantity|Summonable|Minion Damage per stack of any Blessing/i.test(line.text)) lines.unread.push(entry); continue; }
+    if (!reading.parsed.length) { if (/\bMinions?\b/i.test(line.text) && !handled.has(clean(line.text)) && !isVerdantOriginLine(line.text) && !READ_ELSEWHERE.some((pattern) => pattern.test(clean(line.text))) && !/Minion Max Life|Minion Movement|Minion Life|Minion Energy Shield|Minion Armou?r|Minion Evasion|Skill Area for Minions|Projectile Speed for Minions|Duration for Minions|avoid damage|Aggressiveness|Max Minion|Minion Quantity|Summonable|Minion Damage per stack of any Blessing/i.test(line.text)) lines.unread.push(entry); continue; }
     for (const parsed of reading.parsed) {
       if (!lines[parsed.kind]) continue;
       if (parsed.spiritMagus && !isSpiritMagus) continue;
@@ -537,7 +573,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
     // calculation reading provisional, open question summon-support-minion-tags): Added Fire Damage, Multistrike, Critical Strike Rating
     // Increase, "+X% additional damage for the supported skill", … Each line once per support (its highest value), as above.
     for (const clause of supportEffectsFor(setup, { engine: "minion" }).clauses.filter((item) => item.family !== "minion" && !item.batch6)) {
-      const reading = summonSupportReading(clause, { minionProfile: resolved, tags: new Set(setup.tags || []) });
+      const reading = summonSupportReading(clause, { minionProfile: resolved, tags: new Set(setup.tags || []), openTypes: true });
       if (!["In calc", "Provisional"].includes(reading.status)) continue;
       const suffix = clause.origin === "star" ? ` (${clause.stars ?? "?"}★ star bonus)` : clause.origin === "leveled" ? ` (Lv.${clause.level})` : clause.origin === "roll" ? ` (T${clause.tier ?? "?"} roll)` : "";
       reading.lines.forEach((line, index) => {
@@ -683,7 +719,8 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   const troopCount = TROOP_FAMILY.has(resolved.family) ? (() => {
     const perCast = 1 + rallyExtra;
     if (!(troopMaxMinions && moduleMaxMinions)) return { max: perCast, perCast, base: perCast, raise: [], caps: [], off: true };
-    const base = resolved.family === "module" ? (resolved.count?.max ?? 1) : (resolved.count?.at(effectiveLevel) ?? 1);
+    // (With two copies of one summon the highest number among them: manual 1001011824, `countLevel`.)
+    const base = resolved.family === "module" ? (resolved.count?.max ?? 1) : (resolved.count?.at(Math.max(effectiveLevel, Number(countLevel) || 0)) ?? 1);
     const raise = modifierTexts.flatMap((line) => { const match = clean(line.text).match(TROOP_RAISE); return match ? [{ source: line.source, text: clean(line.text), value: Number(match[1] ?? match[2]) * (line.multiplier ?? 1) }] : []; });
     const caps = [...lineValues(/^The Max Minion Quantity for each Synthetic Troop Skill is (\d+)\b/i), ...lineValues(/^The number of Max Synthetic Troops In Map is fixed at (\d+)$/i)];
     const capped = Math.max(1, Math.min(base + sum(raise), ...caps.map((line) => line.value)));
@@ -874,7 +911,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   // Census batch 6 (src/minion-sentry-batch6.js applyBatch6SkillMechanics): the skills' own text and the support clauses that need their
   // rates (per-skill hits, speeds, Empower blocks and durations, conversions, the module lines), as edited copies of the profile entries.
   const batch6CooldownLines = lines.cooldownRecovery.filter((line) => !line.skillRole);
-  const batch6Skills = applyBatch6SkillMechanics({ plan: batch6Plan, profile: resolved, entries: resolved.skills, context: batch6, modifierTexts, stage,
+  const batch6Skills = applyBatch6SkillMechanics({ plan: batch6Plan, profile: resolved, entries: resolved.skills, context: batch6, modifierTexts, stage, skillArea: lines.skillArea,
     enhancedShare: magus ? Math.max(0, Math.min(1, (magus.enhancedChancePercent ?? 0) / 100)) : 0, critChance: critChance(null), attackSpeedFactor, castSpeedFactor,
     attackSpeedIncreasedPercent: sum(lines.speed.filter((line) => line.attack && !line.additional)),
     cooldownFactor: Math.max(0.01, 1 + sum(batch6CooldownLines.filter((line) => !line.additional)) / 100) * product(batch6CooldownLines.filter((line) => line.additional)) });
@@ -884,6 +921,10 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   // Elemental Protocol on this Minion's module (src/module-protocols.js moduleElementalProtocol; G1, 2026-12-01, provisional): each hit of a
   // Physical row gains p0% of its Physical record as one random element, read as a third of p0% to each of Lightning, Cold and Fire.
   const elementalProtocol = moduleElementalProtocol(setups);
+  const typedSummonSupport = [...summonSupportLines.values()].some(({ entry }) => entry.type && ["additional", "increased"].includes(entry.kind));
+  const skillTypeShares = new Map();
+  // The skills whose added or gained hit part takes a line (a typed line the row itself does not take): kept as applied below.
+  const partTakers = new Map();
   const skills = [...batch6Skills.entries, ...(sdPlan ? [sdPlan.raw] : [])].map((raw) => {
     // A buff-only skill (an Empower Skill without a damage row) takes the Minion's dealt type for its layers.
     const entry = rowConversion(raw.type ? raw : { ...raw, type: resolved.skills.find((item) => item.type)?.type || "Physical" }, lines.conversion);
@@ -943,29 +984,36 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
     // A skill-tag-scoped chance (the follower's Tidewell for allies' Spell Skills, G9) reaches the skills with that tag only.
     const doubleChance = entry.kind === "hit" && !entry.buffOnly ? wholePercentRoll(sum(lines.doubleDamage.filter((line) => !line.skillTag || skillTags.has(line.skillTag)))) : 0;
     const doubleFactor = 1 + doubleChance / 100 * (lines.tripleDamage.length ? 2 : 1);
-    // A summon's support that adds flat damage of a type this hit does not deal (Added Cold Damage on a Fire hit; src/summon-support-minion.js,
-    // provisional): its own hit part at the skill's added-damage effectiveness, with that type's Minion lines, resistance, armour and damage
-    // taken, and the hit's crit and Double Damage.
+    // Added flat damage of a type this hit does not deal (a Minion line, 2026-12-14; a summon's support before, src/summon-support-minion.js):
+    // "Adds X - Y <Type> Damage to Minions" (945707584, 475753024 …: attrs 5002 / 5107 … mod 2 on your Minions, no tag) is the Minion's own flat
+    // damage, and the added stage gives every type's flat to each hit record (client 0x141fbe3a0, proven for your hits; the Minion's hit running
+    // it inferred, open question minion-added-other-type): its own hit part at the skill's added-damage effectiveness, with that type's Minion
+    // lines, resistance, armour and damage taken, and the hit's crit and Double Damage.
     // Added flat damage of a type the row does not deal that this Minion's conversions turn into the row's type (G2, 2026-11-12; research/
     // build-10t-iris2-erosion-magus-audit-2026-11-12.md): flat damage joins its own type before the conversion (client order, research/
     // core-formulas-chunk0-2026-10-31.md §1; the same order on Minion hits inferred), so the Rod's "Adds X - Y Physical Damage to Minions"
     // (record 475753024: attr 5002 mod 2 on your Minions, no tag) reaches the Erosion Magus's Erosion rows through the summon's own
     // "Converts 100% of Physical Damage to Erosion Damage for Spirit Magi": a hit part of the row's type at the row's added-damage
     // effectiveness, reading both types' lines (a converted part reads every type in its chain). Conversions: the profile's own (the
-    // summon's text, a module's) and the passive "Converts X% of Minion A Damage to B Damage" lines, weighted to sum 100% at most as for
-    // the row (rowConversion). A share converted to a type the row does not deal, and the unconverted rest of a non-support line, stay
-    // unread, as before.
-    const conversionInto = (from) => {
+    // summon's text, a module's), the passive "Converts X% of Minion A Damage to B Damage" lines and Wicked's, weighted to sum 100% at most
+    // as for the row (rowConversion); the unconverted rest stays a part of its own type.
+    // Where a Minion's own conversions send one damage type of a hit: [{ type, share }], the shares above 100% weighted to 100% (the summon's or
+    // module's text, "Converts X% of Minion A Damage to B Damage" lines, Wicked's conversion of every type to Erosion), to higher types only.
+    const conversionShares = (from) => {
       const shares = new Map();
       for (const rule of resolved.conversion || []) if (rule.from === from && (!rule.skills || rule.skills.includes(entry.name))) shares.set(rule.to, (shares.get(rule.to) || 0) + (rule.percent ?? 100));
       for (const line of lines.conversion) if (line.from === from && CONVERSION_ORDER.indexOf(line.to) > CONVERSION_ORDER.indexOf(from)) shares.set(line.to, (shares.get(line.to) || 0) + line.value);
+      if (batch6Plan.conversionToErosion && from !== "Erosion") shares.set("Erosion", (shares.get("Erosion") || 0) + (batch6Plan.conversionToErosion.percent ?? 100));
       const total = [...shares.values()].reduce((sum, value) => sum + value, 0);
-      return { share: (shares.get(entry.type) || 0) * (total > 100 ? 100 / total : 1) / 100, sources: [...(resolved.conversion || []).filter((rule) => rule.from === from && rule.to === entry.type && (!rule.skills || rule.skills.includes(entry.name))).map((rule) => rule.source), ...lines.conversion.filter((line) => line.from === from && line.to === entry.type).map((line) => line.source)] };
+      return [...shares].map(([type, value]) => ({ type, share: value * (total > 100 ? 100 / total : 1) / 100 })).filter((item) => item.share > 0);
     };
+    const conversionSources = (from, to) => [...(resolved.conversion || []).filter((rule) => rule.from === from && rule.to === to && (!rule.skills || rule.skills.includes(entry.name))).map((rule) => rule.source), ...lines.conversion.filter((line) => line.from === from && line.to === to).map((line) => line.source), ...(batch6Plan.conversionToErosion && to === "Erosion" && from !== "Erosion" ? [batch6Plan.conversionToErosion.source] : [])];
     const groupByType = (list) => [...list.reduce((map, line) => map.set(line.type, [...(map.get(line.type) || []), line]), new Map())];
     const otherAdded = entry.kind === "hit" && !entry.buffOnly ? lines.added.filter((line) => line.type !== entry.baseType && line.type !== entry.type && addedFits(line)) : [];
+    const markTakers = (scoped) => { for (const line of [...lines.increased, ...lines.additional]) if (scoped(line)) partTakers.set(line, (partTakers.get(line) || new Set()).add(entry.name)); };
     const addedPart = (type, group, { scopeTypes = [type], share = 1, convertedFrom = null, conversionSources = null } = {}) => {
       const scoped = (line) => typeApplies(line.type, scopeTypes) && (!line.skillTag || skillTags.has(line.skillTag)) && (!line.skillRole || line.skillRole === entry.role) && (!line.skillName || line.skillName === entry.name) && (!line.rowKind || line.rowKind === entry.kind);
+      markTakers(scoped);
       const partIncreased = [...lines.increased.filter(scoped), ...(entry.extraIncreased || [])];
       const partAdditional = [...lines.additional.filter(scoped), ...levelLine, ...perMinionAdditional, ...(entry.extraAdditional || []), ...stageAdditional, ...(lines.onlyType.length && !lines.onlyType.some((line) => line.types.includes(type)) ? [{ value: -100 }] : [])];
       const partMax = product(lines.maxDamage.filter((line) => typeApplies(line.type, scopeTypes))), partMin = Math.max(0, product(lines.minDamage.filter((line) => typeApplies(line.type, scopeTypes))));
@@ -975,14 +1023,15 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
       const partResistance = Math.max(0, 1 - (resistanceOf(type) - sum(lines.penetration.filter((line) => line.types.includes(type)))) / 100);
       return { type, min, max, average, low: min * partMin, high: max * partMax, effectiveness: addedEffectiveness, sources: group.map((line) => line.source), ...(convertedFrom ? { convertedFrom, sharePercent: round(share * 100), conversionSources } : {}), increasedFactor: Math.max(0, 1 + sum(partIncreased) / 100), additionalFactor: product(partAdditional), targetFactor: takenFactorFor(scopeTypes, skillTags).factor * partArmour.factor * partResistance };
     };
-    const addedParts = [
-      ...groupByType(otherAdded.filter((line) => line.summonSupport)).flatMap(([type, group]) => { const share = 1 - conversionInto(type).share; return share > 0 ? [addedPart(type, group, { share })] : []; }),
-      ...groupByType(otherAdded).flatMap(([type, group]) => { const converted = conversionInto(type); return converted.share > 0 ? [addedPart(entry.type, group, { scopeTypes: [type, entry.type], share: converted.share, convertedFrom: type, conversionSources: converted.sources })] : []; })
-    ];
+    const addedParts = groupByType(otherAdded).flatMap(([type, group]) => {
+      const moved = conversionShares(type), rest = 1 - moved.reduce((total, item) => total + item.share, 0);
+      return [...(rest > 1e-9 ? [addedPart(type, group, { share: rest })] : []), ...moved.map((item) => addedPart(item.type, group, { scopeTypes: [type, item.type], share: item.share, convertedFrom: type, conversionSources: conversionSources(type, item.type) }))];
+    });
 
     // A conversion's other shares (rowConversion): the roll's share, with both types' lines (a converted part takes every type in its chain).
     const convertedParts = (entry.convertedParts || []).map(({ type, share, scopeTypes }) => {
       const scoped = (line) => typeApplies(line.type, scopeTypes) && (!line.skillTag || skillTags.has(line.skillTag)) && (!line.skillRole || line.skillRole === entry.role) && (!line.skillName || line.skillName === entry.name) && (!line.rowKind || line.rowKind === entry.kind);
+      markTakers(scoped);
       const partArmour = armourMitigationPercent({ physical: type === "Physical", armourPercent, nonPhysicalArmourPercent, penetrationPercent: sum(armourPenetration) });
       const partResistance = Math.max(0, 1 - (resistanceOf(type) - sum(lines.penetration.filter((line) => line.types.includes(type)))) / 100);
       return { type, share, average: rollAverage * share, low: (base + addedMin) * minFactor * share, high: (base + addedMax) * maxFactor * share, increasedFactor: Math.max(0, 1 + sum([...lines.increased.filter(scoped), ...(entry.extraIncreased || [])]) / 100), additionalFactor: product([...lines.additional.filter(scoped), ...levelLine, ...perMinionAdditional, ...(entry.extraAdditional || []), ...stageAdditional]), targetFactor: takenFactorFor(scopeTypes, skillTags).factor * partArmour.factor * partResistance };
@@ -999,6 +1048,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
       return ["Lightning", "Cold", "Fire"].map((type) => {
         const scopeTypes = ["Physical", type];
         const scoped = (line) => typeApplies(line.type, scopeTypes) && (!line.skillTag || skillTags.has(line.skillTag)) && (!line.skillRole || line.skillRole === entry.role) && (!line.skillName || line.skillName === entry.name) && (!line.rowKind || line.rowKind === entry.kind);
+        markTakers(scoped);
         const partArmour = armourMitigationPercent({ physical: false, armourPercent, nonPhysicalArmourPercent, penetrationPercent: sum(armourPenetration) });
         const partResistance = Math.max(0, 1 - (resistanceOf(type) - sum(lines.penetration.filter((line) => line.types.includes(type)))) / 100);
         const share = elementalProtocol.gainPercent / 100 * elementalProtocol.randomShare;
@@ -1006,22 +1056,52 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
           increasedFactor: Math.max(0, 1 + sum([...lines.increased.filter(scoped), ...(entry.extraIncreased || [])]) / 100), additionalFactor: product([...lines.additional.filter(scoped), ...levelLine, ...perMinionAdditional, ...(entry.extraAdditional || []), ...stageAdditional, ...(lines.onlyType.length && !lines.onlyType.some((line) => line.types.includes(type)) ? [{ value: -100 }] : [])]), targetFactor: takenFactorFor(scopeTypes, skillTags).factor * partArmour.factor * partResistance };
       });
     })() : [];
-    const hitParts = [...addedParts, ...convertedParts, ...gainedParts];
+    // "Adds X% of A Damage as B Damage" on the Minion (lines.gain; F1, 2026-12-14, research/build-6t-punisher-audit-2026-12-14.md). The client's gain
+    // pass runs before the conversion pass (0x141e14330, proven for your hits; a Minion's hit running it inferred, as for Elemental Protocol):
+    // the hit's whole A record before any conversion (the base and the added A flat, its Min / Max lines in) gives X% as B. The gained record
+    // keeps A's and B's lines, takes B's resistance, and the Minion's own conversions of B move it on. Each copy adds (one flat attribute per
+    // pair); a gain of a gained type is not read (no Minion record gains from anything but Physical). Cap and crit, Double Damage and the
+    // buffs are the hit's.
+    const lineGains = entry.kind === "hit" && !entry.buffOnly ? lines.gain.filter(addedFits).flatMap((line) => {
+      const flat = lines.added.filter((item) => item.type === line.from && addedFits(item));
+      const rowBase = entry.baseType === line.from ? base : 0;
+      const rawMin = rowBase + flat.reduce((total, item) => total + item.min, 0) * addedEffectiveness / 100, rawMax = rowBase + flat.reduce((total, item) => total + item.max, 0) * addedEffectiveness / 100;
+      if (!(rawMax > 0)) return [];
+      return line.types.flatMap((gained) => {
+        const gain = line.value / 100 * (line.random ? 1 / line.types.length : 1);
+        const moved = conversionShares(gained), rest = 1 - moved.reduce((total, item) => total + item.share, 0);
+        return [...(rest > 1e-9 ? [{ type: gained, share: rest }] : []), ...moved].map(({ type, share }) => {
+          const scopeTypes = [...new Set([line.from, gained, type])];
+          const scoped = (item) => typeApplies(item.type, scopeTypes) && (!item.skillTag || skillTags.has(item.skillTag)) && (!item.skillRole || item.skillRole === entry.role) && (!item.skillName || item.skillName === entry.name) && (!item.rowKind || item.rowKind === entry.kind);
+          const partIncreased = lines.increased.filter(scoped), partAdditional = lines.additional.filter(scoped);
+          markTakers(scoped);
+          const low = rawMin * gain * share * Math.max(0, product(lines.minDamage.filter((item) => typeApplies(item.type, scopeTypes)))), high = rawMax * gain * share * product(lines.maxDamage.filter((item) => typeApplies(item.type, scopeTypes)));
+          const partArmour = armourMitigationPercent({ physical: type === "Physical", armourPercent, nonPhysicalArmourPercent, penetrationPercent: sum(armourPenetration) });
+          const partResistance = Math.max(0, 1 - (resistanceOf(type) - sum(lines.penetration.filter((item) => item.types.includes(type)))) / 100);
+          return { type, gainedFrom: line.from, gainedAs: gained, ...(line.random ? { random: true } : {}), scopeTypes, percent: line.value, share: round(gain * share), average: (low + high) / 2, low, high, source: line.source, text: line.text,
+            increasedFactor: Math.max(0, 1 + sum([...partIncreased, ...(entry.extraIncreased || [])]) / 100), additionalFactor: product([...partAdditional, ...levelLine, ...perMinionAdditional, ...(entry.extraAdditional || []), ...stageAdditional, ...(lines.onlyType.length && !lines.onlyType.some((item) => item.types.includes(type)) ? [{ value: -100 }] : [])]), targetFactor: takenFactorFor(scopeTypes, skillTags).factor * partArmour.factor * partResistance };
+        });
+      });
+    }) : [];
+    const hitParts = [...addedParts, ...convertedParts, ...gainedParts, ...lineGains];
     const partsDamage = (buff, extraAdditionalPercent) => hitParts.reduce((total, part) => total + rollUnder(buff, part.average, part.low, part.high) * part.increasedFactor * part.additionalFactor * (buff?.additionalFactor ?? 1) * (1 + extraAdditionalPercent / 100) * part.targetFactor, 0);
     const perHit = hitParts.length
       ? (buff, extraAdditionalPercent = 0, extraFlat = 0) => (beforeTargetNoCrit(buff, extraAdditionalPercent, extraFlat) * taken.factor * armourFactor * resistanceFactor + partsDamage(buff, extraAdditionalPercent)) * critFactor(buff) * doubleFactor
       : (buff, extraAdditionalPercent = 0, extraFlat = 0) => beforeTargetNoCrit(buff, extraAdditionalPercent, extraFlat) * critFactor(buff) * doubleFactor * taken.factor * armourFactor * resistanceFactor;
     // The share of this skill's hit (no buff) that carries Lightning in its type mask (G4 2026-11-30): a part whose chain holds Lightning (the
     // Thunder Magus under Wicked: half its hit), or the whole hit when it is Lightning. Nature's Party's Numbed taken and per-stack line read it.
-    const lightningShare = (() => {
+    const shareCarrying = (wanted) => {
       const primary = beforeTargetNoCrit(null) * taken.factor * armourFactor * resistanceFactor;
       const partValue = (part) => part.average * part.increasedFactor * part.additionalFactor * part.targetFactor;
       const total = primary + hitParts.reduce((sum, part) => sum + partValue(part), 0);
-      if (!(total > 0)) return types.includes("Lightning") ? 1 : 0;
-      const lightningPart = (part) => part.convertedFrom ? [part.convertedFrom, part.type].includes("Lightning") : part.type === "Lightning";
-      const converted = convertedParts.filter((part, index) => (entry.convertedParts[index].scopeTypes || [part.type]).includes("Lightning"));
-      return ((types.includes("Lightning") ? primary : 0) + [...addedParts.filter(lightningPart), ...converted, ...gainedParts.filter((part) => part.type === "Lightning")].reduce((sum, part) => sum + partValue(part), 0)) / total;
-    })();
+      if (!(total > 0)) return types.includes(wanted) ? 1 : 0;
+      const carries = (part) => part.convertedFrom ? [part.convertedFrom, part.type].includes(wanted) : part.type === wanted;
+      const converted = convertedParts.filter((part, index) => (entry.convertedParts[index].scopeTypes || [part.type]).includes(wanted));
+      return ((types.includes(wanted) ? primary : 0) + [...addedParts.filter(carries), ...converted, ...gainedParts.filter((part) => part.type === wanted || part.gainedFrom === wanted), ...lineGains.filter((part) => part.scopeTypes.includes(wanted))].reduce((sum, part) => sum + partValue(part), 0)) / total;
+    };
+    const lightningShare = shareCarrying("Lightning");
+    // With a damage-type-scoped support on the summon: each type's share of this skill's hit (a part counts for every type in its chain).
+    if (typedSummonSupport) skillTypeShares.set(entry.name, Object.fromEntries(["Physical", ...ELEMENTAL, "Erosion"].map((type) => [type, shareCarrying(type)])));
     const timing = entry.timing;
     // A skill-scoped speed (census batch 6: Spur's Destructive Light Cannon, Malady's Enhanced Skill, God of Swords' crit stacks).
     // Talons of Abyss (G8, 2026-11-12; research/build-10t-iris2-erosion-magus-audit-2026-11-12.md): "For every 40 Growth a Spirit Magus has,
@@ -1048,7 +1128,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
     const ownBuff = selfBuff ? combineBuffs([{ ...selfBuff, skill: entry.name }], entry.type, { name: entry.name, tags: [...skillTags] }) : null;
     return {
       name: entry.name, role: entry.role, kind: entry.kind, groupId: entry.groupId, type: entry.type, baseType: entry.baseType, converted: Boolean(entry.conversion), conversion: entry.conversion,
-      buffOnly: Boolean(entry.buffOnly), ...(lightningShare > 0 && lightningShare < 1 ? { lightningShare } : {}), doubleDamageChancePercent: doubleChance, doubleDamageFactor: doubleFactor, percent, addedEffectiveness, base, added, addedAverage, ...(addedParts.length ? { addedParts } : {}), ...(gainedParts.length ? { gainedParts, randomElement: { gainPercent: elementalProtocol.gainPercent, share: elementalProtocol.randomShare, source: elementalProtocol.source } } : {}), maxOnly, minOnly, maxFactor, minFactor, rollAverage, increased, additional, penetration, armourPenetration, armourPercent: armour.before, armourPenetrationPercent: armour.penetrationPercent, increasedFactor, additionalFactor, taken: taken.lines, takenFactor: taken.factor, armourFactor, resistancePercent, penetrationPercent, resistanceFactor,
+      buffOnly: Boolean(entry.buffOnly), ...(lightningShare > 0 && lightningShare < 1 ? { lightningShare } : {}), doubleDamageChancePercent: doubleChance, doubleDamageFactor: doubleFactor, percent, addedEffectiveness, base, added, addedAverage, ...(addedParts.length ? { addedParts } : {}), ...(gainedParts.length ? { gainedParts, randomElement: { gainPercent: elementalProtocol.gainPercent, share: elementalProtocol.randomShare, source: elementalProtocol.source } } : {}), ...(lineGains.length ? { lineGains } : {}), maxOnly, minOnly, maxFactor, minFactor, rollAverage, increased, additional, penetration, armourPenetration, armourPercent: armour.before, armourPenetrationPercent: armour.penetrationPercent, increasedFactor, additionalFactor, taken: taken.lines, takenFactor: taken.factor, armourFactor, resistancePercent, penetrationPercent, resistanceFactor,
       // A Multistrike sequence per use: the strikes' summed damage (each strike `hitsPerUse` hits).
       hitsPerUse: (stageBonus?.hitsPerUse ?? entry.hitsPerUse ?? 1) * (multistrike?.damagePerCycle ?? 1), multistrike: multistrike ? { ...multistrike, chancePercent: msChance, incrementPercent: msIncrement, incrementAdditionalPercent: msIncrementAdditional, strikesPerUse: 1 + multistrike.expectedExtraAttacks } : null, tags: [...skillTags], hitsBasis: entry.basis, hitsNote: entry.note, persistentSeconds: entry.persistentSeconds || null, ...(entry.strikeTiming ? { strikes: entry.strikeTiming } : {}),
       selfBuff, timing, useTimeSeconds: timing?.useTime ?? null, effectiveUseTimeSeconds: useTime, cooldownSeconds: (timing?.cooldown || 0) / cooldownRecoveryFactor, cooldownRecoveryFactor, speedFactor: speed, ...(ultimateSpeed !== 1 ? { ultimateSpeedFactor: ultimateSpeed } : {}),
@@ -1059,6 +1139,15 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
       batch6Blocked: entry.batch6Blocked || null, multiCast: entry.multiCast || null
     };
   });
+  for (const line of lines.gain) {
+    const taken = skills.filter((item) => (item.lineGains || []).some((part) => part.text === line.text && part.source === line.source));
+    if (taken.length) notes.push(`${resolved.minion}: "${line.text}" (${line.source}): its own ${line.types.join(", ")} part on ${taken.map((item) => item.name).join(" and ")}, gained from the hit's ${line.from} damage before the Minion's conversions (a Minion's hit running the gain step: inferred).`);
+  }
+  // A typed summon support the profile's rows did not name (src/summon-support-minion.js `open`) that no hit part took is not listed as applied.
+  if (typedSummonSupport) {
+    const idle = (line) => line.summonSupport && line.open && ![...skillTypeShares.values()].some((shares) => line.type === "Elemental" ? ELEMENTAL.some((type) => shares[type] > 0) : shares[line.type] > 0);
+    for (const key of ["additional", "increased", "support"]) lines[key] = lines[key].filter((line) => !idle(line));
+  }
   // Condition-unread batch 3: a "while the Empower Skill lasts" / Self-Destruct line with no such effect on this Minion reads Inactive.
   if (censusSupport.empowerBuff.length && !skills.some((item) => item.selfBuff?.extraAdditionalFactor)) lines.inactive.push(...censusSupport.empowerBuff.map((line) => ({ ...line, origin: "support", kind: "additional", reason: `the ${resolved.minion} has no modeled Empower Skill buff` })));
   if (censusSupport.selfDestruct.length && !sdPlan) lines.inactive.push(...censusSupport.selfDestruct.map((line) => ({ ...line, origin: "support", kind: "additional", reason: `no modeled Self-Destruct Protocol explosion for the ${resolved.minion} (Charge Calling's loop)` })));
@@ -1075,30 +1164,79 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   const summonCastBase = resolved.summonCastSeconds ?? 1;
   const summonCastScaled = summonSpeedType === "cast-speed" || ["synthetic-troop", "spirit-magus"].includes(resolved.family);
   const summonCastFactor = summonCastSpeed?.factor && summonCastSpeed.factor !== 1 && summonCastScaled ? summonCastSpeed.factor : 1;
-  const summonCast = summonCastBase / summonCastFactor;
-  if (summonCastFactor !== 1) notes.push(`${resolved.summon}: summon cast ${round(summonCastBase)} s ÷ ${round(summonCastFactor)} Summon Skill Cast Speed (${summonCastSpeed.sources.map((line) => line.source).join(", ")}) = ${round(summonCast)} s before the first use.`);
+  const handCast = summonCastBase / summonCastFactor;
+  // An Activation Medium on the summon casts it without you (src/summon-casts.js; 2026-12-14): the first Minions come with its first cast, no use
+  // time of yours before it, where that is earlier than your own. (Charge Calling's loop keeps its own schedule.)
+  const ownCasts = sdPlan ? [] : (summonCasts || []).filter((cast) => cast.minionKey === resolved.key);
+  const firstMedium = ownCasts.filter((cast) => Number.isFinite(cast.firstSeconds) && cast.firstSeconds < handCast).sort((a, b) => a.firstSeconds - b.firstSeconds)[0] || null;
+  const summonCast = firstMedium ? firstMedium.firstSeconds : handCast;
+  // The steady sample starts as long after the first Minions as with your own cast, so an earlier opening never moves the sustained figure.
+  const steadyShift = summonCast - handCast;
+  if (summonCastFactor !== 1 && !firstMedium) notes.push(`${resolved.summon}: summon cast ${round(summonCastBase)} s ÷ ${round(summonCastFactor)} Summon Skill Cast Speed (${summonCastSpeed.sources.map((line) => line.source).join(", ")}) = ${round(summonCast)} s before the first use.`);
   // Bond ramp (user decision 2026-11-30: Bond starts at 0 in the windows, whatever prebuiltSelfBuffs says, and never expires while a Minion
   // is out): each use takes the stacks held when it lands (damage) or starts (speed, and its Full Bloom share), against the full stacks the
   // layers above carry; the sustained figure reads the full-stack run (bondFull, calculateMinion above). The Bond crit-rating line stays at its
   // full-stack value (provisional; no fixture carries one).
+  // The troop's lives (src/minion-lives.js): Overload Program defeats it N s after its birth, and the next summon cast that finds the place free
+  // brings a fresh one. A sustained sample of whole lives.
+  const lifeSeconds = !sdPlan && troopCount && heroTraits?.programSeconds > 0 ? heroTraits.programSeconds : null;
+  const lifePlan = lifeSeconds ? (() => {
+    const refills = ownCasts.filter((cast) => cast.periodSeconds > 0);
+    const auto = resolved.autoSummonSeconds ? [{ firstSeconds: summonCast, periodSeconds: resolved.autoSummonSeconds }] : [];
+    const casts = [...refills, ...auto];
+    const hand = casts.length ? null : { castSeconds: handCast, cooldownSeconds: summonCooldownSeconds(resolved, { modifierTexts, clauses: setups.flatMap((setup) => setup.supportEffects?.clauses || []) }) };
+    const run = (horizonSeconds) => minionLives({ lifeSeconds, count, perCast: troopCount.perCast, firstSeconds: summonCast, allAtFirst: prebuilt || Boolean(batch6Plan.troop.replenish), casts, hand, horizonSeconds });
+    const period = run(400).periodSeconds;
+    // Whole lives where the births settle on one period (at least 60 s of them), else a long sample.
+    const sampleSeconds = period ? Math.ceil(60 / period - 1e-9) * period : 240;
+    return { ...run(20 + sampleSeconds), lifeSeconds, sampleSeconds, refills, hand, auto: auto.length > 0 };
+  })() : null;
   const bondRamp = bondActive && !bond.prebuilt && !bondFull;
+  const bondFalls = bondRamp && (lifePlan || bondDeaths?.deaths?.length) ? bondWithDeaths({ maxStacks: bond.maxStacks, intervalSeconds: bond.intervalSeconds, deaths: [...(lifePlan?.lives || []).map((life) => life.until), ...(bondDeaths?.deaths || [])], out: [...(lifePlan ? lifePlan.lives : [{ from: summonCast, until: Infinity }]), ...(bondDeaths?.out || [])] }) : null;
+  const bondStacksAt = (at) => bondFalls ? bondFalls(at) : bond.stacksAt(at, summonCast);
   const speedSums = { attack: sum(lines.speed.filter((line) => line.attack && !line.additional)), cast: sum(lines.speed.filter((line) => line.cast && !line.additional)) };
   const bondAdditional = (stacks) => product(bond.layersAt(stacks).filter((line) => line.kind === "additional"));
   const bondDamageRatio = (skill, at) => {
     if (!bondRamp) return 1;
-    const stacks = bond.stacksAt(at, summonCast);
+    const stacks = bondStacksAt(at);
     if (stacks >= bond.maxStacks) return 1;
     const full = 1 + skill.increasedSum / 100, now = 1 + (skill.increasedSum - BOND.damagePerStack * (bond.maxStacks - stacks)) / 100;
     return Math.max(0, now) / Math.max(1e-9, full) * bondAdditional(stacks) / bondAdditional(bond.maxStacks);
   };
   const bondSpeedRatio = (skill, at) => {
     if (!bondRamp || !["attack-speed", "cast-speed"].includes(skill.timing?.speedType)) return 1;
-    const stacks = bond.stacksAt(at, summonCast);
+    const stacks = bondStacksAt(at);
     if (stacks >= bond.maxStacks) return 1;
     const inc = skill.timing.speedType === "attack-speed" ? speedSums.attack : speedSums.cast;
     return Math.max(0.0001, 1 + (inc - BOND.speedPerStack * (bond.maxStacks - stacks)) / 100) / Math.max(0.0001, 1 + inc / 100);
   };
-  const horizon = Math.max(timelineSeconds, 80);
+  // The speed buff a troop gives itself by dealing Double Damage (lines.doubleDamageSpeed): at a use's start it is up with 1 - the product of
+  // (1 - chance) over the troop's own hits that can still hold it, so it builds from the troop's first hits. A hit still holds it when the uses
+  // since then, all taken with the buff on, fit in its N s (after a Double Damage the buff stays until it ends): `ddClock` counts that time.
+  // Each line is its own buff on the same event, their increased Attack / Cast Speed in the pool; a use takes its time with the buff at that share
+  // and without it at the rest. A troop of Charge Calling's explosion loop dies by its one hit and never holds it.
+  const ddSpeedLines = skills.some((item) => item.doubleDamageChancePercent > 0) ? lines.doubleDamageSpeed.filter((line) => line.value && line.seconds > 0) : [];
+  const ddSpeedSeconds = [...new Set(ddSpeedLines.map((line) => line.seconds))].sort((a, b) => b - a);
+  const ddHits = [], ddHeld = [];
+  let ddClock = 0;
+  // (A hit is booked when its use starts and lands at its end: one ahead of the clock has not landed yet.)
+  const ddUptime = (seconds) => 1 - ddHits.reduce((miss, hit) => hit.clock <= ddClock + 1e-9 && ddClock - hit.clock < seconds - 1e-9 ? miss * hit.miss : miss, 1);
+  // A use's time against the time without the buff: `mean` at the share it is up now, `on` with every line up.
+  const ddTime = (skill, at) => {
+    if (!ddSpeedLines.length || !["attack-speed", "cast-speed"].includes(skill.timing?.speedType)) return { mean: 1, on: 1 };
+    const bondMissing = bondRamp ? BOND.speedPerStack * Math.max(0, bond.maxStacks - bondStacksAt(at)) : 0;
+    const pool = Math.max(0.0001, 1 + ((skill.timing.speedType === "attack-speed" ? speedSums.attack : speedSums.cast) - bondMissing) / 100);
+    // Longest buff first: the shorter ones are up only while it is.
+    let held = 0, mean = 1 - ddUptime(ddSpeedSeconds[0]);
+    ddSpeedSeconds.forEach((seconds, index) => {
+      held += sum(ddSpeedLines.filter((line) => line.seconds === seconds)) / 100;
+      mean += (ddUptime(seconds) - (index + 1 < ddSpeedSeconds.length ? ddUptime(ddSpeedSeconds[index + 1]) : 0)) * pool / Math.max(0.0001, pool + held);
+    });
+    return { mean, on: pool / Math.max(0.0001, pool + held) };
+  };
+  const ddBuffedSeconds = (skill, at, seconds) => { const { mean, on } = ddTime(skill, at); return seconds * on / mean; };
+  const lifeSample = Math.max(lifePlan?.sampleSeconds || 0, bondFalls ? bondDeaths?.sampleSeconds || 0 : 0);
+  const horizon = lifeSample ? Math.max(timelineSeconds, 20 + lifeSample) : Math.max(timelineSeconds, 80);
   // Census batch 6: an Empower Skill the Magus cannot use by itself leaves the cycle (Wicked, Vengeance), unless Harvest Time prepares it:
   // then it is triggered (no use time) every max(the preparation interval, its cooldown).
   for (const item of skills.filter((entry) => entry.batch6Blocked && entry.role !== "ultimate")) {
@@ -1135,6 +1273,16 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   if (ultimateSpecial) { specials.push(ultimateSpecial); specials.sort((a, b) => b.cooldownSeconds - a.cooldownSeconds); }
   const ready = new Map(specials.map((item) => [item.name, 0]));
   const buffs = [];
+  // "… for recently summoned Minions" on an Activation Medium's casts (src/recently-summoned.js recentlySummonedWindows): the buff's windows on the
+  // Minions out, read by each hit as it lands. Charge Calling's loop reads its own schedule (below).
+  const recentLines = recentlySummonedLines(modifierTexts);
+  const heardCasts = sdPlan ? [] : (summonCasts || []).filter((cast) => cast.periodSeconds > 0);
+  const recentWindows = recentLines.length && heardCasts.length ? recentlySummonedWindows(recentLines, { casts: heardCasts, births: lifePlan ? lifePlan.lives : [{ from: summonCast, until: horizon }] }) : null;
+  const recentBuffs = (birth) => (recentWindows?.windows || []).filter((window) => window.birth === birth).map((window) => ({ ...(window.kind === "critRating" ? { critRating: window.value } : { additionalPercent: window.value }), from: window.from, until: window.until, skill: "recently summoned", source: window.source }));
+  if (!lifePlan) buffs.push(...recentBuffs(0));
+  // The Minions one pass of the cycle stands for (the lives of each place run apart), and the end of the life it runs.
+  const perPass = lifePlan ? 1 : count;
+  let lifeEnd = Infinity;
   const events = [];
   const persistentCoveredUntil = new Map();
   let strikeEvents = false;
@@ -1150,7 +1298,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   const activeAt = (at) => buffs.filter((buff) => buff.from <= at + 1e-9 && at < buff.until - 1e-9);
   const useTimeOf = (skill, at) => {
     const speedBuff = combineBuffs(activeAt(at), skill.type, skill).attackSpeedAdditionalFactor;
-    return (skill.timing?.speedType === "attack-speed" ? skill.effectiveUseTimeSeconds / speedBuff : skill.effectiveUseTimeSeconds) / bondSpeedRatio(skill, at);
+    return (skill.timing?.speedType === "attack-speed" ? skill.effectiveUseTimeSeconds / speedBuff : skill.effectiveUseTimeSeconds) / bondSpeedRatio(skill, at) * ddTime(skill, at).mean;
   };
   // Nourishment on the Magus (src: the trait text above nourishmentState). Exact expected value over the stack count: a
   // probability vector over 0 … max stacks. Trait Skill casts grant their stacks (capped) when the Magus is out; every Magus
@@ -1268,7 +1416,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
     const held = which === "attack" ? heldAttackFactor : 1;
     const additional = (lines.speed.filter((line) => line[which] && line.additional).reduce((product, line) => product * (1 + line.value / 100), held) - 1) * 100;
     const share = KEYWORDS.fullBloom.speedSharePercent / 100;
-    const bondMissing = bondRamp && at != null ? BOND.speedPerStack * Math.max(0, bond.maxStacks - bond.stacksAt(at, summonCast)) : 0;
+    const bondMissing = bondRamp && at != null ? BOND.speedPerStack * Math.max(0, bond.maxStacks - bondStacksAt(at)) : 0;
     return (1 + share * (speedSums[which] - bondMissing) / 100) * (1 + share * additional / 100);
   };
   // Overload's clock (Moto – Order Calling; src/moto-iris-traits.js): the windows from t = 0, then its average (the steady window starts at
@@ -1285,7 +1433,14 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   };
   const land = (skill, at, weight, extraAdditionalPercent = 0, nourishment = { factor: 1, stacks: 0 }, landAtOverride = null) => {
     if (skill.buffOnly || !(skill.percent > 0)) return;
-    const landAt = landAtOverride ?? at + useTimeOf(skill, at);
+    let landAt = landAtOverride ?? at + useTimeOf(skill, at);
+    // A life that ends inside the use: only the hits before its end land, at their own moment in the use.
+    let landed = 1;
+    if (landAt > lifeEnd + 1e-9) {
+      const cut = skill.kind === "persistent" ? { share: 0 } : hitsBeforeEnd(skill.name, { startSeconds: at, useSeconds: landAt - at, endSeconds: lifeEnd });
+      if (!(cut.share > 0)) return;
+      landed = cut.share; landAt = cut.at;
+    }
     const nourishTag = nourishDist ? { nourishmentStacks: nourishment.stacks, nourishmentFactor: nourishment.factor, nourishedShare: nourishment.dist ? 1 - (nourishment.dist[0] || 0) : 0 } : {};
     const bloom = bloomHeld && inFullBloom(at) ? fullBloomShare(skill, activeAt(at).length ? combineBuffs(activeAt(at), skill.type, skill).attackSpeedAdditionalFactor || 1 : 1, at) : 1;
     const ramp = rampRatio(landAt);
@@ -1296,7 +1451,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
       const ticks = Math.max(1, Math.round(skill.persistentSeconds || 1));
       // A recast refreshes the area, so a held area ticks once per second whatever the cast rate (chunk 10: at a use under 1 s the old per-use window dropped every tick).
       let atTick = Math.max(landAt, persistentCoveredUntil.get(skill.name) ?? -Infinity);
-      for (; atTick < landAt + ticks - 1e-9 && atTick < horizon; atTick += 1) events.push({ time: atTick, skill: skill.name, type: skill.type, damage: skill.perHit(null) * count * weight * nourishment.factor * bondDamageRatio(skill, atTick) * bloom * ramp, weight, buffed: false, ...nourishTag, ...useTag, tick: atTick - landAt });
+      for (; atTick < landAt + ticks - 1e-9 && atTick < horizon; atTick += 1) events.push({ time: atTick, skill: skill.name, type: skill.type, damage: skill.perHit(null) * perPass * weight * nourishment.factor * bondDamageRatio(skill, atTick) * bloom * ramp, weight, buffed: false, ...nourishTag, ...useTag, tick: atTick - landAt });
       persistentCoveredUntil.set(skill.name, atTick);
       return;
     }
@@ -1305,12 +1460,17 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
     // Census batch 6: an Enhanced Skill's extra hits / damage while an Empower buff holds them; double / triple cast explosions' crit damage.
     const extraHits = skill.role === "enhanced" ? combined?.enhancedExtraHits || 0 : 0;
     const enhancedFactor = skill.role === "enhanced" && combined?.enhancedAdditionalPercent ? 1 + combined.enhancedAdditionalPercent / 100 : 1;
-    const hitsHere = (skill.hitsPerUse + extraHits) * enhancedFactor;
+    const hitsHere = (skill.hitsPerUse + extraHits) * enhancedFactor * landed;
     const perHitHere = (buff, extraPercent) => skill.multiCast ? (1 - skill.multiCast.share) * skill.perHit(buff, extraPercent) + skill.multiCast.share * skill.perHit({ ...(buff || { additionalFactor: 1, critRating: 0, critRatingPercent: 0, critDamagePercent: 0, attackSpeedAdditionalFactor: 1, labels: [] }), critDamageFactor: (buff?.critDamageFactor ?? 1) * skill.multiCast.critFactor }, extraPercent) : skill.perHit(buff, extraPercent);
+    if (ddSpeedLines.length && skill.doubleDamageChancePercent > 0) {
+      // The hits that each roll Double Damage: a Multistrike sequence's strikes, not its damage weight; the cast's own share of the slot.
+      const rolls = skill.multistrike ? hitsHere / skill.multistrike.damagePerCycle * skill.multistrike.strikesPerUse : hitsHere;
+      ddHits.push({ clock: ddClock + (landAtOverride === null ? ddBuffedSeconds(skill, at, useTimeOf(skill, at)) : 0), miss: 1 - Math.min(1, weight) * (1 - (1 - skill.doubleDamageChancePercent / 100) ** rolls) });
+    }
     const buffed = Boolean(combined && (combined.additionalFactor !== 1 || combined.critRating || combined.critRatingPercent || combined.critDamagePercent || combined.luckyDamage || (combined.maxDamageFactor ?? 1) !== 1)) || extraAdditionalPercent > 0;
     const partyPerHit = Boolean((partyFire || partyRock) && nourishment.dist);
-    const castDamage = (partyPerHit ? nourishedDamage(skill, combined, extraAdditionalPercent, nourishment) * hitsHere * count * weight : perHitHere(combined, extraAdditionalPercent) * hitsHere * count * weight * nourishment.factor) * bondDamageRatio(skill, landAt) * bloom * ramp;
-    const eventBase = { skill: skill.name, type: skill.type, weight, buffed, buff: buffed ? combined?.labels.join(" + ") || "next-use bonus" : null, ...nourishTag, ...useTag };
+    const castDamage = (partyPerHit ? nourishedDamage(skill, combined, extraAdditionalPercent, nourishment) * hitsHere * perPass * weight : perHitHere(combined, extraAdditionalPercent) * hitsHere * perPass * weight * nourishment.factor) * bondDamageRatio(skill, landAt) * bloom * ramp;
+    const eventBase = { skill: skill.name, type: skill.type, weight, buffed, buff: buffed ? combined?.labels.join(" + ") || "next-use bonus" : null, ...nourishTag, ...useTag, ...(lifePlan ? { minionsOut: 1 } : {}) };
     // A skill that strikes while its projectile flies (Lightning Surge, G1): one event per strike, the first one interval after the cast's end,
     // each a strike's share of the cast's damage, read at the cast (its Nourishment, Full Bloom and buffs; the strikes do not re-read them).
     if (skill.strikes) {
@@ -1322,7 +1482,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
       const stacks = nourishment.after ?? nourishment.dist ?? (nourishDist ? nourishDist.slice() : null);
       // Elemental Protocol: each of the cast's hits rolls the chance × the Cold share; each Minion's cast happens at its share.
       const protocol = protocolFrostbite.get(skill.name);
-      const probability = protocol ? 1 - (1 - Math.min(1, weight) * (1 - (1 - protocol.chance / 100 * protocol.share) ** Math.max(1, hitsHere))) ** Math.max(1, count) : 1 - (1 - Math.min(1, weight) * frostbiteChances.get(skill.name) / 100) ** Math.max(1, count);
+      const probability = protocol ? 1 - (1 - Math.min(1, weight) * (1 - (1 - protocol.chance / 100 * protocol.share) ** Math.max(1, hitsHere))) ** Math.max(1, perPass) : 1 - (1 - Math.min(1, weight) * frostbiteChances.get(skill.name) / 100) ** Math.max(1, perPass);
       frostbiteInflictions.push({ time: landAt, probability, ratings: frostbiteRatings(stacks), stacks: stacks ? stacks.reduce((total, p, n) => total + p * n, 0) : 0 });
     }
   };
@@ -1365,7 +1525,15 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
     ultimateUses.push(at);
     return ((1 + plan.percent / 100) ** stacks - 1) * 100;
   };
-  while (time < horizon && guard++ < 100000) {
+  for (const [birth, life] of (lifePlan ? lifePlan.lives : [null]).entries()) {
+  if (life) {
+    // A fresh Minion: the birth skill, every cooldown ready, its own buffs and its own Double Damage's speed gone, the recently summoned buff's windows.
+    lifeEnd = life.until; time = life.from + spawnSeconds; nextUses = null; ddHits.length = 0; ddClock = 0;
+    for (const name of ready.keys()) ready.set(name, 0);
+    buffs.length = 0; buffs.push(...recentBuffs(birth));
+  }
+  while (time < Math.min(horizon, lifeEnd - 1e-9) && guard++ < 100000) {
+    if (ddSpeedLines.length && time >= 20) ddHeld.push(ddUptime(ddSpeedSeconds[0]));
     nourishGrants(time);
     quakeUntil(time);
     const special = specials.find((item) => ready.get(item.name) <= time + 1e-9 && (!item.isUltimate || ultimatePlan.mode !== "fullBloom" || inFullBloom(time)));
@@ -1390,13 +1558,16 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
       // A triggered special (Harvest Time's preparation) takes no use time.
       if (special.batch6Triggered) continue;
       // A zero-cooldown special (the Merged Magus's Ultimate with Whirlwind Tango) must still advance time.
-      time += Math.max(1e-3, useTimeOf(special, time));
+      const seconds = Math.max(1e-3, useTimeOf(special, time));
+      ddClock += ddBuffedSeconds(special, time, seconds);
+      time += seconds;
       continue;
     }
     if (!basic) {
       // Every skill is on cooldown and there is no filler: idle until the next one is ready.
       const next = Math.min(...specials.map((item) => ready.get(item.name)));
       if (!Number.isFinite(next) || next <= time) break;
+      ddClock += next - time;
       time = next;
       continue;
     }
@@ -1416,6 +1587,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
     }
     const slotSeconds = baseWeight * useTimeOf(basic, time) + (enhancedShare > 0 ? enhancedShare * useTimeOf(enhanced, time) : 0);
     useLog[useIndex].seconds = slotSeconds;
+    ddClock += ddBuffedSeconds(basic, time, slotSeconds);
     time += slotSeconds;
     // Frost Release at Stage 4 (its own text): every 5th other cast triggers it (its hit and its buff, no use time).
     if (frostTrigger && ++otherCasts >= batch6Plan.frostRelease.triggerEvery) {
@@ -1425,8 +1597,9 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
       frostTrigger.usesInCycle += 1;
     }
   }
+  }
   // A strike skill's events land after later casts: the list is put in time order (stable), as the readers of its last time expect.
-  if (strikeEvents) {
+  if (strikeEvents || lifePlan) {
     events.sort((a, b) => a.time - b.time);
     // The strike count is provisional (open question thunder-magus-surge-strikes): listed with the recount's assumptions where the skill is cast.
     for (const item of skills.filter((entry) => entry.strikes && events.some((event) => event.skill === entry.name))) assumptions.push({ id: `minionStrikes:${item.name}`, value: item.strikes.count, text: `${item.name}: ${item.strikes.count} strikes per cast (its bolt lives ${item.strikes.lifeSeconds} s and strikes every ${item.strikes.intervalSeconds} s, one hit each on the dummy, the first one interval after the cast; best case: the bolt stays within the chain's 12 m of the dummy; provisional, open question thunder-magus-surge-strikes).` });
@@ -1468,8 +1641,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   }
   // "… for recently summoned Minions" (src/recently-summoned.js; G4 2026-11-23): held on the Self-Destruct troops when their summon is
   // recast on a schedule whose uses the record's trigger hears, the troop alive when the buff lands; otherwise Inactive with the reason.
-  const recentLines = recentlySummonedLines(modifierTexts);
-  const recentSummon = recentLines.length ? recentlySummonedState(recentLines, sdPlan ? { castInterval: sdPlan.castInterval, triggered: sdPlan.fuel, lifeSeconds: sdPlan.life } : {}) : null;
+  const recentSummon = recentWindows ? { held: recentWindows.windows.length > 0, ...recentWindows.full, uptime: recentWindows.uptime, read: recentWindows.read, inactive: recentWindows.inactive, neutral: recentWindows.neutral } : recentLines.length ? recentlySummonedState(recentLines, sdPlan ? { castInterval: sdPlan.castInterval, triggered: sdPlan.fuel, lifeSeconds: sdPlan.life } : {}) : null;
   if (recentLines.length) {
     const texts = new Set(recentLines.map((line) => line.text));
     for (let index = lines.unread.length - 1; index >= 0; index--) if (texts.has(clean(lines.unread[index].text))) lines.unread.splice(index, 1);
@@ -1501,7 +1673,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   // Census batch 6: Activation Medium: Minion replenishes the Minions to their max when the fight starts (no ramp); Summon Grim Phantom:
   // Flicker divides the automatic summon interval by the summoner's Cooldown Recovery Speed (src/minion-sentry-batch6.js).
   const flickerFactor = batch6Plan.autoSummonCdr && batch6?.summoner?.cooldownRecovery ? Math.max(0.01, 1 + batch6.summoner.cooldownRecovery.increasedPercent / 100) * batch6.summoner.cooldownRecovery.additionalFactor : 1;
-  if (troopCount && !prebuilt && !sdPlan?.chosen && count > troopCount.perCast && !batch6Plan.troop.replenish) {
+  if (troopCount && !prebuilt && !lifePlan && !sdPlan?.chosen && count > troopCount.perCast && !batch6Plan.troop.replenish) {
     const interval = resolved.autoSummonSeconds ? resolved.autoSummonSeconds / flickerFactor : Math.max(summonCast, resolved.family === "module" ? resolved.summonCooldownSeconds || 0 : skillTimingSs13[resolved.summon]?.cooldown || 0);
     const outAt = (at) => Math.min(count, troopCount.perCast * (1 + Math.floor(Math.max(0, at - summonCast - spawnSeconds) / interval + 1e-9)));
     for (const event of events) { event.minionsOut = outAt(event.time); event.damage *= event.minionsOut / count; }
@@ -1509,7 +1681,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
     troopCount.fullAt = summonCast + Math.ceil(count / troopCount.perCast - 1) * interval;
   }
   const windowAverage = (seconds) => events.filter((event) => event.time < seconds).reduce((total, event) => total + event.damage, 0) / seconds;
-  const steadyFrom = 20, steadyTo = horizon;
+  const steadyFrom = 20 + (lifeSample ? 0 : steadyShift), steadyTo = lifeSample ? steadyFrom + lifeSample : horizon + steadyShift;
   // The dummy's Frostbite from this Minion's landings (src/minion-frostbite.js): held share, rating and Cold Damage taken over the cycle.
   let frostbiteSummary = null;
   if (frostbiteChances.size) {
@@ -1533,7 +1705,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
     // A strike skill's cast is its first strike's event (G1).
     const casts = item.strikes ? own.filter((event) => event.strike === 1) : own;
     const uses = casts.reduce((total, event) => total + (event.weight ?? 1), 0);
-    return { ...item, perHit: undefined, steadyDps: dps, steadyUsesPerSecond: (item.kind === "persistent" ? own.length : uses) / (steadyTo - steadyFrom), buffedShare: uses ? casts.filter((event) => event.buffed).reduce((total, event) => total + (event.weight ?? 1), 0) / uses : 0, inCycle: sdPlan?.chosen ? item.role === "selfDestruct" : item.role === "basic" || item.role === "special" || (item.role === "enhanced" && enhancedShare > 0) || (item.role === "ultimate" && ultimateCasts > 0) };
+    return { ...item, perHit: undefined, steadyDps: dps, steadyUsesPerSecond: (item.kind === "persistent" ? own.length : uses) / (steadyTo - steadyFrom) / (lifePlan ? count : 1), buffedShare: uses ? casts.filter((event) => event.buffed).reduce((total, event) => total + (event.weight ?? 1), 0) / uses : 0, inCycle: sdPlan?.chosen ? item.role === "selfDestruct" : item.role === "basic" || item.role === "special" || (item.role === "enhanced" && enhancedShare > 0) || (item.role === "ultimate" && ultimateCasts > 0) };
   });
   // Typed and tag-scoped Minion lines no damage skill of the cycle takes (a Cold line on a Fire Minion, an Area line on a projectile
   // Minion) and Multistrike lines with no Multistrike: listed as inactive with the reason, not as applied (core audit B7).
@@ -1541,11 +1713,15 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   for (const key of ["increased", "additional"]) {
     lines[key] = lines[key].filter((line) => {
       if (!line.type && !line.skillTag && !line.skillRole && !line.skillName && !line.rowKind) return true;
-      if (usedSkills.some((item) => (item[key] || []).includes(line))) return true;
+      if (usedSkills.some((item) => (item[key] || []).includes(line) || partTakers.get(line)?.has(item.name))) return true;
       lines.inactive.push({ ...line, reason: line.rowKind ? `no ${line.rowKind === "hit" ? "hit" : "Persistent"} row of the ${resolved.minion} in its cycle` : line.skillName ? `no ${line.skillName} in the ${resolved.minion}'s cycle` : line.skillRole ? `no ${line.skillRole === "ultimate" ? "Ultimate" : "Enhanced Skill"} of the ${resolved.minion} in its cycle` : line.skillTag ? `no ${line.skillTag} skill of the ${resolved.minion} in its cycle` : `the ${resolved.minion} deals no ${line.type} damage` });
       return false;
     });
   }
+  // The Double Damage speed buff: applied where the troop deals Double Damage by its own attacks, listed as inactive with the reason otherwise.
+  const ddSpeedOn = ddSpeedLines.length > 0 && !sdPlan?.chosen && usedSkills.some((item) => ["attack-speed", "cast-speed"].includes(item.timing?.speedType));
+  if (ddSpeedOn) notes.push(`${resolved.minion}: ${ddSpeedLines.map((line) => `"${line.text}" (${line.source})`).join(" and ")}: up ${round((ddHeld.reduce((total, value) => total + value, 0) / Math.max(1, ddHeld.length)) * 100)}% of the time from its own Double Damage (${Math.max(...usedSkills.map((item) => item.doubleDamageChancePercent || 0))}% a hit), from its first hits on.`);
+  else lines.inactive.push(...lines.doubleDamageSpeed.map((line) => ({ ...line, reason: sdPlan?.chosen ? `the ${resolved.minion} dies by its one hit, the Self-Destruct Protocol explosion` : ddSpeedLines.length ? `the ${resolved.minion}'s skills use no Attack or Cast Speed` : `the ${resolved.minion} has no Double Damage chance` })));
   // Cooldown Recovery Speed lines that no skill with a cooldown in the cycle takes (an Ultimate-scoped line without the Ultimate).
   lines.cooldownRecovery = lines.cooldownRecovery.filter((line) => {
     if (perSkill.some((item) => item.inCycle && item.timing?.cooldown > 0 && (!line.skillRole || line.skillRole === item.role))) return true;
@@ -1560,14 +1736,20 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   if (multistrikes) notes.push(`${resolved.minion}: Minion Multistrike ${round(msChance)}% → ${round(msChance / 100)} extra attacks per attack at +${round(msIncrement * (1 + msIncrementAdditional / 100))}% increasing damage each on its Attack skills (${usedSkills.filter((item) => item.multistrike).map((item) => `${item.name} ×${round(item.multistrike.damagePerCycle)} damage per use over ${round(item.multistrike.cycleIntervals)} use times`).join(", ")}; reference data glossary, provisional reading as for the player).`);
   const slotLabel = basic ? (enhanced && enhancedShare > 0 ? `${basic.name} (${round((1 - enhancedShare) * 100)}%) or ${enhanced.name} (${round(enhancedShare * 100)}%, ${round(enhanced.effectiveUseTimeSeconds)} s use) every ${round(basic.effectiveUseTimeSeconds)} s` : `${basic.name} every ${round(basic.effectiveUseTimeSeconds)} s`) : "no basic skill";
   const cycle = {
-    summonCastSeconds: summonCast, spawnSeconds, summonCastSource: resolved.summonCastSource || null, summonCastBaseSeconds: summonCastBase, summonSpeedType, summonCastFactor,
-    bond: bondActive ? { maxStacks: bond.maxStacks, intervalSeconds: bond.intervalSeconds, prebuilt: bond.prebuilt, fullAt: bond.prebuilt ? summonCast : summonCast + bond.maxStacks * bond.intervalSeconds } : null,
-    rule: sdPlan?.chosen ? `Charge Calling held: ${round(sdPlan.rate)} Self-Destruct Protocol explosions/s (${sdPlan.fuel ? `Fuel War with War triggers the summon every ${round(sdPlan.castInterval)} s` : `the summon recast every ${round(sdPlan.castInterval)} s`}, ${sdPlan.perCast} troops per cast, at most ${sdPlan.maxAlive} alive, so a cast summons ${sdPlan.fillPerCast} when the earlier ones have exploded and nothing at the cap; each collides with the dummy and explodes ${round(sdPlan.life)} s after its summon (its charge, 0.4 s at the troop's Attack Speed, at most the keyword's 1 s; summoned at the dummy: best case)${sdPlan.capped ? ": the alive cap binds" : ""}); the first explosion ${round(sdPlan.life)} s after ${sdPlan.fuel ? "Fuel War's first trigger at 0 s" : `the ${summonCast} s summon cast`}` : `${specials.length ? `${specials.map((item) => `${item.name} (${round(item.effectiveUseTimeSeconds)} s use, ${item.cooldownSeconds} s cooldown)`).join(", ")} whenever ready, otherwise ` : ""}${slotLabel}; hits land at the end of each use; the first use starts after the ${summonCast} s summon cast`,
+    summonCastSeconds: summonCast, ...(firstMedium ? { openedBy: firstMedium.setupKey } : {}), spawnSeconds, summonCastSource: resolved.summonCastSource || null, summonCastBaseSeconds: summonCastBase, summonSpeedType, summonCastFactor,
+    bond: bondActive ? { maxStacks: bond.maxStacks, intervalSeconds: bond.intervalSeconds, prebuilt: bond.prebuilt, fullAt: bond.prebuilt ? summonCast : summonCast + bond.maxStacks * bond.intervalSeconds, ...(bondFalls ? { lostAtDeaths: true } : {}) } : null,
+    // The troop's lives (src/minion-lives.js); the tick engine then plays the planner's own events (src/tick-minions.js).
+    ...(lifePlan ? { lives: { lifeSeconds, periodSeconds: lifePlan.periodSeconds, sampleSeconds: lifePlan.sampleSeconds, refilledBy: lifePlan.refills.length ? "medium" : lifePlan.auto ? "auto" : "hand", setupKeys: lifePlan.refills.map((cast) => cast.setupKey), all: lifePlan.lives } } : {}),
+    rule: sdPlan?.chosen ? `Charge Calling held: ${round(sdPlan.rate)} Self-Destruct Protocol explosions/s (${sdPlan.fuel ? `Fuel War with War triggers the summon every ${round(sdPlan.castInterval)} s` : `the summon recast every ${round(sdPlan.castInterval)} s`}, ${sdPlan.perCast} troops per cast, at most ${sdPlan.maxAlive} alive, so a cast summons ${sdPlan.fillPerCast} when the earlier ones have exploded and nothing at the cap; each collides with the dummy and explodes ${round(sdPlan.life)} s after its summon (its charge, 0.4 s at the troop's Attack Speed, at most the keyword's 1 s; summoned at the dummy: best case)${sdPlan.capped ? ": the alive cap binds" : ""}); the first explosion ${round(sdPlan.life)} s after ${sdPlan.fuel ? "Fuel War's first trigger at 0 s" : `the ${summonCast} s summon cast`}` : `${specials.length ? `${specials.map((item) => `${item.name} (${round(item.effectiveUseTimeSeconds)} s use, ${item.cooldownSeconds} s cooldown)`).join(", ")} whenever ready, otherwise ` : ""}${slotLabel}; hits land at the end of each use; the first use starts ${firstMedium ? `when ${firstMedium.medium} casts the summon at ${round(summonCast)} s` : `after the ${summonCast} s summon cast`}`,
     firstHitSeconds: events[0]?.time ?? null, enhancedShare,
     // The tick engine's actors (src/tick-minions.js); null where the events are not uses (Charge Calling's explosion rate).
     uses: sdPlan?.chosen ? null : useLog.filter((use) => use.start < timelineSeconds)
   };
   assumptions.push({ id: `minionCycle:${resolved.key}`, value: "deterministic", text: `${resolved.minion} use pattern: ${cycle.rule} (the game's behaviour tree; in range of the stationary dummy the whole time).` });
+  if (lifePlan) {
+    const by = lifePlan.refills.length ? `${[...new Set(lifePlan.refills.map((cast) => cast.medium))].join(" / ")} (every ${[...new Set(lifePlan.refills.map((cast) => round(cast.periodSeconds)))].join(" / ")} s${lifePlan.refills.length > 1 ? `, ${lifePlan.refills.length} copies: the earlier cast` : ""})` : lifePlan.auto ? `the summon's own cast every ${resolved.autoSummonSeconds} s` : `your own cast as it falls (${round(handCast)} s: best case)`;
+    assumptions.push({ id: `minionLives:${resolved.key}`, value: lifePlan.periodSeconds != null ? round(lifePlan.periodSeconds) : null, text: `${resolved.minion}: Overload Program defeats it ${lifeSeconds} s after its birth (record 12604117); its place is filled again by ${by}${lifePlan.periodSeconds ? `, so a new one every ${round(lifePlan.periodSeconds)} s` : ""}, each starting over (birth skill, cooldowns ready, own buffs gone)${bondActive ? "; every death takes your whole Bond (record 8090973)" : ""}. The sustained figure is the mean over ${round(lifePlan.sampleSeconds)} s of lives.` });
+  }
   if (resolved.summonCooldownSeconds && specials.some((item) => item.cooldownSeconds && item.cooldownSeconds !== resolved.summonCooldownSeconds)) notes.push(`${resolved.summon}: the module tooltip's Cooldown ${resolved.summonCooldownSeconds} s is read as the summon's own cooldown; the special skill uses its Split cooldown (${specials.map((item) => `${item.name} ${item.cooldownSeconds} s`).join(", ")}).`);
   // Nourishment summary over the steady window: damage-weighted factor and the stacks held at each use.
   let nourishment = null;
@@ -1605,12 +1787,14 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
       initialGrowthMatters: magus.initialGrowthMatters, circle: magus.circle, ultimateSpeed: magus.ultimateSpeed, empowerEffect: { ...magus.empowerEffect, applied: magus.empowerEffect.factor !== 1 && skills.some((item) => item.selfBuff?.empowerEffectFactor) } } : null,
     // Recipe diagnostics (research §16): counts and, under `unread` (skipped by the badge walker), the per-line differences and fallbacks.
     recipe: minionRecipeSummary(modifierTexts, classifyMinionLine),
-    lines: { conversion: lines.conversion, increased: lines.increased, additional: lines.additional, speed: lines.speed, critRating: lines.critRating, critDamage: lines.critDamage, penetration: lines.penetration, armourPenetration: lines.armourPenetration, added: lines.added, doubleDamage: lines.doubleDamage, lucky: lines.lucky, damageToLife: lines.damageToLife, cooldownRecovery: lines.cooldownRecovery, unread: lines.unread, inactive: lines.inactive, trait: traitLinesUsed, support: lines.support, ...(multistrikes ? { multistrikeChance: lines.multistrikeChance, multistrikeIncrement: lines.multistrikeIncrement, multistrikeIncrementAdditional: lines.multistrikeIncrementAdditional } : {}), ...(lines.maxDamage.length ? { maxDamage: lines.maxDamage } : {}), ...(lines.minDamage.length ? { minDamage: lines.minDamage } : {}), ...(lines.critOnly.length ? { critOnly: lines.critOnly } : {}) },
+    lines: { conversion: lines.conversion, increased: lines.increased, additional: lines.additional, speed: lines.speed, critRating: lines.critRating, critDamage: lines.critDamage, penetration: lines.penetration, armourPenetration: lines.armourPenetration, added: lines.added, doubleDamage: lines.doubleDamage, lucky: lines.lucky, damageToLife: lines.damageToLife, cooldownRecovery: lines.cooldownRecovery, unread: lines.unread, inactive: lines.inactive, trait: traitLinesUsed, support: lines.support, ...(multistrikes ? { multistrikeChance: lines.multistrikeChance, multistrikeIncrement: lines.multistrikeIncrement, multistrikeIncrementAdditional: lines.multistrikeIncrementAdditional } : {}), ...(lines.maxDamage.length ? { maxDamage: lines.maxDamage } : {}), ...(lines.minDamage.length ? { minDamage: lines.minDamage } : {}), ...(lines.critOnly.length ? { critOnly: lines.critOnly } : {}), ...(batch6Skills.skillArea?.length ? { skillArea: batch6Skills.skillArea } : {}), ...(lines.gain.length ? { gain: lines.gain } : {}), ...(ddSpeedOn ? { doubleDamageSpeed: ddSpeedLines.map((line) => ({ ...line, uptime: round(ddHeld.reduce((total, value) => total + value, 0) / Math.max(1, ddHeld.length)) })) } : {}) },
     speeds: { attackSpeedFactor, castSpeedFactor },
-    ...(recentSummon ? { recentlySummoned: { held: recentSummon.held, additionalFactor: recentSummon.additionalFactor, critRating: recentSummon.critRating, read: recentSummon.read.map((line) => ({ source: line.source, text: line.text, value: line.value })), inactive: recentSummon.inactive.map((line) => ({ source: line.source, text: line.text, reason: line.reason })), neutral: recentSummon.neutral.map((line) => ({ source: line.source, text: line.text, reason: line.reason })) } } : {}),
+    ...(recentSummon ? { recentlySummoned: { held: recentSummon.held, additionalFactor: recentSummon.additionalFactor, critRating: recentSummon.critRating, ...(recentSummon.uptime != null ? { uptime: recentSummon.uptime } : {}), read: recentSummon.read.map((line) => ({ source: line.source, text: line.text, value: line.value })), inactive: recentSummon.inactive.map((line) => ({ source: line.source, text: line.text, reason: line.reason })), neutral: recentSummon.neutral.map((line) => ({ source: line.source, text: line.text, reason: line.reason })) } } : {}),
     crit: { rating: critRating(null), chancePercent: critChance(null) * 100, damagePercent: critDamage(null) * 100, factor: critFactor(null), baseRating: baseCritRating, baseDamagePercent: baseCritDamage, ...(extraCritOnly.length ? { critOnlyFactor, critOnlySources: extraCritOnly } : {}) },
     skills: perSkill, cycle, events: events.filter((event) => event.time < timelineSeconds),
     combat: { dps: steadyDps, perMinionDps: steadyDps / Math.max(1, count), fiveSecondAverageDps: windowAverage(windows[0] ?? 5), twentySecondAverageDps: windowAverage(windows[1] ?? 20) },
+    // Each damage type's share of this Minion's steady damage (src/summon-support-minion.js settleSummonSupportBadges).
+    ...(typedSummonSupport ? { dealtShares: Object.fromEntries(["Physical", ...ELEMENTAL, "Erosion"].map((type) => { const dealt = perSkill.reduce((total, item) => total + (item.steadyDps || 0), 0); return [type, dealt > 0 ? perSkill.reduce((total, item) => total + (item.steadyDps || 0) * (skillTypeShares.get(item.name)?.[type] || 0), 0) / dealt : 0]; })) } : {}),
     town: { dps: 0, note: "the character panel reads 0 for summon skills (user, 2026-10-11)" },
     notes, warnings, assumptions, modeled: steadyDps > 0,
     // The Frostbite this Minion's hits inflict (src/minion-frostbite.js; only a Minion whose skills inflict it carries the key).

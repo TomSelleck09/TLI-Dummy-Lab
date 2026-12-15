@@ -311,18 +311,17 @@ export function legendaryLineStatus(text, planner, engines) {
   if (/^\+[\d.]+ ?% additional Sentry Damage for every nearby Sentry within \d+ ?m$|^\+?\d+ Sentries that can be deployed at a time$/i.test(line)) {
     return !planner?.activation ? "In calc" : (planner.skillHits || []).some((hit) => hit.modeled && hit.profile?.sentry) ? "In calc" : "Inactive";
   }
-  // Warden's Breastpin's crit share (src/planner.js minionCritShareLines): In calc where a modeled Minion takes it and the build has a
-  // plain Critical Strike Rating / Damage line.
+  // Warden's Breastpin's crit share (src/planner.js minionCritShareLines): In calc where a modeled Minion takes it (your base 150% Critical Strike
+  // Damage is in the share, so it acts with no crit line of yours).
   if (/^[\d.]+ ?% of Critical Strike Rating and Critical Strike Damage are also applied to Minions$/i.test(line)) {
     if (!planner?.activation) return "In calc";
-    const minion = (planner.minions || []).some((item) => item.modeled);
-    const source = (planner.modifierTexts || []).some((item) => /^[+-][\d.]+ ?% Critical Strike (?:Rating|Damage)$/i.test(String(item.text ?? "").trim()));
-    return minion && source ? "In calc" : "Inactive";
+    return (planner.minions || []).some((item) => item.modeled) ? "In calc" : "Inactive";
   }
   // A Minion Physical conversion needs Physical left to convert: a skill's own conversion runs first, so Huge Ember's base Physical rows hold none (chunk 16).
   // The planner carries the line already, so a Physical skill shows the line's type on its row.
   const minionConversion = line.match(/^Converts [\d.]+ ?% of Minion Physical Damage to (\w+) Damage\b/i);
-  if (minionConversion && planner?.activation) return (planner.minions || []).some((minion) => minion.modeled && (minion.skills || []).some((skill) => skill.type === "Physical" || (skill.type === minionConversion[1] && skill.baseType === "Physical" && !/^module text/.test(skill.conversion?.source || "")))) ? "In calc" : "Inactive";
+  // Its "and adds X% of Physical Damage as Erosion Damage" half (record 223792224 row 3) is a gain before any conversion: on a module's Fire rows too.
+  if (minionConversion && planner?.activation) return (planner.minions || []).some((minion) => minion.modeled && (minion.skills || []).some((skill) => (skill.inCycle && (skill.lineGains || []).some((part) => part.average > 0 && part.additionalFactor > 0 && part.text === line.replace(/ %/g, "%"))) || skill.type === "Physical" || (skill.type === minionConversion[1] && skill.baseType === "Physical" && !/^module text/.test(skill.conversion?.source || "")))) ? "In calc" : "Inactive";
   // Cry of Divinity / Iron Nest Command lines (src/minion-cores.js commandState): In calc where a modeled Synthetic Troop or Module
   // takes Command. "Command Return Speed" scales the return the gain must beat (attr 3621 mod 3; chunk 4, 2026-11-01).
   if (/^Gains [\d.]+ Command every second for [\d.]+ ?s when Minions land a Critical Strike$|^[+-][\d.]+ Max Command\b/i.test(line)) {

@@ -917,7 +917,7 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Rising Edge: Summon casts while it lasts",
     question: "Rising Edge grants +X% additional Minion Damage per Summon Skill cast while it lasts (up to 5): how many Summon casts land in its 6 s in a normal rotation?",
     evidence: "provisional",
-    current: "Provisional (chunk 9, 2026-11-01): recipe 758568064 counts casts with tag 6000180. Every other Summon-tagged skill in an active slot is cast whenever ready, 1 ÷ max(use time, cooldown), and the mean stacks over the 6 s buff are r × 6 ÷ 2 below the cap, cap × (1 − cap ÷ (2 × r × 6)) past it: 2.92 stacks at one 1 s Summon.",
+    current: "Provisional (chunk 9, 2026-11-01): recipe 758568064 counts casts with tag 6000180. Every other Summon-tagged skill in an active slot is cast whenever ready, 1 ÷ max(use time, cooldown), and the mean stacks over the 6 s buff are r × 6 ÷ 2 below the cap, cap × (1 − cap ÷ (2 × r × 6)) past it: 2.92 stacks at one 1 s Summon. A module or Synthetic Troop summon with an Activation Medium counts at that medium's cast rate (2026-12-14; a cast that summons nothing at the Max Minion Quantity counts too: the record's trigger is the cast, 1000069).",
     alternatives: [{ reading: "No Summon is recast while the Minions are out", effect: "no bonus" }, { reading: "Stacks held from the first cast", effect: "×1.71 on the bonus" }],
     test: "Cast Rising Edge, then recast a Summon skill N times, and read the buff's stack count.",
     source: "src/empower-buffs.js (Rising Edge)",
@@ -1860,9 +1860,8 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Charge Calling: how many Self-Destruct explosions per second",
     question: "During Charge Calling every Synthetic Troop charges the enemy and self-destructs on colliding with it (at most 1 s after activation). How many explosions per second does a summon cadence give, and what does a summon cast at the troop cap do?",
     evidence: "user-supplied",
-    current: "User decision 2026-11-23 (G3, agreed after a Google AI Mode answer; research/build-6t-trog-audit-2026-11-23.md): with Charge Calling active and the troop cap reached, a summon cast summons nothing (\"No more Minions will be summoned by this skill after reaching its Max Minion Quantity\"), so a cast fills only the free slots; best case the troops appear at the dummy and collide at once, so explosions/s = min(summon casts/s × min(troops per cast, cap), cap ÷ the time to detonate), the time to detonate the troop's charge, at most Self-Destruct Protocol's 1 s; every summoned troop explodes, so the Self-Destruct starts that drop Mechanical Parts (record 41414 on gaining buff 81841, proven) are the explosions. Proven: row 90030 (115% of Base Damage); the alive cap is Max Summonable Minions (field 2006100) alone, Charge Calling's +1 is troops summoned at a time (field 2501032); a troop culled at a cap is removed without trigger 1000020 and never explodes (client, G1 / G2); the charge is Split 812924 (stone 402031): 0.4 s at the troop's Attack Speed, destroyed on hitting an enemy; each Mechanical Part pick-up adds one 4 s layer of buff 81842 on its own timer (subtype 2, no node-626 refresh), held E[min(cap, Poisson(pick-ups/s × 4 s))]; Heroic Sacrifice has no whole steps (record 996398784 from the troop's final Max Life and Energy Shield). Inferred: the collision at the end of the charge (0.4 s ÷ Attack Speed ÷ Guerilla Tactics' Charge Speed; the Minion cycle's hit-at-the-end convention), the troop's birth skill not delaying the charge, Fuel War with War's first triggered summon at 0 s with no use time (record 491897344 gate 206, G10). Casts: Fuel War with War's trigger of the Main Summon Skill (a Module ignores its 4 s cooldown), its node 206 interval on whole frames, the nearest to interval × 30 (D2, proven: LV3's 0.15 s is 5 frames, 6 casts/s), else the summon recast at its use time. The explosion loop replaces the troops' own attacks where it deals more.",
+    current: "User decision 2026-11-23 (G3, agreed after a Google AI Mode answer; research/build-6t-trog-audit-2026-11-23.md): with Charge Calling active and the troop cap reached, a summon cast summons nothing (\"No more Minions will be summoned by this skill after reaching its Max Minion Quantity\"), so a cast fills only the free slots (settled by the game files 2026-12-14: every summon's plain spawn counts the Minions out first; research/activation-mediums-on-summons-2026-12-14.md §A); best case the troops appear at the dummy and collide at once, so explosions/s = min(summon casts/s × min(troops per cast, cap), cap ÷ the time to detonate), the time to detonate the troop's charge, at most Self-Destruct Protocol's 1 s; every summoned troop explodes, so the Self-Destruct starts that drop Mechanical Parts (record 41414 on gaining buff 81841, proven) are the explosions. Proven: row 90030 (115% of Base Damage); the alive cap is Max Summonable Minions (field 2006100) alone, Charge Calling's +1 is troops summoned at a time (field 2501032); a troop culled at a cap is removed without trigger 1000020 and never explodes (client, G1 / G2); the charge is Split 812924 (stone 402031): 0.4 s at the troop's Attack Speed, destroyed on hitting an enemy; each Mechanical Part pick-up adds one 4 s layer of buff 81842 on its own timer (subtype 2, no node-626 refresh), held E[min(cap, Poisson(pick-ups/s × 4 s))]; Heroic Sacrifice has no whole steps (record 996398784 from the troop's final Max Life and Energy Shield). Inferred: the collision at the end of the charge (0.4 s ÷ Attack Speed ÷ Guerilla Tactics' Charge Speed; the Minion cycle's hit-at-the-end convention), the troop's birth skill not delaying the charge, Fuel War with War's first triggered summon at 0 s with no use time (record 491897344 gate 206, G10). Casts: Fuel War with War's trigger of the Main Summon Skill (a Module ignores its 4 s cooldown), its node 206 interval on whole frames, the nearest to interval × 30 (D2, proven: LV3's 0.15 s is 5 frames, 6 casts/s), else the summon recast at its use time. The explosion loop replaces the troops' own attacks where it deals more.",
     alternatives: [
-      { reading: "A summon cast at the cap summons every troop and the cap culls the older ones (the summon Split 966880 takes its check-limit branch only with tag 6300020, which only record 357738's casts carry, not Fuel War with War's)", effect: "on the 6 T Trog build the explosion rate is the same (each troop explodes 0.108 s after its summon, before the next cast 5 frames later), but every summoned troop starts Self-Destruct (18/s): Unstoppable Wave at its 10 stacks, ×1.0950 sustained (8.889 T → 9.733 T); with a charge longer than the cast interval no troop would explode" },
       { reading: "A troop collides only at the end of the keyword's 1 s window", effect: "1 explosion/s at a cap of 1: on the 6 T Trog build ×0.1366 sustained (8.889 T → 1.214 T)" },
       { reading: "The Synthetic Troops keep attacking between explosions", effect: "both damage sources add" }
     ],
@@ -1875,7 +1874,7 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "\"… for recently summoned Minions\": which Minions hold the buff, and when",
     question: "Six records (7506, 167333 Whisperwind Leaves, 288553, 761223, 811945, 862209) add a 4 s buff to your Minions on a summon use (some 0.2 s later). Does a troop that lives under 1 s hold it when it explodes, and do Minions of other summons out at that moment take it too?",
     evidence: "provisional",
-    current: "Records (proven): each row is a summon use (tag 6000340) on 1000069 (every use), 1000074 (your presses) or 1000060 (triggered uses), node 301 adding the buff to your Minions; the buffs last 4 s, cap 1, an application while held refused; 167333 and 811945 add the same buff 10000023 (one copy, the larger value kept). Read (src/recently-summoned.js): held on a Minion whose own summon the model recasts on a schedule its trigger hears (Charge Calling's Self-Destruct loop), when the Minion is alive at the first application after its birth (inferred); a summon cast once before engaging holds nothing (Inactive); other summons' Minions are not read.",
+    current: "Records (proven): each row is a summon use (tag 6000340) on 1000069 (every use), 1000074 (your presses) or 1000060 (triggered uses), node 301 adding the buff to your Minions; the buffs last 4 s, cap 1, an application while held refused; 167333 and 811945 add the same buff 10000023 (one copy, the larger value kept). Read (src/recently-summoned.js): held on a Minion whose own summon the model recasts on a schedule its trigger hears (Charge Calling's Self-Destruct loop), when the Minion is alive at the first application after its birth (inferred); a summon cast once before engaging holds nothing (Inactive); other summons' Minions are not read there. Since 2026-12-14 an Activation Medium's casts of a summon count too, at their rate, and reach every Minion out: the rows write on all your Minions with no condition that one was summoned, so a cast at the Max Minion Quantity gives the buff as well (a cast every 0.7 s: up 4 s of every 4.2 s).",
     alternatives: [
       { reading: "A troop never lives to the application after its birth (it explodes or is culled first)", effect: "no buff on the explosions: ×0.770 on the 6 T Trog build" },
       { reading: "Every Minion out at an application takes it", effect: "the other summons' Minions gain it too while a summon is recast every 4 s" }
@@ -3225,6 +3224,19 @@ export const OPEN_QUESTIONS = Object.freeze([
     test: "Attack the dummy standing still with the weapon and compare the panel or the dummy average with and without the affix.",
     source: "research/gear-affixes-audit-2026-10-22.md",
     appliesWhen: (ctx) => ctx.hasText(/after standing still for [\d.]+ ?s$/i)
+  },
+  {
+    id: "minion-standing-still-weapon",
+    title: "Isomorphic Arms with a \"+X% additional Attack Damage after standing still\" weapon: does a Minion count as standing still?",
+    question: "Isomorphic Arms copies the main-hand weapon's lines to your Minions, this one included (record 541428864: the damage half needs its holder to stand still). Does a Punisher that keeps using Twinstrike in front of the dummy count as standing still?",
+    evidence: "provisional",
+    current: "Read so for Twinstrike only (working default 2026-12-14; src/minion-cores.js isomorphicArmsState). The line's records and their copy to the Minion (node 358) are proven, and the client sets the standing-still state on every unit with a movement component, not on you alone (0x141f3d790). Inferred: that a Minion striking on the spot has its moving flag off, 0.1 s after the last step. Impaling Thrust charges, so it takes none; no other Minion skill was checked, so on other Minions the line stays unread.",
+    alternatives: [
+      { reading: "A Minion never counts as standing still", effect: "×0.579 on the 6 T Punisher build (only the line's -20% Attack Speed is left)" }
+    ],
+    test: "Isomorphic Arms with such a weapon and Module: Punisher on the dummy: read Twinstrike's number, then with the same weapon without that line.",
+    source: "research/build-6t-punisher-audit-2026-12-14.md F3; game records 541428864, 103580002; SkillEditor Split 777128",
+    appliesWhen: (ctx) => ctx.hasText(/after standing still for [\d.]+ ?s$/i) && ctx.hasText(/Minions gain the Main-Hand Weapon's bonuses/i)
   },
   {
     id: "gear-minion-curse-trigger",
@@ -4659,13 +4671,46 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "legendary-minion-items",
     title: "Legendary Minion, Synthetic Troop and Sentry lines",
-    question: "Read as: Machine Lord's damage on Synthetic Troop / Module Minions only; Cry of Divinity's Command on Minion crits held (best case) and Iron Nest's -20 Max Command lowering the cap; Warden's Breastpin's 75% of the plain crit % lines; \"Your Minions can only deal X\" zeroing other rows; Miniature Void Sea per Minion out; Blade-Dancer's Edges' extra Sentry and its per-nearby-Sentry bonus over the Sentries held deployed; Call of Souls' Growth held at its 50 cap. Are these right?",
+    question: "Read as: Machine Lord's damage on Synthetic Troop / Module Minions only; Cry of Divinity's Command on Minion crits held (best case) and Iron Nest's -20 Max Command lowering the cap; \"Your Minions can only deal X\" zeroing other rows; Miniature Void Sea per Minion out; Blade-Dancer's Edges' extra Sentry and its per-nearby-Sentry bonus over the Sentries held deployed; Call of Souls' Growth held at its 50 cap. Are these right?",
     evidence: "provisional",
-    current: "Provisional, as stated. Still Not modeled, missing facts: Minion conversion and \"added as\" (the Minion engine has one damage type per skill row: Decayed Mind, Illusory Chimera), Quantum Convergence's Synthetic Troop Life loss, Iron and Bloom's initial Multistrike Count for troops, Contained Mind's empty support slots of a non-Main troop skill, Rat Herder's Minion Spell Burst, Horn Ring's Minion crit after an Empower cast (Empower cast rate), Imperial Iron Sentry's Sentry Multistrike / Spell Burst, Demolisher Charge on Sentry use; Minion Duration and Physique are No DPS effect.",
-    alternatives: [{ reading: "Warden's Breastpin also shares flat and scoped crit lines", effect: "more Minion crit" }],
-    test: "Compare a Synthetic Troop build's dummy figures with and without Machine Lord; check the Minions' crit on the panel with Warden's Breastpin.",
+    current: "Provisional, as stated. Still Not modeled, missing facts: Quantum Convergence's Synthetic Troop Life loss, Iron and Bloom's initial Multistrike Count for troops, Contained Mind's empty support slots of a non-Main troop skill, Rat Herder's Minion Spell Burst, Horn Ring's Minion crit after an Empower cast (Empower cast rate), Imperial Iron Sentry's Sentry Multistrike / Spell Burst, Demolisher Charge on Sentry use; Minion Duration and Physique are No DPS effect.",
+    alternatives: [{ reading: "Cry of Divinity's Command and Call of Souls' Growth are not held all the time", effect: "less Minion damage on those builds" }],
+    test: "Compare a Synthetic Troop build's dummy figures with and without Machine Lord.",
     source: "research/legendary-items-audit-2026-10-22.md §9; src/minion-damage-model.js; src/minion-cores.js; src/skill-hit-model.js",
-    appliesWhen: (ctx) => ctx.hasText(/Synthetic Troop|Command|also applied to Minions|Your Minions can only deal|for every Minion you have|Sentries that can be deployed|nearby Sentry within|Growth for [\d.]+ ?s when Minions land/i)
+    appliesWhen: (ctx) => ctx.hasText(/Synthetic Troop|Command|Your Minions can only deal|for every Minion you have|Sentries that can be deployed|nearby Sentry within|Growth for [\d.]+ ?s when Minions land/i)
+  },
+  {
+    id: "troop-double-damage-speed",
+    title: "Mechanical Throne: the Minion speed buff when a Synthetic Troop deals Double Damage",
+    question: "\"+X% Minion Attack and Cast Speed for 4 s when your Synthetic Troops deal Double Damage\": does each troop give the buff to itself only, does each strike roll, and do the pact's two lines add up?",
+    evidence: "game code (not tested)",
+    current: "Read from the records (552477, 789300; src/minion-damage-model.js doubleDamageSpeed): the row is handed to each Synthetic Troop, whose own Double Damage gives itself a 4 s buff, renewed by the next one, of increased Attack and Cast Speed. Inferred: the two lines are two buffs whose values add in the increased pool; every strike that rolls Double Damage can start it; the uptime is an expected value (within 2% of a seeded run of the same rule), from the troop's first hits on. The records also list the buff row as one of your own, so your own Double Damage might speed you up too: not read.",
+    alternatives: [{ reading: "One troop's Double Damage speeds up all your troops", effect: "the same at a high Double Damage chance, more at a low one with several troops out" }, { reading: "Your own Double Damage gives you the speed too", effect: "more Attack and Cast Speed for you on a build whose own hits deal Double Damage" }],
+    test: "Module: Punisher alone on the dummy with and without Mechanical Throne's speed node: the Minion's hits a minute, and your own Attack Speed on the panel during the fight.",
+    source: "game records 552477 (rows 2, 3), 789300 (rows 1, 2); research/build-6t-punisher-audit-2026-12-14.md F10",
+    appliesWhen: (ctx) => ctx.hasText(/when your Synthetic Troops?(?: Minions)? deal Double Damage$/i)
+  },
+  {
+    id: "minion-crit-share-scope",
+    title: "Warden's Breastpin: do your Physical, Attack or Melee crit lines count in the Minions' share?",
+    question: "\"X% of Critical Strike Rating and Critical Strike Damage are also applied to Minions\" reads your Critical Strike Damage while a Minion hits. Does it take your lines that name a skill type (\"+51% Physical Skill Critical Strike Damage\") when the Minion's skill is of that type?",
+    evidence: "game code (not tested)",
+    current: "Left out since no proof of the last link (src/planner.js minionCritShareLines). Read from the record (760155): the damage half takes your final value, the base 150% included, into the Minions' flat Critical Strike Damage; the rating half your increased lines only, no base and no flat rating; copies add (each copy is its own write; no build with two is checked). The client hands the Minion's own query to the node that reads your attribute (research/node-114-trace-2026-11-03.md §2, proven), so a typed line of yours counts if a Minion hit's query carries its skill's type tags. Other records only work that way (454238 and 749992 ask for the Area tag on a Minion's read), but the query itself was not read. \"+X% Minion Critical Strike Damage\" lines stay out of the share: the client takes the Minion tag off a line it hands to a Minion.",
+    alternatives: [{ reading: "Your typed lines count on a Minion skill of that type", effect: "about ×1.06 on the 6 T Punisher build (+51% and +39% Physical Skill Critical Strike Damage)" }],
+    test: "A Physical Minion (Module: Punisher) with Warden's Breastpin: its critical hit with and without a \"+X% Physical Skill Critical Strike Damage\" memory.",
+    source: "game record 760155; research/build-6t-punisher-audit-2026-12-14.md F5; research/node-114-trace-2026-11-03.md",
+    appliesWhen: (ctx) => ctx.hasText(/also applied to Minions$/i)
+  },
+  {
+    id: "minion-added-other-type",
+    title: "Minions: added damage of a type they do not deal, and \"Adds X% of Physical Damage as Y Damage for Minions\"",
+    question: "Do a Minion's hits run the added-damage and gain steps of your own hits? Read: \"Adds X - Y <Type> Damage to Minions\" lands on every Minion hit as its own part when the Minion deals none of that type, and \"Adds X% of Physical Damage as Erosion Damage for Minions\" gives every Physical hit an Erosion part, taken before the Minion's conversions.",
+    evidence: "game code (not tested)",
+    current: "Read so since 2026-12-14 (6 T Punisher audit F1; src/minion-damage-model.js addedParts and lineGains): each part at the skill's added-damage effectiveness (the gain at X% of the hit's whole Physical damage), with the lines of every type in its chain, its own resistance, and the Minion's conversions after it. The records write both on the Minions with no tag (945707584, 475753024; 585528, 223792224); the client's added stage and gain pass are read for your hits, a Minion's hit running them is inferred, as for Elemental Protocol (module-protocols) and a support's added damage (summon-support-minion-tags).",
+    alternatives: [{ reading: "A Minion's hit takes added flat damage only of types it deals", effect: "those lines add nothing, as before 2026-12-14 (Sand Giant of the 6.6 T Chromatic Shot build ÷2.11, its total unchanged)" }, { reading: "A Minion's hit does not run the gain step", effect: "÷1.29 on the 6 T Punisher build (Decayed Mind)" }],
+    test: "A Minion that deals only Physical (Module: Punisher, no conversion) with and without a large \"Adds X - Y Cold Damage to Minions\" line: does its number rise?",
+    source: "research/build-6t-punisher-audit-2026-12-14.md F1; research/core-formulas-chunk0-2026-10-31.md §1; game records 945707584, 475753024, 585528, 223792224",
+    appliesWhen: (ctx) => ctx.hasText(/^Adds .+ Damage to (?:your and your )?Minions|^Adds .+% of \w+ Damage as .+ for Minions|Minions gain the (?:Main-Hand Weapon|Belt)'s bonuses/i)
   },
   {
     id: "legendary-ignite-replaced-scorch",
@@ -5809,17 +5854,29 @@ export const OPEN_QUESTIONS = Object.freeze([
   },
   {
     id: "summon-activation-medium-trigger",
-    title: "An Activation Medium on a module or Synthetic Troop summon: what does a triggered summon cast do?",
-    question: "The game lets the Activation Mediums support a module and the Synthetic Troop summons (user report 2026-11-09, in game: Module: Trog 2nd General with Activation Medium: Spell Burst in socket 1): the client's install filter reads every tag of the summoned NPC's skill stones, and every Synthetic Troop NPC carries stone 402031 with tag 6400000, one of the Activation Mediums' include groups. When the medium fires (another skill's Spell Burst, a Boss within range, every 0.2 s for Perpetual Motion, …), the summon is cast while its Minions are already out. Does that cast summon another Minion and replace one (restarting its birth skill and cycle), do nothing past the max, or only fire lines that trigger on casting the summon?",
+    title: "Two copies of one module with Activation Mediums: does one copy's cast replace the other copy's Minion?",
+    question: "With the same module or Synthetic Troop summon equipped twice, both copies share one Max Minion Quantity (the highest of the two). When a copy casts while the other copy's Minion holds the place, does the cast summon nothing, or does its Minion take the place and the old one vanish?",
     evidence: "provisional",
-    current: "Eligibility from the game filter (src/support-compatibility.js supportFilterTagIds, the NPC stone list in src/data/skills/summon-npc-skill-tags-ss14.generated.js). The trigger itself reads Not modeled on a summon: the Minions are held at their max and their cycle is unchanged; no triggered summon cast is counted. Client (2026-11-23, research/build-6t-trog-audit-2026-11-23.md G2): a summon past the cap (field 2006100) culls Minions from the front of the list (read as the oldest first: list order inferred; a Minion in an undecoded state, comp 0x8a entry 16, is skipped), removed with no on-death event (trigger 1000020), so a culled Minion fires nothing that triggers on its death.",
+    current: "Working default 2026-12-14 (a Google AI Mode answer agrees; not tested): the cast summons nothing, also with two copies, so one Minion stands until it dies and the next cast of either copy refills its place (src/minion-lives.js, src/summon-casts.js). For one copy this is settled by the game files: the summon's plain spawn counts the Minions out first and the cast summons nothing at the max (text \"No more Minions will be summoned by this skill after reaching its Max Minion Quantity\"); the cast still happens, spends the cooldown and counts as a Summon cast. With two copies the check may count only its own skill's Minions while the map's cap counts all of them: not traced. The Minion out has its own copy's supports and module affixes only; the copy that deals more is shown (Config, \"Summon copies\").",
     alternatives: [
-      { reading: "A triggered cast past the max replaces the oldest Minion, which restarts with its birth skill", effect: "a frequent trigger (Perpetual Motion, a Spell Burst every 2 s) keeps resetting the Minions' cycles: lower Minion damage" },
-      { reading: "A triggered cast counts as a summon cast for \"when you cast a summon\" / Synthetic Troop cast lines", effect: "those lines would hold on a schedule (Command, Orders-style gains), more damage" }
+      { reading: "The other copy's cast summons a fresh Minion and the cap removes the old one", effect: "with both copies on Activation Medium: Instruction a new Punisher every 0.7 s that only uses Impaling Thrust: about ×2.75 on the 6 T Punisher build if each strike lands just before it vanishes (your Bond stays, as nothing dies), no damage at all if it does not" }
     ],
-    test: "Put Activation Medium: Perpetual Motion on a module with its Minions out on the dummy and watch whether they despawn / respawn every 0.2 s; compare a 20 s recount with and without the medium.",
-    source: "SkillFilterMgr (encrypted-scripts full pass 2026-11-03 finding 2: the NPC's Skill array); config_npc / config_skill_stone_summon_npc_index (gamedata-2026-10-31); config_skill_stone 71010 (Activation Medium: Spell Burst), 402031; user report 2026-11-09",
-    appliesWhen: (ctx) => ctx.setups.some((setup) => /^Module: |^Summon (?:Machine Guard|Spider Tank|Grim Phantom|Fire Magus|Frost Magus|Thunder Magus|Rock Magus|Erosion Magus)$/.test(setup.name) && (setup.supports || []).some((support) => support && support.enabled !== false && /^Activation Medium: (?!Minion$)/.test(support.name)))
+    test: "Equip one module twice, each with an Activation Medium, and watch the dummy: does one Minion stay out, or does a new one appear at every cast?",
+    source: "research/activation-mediums-on-summons-2026-12-14.md; manual 1001011824 / 1001011825; text 27302; SkillEditor Split of the module summons",
+    appliesWhen: (ctx) => { const names = ctx.setups.filter((setup) => setup.enabled !== false && /^Module: |^Summon (?:Machine Guard|Spider Tank|Grim Phantom)$/.test(setup.name)).map((setup) => setup.name); return names.some((name, index) => names.indexOf(name) !== index); }
+  },
+  {
+    id: "troop-lives-overload-program",
+    title: "Overload Program: what a Synthetic Troop's death costs",
+    question: "Overload Program defeats each Synthetic Troop 6 s after it spawned, and the next summon cast brings a new one. Does that death take all your Bond stacks, and does the new Minion start over (cooldowns ready, no buffs)?",
+    evidence: "game code (not tested)",
+    current: "Read so since 2026-12-14 (src/minion-lives.js). Proven: the 6 s and the kill (record 12604117), the free place filled by the next cast, and that any of your Minions' deaths removes the whole Bond (record 8090973 on trigger 1000020). Inferred: that this kill raises that trigger (the client's damage step raises it on every fatal record; the kill's record was read as one), that a cast on the very frame of the death still finds the place taken, that Instruction and Rhythm cast for the first time at 0 s, and that a use cut short still deals the hits before the end at their moment in the Split. Without a medium you are read as casting the summon again the moment the troop falls.",
+    alternatives: [
+      { reading: "Overload Program's defeat does not cost the Bond", effect: "×2.26 on the 6 T Punisher build" }
+    ],
+    test: "With Uros's Bond and Overload Program, watch the Bond icon when the Minion falls: do the stacks go back to 0?",
+    source: "research/build-6t-punisher-audit-2026-12-14.md F7; game records 12604117, 8090973",
+    appliesWhen: (ctx) => ctx.minions.some((minion) => minion?.cycle?.lives)
   },
   {
     id: "aura-ally-minion-scale",

@@ -13,6 +13,12 @@
 // earlier cast's wait; inferred: the troop summoned by a cast is out when that application lands). A Minion summoned once (before
 // engaging) does not hold it in the sustained figure (Inactive). Other Minions out at an application would take it too; only the
 // recast summon's own Minions are read (provisional, open question `recently-summoned-minions`).
+//
+// Casts on a schedule of an Activation Medium (2026-12-14; src/summon-casts.js): the row's node 301 writes on all your Minions (`to [3]`, no
+// gate on a birth: proven), so every Minion out takes the buff from every Summon cast its trigger hears, one that summons nothing at the cap
+// included (recentlySummonedWindows). The buff is not held: an application while it lasts is refused, so it runs out 4 s after the one that
+// landed and comes back with the next cast's (a cast every 0.7 s: 4 s of every 4.2 s). An application on the very frame it ends is refused too (the
+// affix stage runs before the buffs count down: inferred).
 import { normalizePercentageText } from "./percentage-text.js";
 import { lineGameIds } from "./recipe-interpreter.js";
 
@@ -79,5 +85,33 @@ export function recentlySummonedState(lines, { castInterval = null, triggered = 
   const additionalFactor = kept.filter((line) => line.kind === "additional").reduce((product, line) => product * Math.max(0, 1 + line.value / 100), 1);
   const critRating = kept.filter((line) => line.kind === "critRating").reduce((total, line) => total + line.value, 0);
   return { held: kept.length > 0, additionalFactor, critRating, kept, read, inactive, neutral };
+}
+/**
+ * The buffs' windows on Minions out from `births[].from` to `births[].until` (s), from Summon casts on a schedule: `casts` [{ periodSeconds,
+ * firstSeconds, uses: "triggered" | "own", name }]. One copy per buff (the larger value), each application while it is held refused.
+ * Returns { windows: [{ buff, kind, value, source, text, birth, from, until }], full: the factor and crit rating while up, uptime (the share of the
+ * Minions' time the first buff is up), read, inactive, neutral }.
+ */
+export function recentlySummonedWindows(lines, { casts = [], births = [] } = {}) {
+  const windows = [], read = [], inactive = [], neutral = [], byBuff = new Map();
+  for (const line of lines) {
+    if (line.kind === "taken") { neutral.push({ ...line, reason: "damage taken by your Minions: a defence, the dummy never attacks" }); continue; }
+    const heard = casts.filter((cast) => cast.periodSeconds > 0 && (cast.uses === "own" ? line.hearsPlayer : line.hearsTriggered));
+    if (!heard.length) { inactive.push({ ...line, reason: "its record's trigger hears your own summon presses only, not an Activation Medium's triggered casts" }); continue; }
+    read.push(line);
+    const held = byBuff.get(line.buff);
+    if (!held || held.line.value < line.value) byBuff.set(line.buff, { line, heard });
+  }
+  const FRAME = 30, frames = (seconds) => Math.round(seconds * FRAME), hold = RECENTLY_SUMMONED_DURATION_SECONDS * FRAME;
+  for (const { line, heard } of byBuff.values()) for (const [birth, life] of births.entries()) {
+    const from = frames(life.from), until = frames(life.until);
+    // The first application at or after `at`, over the casts this line hears.
+    const next = (at) => Math.min(...heard.map((cast) => { const first = frames(cast.firstSeconds + line.wait), period = Math.max(1, frames(cast.periodSeconds)); return first + Math.max(0, Math.ceil((at - first) / period)) * period; }));
+    for (let at = next(from); at < until; at = next(at + hold + 1)) windows.push({ buff: line.buff, kind: line.kind, value: line.value, source: line.source, text: line.text, birth, from: at / FRAME, until: (at + hold) / FRAME });
+  }
+  const kept = [...byBuff.values()].map((item) => item.line), alive = births.reduce((total, life) => total + (life.until - life.from), 0);
+  const covered = windows.filter((window) => window.buff === kept[0]?.buff).reduce((total, window) => total + Math.max(0, Math.min(window.until, births[window.birth].until) - window.from), 0);
+  return { windows, read, inactive, neutral, uptime: alive > 0 ? round(covered / alive) : 0,
+    full: { additionalFactor: kept.filter((line) => line.kind === "additional").reduce((product, line) => product * Math.max(0, 1 + line.value / 100), 1), critRating: kept.filter((line) => line.kind === "critRating").reduce((total, line) => total + line.value, 0) } };
 }
 const round = (value) => Math.round(value * 10000) / 10000;

@@ -118,7 +118,7 @@ export function collectEnemyAilments({ cursedAilments = [], setups = [], activeN
   const types = new Map();
   const set = createUnitBuffSet("dummy");
   const add = (name, damaging, source, reason, extra = null) => {
-    set.add({ name, damaging, source, reason, inflictedBy: extra?.byFollower ? "follower" : "you", stage: "model" });
+    set.add({ name, damaging, source, reason, inflictedBy: extra?.byFollower ? "follower" : "you", stage: "model", ...(extra?.setupKey ? { setupKey: extra.setupKey } : {}) });
     if (!types.has(name)) types.set(name, { name, damaging, source, reason, ...(extra || {}) });
   };
   const hits = ownHits !== false, damage = ownDamage !== false;
@@ -192,13 +192,28 @@ export function collectEnemyAilments({ cursedAilments = [], setups = [], activeN
     }
   }
   // A skill's own text "Inflicts Frostbite when this skill deals damage" (Frost Terra: any of its damage, its DoT
-  // included) on an active setup. The Hit-only wordings ("… deals Hit Cold Damage": Ice Shot, Permafrost Cast) are
-  // not read here yet.
+  // included) on an active setup.
   for (const setup of setups) {
     if (setup.enabled === false || !activeNames.has(setup.name)) continue;
     const text = [...(allSkillEffectsSs13[setup.name] || []), ...(setup.effects || [])].join("\n");
     const match = text.match(/^Inflicts (Frostbite|Numbed) when this skill deals damage$/im);
     if (match) add(match[1][0].toUpperCase() + match[1].slice(1).toLowerCase(), false, `${setup.name}: skill text`, `${setup.name}: "${match[0]}"`);
+    // The Hit wording "Inflicts Frostbite when this skill deals Hit Cold Damage" (4 T Ice Shot audit G1, user decision 2026-12-14): the skill's
+    // stone holds affix 4826069 (node 108: field 2006490, the Frostbite chance, = 100 on [this skill 5000002]; the field's default is 0), so
+    // that skill's own hits of the type inflict it at your Frostbite Rating (field 2007015: 10 + the Max Frostbite Rating lines). In the game
+    // files only stones 1030 (Ice Shot), 1904 and 1905 (the Frost Magus's Permafrost Cast / Ice Earthshaker: Minion skills, never on the board,
+    // src/minion-frostbite.js) hold it, and the three skill texts carry this wording, so the wording is the record. A Summon setup is left
+    // to the Minion model. The type is read after conversion (the hit pass's dealt types); the source is that skill's own hits only
+    // (`setupKey`: the loop puts its event on that skill's hits, src/tick-layers.js frostbiteLayer).
+    const hitMatch = text.match(/^Inflicts (Frostbite|Numbed) when this skill deals Hit (\w+) Damage$/im);
+    const hitType = hitMatch && DAMAGE_TYPES.find((name) => name.toLowerCase() === hitMatch[2].toLowerCase());
+    if (hitType && hits && !(setup.tags || []).includes("Summon")) {
+      const name = hitMatch[1][0].toUpperCase() + hitMatch[1].slice(1).toLowerCase();
+      // Once the hit pass has measured the build, a skill it reads no dealt type for deals no hit (a skill that can never fire: no tag guess).
+      const ownDeals = (type) => dealtBySetup ? Boolean(dealtBySetup.get?.(setup.setupKey)?.includes(type)) : deals(setup, type);
+      const fire = !ownDeals(hitType) && name === "Frostbite" && hitType === "Cold" && fireInflictsFrostbite && ownDeals("Fire");
+      if (ownDeals(hitType) || fire) add(name, false, `${setup.name}: skill text`, `${setup.name}'s own hits deal Hit ${fire ? "Fire" : hitType} Damage: "${hitMatch[0]}"${name === "Frostbite" ? " (game affix 4826069: a 100% Frostbite chance, field 2006490)" : ""}${fire ? " (Your Fire Damage can also inflict Frostbite)" : ""}`, { setupKey: setup.setupKey });
+    }
     // Thunder Spike's own "When the skill's Shadow Strike True Body hits an enemy, it inflicts 1 stack of Numbed on enemies within
     // 1000 m of the enemy hit. Interval: 1 s" (game affix 413525792: on this skill's True Body hit, gate 206 cooldown 1 s, node 347
     // Numbed 1 stack; skill-mechanics census batch 2, 2026-10-27): every use's True Body hits the dummy, so the dummy is Numbed and held

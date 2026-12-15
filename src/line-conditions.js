@@ -334,7 +334,7 @@ const LINE_RULES = [
   [/^(.+?) (?:when|while) not at Full Mana$/, (m) => ({ body: m[1], key: "notFullMana" })],
   [/^(?!.*Affliction)(.+?) (?:when )?at Full Life$/, (m) => ({ body: m[1], key: "fullLife" })],
   // Blessings at max / at least N stacks (stacks from the Blessing model; own buffs pre-built, so a held Blessing is at max).
-  [/^(.+?) when (Tenacity|Focus|Agility) Blessing reaches max stacks$/, (m) => ({ bodies: splitAnd(m[1]), key: "blessingAtMax", params: { name: m[2] } })],
+  [/^(.+?) when (Tenacity|Focus|Agility) Blessing reaches max(?: stacks)?$/, (m) => ({ bodies: splitAnd(m[1]), key: "blessingAtMax", params: { name: m[2] } })],
   [/^(.+?) at Max (Tenacity|Focus|Agility) Blessings?$/, (m) => ({ bodies: splitAnd(m[1]), key: "blessingAtMax", params: { name: m[2] } })],
   // Chunk 4 (legendary wordings): "… when at max Tenacity Blessing" (Fiery Oath), "… for every stack of Tenacity Blessing" /
   // "… per stack of Tenacity Blessing" (Magnus' / Ralph's Laws), "Damage Penetrates 1% Elemental Resistance for every stack

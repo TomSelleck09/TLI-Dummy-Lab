@@ -64,16 +64,23 @@ const tagList = (tags, side) => (tags && Array.isArray(tags[side]) ? tags[side] 
 const remaining = (effect) => (effect.conditions || []).filter((c) => !c.scopeLike && c.kind !== "perHit" && !(c.kind === "state" && DUMMY_STATES.has(c.tag) && !c.negated));
 
 // Concepts with a reader in the Minion hit model, and the Minion writes no damage figure takes.
-const NO_DAMAGE = new Set(["movementSpeed", "maxLife", "maxEnergyShield", "armor", "evasion", "skillArea", "physique", "lifeRegenerationSpeed", "lifeRegeneration", "lifeRegenerationPercent", "damageAvoidance", "resistance", "maxResistance", "projectileSpeed", "trackingArea", "noDps", "damageLink", "restore"]);
+const NO_DAMAGE = new Set(["movementSpeed", "maxLife", "maxEnergyShield", "armor", "evasion", "physique", "lifeRegenerationSpeed", "lifeRegeneration", "lifeRegenerationPercent", "damageAvoidance", "resistance", "maxResistance", "projectileSpeed", "trackingArea", "noDps", "damageLink", "restore"]);
 const AILMENT_ONLY = new Set(["ailmentChance", "afflictionEffect", "afflictionPerSecond", "ailmentDamageAtApplication", "baseAilment", "ailmentDuration", "extraAilmentStacks", "deteriorationChance"]);
 // Read by another Minion reader by wording (spiritMagusState: Growth, Enhanced-skill chance, Empower Skill Effect; the troop count:
 // quantities; Bond: its stacks), which takes the recipe's number (recipeLineValue): not a Minion hit layer.
 const OTHER_READER = new Set(["growthGain", "field:moling_qianghuajineng_shiyongjilv", "statusEffect", "maxMinions", "maxBuffStacks", "field:summon_zhixie_extra_num_per_skill"]);
-const NO_READER = new Set(["addedAs", "initialMultistrikeCount", "projectileQuantity", "castMode"]);
+const NO_READER = new Set(["initialMultistrikeCount", "projectileQuantity", "castMode"]);
 const LUCKY_CRIT_LABEL = 3000101;
 
+// Skill Area (attr 6201) on the Minions has one reader, Module: Punisher's "+2% additional damage for every +5% Skill Area" (record 15577197: node
+// 114 from 62011 with fromMod 3, the increased part alone): an increased write is a "skillArea" fact, scoped by its skill tag (749992 writes on
+// [Minion, Area]); an additional one, and one scoped to something the model has no row for (Self-Destruct Protocol), reaches no damage.
 /** One interpreter effect -> { facts, relevant, none?, unplaceable?, noReader? }. */
 function classifyMinionEffect(effect) {
+  const part = classifyEffect(effect);
+  return effect.concept === "skillArea" && part.unplaceable ? { facts: [], relevant: true, none: `skillArea: ${part.unplaceable}` } : part;
+}
+function classifyEffect(effect) {
   const concept = effect.concept;
   const tags = effect.tagIds;
   const mine = tagList(tags, "mine");
@@ -184,6 +191,7 @@ function classifyMinionEffect(effect) {
       if (bucket !== "flat" && bucket !== "increased") return unplaceable(`${bucket} penetration`);
       return { facts: [{ ...base, kind: "penetration", types: type === "Elemental" ? ["Cold", "Fire", "Lightning"] : [type] }], relevant: true };
     }
+    case "skillArea": return bucket === "increased" && !scope.role ? { facts: [{ ...base, kind: "skillArea" }], relevant: true } : none(`${bucket} Skill Area: the one reader takes the increased part (record 15577197, fromMod 3)`);
     case "armorPenetration": return scoped ? unplaceable("skill-scoped") : { facts: [{ ...base, kind: "armourPenetration" }], relevant: true };
     case "multistrikeChance": return scoped ? unplaceable("skill-scoped") : { facts: [{ ...base, kind: "multistrikeChance" }], relevant: true };
     case "multistrikeIncrement": {
@@ -200,6 +208,14 @@ function classifyMinionEffect(effect) {
       const [from, to] = String(effect.type ?? "").split(">").map((type) => TYPE_NAME[type]);
       if (effect.kind !== "attr" || !from || !to || scoped) return noReader(`${concept}: a scoped or other conversion write`);
       return { facts: [{ ...base, kind: "conversion", from, to }], relevant: true };
+    }
+    // "Adds X% of Physical Damage as Erosion Damage for Minions" (585528: attr 5410; 223792224 row 3; a weapon's or belt's own "Adds X% of A
+    // Damage as B Damage" on its bearer): the gain attrs of the hit routine, read on the Minion's hit before its conversion pass
+    // (src/minion-damage-model.js lineGains; 2026-12-14, research/build-6t-punisher-audit-2026-12-14.md F1).
+    case "addedAs": {
+      const [from, to] = String(effect.type ?? "").split(">").map((type) => TYPE_NAME[type]);
+      if (effect.kind !== "attr" || bucket !== "flat" || !from || !to || scope.role) return noReader(`${concept}: a scoped or other gain write`);
+      return { facts: [{ ...base, kind: "gain", from, types: [to] }], relevant: true };
     }
     // "Spirit Magi +X% Cooldown Recovery Speed" (92258: 6007 mod 3 routed to the Spirit Magi), "+X% Spirit Magus Ultimate Cooldown Recovery
     // Speed" (on the Ultimate tag): their skills' cooldowns shorten. A skill-role scope is read; a skill-type scope is not.
@@ -218,6 +234,8 @@ function mergeFacts(facts) {
   const out = [];
   for (const fact of facts) {
     const same = out.find((other) => shapeKey(other) === shapeKey(fact));
+    if (same && fact.kind === "gain" && same.from === fact.from) { same.types = [...new Set([...same.types, ...fact.types])].sort(); continue; }
+    if (same && fact.kind === "gain") { out.push({ ...fact }); continue; }
     if (same && fact.kind === "penetration") { same.types = [...new Set([...same.types, ...fact.types])].sort(); continue; }
     if (same && fact.kind === "speed") { same.attack ||= fact.attack; same.cast ||= fact.cast; continue; }
     if (same && (fact.kind === "increased" || fact.kind === "additional") && same.type && fact.type && same.type !== fact.type) {
@@ -274,7 +292,7 @@ export function recipeMinionFacts(line) {
     if (!resolved.chosen.result.effects.length) return fallback("the recipe has no effect rows for this line (code rule)", base);
     if (new Set(placements.map((p) => `${p.blocked ?? ""}|${p.signature}`)).size > 1) return fallback(`same-text templates place it differently (${placements.map((p) => p.id).join(", ")})`, base);
     if (chosen.blocked) return fallback(chosen.blocked, base);
-    if (chosen.facts.some((fact) => fact.types && fact.kind !== "penetration")) return fallback("a damage line of several types (not Elemental) the Minion model reads as one type", base);
+    if (chosen.facts.some((fact) => fact.types && !["penetration", "gain"].includes(fact.kind))) return fallback("a damage line of several types (not Elemental) the Minion model reads as one type", base);
     if (!chosen.facts.length) return { ...base, status: "none", reason: !chosen.minionWrites ? "no Minion write (your own line)" : [...new Set([...chosen.none, ...chosen.noReader])].join("; "), facts: [] };
     if (CONDITION_OR_SCALING.test(text) && !chosen.facts.some((fact) => fact.conditional)) return fallback("the text names a condition or scaling the recipe rows do not show (code)", base);
     return { ...base, status: "placed", reason: null, facts: chosen.facts };
@@ -299,6 +317,7 @@ export function minionSignature(parsed) {
   if (parsed.kind === "critDamage") out.additional = Boolean(parsed.additional);
   if (parsed.kind === "speed") Object.assign(out, { additional: Boolean(parsed.additional), attack: Boolean(parsed.attack), cast: Boolean(parsed.cast) });
   if (parsed.kind === "cooldownRecovery") out.additional = Boolean(parsed.additional);
+  if (parsed.kind === "gain") Object.assign(out, { from: parsed.from, ...(parsed.random ? { random: true } : {}) });
   if (parsed.kind === "conversion") Object.assign(out, { from: parsed.from, to: parsed.to });
   return JSON.stringify(out);
 }
@@ -365,7 +384,7 @@ export function recipeMinionFactsAsBearer(text) {
     const blocked = parts.find((part) => part.unplaceable)?.unplaceable;
     if (blocked) return fallback(blocked);
     const facts = mergeFacts(parts.flatMap((part) => part.facts)).filter((fact) => !fact.conditional);
-    if (facts.some((fact) => fact.types && fact.kind !== "penetration")) return fallback("a damage line of several types (not Elemental)");
+    if (facts.some((fact) => fact.types && !["penetration", "gain"].includes(fact.kind))) return fallback("a damage line of several types (not Elemental)");
     if (CONDITION_OR_SCALING.test(text) && !parts.some((part) => part.facts.some((fact) => fact.conditional))) return fallback("the text names a condition or scaling the recipe rows do not show (code)");
     return { status: facts.length ? "placed" : "none", reason: facts.length ? null : "no write the Minion model reads", affixId: resolved.chosen.id, facts, noReader: parts.filter((part) => part.noReader).map((part) => part.noReader) };
   })();

@@ -194,6 +194,7 @@ export function summonCastSpeed(modifierTexts = []) {
 // Phantom's damage per 20 Command) stay unread.
 // The Command wordings live in src/command-lines.js (the stat pool's Command producer reads the same; unification step 2, slice 2.8).
 export { COMMAND_SPEED, MAX_COMMAND, COMMAND_GATED };
+const COMMAND_GATED_GAIN = /^Adds (\d+(?:\.\d+)?)% of Physical Damage as Fire, Cold, and Lightning Damage to Synthetic Troop Minions when having at least (\d+) Command$/i;
 export const COMMAND_RETURN_PER_SECOND = 13;
 export const COMMAND_RETURN_PER_POINT = 0.7;
 export const COMMAND_CAP = 100;
@@ -229,6 +230,9 @@ export function commandState(modifierTexts = [], { full = true, minionsCrit = fa
   // 2026-10-22): one more additional layer on the Command Minions while the Command held reaches N.
   const gated = modifierTexts.flatMap((line) => { const match = norm(line.text).match(COMMAND_GATED); return match ? [{ source: line.source, text: norm(line.text), value: valueOf(line, norm(line.text), Number(match[1]), { concept: "damage", bucket: "additional", target: "minion" }).value * (line.multiplier ?? 1), min: Number(match[2]) }] : []; });
   const gatedLines = gated.filter((item) => points >= item.min).map((item) => ({ kind: "additional", value: item.value, source: item.source, text: `${item.text} (Command ${points} ≥ ${item.min})` }));
+  // "Adds X% of Physical Damage as Fire, Cold, and Lightning Damage to Synthetic Troop Minions when having at least N Command" (31111: attrs 5130 /
+  // 5131 / 5132 behind the Command resource >= P1): three gains on the troops' hits while the Command held reaches N (2026-12-14).
+  gatedLines.push(...modifierTexts.flatMap((line) => { const match = norm(line.text).match(COMMAND_GATED_GAIN); return match && points >= Number(match[2]) ? [{ kind: "gain", from: "Physical", types: ["Fire", "Cold", "Lightning"], value: Number(match[1]) * (line.multiplier ?? 1), source: line.source, text: `${norm(line.text)} (Command ${points} ≥ ${match[2]})` }] : []; }));
   // Machinist 6,1 (game record 78981904: 6001 and 6002 mod 3, routed to the Minions; chunk 3, 2026-11-01): the value per N Command held, no whole steps.
   const speedLines = points > 0 ? modifierTexts.flatMap((line) => { const match = norm(line.text).match(COMMAND_SPEED); return match ? [{ kind: "speed", value: round(Number(match[1]) * (line.multiplier ?? 1) * points / Number(match[2])), additional: false, attack: true, cast: true, source: line.source, text: `${norm(line.text)} (Command ${points})` }] : []; }) : [];
   return { sources, perSecond, returnPerSecond: round(returnPerSecond), returnPerPoint: round(returnPerPoint), returnScale: round(returnScale), full, points, capped: full && balance >= cap, value, gated: gated.map((item) => ({ ...item, active: points >= item.min })), lines: [...(value ? [{ kind: "additional", value, source: `Command (${sources.map((item) => item.source).join(", ")})`, text }] : []), ...gatedLines, ...speedLines] };
@@ -259,7 +263,17 @@ const minionWordings = (text) => {
  * src/minion-damage-model.js classifyMinionLine, `localKind` src/weapon-damage-model.js weaponLocalLineKind, `itemTexts` the main-hand
  * item's modifier texts (effectiveGearModifierTexts).
  */
-export function isomorphicArmsState(modifierTexts = [], { weaponAttack = null, itemTexts = [], classify = null, localKind = null } = {}) {
+// "+X% additional Attack Damage after standing still for N s" on the weapon (record 541428864; F3 of research/build-6t-punisher-audit-2026-12-14.md,
+// working default 2026-12-14, provisional: open question minion-standing-still-weapon): its first row (-20% additional Attack Speed) has no gate, the
+// damage row needs the holder to stand still (state 4000700), and node 358 copies the weapon's records to the Minion, so the holder is the Minion. The
+// client sets that state on every unit with a movement component, each update, while its moving flag is off (0x141f3d790: a loop over all units, not
+// yours only); that a Minion striking on the spot has the flag off is inferred. Read on the Minion skills known to strike on the spot: Twinstrike
+// (Split 777128, no charge, jump or blink component; its first strike lands more than 0.1 s into the use), never the charging Impaling Thrust.
+const STANDING_STILL_WEAPON = /^\+?([\d.]+)% additional Attack Damage after standing still for [\d.]+ ?s$/i;
+export const ON_THE_SPOT_MINION_SKILLS = Object.freeze(["Twinstrike"]);
+
+/** `minionSkills`: the names of the modeled Minions' skills (for the standing-still line above). */
+export function isomorphicArmsState(modifierTexts = [], { weaponAttack = null, itemTexts = [], classify = null, localKind = null, minionSkills = [] } = {}) {
   const line = sourceOf(modifierTexts, ISOMORPHIC);
   if (!line) return null;
   const main = weaponAttack?.mainHand?.weapon ? weaponAttack.mainHand : null;
@@ -282,6 +296,12 @@ export function isomorphicArmsState(modifierTexts = [], { weaponAttack = null, i
     if (raise) lines.push({ kind: "added", type, min: range.min * raise, max: range.max * raise, skillTag: "Attack", twoHandedBase: true, source: label, text: `Adds ${round(range.min * raise)} - ${round(range.max * raise)} ${type} Damage to Minion Attacks (the two-handed base: the weapon's own ${type} damage × ${round(twoHanded.factor)} − 1, ${twoHandedSources}; Attack hits only, user decision 2026-11-23)` });
   }
   const affixes = itemAffixesOnMinions(itemTexts, { classify, localKind, label, item: "weapon" });
+  const onTheSpot = ON_THE_SPOT_MINION_SKILLS.filter((name) => minionSkills.includes(name));
+  for (const text of onTheSpot.length ? affixes.unread.filter((item) => STANDING_STILL_WEAPON.test(item)) : []) {
+    affixes.unread.splice(affixes.unread.indexOf(text), 1);
+    affixes.read.push(text);
+    for (const skillName of onTheSpot) affixes.lines.push({ kind: "additional", value: Number(text.match(STANDING_STILL_WEAPON)[1]), skillTag: "Attack", skillName, source: label, text: `${text} on the Minions (the weapon's line, game recipe 541428864: the Minion stands still while it uses ${skillName}; provisional)`, recipe: { affixId: 541428864 } });
+  }
   return { source: line.source, weapon: { name: main.name, type: main.type, damage: main.damage }, ...(raise ? { twoHandedBase: { factor: twoHanded.factor, sources: twoHanded.sources.map((item) => ({ source: item.source, text: item.text, value: item.value })) } } : {}), lines: [...lines, ...affixes.lines], read: affixes.read, unread: affixes.unread, recipe: affixes.recipe, reason: null };
 }
 

@@ -157,6 +157,7 @@ export const ZH_CN = Object.freeze({
   "Lightning": "闪电",
   "Erosion": "腐蚀",
   "Safe mode: calculations paused": "安全模式：计算已暂停",
+  "Calculating…": "计算中…",
 
   // Coverage badges
   "In calc": "已计算",

@@ -16,6 +16,9 @@ import { resolveFollowerEffects } from "./follower-model.js";
 import { classifyCritOnlyLine } from "./crit-only-lines.js";
 import { classifyTaggedCritLine } from "./scorching-beam-critical.js";
 import { markCastSpeedSource } from "./cast-speed-producers.js";
+import { memoText } from "./text-memo.js";
+import { recipeDataVersion } from "./recipe-interpreter.js";
+import { appliedLayersVersion } from "./affix-bucket.js";
 
 // Conditional and per-stat passive lines from every source (research/talent-batch-2026-10-12.md §7.2, chunk 2):
 // talent nodes, cores, gear, slates, prisms, pacts, kismets and hero memories (planner.modifierTexts). Each line with
@@ -36,7 +39,9 @@ const MECHANICS_TARGET = /^\+(\d+(?:\.\d+)?)% (additional )?damage (?:against (?
 // The defence bodies gated on Blur the same way (records 101010221, 427747424, 884419904: Evasion and Defense; reach census follow-up 2026-11-25).
 const BLUR_MOVEMENT_SPEED = /^[+-]?\d+(?:\.\d+)?% Movement Speed while Blur is active$|^(?:When Dexterity is greater than Strength, )?[+-]?\d+(?:\.\d+)? Evasion while Blur is active\.?$|^While Blur is active, [+-]?\d+(?:\.\d+)?% Defense$/i;
 
-export function handledElsewhere(text) {
+export function handledElsewhere(text) { return memoText(handledElsewhereUncached, text, recipeDataVersion() * 1e6 + appliedLayersVersion()); }
+// Memoised per text, result frozen (src/text-memo.js); keyed on recipeDataVersion() and appliedLayersVersion(), the state it reads.
+function handledElsewhereUncached(text) {
   // Focus / Combo Damage Enhancement: summed by resolveDamageEnhancement below.
   if (ENHANCEMENT.test(text)) return true;
   if (readsOriginLine(text)) return true;

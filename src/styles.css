@@ -1305,10 +1305,22 @@ body.revival-alt-held .planner-tooltip.slate-tooltip .core-slate-hint{display:no
 .planner-tooltip.skill-tooltip .skill-tooltip-tags{flex-wrap:nowrap;align-items:center;min-width:0}
 .planner-tooltip.skill-tooltip .skill-tooltip-tags>span{flex:none}
 .planner-tooltip.skill-tooltip .skill-tooltip-tags>.calc-coverage{flex:none;margin:0 0 0 auto}
-.site-header .brand{position:relative;display:block;flex:none;width:270px;min-width:0;height:66px;overflow:hidden;transform:translateX(36px)}
-.site-header .brand-image{position:absolute;top:-7px;left:0;display:block;width:270px;height:auto;max-width:none}
-@media(max-width:1100px){.site-header .brand{width:245px}.site-header .brand-image{top:-6px;width:245px}}
-@media(max-width:760px){.site-header .brand{width:200px;transform:none}.site-header .brand-image{top:0;width:200px}}
+/* The header logo: one picture holding the dummy and the name (2026-12-15). The resets undo the old unscoped .brand / .brand-mark
+   rules higher up. */
+.site-header .brand{--brand-mark-h:50px;position:relative;display:inline-flex;align-items:center;gap:0;flex:none;width:auto;min-width:0;height:66px;overflow:visible;transform:none;text-shadow:none}
+.site-header .brand .brand-mark{display:block;flex:none;width:auto;height:var(--brand-mark-h);max-width:none;margin:0 0 0 2px;padding:0;border:0;background:none;box-shadow:none;clip-path:none;transform:none}
+/* The name's visible letters run from the top of the dummy's shoulder pads to the dummy's visible bottom (the spike's tip)
+   (2026-12-15). Alpha > 20 rows: the dummy (300 px tall) shows its shoulder pads from row 73 and ends at row 297 (bottom edge 298);
+   the name (133 px) shows rows 2-130 (129 px, 2 px clear above and below). Name height = h * 225/300 * 133/129 = h * 29925/38700.
+   Centred, the name's visible middle sits at the dummy's middle (150/300); the target middle is (73 + 298)/2 = 185.5/300, so it moves
+   down h * 35.5/300 = h * 71/600. The left margin keeps the visible gap between them at h * (4/300 + 58/645) (as before), less the
+   two transparent edges in it: the dummy's right 2 px (h * 2/300) and the name's left 2 px (name height * 2/133 = h * 450/38700):
+   h * 0.084961. */
+.site-header .brand .brand-name{display:block;position:relative;top:calc(var(--brand-mark-h) * 71 / 600);flex:none;align-self:center;width:auto;height:calc(var(--brand-mark-h) * 29925 / 38700);max-width:none;margin:0 0 0 calc(var(--brand-mark-h) * 0.084961);padding:0;border:0;background:none;box-shadow:none;clip-path:none;transform:none}
+/* The logo is about 7.0 dummy heights wide: at 50 px it keeps 27.9 px before the labelled header buttons at 1101 px, the narrowest
+   width they keep their labels; at 1100 px and below the buttons are icons only and the dummy is 44 px. */
+@media(max-width:1100px){.site-header .brand{--brand-mark-h:44px}}
+@media(max-width:760px){.site-header .brand{--brand-mark-h:40px}}
 /* Echo the gold wordmark on the primary planner section headings. */
 body.unified-planner .loadout-tab,
 body:not(.unified-planner) .loadout-tab{
@@ -4631,8 +4643,6 @@ body.layout-tabs .config-reset-panel #reset-build svg{width:16px;height:16px;fil
    <span>, which must not take the header's muted span colour. */
 body.layout-tabs .site-header .header-actions .command-button>span{display:inline;color:inherit;font:inherit;letter-spacing:inherit}
 @media(max-width:1100px){
-  body.layout-tabs .site-header .brand{width:200px}
-  body.layout-tabs .site-header .brand-image{top:0;width:200px}
   body.layout-tabs .site-header .header-actions .command-button>span{display:none}
   body.layout-tabs .site-header .header-actions .command-button{padding:0 9px}
   body.layout-tabs .build-switcher-button strong{max-width:220px}
@@ -5390,6 +5400,24 @@ body.layout-tabs .planner-tooltip.damage-limit-tooltip .killtime-boss p{margin:0
 body.layout-tabs .planner-tooltip.damage-limit-tooltip .killtime-boss p.killtime-note,body.layout-tabs .planner-tooltip.damage-limit-tooltip .killtime-boss p.killtime-cap{color:#a7b8c9;font-size:.66rem}
 body.layout-tabs .planner-tooltip.damage-limit-tooltip .killtime-boss p.killtime-cap{color:#e2b84a}
 body.layout-tabs .planner-tooltip.damage-limit-tooltip .skill-tooltip-head.damage-limit-head+.skill-tooltip-facts.killtime-intro~.skill-tooltip-head{border-top:1px solid #35404d;margin-top:4px}
+
+/* Planner Web Worker (2026-12-15; src/app.js setStatsCalculating): while a calculation newer than the shown figures runs, the sidebar's
+   damage and stat values dim and, after 150 ms, the Damage heading shows "Calculating…" with a small ring (no spin with reduced motion), held
+   just under the heading at its right edge, beside the Sustained label (the heading has no room for it on its line: no layout shift). */
+.stats-sidebar .dummy-recount-value,.stats-sidebar .stat-row-value,.stats-sidebar .resistance-grid strong{transition:opacity .15s}
+.stats-sidebar.is-calculating .dummy-recount-value,.stats-sidebar.is-calculating .stat-row-value,.stats-sidebar.is-calculating .resistance-grid strong{opacity:.55}
+.stats-sidebar .sidebar-damage .dummy-recount-head{position:relative}
+.stats-sidebar .calc-chip{position:absolute;z-index:1;top:calc(100% + 8px);right:.9rem;display:none;align-items:center;gap:5px;color:#d6b77e;font-size:.66rem;font-weight:600;letter-spacing:.02em;line-height:1;white-space:nowrap;pointer-events:none}
+.stats-sidebar.calc-chip-on .calc-chip{display:inline-flex}
+.calc-chip-spinner{flex:none;box-sizing:border-box;width:10px;height:10px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:calc-chip-spin .8s linear infinite}
+@keyframes calc-chip-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.calc-chip-spinner{display:none}}
+/* After an import or a build switch the old build's tabs stay until the new result arrives (coordinator decision 2026-12-15): the content area
+   (main) dims the same way and shows the chip as a pill at its top-right corner (fixed, placed by src/app.js setStatsCalculating). */
+main>:not(.calc-chip-content){transition:opacity .15s}
+main.is-calculating-build>:not(.calc-chip-content){opacity:.55}
+.calc-chip-content{position:fixed;z-index:40;display:none;align-items:center;gap:5px;padding:3px 8px;border:1px solid #806037;border-radius:10px;background:#151b22;color:#d6b77e;font-size:.66rem;font-weight:600;letter-spacing:.02em;line-height:1;white-space:nowrap;pointer-events:none}
+main.calc-chip-on>.calc-chip-content{display:inline-flex}
 
 /* Legendary gear tooltip: name and icon frame in the legendary orange (user request 2026-12-03). */
 .planner-tooltip.gear-tooltip[data-rarity="legendary"]{--gear-name-color:#ff9a3d;--gear-icon-border:#ff9a3d}

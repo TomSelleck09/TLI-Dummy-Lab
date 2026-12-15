@@ -23,6 +23,8 @@ import { resolveSoldierArena, isArenaLine, arenaLineKey } from "./soldier-arena.
 import { barrierGainHold, BARRIER_SECONDS } from "./barrier-sources.js";
 import { BANQUET, BANQUET_LINE } from "./consumption-procs.js";
 import { REPENTANCE_PATTERNS, REPENTANCE_SOURCE, repentanceOpening } from "./repentance.js";
+import { memoText } from "./text-memo.js";
+import { recipeDataVersion } from "./recipe-interpreter.js";
 
 // Your Blessings from your unit buff set (W9 step 2: the early Blessing pass, src/planner.js), else the state's fields (TLI_BUFF_SET=off).
 const ownBlessingStacks = (state) => { const own = playerBuffSet(state); return own?.staged("blessing") ? own.blessingStacks() : state.blessingStacks; };
@@ -488,7 +490,9 @@ const SCRIPTED_CROWD_CONTROL = ["paralysisAttacks", "paralysisOnHit", "paralysis
 function scriptedCrowdControl(text) { return SCRIPTED_CROWD_CONTROL.some((key) => PATTERNS[key].test(text)); }
 
 /** True when this module reads the line (src/line-effects.js leaves it alone). */
-export function readByCombatStates(text) {
+export function readByCombatStates(text) { return memoText(readByCombatStatesUncached, text, recipeDataVersion()); }
+// Memoised per text, result frozen (src/text-memo.js); keyed on recipeDataVersion(), the state it reads.
+function readByCombatStatesUncached(text) {
   return Object.values(PATTERNS).some((pattern) => pattern.test(text)) || isArenaLine(text) || Boolean(recipeCrowdControl({ text, origin: null, source: "" }));
 }
 

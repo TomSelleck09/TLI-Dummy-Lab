@@ -380,10 +380,13 @@ function afflictionRelative(affliction, rating) {
 
 /**
  * Simulate the dummy for `seconds` from engagement (clean dummy, own buffs as configured).
+ * `metadataOnly` (the planner's final pass, src/planner.js; planner performance 2026-12-15, option 2): only the fields the tick engine keeps
+ * when it replaces this timeline (src/tick-recount.js driveWithTickEngine: the labels, Ill Omen's and Turbulence's metadata, the options and
+ * the assumptions), all read from the inputs before the frame loop, which is skipped; the timeline carries `metadataOnly: true` and no series.
  * @returns {{ stepSeconds, seconds, total: Float64Array, bySource: Record<string, Float64Array>,
  *   firstDamageSeconds: number, options, assumptions: object[] }}
  */
-export function simulateDummyTimeline(inputs, { seconds = 60, stepSeconds = RECOUNT_STEP_SECONDS } = {}) {
+export function simulateDummyTimeline(inputs, { seconds = 60, stepSeconds = RECOUNT_STEP_SECONDS, metadataOnly = false } = {}) {
   assertFiniteInputs(inputs);
   if (!(seconds > 0) || !(stepSeconds > 0) || !Number.isFinite(seconds) || !Number.isFinite(stepSeconds)) throw new RangeError("dummy recount seconds and step must be positive and finite");
   const options = normalizeRecountOptions(inputs.options);
@@ -436,6 +439,20 @@ export function simulateDummyTimeline(inputs, { seconds = 60, stepSeconds = RECO
     jointDropped = reaping[jointIndex].source;
     jointIndex = -1;
   }
+  // Ill Omen (src/ill-omen.js, best-case condition) is built from every damage over time and every Reap (hits do not build it); Spacetime
+  // Turbulence (Youga – Spacetime Elapse) from the same series. The metadata the timeline carries for both, and its labels and assumptions.
+  const illOmenFactor = inputs.illOmen?.factor > 0 ? inputs.illOmen.factor : 0;
+  const builderKeys = () => [...ailments.filter((ailment) => !ailment.silent).map((ailment) => ailment.key), ...reaping.map((source) => source.key)];
+  const illOmenBuilders = illOmenFactor ? builderKeys() : [];
+  const turbulence = inputs.turbulence?.intervalSeconds > 0 ? { ...inputs.turbulence, builders: builderKeys() } : null;
+  const metadata = () => ({
+    // Ill Omen's factor and the series it is built from (metadata for excludeRecountSources; no figure reads it).
+    ...(illOmenFactor ? { illOmen: { factor: illOmenFactor, builders: illOmenBuilders } } : {}),
+    ...(turbulence ? { turbulence } : {}),
+    labels: Object.fromEntries([...(hits ? [["beam", "Beam hits"]] : []), ...skillHits.map((hit) => [hit.key, hit.label || hit.key]), ...(inputs.scheduledHits || []).map((source) => [source.key, source.label || source.key]), ...ailments.filter((a) => !a.silent).map((a) => [a.key, a.name || a.key]), ...reaping.map((s) => [s.key, `Reaping: ${s.source}`]), ...(illOmenFactor ? [["illOmen", inputs.illOmen.label || "Ill Omen"]] : []), ...(turbulence ? [["turbulence", turbulence.label || "Spacetime Turbulence"]] : [])]),
+    assumptions: [...recountOptionAssumptions(options), ...(inputs.assumptions || []), ...(jointDropped ? [{ id: "applicationReapReadiness", value: "mean-field", text: `${jointDropped}: readiness uses a mean-field ready share (joint tracking would exceed ${MAX_CHAIN_CELLS} chain cells).` }] : []), ...(jointIndex >= 0 ? [{ id: "applicationReapReadiness", value: "joint", text: `${reaping[jointIndex].source}: readiness tracked jointly with ${ailments[triggers[jointIndex]].name || ailments[triggers[jointIndex]].key}; further application Reaps use a mean-field ready share.` }] : [])]
+  });
+  if (metadataOnly) return { stepSeconds, seconds: bins * stepSeconds, options, metadataOnly: true, ...metadata() };
   const chains = ailments.map((ailment, index) => ailment.stacking === "independent"
     ? new IndependentStacks(ailment, chainRate(index), chainUseAt(index))
     : new SharedTimerChain(ailment, chainRate(index), jointIndex >= 0 && triggers[jointIndex] === index ? readyUsesFor(reaping[jointIndex], chainRate(index)) : null, chainUseAt(index)));
@@ -611,16 +628,12 @@ export function simulateDummyTimeline(inputs, { seconds = 60, stepSeconds = RECO
   }
   // Ill Omen (src/ill-omen.js, best-case condition): True Damage = factor × the damage that builds stacks in each bin
   // (every damage over time and every Reap; hits do not).
-  const illOmenFactor = inputs.illOmen?.factor > 0 ? inputs.illOmen.factor : 0;
-  let illOmenBuilders = [];
   if (illOmenFactor) {
-    const builders = illOmenBuilders = [...ailments.filter((ailment) => !ailment.silent).map((ailment) => ailment.key), ...reaping.map((source) => source.key)];
     const series = bySource.illOmen = new Float64Array(bins);
-    for (const key of builders) for (let b = 0; b < bins; b++) series[b] += bySource[key][b] * illOmenFactor;
+    for (const key of illOmenBuilders) for (let b = 0; b < bins; b++) series[b] += bySource[key][b] * illOmenFactor;
   }
   // Spacetime Turbulence (Youga – Spacetime Elapse, hero trait audit B4, Q-H6; src/youga-spacetime.js): at each move the recorded
   // share of every DoT and Reap series since the previous move lands at once.
-  const turbulence = inputs.turbulence?.intervalSeconds > 0 ? { ...inputs.turbulence, builders: [...ailments.filter((ailment) => !ailment.silent).map((ailment) => ailment.key), ...reaping.map((source) => source.key)] } : null;
   if (turbulence) bySource.turbulence = turbulenceSeries(bySource, turbulence, bins, stepSeconds);
   const total = new Float64Array(bins);
   for (const series of Object.values(bySource)) for (let b = 0; b < bins; b++) total[b] += series[b];
@@ -630,14 +643,7 @@ export function simulateDummyTimeline(inputs, { seconds = 60, stepSeconds = RECO
     const first = total.findIndex((value) => value > 0);
     firstDamageSeconds = first >= 0 ? first * stepSeconds : Infinity;
   }
-  return {
-    stepSeconds, seconds: bins * stepSeconds, total, bySource, firstDamageSeconds, options,
-    // Ill Omen's factor and the series it is built from (metadata for excludeRecountSources; no figure reads it).
-    ...(illOmenFactor ? { illOmen: { factor: illOmenFactor, builders: illOmenBuilders } } : {}),
-    ...(turbulence ? { turbulence } : {}),
-    labels: Object.fromEntries([...(hits ? [["beam", "Beam hits"]] : []), ...skillHits.map((hit) => [hit.key, hit.label || hit.key]), ...(inputs.scheduledHits || []).map((source) => [source.key, source.label || source.key]), ...ailments.filter((a) => !a.silent).map((a) => [a.key, a.name || a.key]), ...reaping.map((s) => [s.key, `Reaping: ${s.source}`]), ...(illOmenFactor ? [["illOmen", inputs.illOmen.label || "Ill Omen"]] : []), ...(turbulence ? [["turbulence", turbulence.label || "Spacetime Turbulence"]] : [])]),
-    assumptions: [...recountOptionAssumptions(options), ...(inputs.assumptions || []), ...(jointDropped ? [{ id: "applicationReapReadiness", value: "mean-field", text: `${jointDropped}: readiness uses a mean-field ready share (joint tracking would exceed ${MAX_CHAIN_CELLS} chain cells).` }] : []), ...(jointIndex >= 0 ? [{ id: "applicationReapReadiness", value: "joint", text: `${reaping[jointIndex].source}: readiness tracked jointly with ${ailments[triggers[jointIndex]].name || ailments[triggers[jointIndex]].key}; further application Reaps use a mean-field ready share.` }] : [])]
-  };
+  return { stepSeconds, seconds: bins * stepSeconds, total, bySource, firstDamageSeconds, options, ...metadata() };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -887,8 +893,15 @@ export function steadyState(inputs) {
 
 // ---------------------------------------------------------------------------------------------
 
-/** Timeline plus the 5 s and 20 s windows, the steady figure and a 20 s recount. */
-export function calculateDummyRecount(inputs, { seconds = 60 } = {}) {
+/**
+ * Timeline plus the 5 s and 20 s windows, the steady figure and a 20 s recount. `metadataOnly`: the timeline's metadata only
+ * (simulateDummyTimeline), no windows or recount; the steady figure as before (src/planner.js, the final pass the tick engine replaces).
+ */
+export function calculateDummyRecount(inputs, { seconds = 60, metadataOnly = false } = {}) {
+  if (metadataOnly) {
+    const timeline = simulateDummyTimeline(inputs, { seconds, metadataOnly: true });
+    return { timeline, fiveSeconds: null, twentySeconds: null, steady: steadyState(inputs), recount20: null, options: timeline.options, assumptions: timeline.assumptions };
+  }
   // The recount spans `seconds` from the first damage (user rule 2026-12-04), so a timeline whose first damage lands after bin 0 is simulated
   // again that many bins longer (the frames before it are the same simulation).
   let timeline = simulateDummyTimeline(inputs, { seconds });

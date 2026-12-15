@@ -1,3 +1,4 @@
+import { memoTextPair } from "./text-memo.js";
 // One text→key table for talent node lines (src/candidate-sources.js parseTalentEffects) and slate lines
 // (src/engine.js slateNumericEffects), so a talent line and its slate copy read the same (talent batch T1, T2, T6:
 // research/talent-batch-2026-10-12.md §4). The captured Selena nodes (src/data/talents/selena-scorching-beam-ss13.js)
@@ -103,7 +104,9 @@ const TALENT_RULES = rulesFor("talent");
 const SLATE_RULES = rulesFor("slate");
 
 /** The first matching rule's key/value pairs for one normalized clause, or null. `scope`: "talent" | "slate". */
-export function matchTalentTextClause(text, scope = "talent") {
+export function matchTalentTextClause(text, scope = "talent") { return memoTextPair(matchTalentTextClauseUncached, text, scope); }
+// Memoised per (text, scope), result frozen (src/text-memo.js).
+function matchTalentTextClauseUncached(text, scope) {
   for (const item of scope === "slate" ? SLATE_RULES : TALENT_RULES) {
     const match = String(text).match(item.pattern);
     if (match) return { rule: item, route: item.route, values: item.keys.map(([key, value]) => [key, value(match)]) };

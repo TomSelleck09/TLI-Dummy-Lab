@@ -167,7 +167,7 @@ import { calibratedBeamTargetFactors, fireHitMitigation, level85DummyDefenses } 
 import { ignitedFireResistance } from "./ignited-fire-resistance.js";
 import { calculateDummyRecount } from "./dummy-recount.js";
 import { collectDummyRecountInputs } from "./dummy-recount-inputs.js";
-import { demolisherChargeOnLoop, driveWithTickEngine } from "./tick-recount.js";
+import { demolisherChargeOnLoop, driveWithTickEngine, withFullDummyRecount } from "./tick-recount.js";
 import { skillUptime as skillUptimeOf } from "./skill-uptime.js";
 import { deriveAfflictionRating } from "./affliction-rating.js";
 import { followerAfflictionRate } from "./follower-catalyst.js";
@@ -1749,6 +1749,9 @@ export function calculatePlanner(input) {
   const deferredFirst = automatic ? planner : null;
   const assumptions = [];
   let chosenOverrides = {};
+  // The winning alternative whose display-only tail is still owed: it runs once, after the last group, on the planner that stands (a later
+  // group's winner replaces it), not once per winning group (planner performance 2026-12-15, option 3).
+  let pendingTail = null;
   if (state.combat.conditionMode !== "manual") {
     const pins = exclusiveChoicePins(state.combat);
     for (const group of exclusiveConditionGroups) {
@@ -1773,11 +1776,13 @@ export function calculatePlanner(input) {
       const { best, compared } = result;
       chosenOverrides = { ...chosenOverrides, ...best.overrides };
       // The winning candidate is the same pass as a recompute with chosenOverrides (same inputs); only its display-only tail (the 5 s
-      // variation and the recount timeline), skipped in the comparison, still has to run (planner performance 2026-11-08).
-      planner = best.planner === planner ? planner : withDisplayTail(best.planner);
+      // variation and the recount timeline), skipped in the comparison, still has to run (planner performance 2026-11-08), after the last
+      // group (pendingTail): the later groups compare on the pass itself, which the tail does not change.
+      if (best.planner !== planner) planner = pendingTail = best.planner;
       assumptions.push({ group: group.label, chosen: best.label, best: best.label, compared });
     }
   }
+  if (pendingTail && planner === pendingTail) planner = withDisplayTail(planner);
   // The first pass stands: its display-only tail now (a pass with none, which no first pass is, is computed again in full).
   if (deferredFirst && planner === deferredFirst) planner = displayTails.has(planner) ? withDisplayTail(planner) : calculatePlannerOnce(state);
   // The steady figures the safety net of the best-case list compares (hiddenOffSwitches), before the tick engine writes the windows.
@@ -1786,7 +1791,9 @@ export function calculatePlanner(input) {
   try { settleFollowerBuffs(planner, plannerEngines(planner)); } catch (error) { planner.warnings.push(`Follower buffs could not be settled (${error?.message || error}).`); }
   // The tick engine drives the recount timeline and the 5 s / 20 s windows (chunk 15, 2026-11-01; src/tick-recount.js): once, on the
   // final pass only. The comparison passes above keep the steady windows, so the exclusive-condition choice stays cheap.
-  try { planner = driveWithTickEngine(planner); } catch (error) { planner.warnings.push(`Tick engine recount could not be run (${error?.message || error}); the planner's own recount timeline is shown.`); }
+  // On a failure the final pass's metadata-only recount is computed in full (src/tick-recount.js withFullDummyRecount), so the planner's own
+  // timeline is shown; if that fails too, no recount (a metadata-only timeline has no series to show).
+  try { planner = driveWithTickEngine(planner); } catch (error) { try { planner = withFullDummyRecount(planner); } catch (inner) { planner = { ...planner, dummyRecount: null }; planner.warnings.push(`Dummy recount timeline could not be computed (${inner?.message || inner}).`); } planner.warnings.push(`Tick engine recount could not be run (${error?.message || error}); the planner's own recount timeline is shown.`); }
   let dummyRecount = null;
   try { dummyRecount = withRecountConditionAssumptions(planner.dummyRecount, assumptions, planner); } catch (error) { planner.warnings.push(`Dummy recount assumptions could not be listed (${error?.message || error}).`); }
   let bestCase = [];
@@ -6754,7 +6761,11 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     if (fullLife.active && fullLife.lines.length) inputs.assumptions.push({ id: "fullLife", value: true, text: `Full Life assumed on the dummy (it does not attack; Energy Shield absorbs stray damage): ${fullLife.lines.map((line) => `${line.source}: ${line.text}`).join("; ")}` });
     else if (fullLife.sealedOut && fullLife.lines.length) inputs.assumptions.push({ id: "fullLife", value: false, text: `Not at Full Life: Sealed Life leaves ${Math.round(fullLife.lifeRemainingPercent * 100) / 100}% of Max Life unsealed, under the 95% Full Life needs (user-confirmed 2026-10-12), so these lines are off: ${fullLife.lines.map((line) => `${line.source}: ${line.text}`).join("; ")}` });
     // `inputs` is read only, for src/tick-ledger.js: the tick engine compiles its ailments from the values resolved here. No figure reads it.
-    return { ...calculateDummyRecount(inputs), inputs };
+    // Only this pass's metadata (planner performance 2026-12-15, option 2): every computeDummyRecount result is the final pass's, whose
+    // timeline, windows and 20 s recount src/tick-recount.js driveWithTickEngine replaces with the engine's; it keeps the labels, Ill Omen's
+    // and Turbulence's metadata, the options, the assumptions and `steady`, read from the inputs. The continuous recount itself is computed
+    // only when read (steadyWindows.dummyRecount, steadyRecount) or when the engine fails (withFullDummyRecount).
+    return { ...calculateDummyRecount(inputs, { metadataOnly: true }), inputs };
   });
   const dummyRecount = skipVariation ? null : computeDummyRecount();
   const warnings = [...(standStillMix?.error ? [standStillMix.error] : []), ...aura.entries.flatMap(entry => entry.unsupportedSupportEffects.map(line => `${entry.name} / ${line.source}: ${line.text} — not modeled.`)), ...talent.warnings, ...slate.warnings, ...heroMemories.unsupported.filter(line => /^Revived mechanic:/.test(line.text)).map(line => `${line.source}: ${line.text} — not modeled.`)];

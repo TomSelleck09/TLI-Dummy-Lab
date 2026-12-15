@@ -34,6 +34,7 @@ import { EXTERMINATION_RECORD } from "./area-debuffs.js";
 import { areaNumbed } from "./numbed-stacks.js";
 import { SKILL_HIT_DEBUFFS } from "./data/game/skill-hit-debuffs.generated.js";
 import { skillHitDebuffClauseStatus } from "./skill-hit-debuffs.js";
+import { memoText } from "./text-memo.js";
 // Your held buffs on your unit buff set (W9 step 2; the support state's `playerBuffs`), else the support state's flat fields (TLI_BUFF_SET=off).
 const heldOwn = (state) => ownCombatHeld(state);
 const ownAgilityStacks = (state) => { const own = playerBuffSet(state); return own?.staged("blessing") ? own.stacks("Agility", { stage: "blessing" }) : Number(state?.blessingStacks?.Agility) || 0; };
@@ -712,7 +713,9 @@ function scopeFor(word) {
 }
 
 /** Classify one clause text → { family, ...fields } (family "other" when no rule matches). */
-export function classifySupportClause(text) {
+export function classifySupportClause(text) { return memoText(classifySupportClauseUncached, text); }
+// Memoised per text, result frozen (src/text-memo.js).
+function classifySupportClauseUncached(text) {
   const clean = tidy(text);
   for (const rule of SUPPORT_CLAUSE_RULES) {
     const match = clean.match(rule.pattern);

@@ -18,10 +18,15 @@ import { shape } from "./affix-shape.js";
 const BUCKET_ATTR_KINDS = new Set(["flat", "added", "increased", "additional", "flag"]);
 
 let AFFIX_BUCKETS = null;
+// Bumped whenever gameDamageLayer's answers can change (the table or the applied shapes): the memo key of the text classifiers that
+// read it (src/text-memo.js; classifyDamageLine, parseCharacterStatClause, handledElsewhere).
+let appliedVersion = 0;
+export const appliedLayersVersion = () => appliedVersion;
 /** Install the generated table (src/data/game/affix-buckets.generated.js AFFIX_BUCKETS). */
 export function setAffixBucketData(data) {
   AFFIX_BUCKETS = data || null;
   layerCache.clear();
+  appliedVersion += 1;
 }
 /** Load the generated table on demand (dynamic import; about 1 MB). Resolves to the table. */
 export async function loadAffixBuckets() {
@@ -86,6 +91,7 @@ export function setExtraAppliedShapes(shapes = []) {
   if (shapes.length) requireData();
   extraApplied = new Set(shapes);
   layerCache.clear();
+  appliedVersion += 1;
 }
 const isApplied = (key) => Object.prototype.hasOwnProperty.call(APPLIED_GAME_LAYERS, key) || extraApplied.has(key);
 const layerCache = new Map();

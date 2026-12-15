@@ -29,6 +29,28 @@ export const TICK_ENGINE_DRIVES = true;
 
 /** The planner's own continuous recount from the same inputs (the pre-engine timeline, the end check's base), never shown in the UI. */
 export const steadyRecount = (planner, { seconds = TICK_RECOUNT_SECONDS } = {}) => calculateDummyRecount(planner.dummyRecount.inputs, { seconds });
+
+/**
+ * The planner with its continuous recount computed in full when the final pass carried only its metadata (src/planner.js computeDummyRecount,
+ * planner performance 2026-12-15): the fallback when the engine does not replace the timeline (it failed, or TICK_ENGINE_DRIVES is off).
+ */
+export function withFullDummyRecount(planner) {
+  const recount = planner?.dummyRecount;
+  if (!recount?.timeline?.metadataOnly || !recount.inputs) return planner;
+  return { ...planner, dummyRecount: { ...recount, ...calculateDummyRecount(recount.inputs) } };
+}
+
+// steadyWindows.dummyRecount: the continuous recount's 5 s / 20 s windows and 20 s recount. No figure or view reads them (tests and
+// scripts/steady-loop-check.mjs do), so on a metadata-only recount they are getters that run the full recount on first read, once.
+// Anything that walks the whole planner result runs them: a Web Worker posting the result (structured clone reads every getter) must leave
+// steadyWindows.dummyRecount out, or the continuous recount's time comes back on every calculation.
+function steadyRecountWindows(recount) {
+  if (!recount.timeline?.metadataOnly) return { fiveSeconds: recount.fiveSeconds, twentySeconds: recount.twentySeconds, recount20: recount.recount20 };
+  let full = null;
+  // A recount that cannot be computed reads as none (null), as a failed computeDummyRecount did before (src/planner.js guarded).
+  const read = (key) => () => { if (!full) { try { full = calculateDummyRecount(recount.inputs); } catch { full = {}; } } return full[key] ?? null; };
+  return Object.defineProperties({}, Object.fromEntries(["fiveSeconds", "twentySeconds", "recount20"].map((key) => [key, { enumerable: true, get: read(key) }])));
+}
 /**
  * The trigger bus for a planner result (W10, src/trigger-bus.js): null on the layers with nothing to own (TLI_TRIGGER_BUS "layers"; the default is "bus" since 2026-11-15), else the
  * compiled listeners, with the Blessing durations the layers use (src/tick-layers.js blessingSeconds). `mode` overrides the flag (a test).
@@ -80,7 +102,7 @@ const firstDamagedBin = (total) => { for (let bin = 0; bin < total.length; bin +
  */
 export function driveWithTickEngine(planner, { seconds = TICK_RECOUNT_SECONDS, force = false } = {}) {
   const recount = planner?.dummyRecount;
-  if ((!TICK_ENGINE_DRIVES && !force) || !recount?.timeline || !recount.inputs) return planner;
+  if ((!TICK_ENGINE_DRIVES && !force) || !recount?.timeline || !recount.inputs) return withFullDummyRecount(planner);
   // The meter starts at the first damage instance of any kind on the dummy: your hits, DoT ticks, other skills, Minions, triggered skills and the
   // follower (user rule 2026-12-04), so the recount spans `seconds` from the first damaged bin of the total series. A run whose first damage lands
   // after bin 0 is run again `startBin` frames longer, and only its damage series are kept (the timeline's total, bySource, seconds and frames), so
@@ -140,7 +162,7 @@ export function driveWithTickEngine(planner, { seconds = TICK_RECOUNT_SECONDS, f
   } : planner.igniteIllOmen;
   // The planner's own steady-path windows, kept for the tests that pin a model unit of that path (a timed layer's exact factor, the cold-start
   // ramp, a Reap's share per DoT); no figure or view reads them.
-  const steadyWindows = { damagePaths: planner.damagePaths ? { fiveSeconds: planner.damagePaths.fiveSeconds, twentySeconds: planner.damagePaths.twentySeconds } : null, recountFiveSeconds: planner.recountFiveSeconds ?? null, recountOpening: planner.recountOpening ?? null, igniteIllOmen: planner.igniteIllOmen ?? null, dummyRecount: { fiveSeconds: recount.fiveSeconds, twentySeconds: recount.twentySeconds, recount20: recount.recount20 } };
+  const steadyWindows = { damagePaths: planner.damagePaths ? { fiveSeconds: planner.damagePaths.fiveSeconds, twentySeconds: planner.damagePaths.twentySeconds } : null, recountFiveSeconds: planner.recountFiveSeconds ?? null, recountOpening: planner.recountOpening ?? null, igniteIllOmen: planner.igniteIllOmen ?? null, dummyRecount: steadyRecountWindows(recount) };
   // Each buff the loop ran over the 5 s / 20 s windows and the 60 s timeline, for the skill tooltips (display only, src/skill-uptime.js; 2026-11-15).
   let buffUptime = {};
   try { buffUptime = engineBuffUptime(planner, run); } catch { buffUptime = {}; }

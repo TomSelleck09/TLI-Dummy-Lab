@@ -40,6 +40,17 @@ export function createPlannerCache(calculate, { size = 4 } = {}) {
     touch(key, entry);
     return entry.result;
   };
+  // A result calculated elsewhere (the planner Web Worker, src/planner-worker-client.js). `keys` come from keysOf at the time the state
+  // was captured (the live state is edited in place afterwards). An entry already kept for that key stays: a synchronous calculation of
+  // the same state may have handed its result out already.
+  cached.keysOf = (state) => ({ key: calculationKey(state), inventory: inventoryKey(state) });
+  cached.put = (keys, result) => {
+    const entry = entries.get(keys.key);
+    if (entry) { touch(keys.key, entry); return entry.result; }
+    touch(keys.key, { inventory: keys.inventory, result });
+    while (entries.size > size) entries.delete(entries.keys().next().value);
+    return result;
+  };
   return cached;
 }
 

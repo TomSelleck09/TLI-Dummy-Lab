@@ -1,4 +1,5 @@
 import { normalizePercentageText } from "./percentage-text.js";
+import { memoText } from "./text-memo.js";
 
 // Build-wide "cannot inflict" lines (residual batch): "Cannot inflict Ignite" / "Cannot inflict Frostbite" (legendary gear) and
 // "Unable to inflict Ignite, Numbed, Wilt, and Trauma" (kismet). They name no skill, so every skill of the build is blocked
@@ -13,7 +14,9 @@ const BLOCK = /^(?:Cannot|Unable to) inflict ((?:(?:Ignite|Trauma|Wilt|Frostbite
 const IGNITE_REPLACED = /^(?:The Ignite inflicted is replaced with Scorch|Inflicts Scorch instead of Ignite)$/i;
 
 /** The ailments a line blocks build-wide (capitalized names), or []. */
-export function blockedAilmentsOf(text) {
+export function blockedAilmentsOf(text) { return memoText(blockedAilmentsOfUncached, text); }
+// Memoised per text, result frozen (src/text-memo.js).
+function blockedAilmentsOfUncached(text) {
   const clean = normalizePercentageText(String(text ?? "")).replace(/\s+/g, " ").trim();
   if (IGNITE_REPLACED.test(clean)) return ["Ignite"];
   const match = clean.match(BLOCK);

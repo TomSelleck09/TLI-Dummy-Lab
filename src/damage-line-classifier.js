@@ -4,7 +4,8 @@ import { parseTalentEffects } from "./candidate-sources.js";
 import { parseKismetEffect } from "./kismet-effects.js";
 import { nativePactspiritNodeEffect } from "./pactspirit-levels.js";
 import { modeledCoreTalents } from "./core-talent-model.js";
-import { gameDamageLayer } from "./affix-bucket.js";
+import { gameDamageLayer, appliedLayersVersion } from "./affix-bucket.js";
+import { memoText } from "./text-memo.js";
 
 // One classifier for the plain damage templates every source can carry
 // ("+X% [additional] <scope> Damage [Over Time]", "+X% <type> [Resistance] Penetration"),
@@ -76,7 +77,9 @@ function parseScope(phrase) {
 // { kind: "damage", value, layer: "increased" | "additional", flow: "any" | "hit" | "dot", damageTypes, skillTags, ailments, minion }
 // { kind: "penetration", value, damageTypes, minion }
 // null when the text is not one of these templates (conditional lines, other mechanics).
-export function classifyDamageLine(text) {
+export function classifyDamageLine(text) { return memoText(classifyDamageLineUncached, text, appliedLayersVersion()); }
+// Memoised per text, result frozen (src/text-memo.js); keyed on appliedLayersVersion(), the state it reads.
+function classifyDamageLineUncached(text) {
   let clean = normalizePercentageText(String(text || "")).replace(/\s+/g, " ").replace(/^\+ (?=\d)/, "+").replace(/\.$/, "").trim();
   // "… Damage for Attack Skills" / "… Damage dealt by Spell Skills" (gear-pact batch chunk 2) read as "Attack Skill … Damage".
   // "Channeled" (user decision 2026-10-25: "+X% damage for Channeled Skills", game 101010617 = 5719 with the Channeled skill tag)

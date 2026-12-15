@@ -54,8 +54,8 @@ html[data-pointer="touch"] :is(.catalogue-skill-row .skill-primary-socket,.catal
   body.layout-tabs .site-header{position:relative;top:auto;display:flex;gap:10px;height:52px;padding:0 4px 0 10px;overflow:visible;backdrop-filter:none}
   body.layout-tabs .site-header .header-actions{display:none}
   body.layout-tabs .site-header .header-left{flex:1 1 0;gap:10px}
-  body.layout-tabs .site-header .brand{width:128px;height:44px;overflow:visible}
-  body.layout-tabs .site-header .brand-image{position:static;width:128px}
+  body.layout-tabs .site-header .brand{height:44px}
+  body.layout-tabs .site-header .brand{--brand-mark-h:24px} /* the logo is about 7.0 dummy heights wide: 24 px leaves the build name 114 px at 375 px wide */
   body.layout-tabs .site-header .tab-row-build{display:flex;flex:1 1 0;align-items:center;min-width:0;margin:0;padding:0}
   body.layout-tabs .site-header .tab-row-build::after,body.layout-tabs .site-header .loadout-tab::after{content:none}
   body.layout-tabs .site-header .loadout-tab{display:flex;align-items:center;box-sizing:border-box;width:100%;min-width:0;height:44px;margin:0;padding:0 2px 0 10px;border:0;border-left:1px solid rgba(249,202,101,.35);border-radius:0;background:none;box-shadow:none;clip-path:none;cursor:pointer}
@@ -138,6 +138,12 @@ html[data-pointer="touch"] :is(.catalogue-skill-row .skill-primary-socket,.catal
   body.layout-tabs .stats-sidebar.stats-busy{overflow:clip}
   body.layout-tabs .stats-sidebar.stats-busy .dummy-recount-value{opacity:.45;transition-delay:.15s}
   .stats-sidebar.stats-busy::after{content:"";position:absolute;top:0;right:0;left:0;height:3px;background:linear-gradient(90deg,transparent,#f9ca65,transparent);will-change:transform;animation:stats-busy 1.1s .15s linear infinite both}
+
+  /* The planner worker's "Calculating…" chip (src/styles.css, src/app.js setStatsCalculating): the card hides the Damage heading, so the
+     chip leaves it (display: contents) and sits on the card's top edge at the right, over the border: no layout shift. */
+  body.layout-tabs .stats-sidebar .sidebar-damage:not(.sidebar-skill-picker) .dummy-recount-head{display:contents}
+  body.layout-tabs .stats-sidebar .sidebar-damage:not(.sidebar-skill-picker) .dummy-recount-head>.dummy-recount-tab{display:none}
+  body.layout-tabs .stats-sidebar .calc-chip{top:-10px;right:12px;padding:2px 7px;border:1px solid #806037;border-radius:9px;background:#151b22;font-size:12px}
 
   /* The page's picture is 320 KB behind an almost opaque gradient: a phone gets the gradient's colour. */
   body.layout-tabs.layout-tabs::before{background:linear-gradient(180deg,#0d141d,#0a0f15)}

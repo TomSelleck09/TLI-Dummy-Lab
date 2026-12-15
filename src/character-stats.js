@@ -1,5 +1,5 @@
 import { normalizePercentageText } from "./percentage-text.js";
-import { gameDamageLayer } from "./affix-bucket.js";
+import { gameDamageLayer, appliedLayersVersion } from "./affix-bucket.js";
 import { auraSpeedStatLines } from "./aura-gained-effects.js";
 import { heroById } from "./data/heroes/hero-catalog-ss13.js";
 import { allHeroTraitsSs13 } from "./data/heroes/all-hero-traits-ss13.generated.js";
@@ -12,6 +12,7 @@ import { townResistanceEntries } from "./resistance-model.js";
 import { statPoolMode } from "./line-intake.js";
 import { compareStatReading } from "./stat-pool.js";
 import { itemsOfPiece, parseItemDefenceLine } from "./item-defence-lines.js";
+import { memoText } from "./text-memo.js";
 
 // Character stat totals: every plain "+X stat" line the build carries, summed by stat and
 // bucket whether or not it changes dummy damage. Input is the planner's own flattened
@@ -221,7 +222,9 @@ const stripName = (text) => {
 
 // Contributions for one clause (value before the source's rank multiplier), or [] when the
 // clause is not a plain character stat.
-export function parseCharacterStatClause(text) {
+export function parseCharacterStatClause(text) { return memoText(parseCharacterStatClauseUncached, text, appliedLayersVersion()); }
+// Memoised per text, result frozen (src/text-memo.js); keyed on appliedLayersVersion(), the state it reads.
+function parseCharacterStatClauseUncached(text) {
   const clean = stripName(normalizePercentageText(String(text ?? "")).replace(/\s+/g, " ").trim());
   if (!clean) return [];
   const signed = /^[+-]/.test(clean);

@@ -6,6 +6,7 @@ import { critPathMode } from "./recipe-hit-layers.js";
 import { critChanceOverTime, timeShareOf } from "./crit-time-states.js";
 import { ailmentRecordTags } from "./ailment-record-tags.js";
 import { markTaggedCritParts } from "./hit-level-terms.js";
+import { memoText } from "./text-memo.js";
 
 const value = (object, key) => Number(object?.[key]) || 0;
 
@@ -65,7 +66,9 @@ const TAGGED_CRIT = [
 ];
 const scopeTags = (scope) => String(scope).replace(/ Skill$/i, "").split(/\s+/).map((tag) => tag[0].toUpperCase() + tag.slice(1).toLowerCase());
 /** The tag-scoped crit rule a line follows ({ value, tags, kind }) or null. */
-export function classifyTaggedCritLine(text) {
+export function classifyTaggedCritLine(text) { return memoText(classifyTaggedCritLineUncached, text); }
+// Memoised per text, result frozen (src/text-memo.js).
+function classifyTaggedCritLineUncached(text) {
   const clean = String(text ?? "").replace(/\s+/g, " ").trim();
   for (const [pattern, build] of TAGGED_CRIT) { const match = clean.match(pattern); if (match) { const rule = build(match); return { ...rule, tags: scopeTags(rule.scope) }; } }
   return null;

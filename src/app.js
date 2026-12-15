@@ -9,14 +9,16 @@ import { compactBuildCode, expandBuildCode } from "./build-code-compact.js";
 import { calculationReportContext } from "./feedback-report-context.js";
 import { APP_VERSION } from "./app-version.js";
 import { createPlannerCache, damagePathPlanner } from "./planner-cache.js";
+import { createPlannerWorkerClient } from "./planner-worker-client.js";
+import { createEditQueue, readerPlanner, stateEquipmentItems } from "./planner-readers.js";
 import { boostedKismetAffixHtml, microFateEffectScale, parseKismetEffect, starTrailNote } from "./kismet-effects.js";
 import { parseBlockModifier } from "./block-model.js";
 import { kismetAffixCoverage, pactEffectCoverage } from "./pact-coverage.js";
 import { modeledCoreTalents } from "./core-talent-model.js";
 import { heroMemoryLineCoverage, revivedAffixCoverage } from "./hero-memory-model.js"; import { catsNightSafariStatus } from "./erika-wind-stalker.js";
 import { findSupportValidation } from "./data/stats/support-validation-2026-09-08.js";
-import { calculatePlanner, buildCharacterLevel } from "./planner.js";
-import { automaticCombatConditionIds, bestCaseCombat } from "./combat-condition-mode.js";
+import { calculatePlanner as calculatePlannerNow, buildCharacterLevel } from "./planner.js";
+import { automaticCombatConditionIds, bestCaseCombat, withRemovedCombatDefaults } from "./combat-condition-mode.js";
 import { classifySkillCoverage, supportClauseCoverage, supportLineCoverage } from "./skill-coverage.js";
 import { curseSlotSummary } from "./curse-limit.js";
 import { configurationPanelMarkup, clampCombatValue } from "./configuration-panel.js";
@@ -698,8 +700,151 @@ function updateStorageStatus() {
   renderStorageFailureNotice(issue);
 }
 
+// Every calculation on the main thread (the three planner caches below) is counted while the planner worker runs (plannerWorker.stats).
+const calculatePlanner = (state) => { noteSyncCalculation(); return calculatePlannerNow(state); };
 const cachedPlanner = createPlannerCache((state) => { if (calculationsPaused) throw new Error("Safe mode: calculations paused"); return calculatePlanner(state); });
-function currentPlanner() { const planner = renderPassPlanner || cachedPlanner(capturePlannerState()); setCoverageContext(planner); return planner; }
+// While the planner worker calculates a newer state, every reader outside a render pass (tooltips, hovers, searches, the display parts of
+// handlers) reads the result on screen (shownPlanner) and nothing calculates on the main thread (coordinator decision 2026-12-15). An edit
+// whose new state depends on the current state's planner waits for it (deferWhileCalculating, class c); the gear edits read the equipped
+// items from the state (editEquipmentItems, class a).
+function currentPlanner() {
+  const state = renderPassPlanner ? null : capturePlannerState();
+  const planner = readerPlanner({ renderPass: renderPassPlanner, calculating: plannerCalculating(), shown: shownPlanner, peek: () => cachedPlanner.peek(state) ?? shownPlannerRead(), calculate: () => cachedPlanner(state) });
+  setCoverageContext(planner); return planner;
+}
+// The calculation in a Web Worker (planner performance 2026-12-15 option 4; src/planner-worker.js, src/planner-worker-client.js,
+// src/planner-transfer.js). After the page's first render (synchronous, as boot.js expects), an edit whose state has no kept result
+// posts that state to the worker instead of calculating here; the previous figures stay on screen, the sidebar dims and, after 150 ms,
+// shows "Calculating…"; the result goes into cachedPlanner and the views render from it as they did after a synchronous pass. Latest
+// state wins (src/planner-worker-client.js). A state the worker could not calculate or transfer is calculated here (same error, same
+// notice); a worker that cannot start or breaks leaves the synchronous path for good; "?sync-calculation" in the address turns it off.
+// A currentPlanner() call outside a render, for a state with no kept result, still calculates here (counted in plannerWorker.stats).
+// "?debug" in the address exposes the counters as globalThis.__plannerWorkerStats: main-thread calculations while the worker runs (none
+// expected), reads of the shown result during an input event (each should be a display read or a class a / c edit), the client's own.
+const plannerWorker = { client: null, key: null, syncKeys: new Set(), chipTimer: null, buildSwitch: false, stats: { syncWhilePending: 0, syncOther: 0, syncCallers: [], shownReads: 0, shownReadsInInput: [] } };
+const plannerDebug = (() => { try { return new URLSearchParams(location.search).has("debug"); } catch { return false; } })();
+if (plannerDebug) globalThis.__plannerWorkerStats = plannerWorker.stats;
+let shownPlanner = null; // the result the views show: the last render pass's planner
+let plannerInputEvent = null;
+if (plannerDebug) {
+  for (const type of ["click", "contextmenu", "change", "input", "pointerdown", "pointerup", "keydown", "drop", "wheel"]) {
+    window.addEventListener(type, (event) => { plannerInputEvent = event.type; }, true);
+    window.addEventListener(type, () => { plannerInputEvent = null; });
+  }
+}
+function noteSyncCalculation() {
+  if (!plannerWorker.client || !coalesceRenders) return;
+  const pending = plannerWorker.client.pending();
+  if (pending) plannerWorker.stats.syncWhilePending++; else plannerWorker.stats.syncOther++;
+  if (plannerDebug && plannerWorker.stats.syncCallers.length < 20) plannerWorker.stats.syncCallers.push({ pending, stack: String(new Error().stack || "").split("\n").slice(2, 9).join("\n") });
+}
+function shownPlannerRead() {
+  plannerWorker.stats.shownReads++;
+  if (plannerDebug && plannerInputEvent && plannerWorker.stats.shownReadsInInput.length < 40) plannerWorker.stats.shownReadsInInput.push({ event: plannerInputEvent, stack: String(new Error().stack || "").split("\n").slice(3, 9).join("\n") });
+  return shownPlanner;
+}
+/** Whether the worker is calculating the latest requested state (its result not kept yet): readers then get the shown result. */
+function plannerCalculating() { return Boolean(plannerWorker.client && !plannerWorker.client.broken && plannerWorker.key !== null); }
+/**
+ * Class c: an edit whose new state depends on the current state's planner. While the worker calculates, it is queued and runs, in order,
+ * once the current state's result is kept (as a click during a synchronous calculation ran after it); returns true when it was queued.
+ */
+const plannerEditQueue = createEditQueue(plannerCalculating);
+function deferWhileCalculating(action) { return plannerEditQueue.defer(action); }
+function runPlannerQueue() { plannerEditQueue.run(); }
+/**
+ * Class a: the equipped items an edit reads, from the state. src/planner.js's equipment.allItems is applyEquipmentOverrides(the captured
+ * gear, the normalized state's overrides) with each item's inactive core lines added (no edit reads them; tests/planner-transfer.test.js
+ * checks the two agree), so while the worker calculates an edit reads the current equipment without the planner.
+ */
+function editEquipmentItems() {
+  if (!plannerCalculating() || renderPassPlanner) return currentEquipmentImpact().allItems;
+  return stateEquipmentItems(capturePlannerState(), selenaScorchingBeamGearSs13.items);
+}
+function startPlannerWorker() {
+  if (calculationsPaused || typeof Worker !== "function") return;
+  try { if (new URLSearchParams(location.search).has("sync-calculation")) return; } catch { /* no address */ }
+  plannerWorker.client = createPlannerWorkerClient({
+    createWorker: () => new Worker(new URL("./planner-worker.js", import.meta.url), { type: "module" }),
+    onResult: ({ keys, result, stale }) => {
+      cachedPlanner.put(keys, result);
+      if (stale) return;
+      plannerWorker.key = null;
+      setStatsCalculating(false);
+      renderCandidateViewsNow();
+      runPlannerQueue();
+    },
+    onFailure: ({ keys, stale, error, phase }) => {
+      if (stale) return;
+      console.warn(`Planner worker: ${phase} failed, calculating on the main thread instead`, error);
+      // The main thread calculates this state as before (a calculation error shows its usual notice from there).
+      if (plannerWorker.syncKeys.size > 8) plannerWorker.syncKeys.clear();
+      plannerWorker.syncKeys.add(keys.key);
+      plannerWorker.key = null;
+      setStatsCalculating(false);
+      scheduleCandidateRender();
+      runPlannerQueue();
+    },
+    onBroken: ({ error }) => {
+      console.warn("Planner worker unavailable: calculating on the main thread", error);
+      plannerWorker.key = null;
+      setStatsCalculating(false);
+      scheduleCandidateRender();
+      runPlannerQueue();
+    }
+  });
+  if (plannerWorker.client && plannerDebug) plannerWorker.stats.worker = plannerWorker.client.stats;
+}
+// True when the worker takes this render: the current state has no kept result, so it is posted (once) and the views render when
+// the result arrives. False (render now, synchronously or from the cache) without a working worker, before the first render, in safe
+// mode, or for a state the worker failed on.
+function requestWorkerRender() {
+  const client = plannerWorker.client;
+  if (!client || client.broken || !coalesceRenders || calculationsPaused) return false;
+  const state = capturePlannerState();
+  if (cachedPlanner.peek(state) !== undefined) {
+    plannerWorker.buildSwitch = false;
+    if (plannerWorker.key !== null) { client.cancel(); plannerWorker.key = null; setStatsCalculating(false); if (plannerEditQueue.size) setTimeout(runPlannerQueue, 0); }
+    return false;
+  }
+  const keys = cachedPlanner.keysOf(state);
+  if (plannerWorker.syncKeys.has(keys.key)) return false;
+  if (plannerWorker.key !== keys.key) {
+    if (client.request(state, keys) === null) return false;
+    plannerWorker.key = keys.key;
+    setStatsCalculating(true, { content: plannerWorker.buildSwitch });
+    plannerWorker.buildSwitch = false;
+  }
+  return true;
+}
+// The sidebar while a calculation newer than the shown figures runs: the figures dim at once, the "Calculating…" chip shows after 150 ms
+// from the first post (none on a light build). Classes on the sidebar root, so the sidebar's own re-renders keep them.
+// The content area's chip: a pill on main's top edge at its right, placed when it shows (a build switch from the Builds page returns to a build
+// tab first, which moves main).
+function showContentChip() {
+  const main = document.querySelector("main.is-calculating-build"), chip = main?.querySelector(":scope > .calc-chip-content");
+  if (!chip) return;
+  main.classList.add("calc-chip-on");
+  const box = main.getBoundingClientRect();
+  // On main's top edge, half in the gap above it (as the phone card's chip sits on the card's edge), so it covers no control.
+  chip.style.top = `${Math.max(toPagePx(box.top) - chip.offsetHeight / 2, 0)}px`; // offsetHeight is in page px already
+  chip.style.right = `${toPagePx(Math.max(0, window.innerWidth - box.right) + 12)}px`;
+}
+// After an import or a build switch (applyPlannerState) the old build's tabs stay until the result arrives: the whole content area (main)
+// dims too and shows its own chip (coordinator decision 2026-12-15).
+function setStatsCalculating(on, { content = false } = {}) {
+  const card = document.getElementById("stats-sidebar"), main = document.querySelector("main");
+  if (!on) { clearTimeout(plannerWorker.chipTimer); plannerWorker.chipTimer = null; }
+  if (on) {
+    if (content && main) { main.classList.add("is-calculating-build"); main.setAttribute("aria-busy", "true"); main.querySelector(":scope > .calc-chip-content")?.remove(); main.insertAdjacentHTML("afterbegin", `<span class="calc-chip calc-chip-content" aria-hidden="true"><i class="calc-chip-spinner"></i>${t("Calculating…")}</span>`); }
+    if (card?.classList.contains("is-calculating")) { if (content && card.classList.contains("calc-chip-on")) showContentChip(); return; }
+    card?.classList.add("is-calculating"); card?.setAttribute("aria-busy", "true");
+    plannerWorker.chipTimer = setTimeout(() => { plannerWorker.chipTimer = null; document.getElementById("stats-sidebar")?.classList.add("calc-chip-on"); showContentChip(); }, 150);
+  } else {
+    card?.classList.remove("is-calculating", "calc-chip-on"); card?.removeAttribute("aria-busy");
+    if (main?.classList.contains("is-calculating-build")) { main.classList.remove("is-calculating-build", "calc-chip-on"); main.removeAttribute("aria-busy"); }
+  }
+}
 // Coalesced recalculation (planner performance 2026-11-08). An edit schedules one render task (persistPlannerState); a view render
 // that would have to calculate (no render pass running, no kept result for the current state) is deferred to that task instead of
 // calculating inside the handler, so k quick edits cost one calculation on the latest state, and edits queued during a long
@@ -713,6 +858,8 @@ let flushingDeferredRenders = false;
 const deferredRenders = new Map();
 function scheduleCandidateRender() {
   pendingCandidateRender = true;
+  // The planner worker takes it: the views render when its result arrives (requestWorkerRender).
+  if (requestWorkerRender()) return;
   if (candidateRenderTimer !== null) return;
   const run = () => {
     candidateRenderTimer = null;
@@ -846,6 +993,7 @@ function emptyPlannerState(){
 function applyPlannerState(next) {
   upgradeExistingCorrodedItems(next);
   plannerState = next;
+  if (plannerWorker.client) plannerWorker.buildSwitch = true; // the next calculation is a new build's: the content area dims too
   activeTalentSlot=0;
   activeTalentPanel=next.talents?.selectedTrees?.[0] || "Goddess of Deception";
   disabledEquipmentSlots.clear(); next.disabledEquipmentSlots.forEach((value) => disabledEquipmentSlots.add(value));
@@ -1231,7 +1379,9 @@ function closeSidebarSkillList({ focus = true } = {}) {
 // Skill slot); the Active skills board is shown if the Auras board was (user request 2026-10-30). Enter / Space reach it as a click.
 function openSidebarMainSkillSelector() {
   if (activeSkillBoardTab !== "skills") { activeSkillBoardTab = "skills"; document.querySelectorAll("[data-skill-board-tab]").forEach((button) => button.classList.toggle("active", button.dataset.skillBoardTab === "skills")); renderSkills(); }
-  openCatalogSelector("skill", 0, null);
+  // Class c, as a board socket's picker (the click listener's data-open-catalog): it opens on the current board.
+  const open = () => openCatalogSelector("skill", 0, null);
+  deferWhileCalculating(open) || open();
 }
 function pickSidebarSkill(value) {
   if (!value) return;
@@ -1341,6 +1491,8 @@ function renderCandidateViews() {
   renderCandidateViewsNow();
 }
 function renderCandidateViewsNow() {
+  // A state with no kept result goes to the planner worker; its result renders the views (requestWorkerRender).
+  if (requestWorkerRender()) { pendingCandidateRender = true; return; }
   renderPassNames = new Set();
   try { renderCandidateViewsOnce(); flushDeferredRenders(); }
   finally { renderPassNames = null; }
@@ -1350,6 +1502,7 @@ function renderCandidateViewsOnce() {
   pendingCandidateRender = false;
   try {
     renderPassPlanner = cachedPlanner(capturePlannerState());
+    shownPlanner = renderPassPlanner;
     render();
     renderStatsSidebar();
     if (focusedViews.has(activeWorkspaceView)) {
@@ -1591,10 +1744,12 @@ async function copyBuildCode() {
 $("#export-tob1").addEventListener("click", copyTob1Code);
 async function copyTob1Code() {
   persistPlannerState();
+  // Class c: the export reads the current state's planner; while the worker calculates it waits for the result (taken when it is kept).
+  const { state, planner } = await new Promise((resolve) => { const take = () => resolve({ state: plannerState, planner: currentPlanner() }); deferWhileCalculating(take) || take(); });
   let code;
   try {
     const idMap = await loadGameIdMap().catch(() => null);
-    ({ code } = await exportTob1Code(plannerState, currentPlanner(), { idMap }));
+    ({ code } = await exportTob1Code(state, planner, { idMap }));
   } catch { showToast("The Torch of Building code could not be made"); return; }
   try { await navigator.clipboard.writeText(code); showToast("Torch of Building code copied to clipboard"); }
   catch { showToast("Clipboard access was unavailable"); }
@@ -1862,7 +2017,9 @@ function talentDisplayNodes(panel = currentTalentPanel()) {
   const coordinate=plannerState.talents.installedPrismNodes?.[panel.name];
   // Thea's Prophecy of Revelation (design decided 2026-11-03): on the 4th selected tree, while the trait is active (the planner's own
   // flag), a replaced node shows its replacement's text in the tree and tooltip; its captured effect map is the original's, so it goes.
-  let prophecy=false; try { prophecy=Boolean(currentPlanner()?.prophecyOfRevelation); } catch { prophecy=false; }
+  // The planner sets the flag only for Thea – Wisdom of The Gods (src/planner.js), so no other hero reads the planner here: a talent click
+  // while the planner worker calculates the previous edit does not calculate on the main thread (src/planner-worker-client.js).
+  let prophecy=false; if(plannerState.hero?.selectedHeroId==="thea-wisdom-of-the-gods") try { prophecy=Boolean(currentPlanner()?.prophecyOfRevelation); } catch { prophecy=false; }
   const replaced=withProphecyReplacements(nodes,panel.name,(plannerState.talents.selectedTrees||[]).indexOf(panel.name),prophecy).map((node)=>{ if(!node.prophecyOfRevelation)return node; const { effects:_effects, effectsPerRank:_perRank, ...rest }=node; return rest; });
   return prismTalentNodes(replaced,prism,coordinate);
 }
@@ -2930,8 +3087,8 @@ const titleCase = (value) => value.replace(/([A-Z])/g, " $1").replace(/^./, (cha
 // A two-handed weapon in Weapon 1 blocks Weapon 2 (user request 2026-11-22; in game the slot shows the main weapon greyed under a
 // "no" circle). The blocked tile carries no data-equipment-slot, so no click, picker, drag or drop handler reaches it; a Weapon 2 item a
 // saved build still holds stays stored (the calculation leaves it out, src/planner.js) and a right-click on the tile unequips it.
-function offHandBlock(){ return twoHandedOffHandBlock(currentEquipmentImpact().allItems, disabledEquipmentSlots); }
-function activeMainHandItem(){ return disabledEquipmentSlots.has("mainHand")?null:currentEquipmentImpact().allItems.find((entry)=>entry.slot==="mainHand")||null; }
+function offHandBlock(){ return twoHandedOffHandBlock(editEquipmentItems(), disabledEquipmentSlots); }
+function activeMainHandItem(){ return disabledEquipmentSlots.has("mainHand")?null:editEquipmentItems().find((entry)=>entry.slot==="mainHand")||null; }
 function blockedOffHandTitle(block){ return `Blocked: ${block.mainHand.name} is two-handed${block.stored?`\n${block.stored.name} kept in Weapon 2 but not counted: Weapon 1 is two-handed (right-click to unequip it)`:""}`; }
 const BLOCKED_SLOT_GLYPH = '<svg class="two-handed-blocked-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><line x1="5.6" y1="18.4" x2="18.4" y2="5.6" stroke="currentColor" stroke-width="2"/></svg>';
 function blockedOffHandIcon(block){ return `<img src="${gearIcon(block.mainHand)}" alt="">${BLOCKED_SLOT_GLYPH}`; }
@@ -2959,7 +3116,7 @@ function renderEquipment() {
 
 function compatibleEquipmentSlot(item){
   if(item.slot==="leftRing"){
-    const equipped=currentEquipmentImpact().allItems.filter((entry)=>!disabledEquipmentSlots.has(entry.slot)), occupied=(slot)=>equipped.some((entry)=>entry.slot===slot);
+    const equipped=editEquipmentItems().filter((entry)=>!disabledEquipmentSlots.has(entry.slot)), occupied=(slot)=>equipped.some((entry)=>entry.slot===slot);
     if(selectedEquipmentSlot==="rightRing")return "rightRing";
     if(selectedEquipmentSlot==="leftRing"&&!occupied("leftRing"))return "leftRing";
     if(occupied("leftRing")&&!occupied("rightRing"))return "rightRing";
@@ -3059,12 +3216,12 @@ function renderInventoryItemDialog(){
   }
   if(!inventoryItemEditing) $("#inventory-item-dialog footer").hidden=true;
 }
-function equippedSlotForInventoryItem(item){ const overrideSlot=Object.entries(plannerState.equipmentOverrides||{}).find(([slot,override])=>override.sourceInventoryId===item?.id&&!disabledEquipmentSlots.has(slot))?.[0]; if(overrideSlot)return overrideSlot; if(item?.id?.startsWith("captured-"))return currentEquipmentImpact().allItems.find((entry)=>!disabledEquipmentSlots.has(entry.slot)&&entry.name===item.name&&entry.slot===item.slot)?.slot||null; return null; }
+function equippedSlotForInventoryItem(item){ const overrideSlot=Object.entries(plannerState.equipmentOverrides||{}).find(([slot,override])=>override.sourceInventoryId===item?.id&&!disabledEquipmentSlots.has(slot))?.[0]; if(overrideSlot)return overrideSlot; if(item?.id?.startsWith("captured-"))return editEquipmentItems().find((entry)=>!disabledEquipmentSlots.has(entry.slot)&&entry.name===item.name&&entry.slot===item.slot)?.slot||null; return null; }
 function isItemEquipped(item){
   const overrideSlot=equippedSlotForInventoryItem(item);
   if(overrideSlot) return true;
   if(item?.id&&!item.id.startsWith("captured-"))return false;
-  return currentEquipmentImpact().allItems.some((entry)=>!disabledEquipmentSlots.has(entry.slot)&&entry.name===item.name&&entry.slot===item.slot);
+  return editEquipmentItems().some((entry)=>!disabledEquipmentSlots.has(entry.slot)&&entry.name===item.name&&entry.slot===item.slot);
 }
 const capturedGearIcons={
   "Long Night Sorcerer's Robe - Priceless":"./src/assets/tli/gear/base-Long_Night_Sorcerers_Robe.webp",
@@ -4485,7 +4642,7 @@ function renderSkills() {
     const key = supportStateKey(setupStateKey(selected), support.name);
     const catalog=refdataSupportCatalogSs13.find((entry)=>entry.name===support.name);
     const display=catalog?supportDisplaySs13(catalog,support.effectiveLevel||support.level):null;
-    return `<article class="support-card ${support.enabled ? "" : "disabled"}${support.incompatible ? " incompatible" : ""}"><div><span>${index + 1}</span><label>Level <input type="number" min="1" max="40" data-support-level="${escapeHtml(key)}" value="${support.level}">${support.addedLevels ? `<small>${skillLevelLabel(support)}</small>` : ""}</label></div><div class="support-title">${artwork(tliArt.supports[support.name], support.name, "support-art")}<h3>${gameName("support",support.name)}</h3></div>${support.manaCostMultiplierPercent !== 100 ? `<p class="support-cost">${support.manaCostMultiplierPercent}% mana multiplier</p>` : ""}<ul>${(display?.effects||support.displayEffects||support.effects).map((effect) => `<li>${gameLineHtml("support",effect)}</li>`).join("")}${(support.specialConfig?supportTierDisplayLines(support.name,support.specialConfig)||[]:[]).map((line) => `<li class="support-tier-item">${supportTierLineHtml(line,(text)=>gameLineHtml("support",text))}</li>`).join("")}</ul><label class="support-toggle"><span title="${escapeHtml(supportCoverageText)}">${support.custom && !support.incompatible ? "Custom effect: audit only" : escapeHtml(supportCoverageText)}${calibrated ? "; capture comparison below" : ""}</span><input type="checkbox" data-support-enabled="${escapeHtml(support.name)}" data-support-setup="${selected.name}" ${(support.incompatible ? support.savedEnabled !== false : support.enabled) ? "checked" : ""}${support.incompatible ? ` disabled title="${escapeHtml(supportCoverageText)}"` : ""}></label>${support.custom ? `<button class="remove-custom-support" type="button" data-remove-support="${escapeHtml(support.name)}" data-support-setup="${selected.name}">${t("Remove custom support")}</button>` : ""}</article>`;
+    return `<article class="support-card ${support.enabled ? "" : "disabled"}${support.incompatible ? " incompatible" : ""}"><div><span>${index + 1}</span><label>Level <input type="number" min="1" max="40" data-support-level="${escapeHtml(key)}" value="${support.level}">${support.addedLevels ? `<small>${skillLevelLabel(support)}</small>` : ""}</label></div><div class="support-title">${artwork(tliArt.supports[support.name], support.name, "support-art")}<h3>${gameName("support",support.name)}</h3></div>${support.manaCostMultiplierPercent !== 100 ? `<p class="support-cost">${support.manaCostMultiplierPercent}% mana multiplier</p>` : ""}<ul>${(display?.effects||support.displayEffects||support.effects).map((effect) => `<li>${gameLineHtml("support",effect)}</li>`).join("")}${(support.specialConfig?supportTierDisplayLines(support.name,support.specialConfig)||[]:[]).map((line) => `<li class="support-tier-item">${supportTierLineHtml(line,(text)=>gameLineHtml("support",text))}</li>`).join("")}</ul><label class="support-toggle"><span title="${escapeHtml(supportCoverageText)}">${support.custom && !support.incompatible ? "Custom effect: audit only" : escapeHtml(supportCoverageText)}${calibrated ? "; capture comparison below" : ""}</span><input type="checkbox" data-support-enabled="${escapeHtml(support.name)}" data-support-setup="${escapeHtml(setupStateKey(selected))}" ${(support.incompatible ? support.savedEnabled !== false : support.enabled) ? "checked" : ""}${support.incompatible ? ` disabled title="${escapeHtml(supportCoverageText)}"` : ""}></label>${support.custom ? `<button class="remove-custom-support" type="button" data-remove-support="${escapeHtml(support.name)}" data-support-setup="${escapeHtml(setupStateKey(selected))}">${t("Remove custom support")}</button>` : ""}</article>`;
   }).join("") : `<p class="muted">${t("No linked supports captured.")}</p>`}<article class="support-card add-support-card"><h3>${t("Add custom support")}</h3><label><span>${t("Name")}</span><input type="text" data-custom-support-name placeholder="${t("Support name")}"></label><label><span>${t("Level")}</span><input type="number" min="1" max="40" value="20" data-custom-support-level></label><label><span>${t("Mana multiplier %")}</span><input type="number" min="1" value="100" data-custom-support-mana></label><label><span>${t("Effects")}</span><textarea rows="4" data-custom-support-effects placeholder="${t("One effect per line")}"></textarea></label><button class="button" type="button" data-add-support="${selected.name}" ${selected.enabledSupportSlots >= 5 ? "disabled" : ""}>${t("Add support")}</button><small>${t("Custom text is preserved in the share code; Energy is calculated immediately.")}</small></article>`;
   const prediction = currentPlanner().townSupportPrediction;
   const disabled = selected.supports.filter((support) => !support.enabled && !support.custom);
@@ -4771,7 +4928,10 @@ function renderCharacter() {
   const equipment = planner.equipment;
   const talentSlate = planner.talentSlate;
   const pact = planner.pact;
-  const theoretical = damagePathPlanner(capturePlannerState(), planner, damagePathPlannerCache).theoretical;
+  // The calculation reads the removed Target Fire Resistance field at its default 30% (withRemovedCombatDefaults, src/planner.js), so the
+  // Damage path's pass is the build's own: a saved build that still stores another value no longer runs a second calculation here.
+  const damageState = capturePlannerState();
+  const theoretical = damagePathPlanner({ ...damageState, combat: withRemovedCombatDefaults(damageState.combat) }, planner, damagePathPlannerCache).theoretical;
   // Energy never switches a setup off (user decision 2026-10-21): the setups past the budget or with an unknown cost are counted
   // and listed as warnings.
   const inactive = activation.allocation.allocations.filter((entry) => entry.status !== "active" && entry.status !== "disabled");
@@ -4846,8 +5006,12 @@ function currentBuildCode() {
 }
 function reportCalculation() {
   persistPlannerState();
-  const context = calculationReportContext(currentPlanner(), selectedStatSheetSkill);
-  feedbackDialog.open("calculation", { ...context, version: APP_VERSION, platform: platformName(window), buildCode: currentBuildCode() });
+  // Class c: the report pairs the build code with its figures, so while the worker calculates it opens once the current result is kept.
+  const open = () => {
+    const context = calculationReportContext(currentPlanner(), selectedStatSheetSkill);
+    feedbackDialog.open("calculation", { ...context, version: APP_VERSION, platform: platformName(window), buildCode: currentBuildCode() });
+  };
+  deferWhileCalculating(open) || open();
 }
 for (const view of ["#stat-sheet", "#damage-path"]) $(view).addEventListener("click", (event) => {
   if (event.target.closest("[data-report-calculation]")) reportCalculation();
@@ -5903,6 +6067,13 @@ document.addEventListener("input", (event) => {
 });
 
 function changeTalentRank(coordinate, delta, max=false) {
+  // Class c for Thea only: her tree's nodes read the planner's Prophecy of Revelation flag (talentDisplayNodes); while the worker calculates,
+  // the click waits for the current result and applies if the same tree is still open.
+  if (plannerState.hero?.selectedHeroId === "thea-wisdom-of-the-gods" && plannerCalculating()) {
+    const panelName = currentTalentPanel()?.name;
+    deferWhileCalculating(() => { if (currentTalentPanel()?.name === panelName) changeTalentRank(coordinate, delta, max); });
+    return;
+  }
   const panel = currentTalentPanel();
   const displayNodes=talentDisplayNodes(panel);
   const node = displayNodes.find((item) => item.coordinate.join(",") === coordinate);
@@ -5935,6 +6106,32 @@ function clearTalentTreeState(name) {
   for (const key of Object.keys(plannerState.talents.coreSelections)) if (key.startsWith(name + ":")) delete plannerState.talents.coreSelections[key];
 }
 
+// A right-click on a board socket: remove its skill (or its support) from the board. `tab` is the board tab the click was on: a removal that
+// waited for a calculation (class c) does nothing if the board tab changed meanwhile.
+function removeBoardSkill(row, tab, event = null) {
+  if (tab !== activeSkillBoardTab) return;
+  const board = selectorBoardSetups(); const setup = board[row];
+  if (!setup) return;
+  event?.preventDefault();
+  plannerState.skills.boardSlots=assignSkillBoardSlot(plannerState.skills.boardSlots,activeSkillBoardTab,board,row,"");
+  const setupKey=setupStateKey(setup), customIndex = plannerState.skills.customSetups.findIndex((item) => (item.instanceId||item.name) === setupKey);
+  if (customIndex >= 0) plannerState.skills.customSetups.splice(customIndex, 1); else plannerState.skills.setupEnabled[setupKey] = false;
+  delete plannerState.skills.customSupports[setupKey]; delete plannerState.skills.supportOrder[setupKey]; delete plannerState.skills.skillLevels[setupKey];
+  persistPlannerState(); renderCandidateViews(); showToast(t("{name} removed", { name: toastText(setup.name) }));
+}
+function removeBoardSupport(row, slot, tab, event = null) {
+  if (tab !== activeSkillBoardTab) return;
+  const board = selectorBoardSetups(true); const setup = board[row];
+  if (!setup) return;
+  const setupKey=setupStateKey(setup), order = [...(plannerState.skills.supportOrder[setupKey] || userInstalledSupports(setup).map((support) => support.name))];
+  const name = order[slot]; const support = setup.supports.find((item) => item.enabled && item.name === name);
+  if (!support) return;
+  event?.preventDefault();
+  if (support.custom) plannerState.skills.customSupports[setupKey] = (plannerState.skills.customSupports[setupKey] || []).filter((item) => item.name !== support.name);
+  else plannerState.skills.supportEnabled[supportStateKey(setupKey, support.name)] = false;
+  while (order.length < 5) order.push(""); order[slot] = ""; plannerState.skills.supportOrder[setupKey] = order.slice(0, 5);
+  persistPlannerState(); renderCandidateViews(); showToast(t("{name} removed", { name: toastText(support.name) }));
+}
 document.addEventListener("contextmenu", (event) => {
   if(kismetDrag?.moved){event.preventDefault();kismetDrag.duplicate=true;suppressKismetContextMenu=true;kismetDrag.ghost?.classList.add("copying");kismetDrag.element.classList.remove("kismet-drag-source");return;}
   if(suppressKismetContextMenu){event.preventDefault();return;}
@@ -6069,29 +6266,19 @@ document.addEventListener("contextmenu", (event) => {
   if (inventoryItem) {
     event.preventDefault(); equipInventoryItem(inventoryItems().find((item)=>item.id===inventoryItem.dataset.equipInventory)); return;
   }
+  // Class c: the board's rows and a row's supports come from the planner (its activation.setups), so while the worker calculates the
+  // removal waits for the current state's result (the native menu stays closed).
   const skillSocket = event.target.closest('[data-open-catalog="skill"]');
   if (skillSocket) {
-    const board = selectorBoardSetups(); const setup = board[Number(skillSocket.dataset.selectorRow)];
-    if (!setup) return;
-    event.preventDefault();
-    plannerState.skills.boardSlots=assignSkillBoardSlot(plannerState.skills.boardSlots,activeSkillBoardTab,board,Number(skillSocket.dataset.selectorRow),"");
-    const setupKey=setupStateKey(setup), customIndex = plannerState.skills.customSetups.findIndex((item) => (item.instanceId||item.name) === setupKey);
-    if (customIndex >= 0) plannerState.skills.customSetups.splice(customIndex, 1); else plannerState.skills.setupEnabled[setupKey] = false;
-    delete plannerState.skills.customSupports[setupKey]; delete plannerState.skills.supportOrder[setupKey]; delete plannerState.skills.skillLevels[setupKey];
-    persistPlannerState(); renderCandidateViews(); showToast(t("{name} removed", { name: toastText(setup.name) })); return;
+    const row = Number(skillSocket.dataset.selectorRow), tab = activeSkillBoardTab;
+    if (plannerCalculating()) { event.preventDefault(); deferWhileCalculating(() => removeBoardSkill(row, tab)); return; }
+    removeBoardSkill(row, tab, event); return;
   }
   const supportSocket = event.target.closest('[data-open-catalog="support"]');
   if (supportSocket) {
-    const board = selectorBoardSetups(true); const setup = board[Number(supportSocket.dataset.selectorRow)]; const slot = Number(supportSocket.dataset.selectorSupportSlot);
-    if (!setup) return;
-    const setupKey=setupStateKey(setup), order = [...(plannerState.skills.supportOrder[setupKey] || userInstalledSupports(setup).map((support) => support.name))];
-    const name = order[slot]; const support = setup.supports.find((item) => item.enabled && item.name === name);
-    if (!support) return;
-    event.preventDefault();
-    if (support.custom) plannerState.skills.customSupports[setupKey] = (plannerState.skills.customSupports[setupKey] || []).filter((item) => item.name !== support.name);
-    else plannerState.skills.supportEnabled[supportStateKey(setupKey, support.name)] = false;
-    while (order.length < 5) order.push(""); order[slot] = ""; plannerState.skills.supportOrder[setupKey] = order.slice(0, 5);
-    persistPlannerState(); renderCandidateViews(); showToast(t("{name} removed", { name: toastText(support.name) })); return;
+    const row = Number(supportSocket.dataset.selectorRow), slot = Number(supportSocket.dataset.selectorSupportSlot), tab = activeSkillBoardTab;
+    if (plannerCalculating()) { event.preventDefault(); deferWhileCalculating(() => removeBoardSupport(row, slot, tab)); return; }
+    removeBoardSupport(row, slot, tab, event); return;
   }
   const slate = event.target.closest("[data-slate-id]");
   if (slate && (equippedSlateIds.has(slate.dataset.slateId) || parkedSlates[slate.dataset.slateId])) {
@@ -6433,7 +6620,7 @@ document.addEventListener("click", (event) => {
   const equipmentButton = event.target.closest("[data-equipment-slot]");
   if (equipmentButton) {
     selectedEquipmentSlot=equipmentButton.dataset.equipmentSlot;
-    const equippedItem=currentEquipmentImpact().allItems.find((entry)=>entry.slot===selectedEquipmentSlot);
+    const equippedItem=editEquipmentItems().find((entry)=>entry.slot===selectedEquipmentSlot);
     if(equippedItem&&!disabledEquipmentSlots.has(selectedEquipmentSlot)){
       const sourceId=plannerState.equipmentOverrides?.[selectedEquipmentSlot]?.sourceInventoryId;
       const inventoryItem=inventoryItems().find((entry)=>entry.id===sourceId)||inventoryItems().find((entry)=>entry.slot===selectedEquipmentSlot&&entry.name===equippedItem.name);
@@ -6617,16 +6804,30 @@ document.addEventListener("click", (event) => {
     selectedSkillIndex = 0; persistPlannerState(); renderCandidateViews(); showToast(t("{name} removed", { name: toastText(name) }));
   }
   if (event.target.closest("[data-reset-skills]")) {
-    for (const setup of currentEditedSetups()) plannerState.skills.setupEnabled[setupStateKey(setup)] = false;
-    plannerState.skills.customSetups = []; plannerState.skills.customSupports = {}; plannerState.skills.supportOrder = {}; plannerState.skills.skillLevels = {}; plannerState.skills.supportLevels = {}; plannerState.skills.specialSupportConfigs = {}; plannerState.skills.supportEnabled = {}; plannerState.skills.setupOrder = null; plannerState.skills.boardSlots = {skills:[],auras:[]}; delete plannerState.skills.moduleProtocols;
-    selectedSkillIndex = 0; persistPlannerState(); renderCandidateViews(); showToast("Skills reset to empty");
+    // Class c: every planner setup (granted ones included) is switched off by its key.
+    const resetSkills = () => {
+      for (const setup of currentEditedSetups()) plannerState.skills.setupEnabled[setupStateKey(setup)] = false;
+      plannerState.skills.customSetups = []; plannerState.skills.customSupports = {}; plannerState.skills.supportOrder = {}; plannerState.skills.skillLevels = {}; plannerState.skills.supportLevels = {}; plannerState.skills.specialSupportConfigs = {}; plannerState.skills.supportEnabled = {}; plannerState.skills.setupOrder = null; plannerState.skills.boardSlots = {skills:[],auras:[]}; delete plannerState.skills.moduleProtocols;
+      selectedSkillIndex = 0; persistPlannerState(); renderCandidateViews(); showToast("Skills reset to empty");
+    };
+    deferWhileCalculating(resetSkills) || resetSkills();
   }
   const openCatalogButton = event.target.closest("[data-open-catalog]");
-  if (openCatalogButton) openCatalogSelector(openCatalogButton.dataset.openCatalog, Number(openCatalogButton.dataset.selectorRow || 0), openCatalogButton.dataset.selectorSupportSlot === undefined ? null : Number(openCatalogButton.dataset.selectorSupportSlot));
+  if (openCatalogButton) {
+    // Class c: the picker's target is a board row (the planner's setups); while the worker calculates it opens once the result is kept, so
+    // the picker and its confirm read the current board (the page behind the modal picker takes no edit meanwhile).
+    const kind = openCatalogButton.dataset.openCatalog, row = Number(openCatalogButton.dataset.selectorRow || 0), slot = openCatalogButton.dataset.selectorSupportSlot === undefined ? null : Number(openCatalogButton.dataset.selectorSupportSlot);
+    const open = () => openCatalogSelector(kind, row, slot);
+    deferWhileCalculating(open) || open();
+  }
   if (event.target.closest("[data-close-skill-selector]")) $("#skill-selector").close();
   if (event.target.closest("[data-clear-skill-search]")) { selectorQuery = ""; $("#skill-selector-search").value = ""; renderSkillSelector(); $("#skill-selector-search").focus(); }
   if (selectorKind === "follower-skill") { const choice=event.target.closest("[data-selector-choice]"); if(choice){ selectorChoiceIndex=Number(choice.dataset.selectorChoice); renderSkillSelector(); return; } if(event.target.closest("[data-clear-skill-slot]")){ $("#skill-selector").close(); commitFollower(setFollowerSkill(plannerState,followerSelectorSlot,null),"Skill slot cleared"); return; } const confirmFollower=event.target.closest("[data-confirm-skill-selector]"); if(confirmFollower&&!confirmFollower.disabled){ const entry=followerSelectorEntries(plannerState,followerSelectorSlot)[selectorChoiceIndex]; if(entry){ const draft=followerSelectorDraft?.name===entry.name?followerSelectorDraft:followerSkillDraft(plannerState,followerSelectorSlot,entry.name); followerSelectorDraft=null; $("#skill-selector").close(); commitFollower(applyFollowerSkillDraft(plannerState,followerSelectorSlot,draft),`${toastText(entry.name)} equipped`); } return; } }
-  if (event.target.closest("[data-clear-skill-slot]")) {
+  const clearSkillSlot = event.target.closest("[data-clear-skill-slot]");
+  // The picker opens on a current result (data-open-catalog waits for it) and is modal, so no calculation runs under it; a click that
+  // still finds one (class c) is replayed once the result is kept.
+  if (clearSkillSlot && deferWhileCalculating(() => { if (clearSkillSlot.isConnected) clearSkillSlot.click(); })) return;
+  if (clearSkillSlot) {
     const selected = selectorTargetSetup();
     if(selectorKind==="hero-support"){
       delete plannerState.hero.heroTraitSupports[activeHeroTraitSupportId];
@@ -6664,6 +6865,7 @@ document.addEventListener("click", (event) => {
   const selectorLevelStep = event.target.closest("[data-selector-level-step]");
   if (selectorLevelStep) { selectorLevel = Math.max(1, Math.min(40, selectorLevel + Number(selectorLevelStep.dataset.selectorLevelStep))); renderSkillSelector(); }
   const confirmSelector = event.target.closest("[data-confirm-skill-selector]");
+  if (confirmSelector && !confirmSelector.disabled && deferWhileCalculating(() => { if (confirmSelector.isConnected) confirmSelector.click(); })) return;
   if (confirmSelector && !confirmSelector.disabled) {
     selectorLevel = Math.max(1, Math.min(40, Number($("#skill-selector-detail [data-selector-level]")?.value) || selectorLevel || 20));
     const entry = selectorEntries()[selectorChoiceIndex];
@@ -6698,7 +6900,8 @@ document.addEventListener("click", (event) => {
       }
       plannerState.skills.boardSlots=assignSkillBoardSlot(plannerState.skills.boardSlots,activeSkillBoardTab,board,selectorTargetRow,selectorTargetSetupName);
       storeModuleAffixes(replaced&&replaced.name!==entry.name?setupStateKey(replaced):null,selectorTargetSetupName,entry.name);
-      persistPlannerState(); selectedSkillIndex=currentEditedSetups().findIndex((setup)=>setupStateKey(setup)===selectorTargetSetupName); showToast(t("{name} setup added", { name: toastText(entry.name) }));
+      // The inspector selects the new setup in the new state's planner: while the worker calculates it (class c), after its result renders.
+      persistPlannerState(); { const addedKey=selectorTargetSetupName, select=()=>{ selectedSkillIndex=currentEditedSetups().findIndex((setup)=>setupStateKey(setup)===addedKey); }; if(!deferWhileCalculating(()=>{ select(); renderSkills(); })) select(); } showToast(t("{name} setup added", { name: toastText(entry.name) }));
     } else {
       if (!selected) return;
       const selectedKey=setupStateKey(selected), order=[...(plannerState.skills.supportOrder[selectedKey] || userInstalledSupports(selected).map((support)=>support.name))]; while(order.length<5) order.push("");
@@ -6738,10 +6941,15 @@ document.addEventListener("click", (event) => {
   }
   const priorityButton = event.target.closest("[data-skill-priority]");
   if (priorityButton) {
-    const order = currentEditedSetups().map((setup) => setup.name);
-    const index = order.indexOf(priorityButton.dataset.skillName);
-    const target = priorityButton.dataset.skillPriority === "up" ? index - 1 : index + 1;
-    if (target >= 0 && target < order.length) { [order[index],order[target]] = [order[target],order[index]]; plannerState.skills.setupOrder = order; selectedSkillIndex = target; persistPlannerState(); renderSkills(); renderCharacter(); renderConfiguration(); }
+    // Class c: the order is the planner's setups.
+    const skillName = priorityButton.dataset.skillName, direction = priorityButton.dataset.skillPriority;
+    const move = () => {
+      const order = currentEditedSetups().map((setup) => setup.name);
+      const index = order.indexOf(skillName);
+      const target = direction === "up" ? index - 1 : index + 1;
+      if (target >= 0 && target < order.length) { [order[index],order[target]] = [order[target],order[index]]; plannerState.skills.setupOrder = order; selectedSkillIndex = target; persistPlannerState(); renderSkills(); renderCharacter(); renderConfiguration(); }
+    };
+    deferWhileCalculating(move) || move();
   }
   const addSupportButton = event.target.closest("[data-add-support]");
   if (addSupportButton) {
@@ -6751,9 +6959,14 @@ document.addEventListener("click", (event) => {
     const name = panel.querySelector("[data-custom-support-name]").value.trim();
     if (!name) { showToast("Enter a support name"); }
     else {
-      const supports = plannerState.skills.customSupports[setupName] || [];
-      if (currentEditedSetups().find((setup) => setup.name === setupName).supports.some((support) => support.name === name)) showToast("That support name is already linked");
-      else { supports.push({ name, level: Number(panel.querySelector("[data-custom-support-level]").value), manaCostMultiplierPercent: Number(panel.querySelector("[data-custom-support-mana]").value), effects: panel.querySelector("[data-custom-support-effects]").value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean), custom: true }); plannerState.skills.customSupports[setupName] = supports; persistPlannerState(); renderSkills(); renderCharacter(); showToast(t("{name} added", { name: toastText(name) })); }
+      // Class c: the duplicate check reads the setup's supports from the planner; the form's values are read now (a result's render rebuilds it).
+      const entry = { name, level: Number(panel.querySelector("[data-custom-support-level]").value), manaCostMultiplierPercent: Number(panel.querySelector("[data-custom-support-mana]").value), effects: panel.querySelector("[data-custom-support-effects]").value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean), custom: true };
+      const addSupport = () => {
+        const supports = plannerState.skills.customSupports[setupName] || [];
+        if (currentEditedSetups().find((setup) => setup.name === setupName)?.supports.some((support) => support.name === name)) showToast("That support name is already linked");
+        else { supports.push(entry); plannerState.skills.customSupports[setupName] = supports; persistPlannerState(); renderSkills(); renderCharacter(); showToast(t("{name} added", { name: toastText(name) })); }
+      };
+      deferWhileCalculating(addSupport) || addSupport();
     }
   }
   const removeSupportButton = event.target.closest("[data-remove-support]");
@@ -6782,7 +6995,7 @@ document.addEventListener("pointerdown",(event)=>{
   const equippedGear=!touch&&event.target.closest("#equipment-grid .equipment-item:not(.disabled)[data-equipment-slot]");
   if((inventoryGear||equippedGear)&&event.button===0){
     const slot=equippedGear?.dataset.equipmentSlot;
-    const equipped=slot?currentEquipmentImpact().allItems.find((entry)=>entry.slot===slot):null;
+    const equipped=slot?editEquipmentItems().find((entry)=>entry.slot===slot):null;
     const sourceId=slot?plannerState.equipmentOverrides?.[slot]?.sourceInventoryId:inventoryGear?.dataset.equipInventory;
     const item=inventoryItems().find((entry)=>entry.id===sourceId)||(equipped?inventoryItems().find((entry)=>entry.name===equipped.name&&(entry.slot===slot||canDropGearInSlot(entry,slot))):null);
     if(item){
@@ -6982,12 +7195,17 @@ function finishSkillDrag(event,cancelled=false){
     return;
   }
   if (to === drag.from) return;
-  const rows = selectorBoardSetups();
-  plannerState.skills.boardSlots = moveSkillBoardSlot(plannerState.skills.boardSlots, drag.tab, rows, drag.from, to);
-  persistPlannerState();
-  renderCandidateViews();
-  const label = drag.tab === "auras" ? "Auras" : "Active skills";
-  showToast(rows[to] ? `${label} swapped` : `${label} moved`);
+  // Class c: the move reads the board's rows (the planner's setups); while the worker calculates, the drop applies once the result is kept.
+  const apply = () => {
+    if (drag.tab !== activeSkillBoardTab) return;
+    const rows = selectorBoardSetups();
+    plannerState.skills.boardSlots = moveSkillBoardSlot(plannerState.skills.boardSlots, drag.tab, rows, drag.from, to);
+    persistPlannerState();
+    renderCandidateViews();
+    const label = drag.tab === "auras" ? "Auras" : "Active skills";
+    showToast(rows[to] ? `${label} swapped` : `${label} moved`);
+  };
+  deferWhileCalculating(apply) || apply();
 }
 function finishSupportDrag(event,cancelled=false){
   if(!supportDrag||event.pointerId!==supportDrag.pointerId||(!cancelled&&event.pointerType==="mouse"&&event.button!==0))return;
@@ -7001,14 +7219,21 @@ function finishSupportDrag(event,cancelled=false){
   suppressSupportClick=true;setTimeout(()=>{suppressSupportClick=false;},400);
   const target=cancelled?null:document.elementFromPoint(event.clientX,event.clientY)?.closest("#skill-groups .skill-support-socket:not(:disabled)");
   if(!target||drag.tab!==activeSkillBoardTab){showToast("Invalid drop · support returned to its slot");return;}
-  const rows=selectorBoardSetups(true),fromSetup=rows[drag.fromRow],toSetup=rows[Number(target.dataset.selectorRow)];
-  if(!fromSetup||!toSetup||setupStateKey(fromSetup)!==drag.setupKey){showToast("The skill board changed during the drag");return;}
-  const result=transferSupportSlot(plannerState.skills,fromSetup,drag.fromSlot,toSetup,Number(target.dataset.selectorSupportSlot),{duplicate:drag.duplicate});
-  if(result.error){showToast(result.error);return;}
-  if(result.action==="unchanged")return;
-  plannerState.skills=result.skills;
-  persistPlannerState();renderCandidateViews();
-  showToast(`${drag.duplicate?"Support duplicated":result.action==="swapped"?"Supports swapped":"Support moved"} to ${toastText(toSetup.name)}`);
+  // Class c: both rows and their supports are the planner's; while the worker calculates, the drop applies once the result is kept (the
+  // dragged setup is checked by its key, so a board that changed meanwhile refuses it as during a drag).
+  const toRow=Number(target.dataset.selectorRow),toSlot=Number(target.dataset.selectorSupportSlot);
+  const apply=()=>{
+    if(drag.tab!==activeSkillBoardTab)return;
+    const rows=selectorBoardSetups(true),fromSetup=rows[drag.fromRow],toSetup=rows[toRow];
+    if(!fromSetup||!toSetup||setupStateKey(fromSetup)!==drag.setupKey){showToast("The skill board changed during the drag");return;}
+    const result=transferSupportSlot(plannerState.skills,fromSetup,drag.fromSlot,toSetup,toSlot,{duplicate:drag.duplicate});
+    if(result.error){showToast(result.error);return;}
+    if(result.action==="unchanged")return;
+    plannerState.skills=result.skills;
+    persistPlannerState();renderCandidateViews();
+    showToast(`${drag.duplicate?"Support duplicated":result.action==="swapped"?"Supports swapped":"Support moved"} to ${toastText(toSetup.name)}`);
+  };
+  deferWhileCalculating(apply)||apply();
 }
 function finishSelenaDanceDrag(event,cancelled=false){
   if(!selenaDanceDrag||event.pointerId!==selenaDanceDrag.pointerId)return;
@@ -7105,15 +7330,21 @@ document.addEventListener("click", (event) => {
   if (summary && summary.parentElement.dataset.configSection !== "assumptions") configSectionOpen[summary.parentElement.dataset.configSection] = !summary.parentElement.open;
   const button = event.target.closest("[data-config-choice]");
   if (!button) return;
-  const group = (currentPlanner().assumptions || []).find((item) => item.group === button.dataset.configChoice);
-  const option = group?.compared?.[Number(button.dataset.choiceIndex)];
-  if (!option || option.label === group.chosen) return;
-  const overrides = { ...(plannerState.combat.bestCaseOverrides || {}) };
-  // Every key of the group's options (the Distance group's 10 m option carries a second key), so a pin never keeps another option's key.
-  for (const key of new Set((group.compared || []).flatMap((item) => Object.keys(item.overrides || {})))) { delete overrides[key]; delete plannerState.combat.conditions[key]; }
-  if (option.label !== (group.best ?? group.chosen)) Object.assign(overrides, option.overrides);
-  plannerState.combat.bestCaseOverrides = overrides;
-  persistPlannerState(); renderConfiguration();
+  // Class c: the group's options and its best choice are the planner's (assumptions); while the worker calculates, the pin waits for the
+  // current result (the index is the option's place in the group, as rendered).
+  const groupId = button.dataset.configChoice, choiceIndex = Number(button.dataset.choiceIndex);
+  const pin = () => {
+    const group = (currentPlanner().assumptions || []).find((item) => item.group === groupId);
+    const option = group?.compared?.[choiceIndex];
+    if (!option || option.label === group.chosen) return;
+    const overrides = { ...(plannerState.combat.bestCaseOverrides || {}) };
+    // Every key of the group's options (the Distance group's 10 m option carries a second key), so a pin never keeps another option's key.
+    for (const key of new Set((group.compared || []).flatMap((item) => Object.keys(item.overrides || {})))) { delete overrides[key]; delete plannerState.combat.conditions[key]; }
+    if (option.label !== (group.best ?? group.chosen)) Object.assign(overrides, option.overrides);
+    plannerState.combat.bestCaseOverrides = overrides;
+    persistPlannerState(); renderConfiguration();
+  };
+  deferWhileCalculating(pin) || pin();
 });
 // "Skill use" (src/configuration-panel.js; user decision 2026-11-29): Auto clears the setup's choice, Never stores { mode: "never" }, Every
 // keeps the saved seconds or starts at the Auto cadence (clamped to 0.1–600 s). An empty map is removed, so old codes stay unchanged.
@@ -7233,6 +7464,25 @@ $("#skill-selector")?.addEventListener("keydown", (event) => {
 }, true);
 $("#skill-selector")?.addEventListener("focusin", (event) => { if (event.target instanceof HTMLInputElement && event.target.matches("[data-support-card-value]")) event.target.select(); });
 
+// The Config tab's Automatic switch: back to automatic, or to manual with the planner's automatic conditions as the manual switches.
+function setConditionMode(toAuto) {
+  if (!toAuto) {
+    const active = currentPlanner().conditions;
+    for (const id of automaticCombatConditionIds) plannerState.combat.conditions[id] = active[id] !== false;
+    // Keep the Life / Mana group choices automatic mode made (src/planner.js exclusiveConditionGroups).
+    for (const id of ["lowLifeAssumed", "lowManaAssumed"]) plannerState.combat.conditions[id] = active[id] === true;
+    plannerState.combat.conditions.nearTarget = active.nearTarget !== false;
+    // The Distance group's 10 m alternative (no manual switch of its own: kept as the automatic choice left it).
+    if (active.distantTenMeters === true) plannerState.combat.conditions.distantTenMeters = true; else delete plannerState.combat.conditions.distantTenMeters;
+    // The Config tab's pinned choices (combat.bestCaseOverrides) become the manual switches they selected.
+    plannerState.combat.conditions.blurRecentlyEnded = active.blurRecentlyEnded === true;
+    plannerState.combat.bestCaseOverrides = Object.fromEntries(Object.entries(plannerState.combat.bestCaseOverrides || {}).filter(([id]) => !exclusiveChoiceConditionIds.includes(id)));
+  }
+  // Back to automatic: drop the manual Distance choice so the Distance group compares again (a saved nearTarget applies in both modes).
+  if (toAuto) { delete plannerState.combat.conditions.nearTarget; delete plannerState.combat.conditions.distantTenMeters; }
+  plannerState.combat.conditionMode = toAuto ? "auto" : "manual";
+  persistPlannerState(); renderConfiguration();
+}
 document.addEventListener("change", (event) => {
   // The Config tab's number inputs clamp to their range instead (src/configuration-panel.js clampCombatValue; 2026-11-12).
   if (!event.target.matches("[data-combat-value],[data-projectile-hits],[data-skill-use-seconds]") && event.target.checkValidity && !event.target.checkValidity()) { event.target.reportValidity(); return; }
@@ -7288,22 +7538,9 @@ document.addEventListener("change", (event) => {
     persistPlannerState(); renderSkills();
   }
   if (event.target.matches("[data-auto-combat-conditions]")) {
-    if (!event.target.checked) {
-      const active = currentPlanner().conditions;
-      for (const id of automaticCombatConditionIds) plannerState.combat.conditions[id] = active[id] !== false;
-      // Keep the Life / Mana group choices automatic mode made (src/planner.js exclusiveConditionGroups).
-      for (const id of ["lowLifeAssumed", "lowManaAssumed"]) plannerState.combat.conditions[id] = active[id] === true;
-      plannerState.combat.conditions.nearTarget = active.nearTarget !== false;
-      // The Distance group's 10 m alternative (no manual switch of its own: kept as the automatic choice left it).
-      if (active.distantTenMeters === true) plannerState.combat.conditions.distantTenMeters = true; else delete plannerState.combat.conditions.distantTenMeters;
-      // The Config tab's pinned choices (combat.bestCaseOverrides) become the manual switches they selected.
-      plannerState.combat.conditions.blurRecentlyEnded = active.blurRecentlyEnded === true;
-      plannerState.combat.bestCaseOverrides = Object.fromEntries(Object.entries(plannerState.combat.bestCaseOverrides || {}).filter(([id]) => !exclusiveChoiceConditionIds.includes(id)));
-    }
-    // Back to automatic: drop the manual Distance choice so the Distance group compares again (a saved nearTarget applies in both modes).
-    if (event.target.checked) { delete plannerState.combat.conditions.nearTarget; delete plannerState.combat.conditions.distantTenMeters; }
-    plannerState.combat.conditionMode = event.target.checked ? "auto" : "manual";
-    persistPlannerState(); renderConfiguration();
+    // Class c: switching to manual copies the planner's automatic conditions; while the worker calculates it waits for the current result.
+    const toAuto = event.target.checked;
+    deferWhileCalculating(() => setConditionMode(toAuto)) || setConditionMode(toAuto);
   }
   // Best-case assumption switches (src/planner.js bestCaseAssumptions): stored per build in combat.bestCaseOverrides.
   if (event.target.matches("[data-best-case]")) { plannerState.combat.bestCaseOverrides = { ...(plannerState.combat.bestCaseOverrides || {}), [event.target.dataset.bestCase]: event.target.checked }; bestCaseAssumptionsOpen = true; persistPlannerState(); renderConfiguration(); }
@@ -7834,6 +8071,7 @@ const restoredView=["talents","slates","skills","equipment","pacts","builds","ch
 runGuardedRender(()=>{ const slates=hashOpensSlates(); activateSectionTab(sectionTabFromHash()||readStoredSectionTab()||VIEW_SECTION_TAB[restoredView]||"talents",{scroll:false,remember:false}); if(slates)openSlatesFromHash(); });
 if(restoredView==="slates")activeWorkspaceView="talents";
 coalesceRenders=true;
+startPlannerWorker();
 // The stored scroll is put back in the first frame, which a page in a background tab may get much later: never over the viewer's own
 // doing by then (2026-12-12: it moved the page behind an info sheet that was already open).
 if(restoredWorkspaceLocation&&restoredWorkspaceLocation.view!=="overview"&&Number.isFinite(restoredWorkspaceLocation.scrollY)){

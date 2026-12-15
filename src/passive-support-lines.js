@@ -1,4 +1,5 @@
 import { normalizePercentageText } from "./percentage-text.js";
+import { memoText } from "./text-memo.js";
 
 // Passive (build-wide) wordings of the support families the skill-hit engine already reads from supports
 // (src/support-effects.js: addedAs, conversion, multistrike, projectileQuantity). Gear-pact batch §7.2 / backlog row 6:
@@ -46,7 +47,9 @@ export const PHYSICAL_NO_CONVERSION_LINE = /^Physical Damage can't be converted 
 export const physicalConversionBlocked = (modifierTexts = []) => modifierTexts.some((line) => line?.origin !== "derived" && PHYSICAL_NO_CONVERSION_LINE.test(normalizePercentageText(String(line?.text ?? "")).replace(/\s+/g, " ").trim()));
 
 /** The family entry for one passive line, or null. */
-export function classifyPassiveSupportLine(text) {
+export function classifyPassiveSupportLine(text) { return memoText(classifyPassiveSupportLineUncached, text); }
+// Memoised per text, result frozen (src/text-memo.js).
+function classifyPassiveSupportLineUncached(text) {
   const clean = normalizePercentageText(String(text ?? "")).replace(/\s+/g, " ").trim();
   for (const rule of RULES) {
     const match = clean.match(rule.pattern);

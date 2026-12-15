@@ -8,6 +8,7 @@ import { regainsIn } from "./regain-model.js";
 import { numbedShareAtLeast } from "./numbed-stacks.js";
 import { WORLD_WITHIN_LINE, worldWithinChances } from "./world-within.js";
 import { consumedStacks, consumedRecently, RESOURCE_RECENT_SECONDS } from "./resource-consumption.js";
+import { memoText } from "./text-memo.js";
 // The consume copies behind a "Life consumed recently" reading (src/resource-consumption.js): the Attack copies (record 200000005),
 // Ancestral Hate's Seething Spirit copy (11461973 row 6) and the skill-use copies (539780864); each a share of the same current Life.
 function lifeConsumeSourcesText(model, { detail = false } = {}) {
@@ -782,7 +783,9 @@ const LINE_RULES = [
 ];
 
 /** The body and condition of a conditional passive line, or null when it carries no condition this resolver knows. */
-export function splitCondition(text) {
+export function splitCondition(text) { return memoText(splitConditionUncached, text); }
+// Memoised per text, result frozen (src/text-memo.js).
+function splitConditionUncached(text) {
   const clean = String(text || "").replace(/\s+/g, " ").trim();
   for (const [pattern, build] of LINE_RULES) {
     const match = clean.match(pattern);

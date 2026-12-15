@@ -11,6 +11,7 @@ import { slateTalentLines } from "./nether-king-authority.js";
 import { trueFlameBlessingCycle, TFI_REFILL_TEXT } from "./true-flame-blessing-cycle.js";
 import { BASE_BLESSING_SECONDS, periodicGainStream, refreshLayerStats } from "./blessing-layers.js";
 import { BANQUET_LINE } from "./consumption-procs.js";
+import { memoText } from "./text-memo.js";
 
 export const blessingNames = ["Tenacity", "Focus", "Agility"];
 
@@ -41,7 +42,9 @@ const signed = (text) => Number(String(text).replace(/^\+/, ""));
 // stacked while the "moving" combat condition holds.
 export const movementGainPattern = /when moving|while moving|per [\d.]+ ?m(?:eters?)? (?:you )?move|meters? moved/i;
 
-export function parseBlessingModifier(text) {
+export function parseBlessingModifier(text) { return memoText(parseBlessingModifierUncached, text); }
+// Memoised per text, result frozen (src/text-memo.js).
+function parseBlessingModifierUncached(text) {
   // Legendary rows print "-2 % additional damage per stack of Blessing (multiplies)" with a space before "%" (reference data text);
   // the shared normalizer closes it so the anchored rules below read them (gear uniques round 2, Gauze of Phantom Sin).
   const raw = normalizePercentageText(String(text)).replace(/^\[[^\]]+\]\s*/, "").trim();

@@ -6,6 +6,7 @@ import { effectiveGearModifierTexts } from "./engine.js";
 import { rareBaseForItem, rareBaseByName } from "./rare-base-lookup.js";
 import { legendaryEntryForItem, legendaryGameRecordForItem } from "./legendary-catalog.js";
 import { defaultBaseForItem } from "./data/gear/corrosion-implicits-ss13.js";
+import { memoText } from "./text-memo.js";
 
 // Weapon-damage model for "Deals X% Weapon Attack Damage" skills (the attack batch of
 // research/skill-inventory-2026-10-11.md; first slice in src/attack-hit-profiles.js).
@@ -287,7 +288,9 @@ export const NO_DUAL_WIELD_SPEED = /^No additional Attack Speed bonus is granted
  * Classify one build-wide line for the weapon-attack model.
  * @returns {null|{kind:string,value:number,additional?:boolean,type?:string,min?:number,max?:number,hands?:string}}
  */
-export function classifyWeaponAttackLine(text) {
+export function classifyWeaponAttackLine(text) { return memoText(classifyWeaponAttackLineUncached, text); }
+// Memoised per text, result frozen (src/text-memo.js).
+function classifyWeaponAttackLineUncached(text) {
   const line = clean(text);
   if (!line) return null;
   let match;

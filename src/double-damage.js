@@ -1,6 +1,7 @@
 import { normalizePercentageText } from "./percentage-text.js";
 import { wholePercentRoll } from "./whole-percent-roll.js";
 import { hitPathMode, hitRecipeReader, doubleDamageFromFacts } from "./recipe-hit-layers.js";
+import { memoText } from "./text-memo.js";
 
 // Double Damage (gear-pact batch chunk 3, Q-G2). Sources:
 //   - manual keyword text (config_multi_language_en): "There is a chance to deal Double Damage on hit according to the Double
@@ -43,7 +44,9 @@ const RULES = [
 ];
 
 /** The Double Damage rule a line follows, or null. */
-export function classifyDoubleDamageLine(text) {
+export function classifyDoubleDamageLine(text) { return memoText(classifyDoubleDamageLineUncached, text); }
+// Memoised per text, result frozen (src/text-memo.js).
+function classifyDoubleDamageLineUncached(text) {
   const clean = normalizePercentageText(String(text ?? "")).replace(/\s+/g, " ").trim();
   for (const rule of RULES) {
     const match = clean.match(rule.pattern);

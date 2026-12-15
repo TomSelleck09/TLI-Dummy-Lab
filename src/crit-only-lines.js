@@ -1,4 +1,5 @@
 import { normalizePercentageText } from "./percentage-text.js";
+import { memoText } from "./text-memo.js";
 
 // "+X% additional damage on Critical Strike" (tower sequences, slates; residual batch A-2): additional damage that only the
 // critical hits get, the build-wide form of the supports' crit-only family (research/support-batch-2026-10-12.md B1). It
@@ -12,7 +13,9 @@ import { normalizePercentageText } from "./percentage-text.js";
 const CRIT_ONLY = /^\+(\d+(?:\.\d+)?)% additional (?:damage on (?:(Projectile|Spell|Attack|Melee|Ranged) )?Critical Strikes?|(?:(Projectile|Spell|Attack|Melee|Ranged) )?damage for Critical Strikes|(Projectile|Spell|Attack|Melee|Ranged) Skill Critical Strike Damage)$/i;
 
 /** The rule a line follows ({ value, tag }) or null. */
-export function classifyCritOnlyLine(text) {
+export function classifyCritOnlyLine(text) { return memoText(classifyCritOnlyLineUncached, text); }
+// Memoised per text, result frozen (src/text-memo.js).
+function classifyCritOnlyLineUncached(text) {
   const match = normalizePercentageText(String(text ?? "")).replace(/\s+/g, " ").trim().match(CRIT_ONLY);
   const tag = match?.[2] || match?.[3] || match?.[4];
   return match ? { value: Number(match[1]), tag: tag ? tag[0].toUpperCase() + tag.slice(1).toLowerCase() : null } : null;

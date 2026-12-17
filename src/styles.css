@@ -6000,3 +6000,33 @@ body.unified-planner .hero-memory-base-bar-remove:hover{border-color:#e7b35d;col
 .talent-empty-state .talent-empty-plus{color:#f9ca65;font-size:1.5rem;line-height:1}
 .talent-empty-state strong{color:#f9ca65;font-family:"Palatino Linotype","Book Antiqua",Georgia,serif;font-size:1rem;font-weight:700;letter-spacing:.02em}
 .talent-empty-state small{color:#8a94a1;font-size:.82rem}
+
+/* Install Kismet (Pacts page, 2026-12-16; src/kismet-install.js): the button beside the Pactspirits count in the Install Prism
+   button's gold, the Micro / Medium switch in the slate crafter's tab look, the placement banner, and its targets (prism ring). */
+.pacts-heading-side{display:flex;align-items:center;gap:14px}
+.pacts-heading-side .talent-action[hidden]{display:none}
+body.unified-planner #pacts-view .talent-action-kismet{
+  border:1px solid #a67736;
+  border-radius:3px;
+  color:#ffe0a0;
+  background:linear-gradient(180deg,#483723 0%,#2d271f 48%,#191d22 100%);
+  box-shadow:inset 0 1px rgba(255,230,166,.18),0 1px 3px rgba(0,0,0,.35);
+  font-family:inherit;
+  font-style:normal;
+  letter-spacing:normal;
+}
+body.unified-planner #pacts-view .talent-action-kismet:hover{
+  border-color:#e7b35d;
+  color:#fff1bd;
+  background:linear-gradient(180deg,#604525 0%,#3c2f20 52%,#222329 100%);
+}
+.kismet-placement-prompt{margin:9px 9px 0}
+.kismet-kind-switch{display:flex;gap:8px}
+.kismet-kind-switch[hidden]{display:none}
+.kismet-kind-switch button{flex:1 1 0;min-height:36px;padding:8px 12px;border:1px solid #8d6937;border-radius:3px;color:#e6c991;background:linear-gradient(180deg,#3e3326,#1b2026);font:inherit;font-size:.78rem;font-weight:800;cursor:pointer}
+.kismet-kind-switch button.active,.kismet-kind-switch button:hover{border-color:#e7b35d;color:#fff1bd;background:linear-gradient(180deg,#604525,#222329)}
+.kismet-crafter-dialog.kismet-install-mode .kismet-choice-pane{grid-template-rows:auto auto minmax(0,1fr)}
+#pactspirits.kismet-placing .pact-tree-node.kismet-placement-dim{opacity:.45;cursor:default}
+#pactspirits.kismet-placing .pact-tree-node.kismet-placement-target{z-index:2;opacity:1;box-shadow:0 0 0 3px #ffa646,0 0 0 6px #ff9b3338,0 0 22px #ff9b3355;cursor:crosshair}
+#pactspirits.kismet-placing .pact-tree-node.kismet-placement-target:hover,#pactspirits.kismet-placing .pact-tree-node.kismet-placement-target:focus-visible{box-shadow:0 0 0 3px #ffc27a,0 0 0 8px #ff9b3360,0 0 27px #ff9b3380}
+#pactspirits.kismet-placing .pact-tree-node.kismet-placement-target.kismet-placement-blocked{opacity:.72;filter:grayscale(.7);box-shadow:0 0 0 2px #8a7458,0 0 8px #8a745844;cursor:not-allowed}

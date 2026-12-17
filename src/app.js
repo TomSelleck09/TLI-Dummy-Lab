@@ -114,6 +114,7 @@ import { fateExtraSlots, fateSlotChoice, fateSlotChoices, pactNodeBorderClass, p
 import { kismetCatalogSs13 } from "./data/pacts/kismet-catalog-ss13.js";
 import { kismetAffixesWithRolls, kismetKindForRing, kismetRollControls, kismetSlotKey, normalizeKismetRolls } from "./kismet-crafting.js";
 import { transferKismetSlot } from "./kismet-slot-transfer.js";
+import { clearKismetInSlot, installKismetInSlot, kismetCrafterMode, kismetPlacementTarget, showInstallKismetButton } from "./kismet-install.js";
 import { pactspiritTreesSs13 } from "./data/pacts/pactspirit-trees-ss13.js";
 import { activeCapturedPactspirits, selectPactspirit, sortPactspirits } from "./pactspirit-selection.js";
 import { carryKismetsToSpirit } from "./pact-kismet-carry.js";
@@ -330,6 +331,8 @@ let selectedPactspiritSlot = 0;
 let activeKismetSlot = null;
 let selectedKismetName = "";
 let selectedKismetRolls = [];
+// Install Kismet (src/kismet-install.js): a crafted Kismet waiting for the node it goes on, { name, kind, rolls }; null otherwise.
+let pendingKismetPlacement = null;
 let inventoryItemEditing = false;
 let editingCraftItemId = null;
 // A stored legendary open in the Craft Legendary card (openLegendaryCardEditor; src/legendary-card-edit.js), else null.
@@ -994,6 +997,7 @@ function emptyPlannerState(){
 function applyPlannerState(next) {
   upgradeExistingCorrodedItems(next);
   plannerState = next;
+  pendingKismetPlacement = null; // a Kismet waiting for its node belongs to the build it was crafted on
   if (plannerWorker.client) plannerWorker.buildSwitch = true; // the next calculation is a new build's: the content area dims too
   activeTalentSlot=0;
   activeTalentPanel=next.talents?.selectedTrees?.[0] || "Goddess of Deception";
@@ -1554,6 +1558,7 @@ function activateWorkspaceView(viewName, { scroll = true, remember = true, tab }
   if(calculationsPaused||!loadBuildLibrary().builds.length){ viewName="builds"; tab="notes"; }
   const previousTab = activeSectionTab, previousScroll = window.scrollY, previousAreas = JSON.stringify(areasForPage(activeWorkspaceView));
   activeSectionTab = tab && SECTION_TAB_VIEW[tab] === viewName ? tab : VIEW_SECTION_TAB[viewName] || "talents";
+  if (activeSectionTab !== "pacts") cancelKismetPlacement(); // leaving the Pacts tab drops a Kismet waiting for its node
   if (activeSectionTab !== "notes") lastBuildTab = activeSectionTab;
   else if (!lastBuildTab) lastBuildTab = [readStoredSectionTab()].find((value) => value && value !== "notes") || "overview";
   activeWorkspaceView=viewName;
@@ -4131,6 +4136,7 @@ function renderPacts() {
     const treeHtml=sequence.length?`<div class="pact-tree" aria-label="${gameName("pact",name)} Pactspirit tree">${nodeHtml}${extraHtml}</div><small class="pact-node-count">${t("{count} allocated", { count: allocatedCount })}</small>`:"";
     return `<article class="pact-slot${entry?` rarity-${entry.rarity.toLowerCase()}`:""}"><button type="button" class="pact-slot-select" data-open-pactspirit-selector="${index}" ${entry?`data-pactspirit-name="${escapeHtml(name)}"`:""}><span class="pact-slot-portrait ${entry?"filled":"empty"}">${entry?`<img src="${entry.icon}" alt="">`:'<span aria-hidden="true">+</span>'}</span>${entry?`<span><strong>${gameName("pact",name)}</strong><small>${t(entry.category)} · ${t(entry.rarity)}</small></span>`:`<span class="pact-slot-empty">Select Pactspirit ${index+1}</span>`}</button>${entry?`<label>${t("Level")}<select data-pactspirit-level="${escapeHtml(name)}">${Array.from({length:6},(_,rank)=>`<option value="${rank+1}" ${level===rank+1?"selected":""}>${rank+1}</option>`).join("")}</select></label>${treeHtml}<button type="button" class="pact-slot-remove" data-remove-pactspirit="${index}" aria-label="Remove ${gameName("pact",name)}" title="${t("Remove Pactspirit")}">×</button>`:""}</article>`;
   }).join("");
+  renderKismetPlacement();
   const kismets=equippedKismetSummary(selenaScorchingBeamPactsSs13,plannerState.pacts);
   const group=(label,count,max,title="")=>`<section class="pact-kismet-group"${title?` title="${escapeHtml(title)}"`:""}><h3>${t(label)} <strong${count>max?' class="over-limit"':""}>${count}<span> / ${max}</span></strong></h3></section>`;
   // Kismet-slot pages: the game's limits (src/pact-limits.js) — Pact Points by character level, 9 Micro / 4 Medium Destinies plus
@@ -4142,6 +4148,32 @@ function renderPacts() {
     :group("Micro Kismets",kismets.microCount,kismets.microMax)+group("Medium Kismets",kismets.mediumCount,kismets.mediumMax);
 }
 
+// Install Kismet on the page (src/kismet-install.js): the button once a spirit is chosen; while a crafted Kismet waits, the banner,
+// its kind's nodes ringed as targets (a target the game's limit refuses muted, its reason on click), the rest dimmed.
+function renderKismetPlacement(){
+  const hasSpirit=showInstallKismetButton(plannerState.pacts.selectedSpirits),button=$("[data-install-kismet]");
+  if(button)button.hidden=!hasSpirit;
+  if(!hasSpirit)pendingKismetPlacement=null;
+  const pending=pendingKismetPlacement,grid=$("#pactspirits"),nodes=[...(grid?.querySelectorAll(".pact-tree-node")||[])];
+  let targets=0;
+  for(const node of nodes){
+    const placement=pending?kismetPlacementTarget(plannerState.pacts,{key:node.dataset.kismetNode,kind:node.dataset.kismetKind},pending.kind,pactCharacter()):{target:false,block:null};
+    if(placement.target)targets+=1;
+    node.classList.toggle("kismet-placement-target",placement.target);
+    node.classList.toggle("kismet-placement-blocked",Boolean(placement.block));
+    node.classList.toggle("kismet-placement-dim",Boolean(pending)&&!placement.target);
+    if(placement.block)node.dataset.kismetPlacementBlock=placement.block;else delete node.dataset.kismetPlacementBlock;
+  }
+  if(pending&&!targets){pendingKismetPlacement=null;return renderKismetPlacement();}
+  grid?.classList.toggle("kismet-placing",Boolean(pending));
+  const prompt=$("#kismet-placement-prompt");
+  if(!prompt)return;
+  prompt.hidden=!pending;
+  if(pending){
+    const entry=kismetCatalogSs13.find((item)=>item.name===pending.name&&item.kind===pending.kind);
+    $("#kismet-placement-text").innerHTML=`${escapeHtml(t(pending.kind==="micro"?"Click a Micro node to install":"Click a Medium node to install"))} <strong>${entry?gameName("kismet",entry.name):escapeHtml(pending.name)}</strong>.`;
+  }
+}
 function removeSelectedPactspirit(index){
   if(!plannerState.pacts.selectedSpirits[index])return;
   plannerState.pacts.selectedSpirits[index]="";
@@ -4217,12 +4249,14 @@ function renderKismetChoices(){
   $("#kismet-choice-list").innerHTML=choices.length?choices.map((item)=>`<button type="button" class="kismet-choice ${item.name===selectedKismetName?"selected":""}" data-select-kismet="${escapeHtml(item.name)}"><img src="${item.icon}" alt=""><span><strong>${gameName("kismet",item.name)}</strong><small>${gameLineHtml("kismet",item.affixes.join(" · "))}</small></span><em class="${item.rarity.toLowerCase()}">${escapeHtml(t(item.rarity))}</em></button>`).join(""):'<p class="kismet-no-results">No matching kismets.</p>';
 }
 function renderKismetPreview(){
-  const entry=kismetCatalogSs13.find((item)=>item.name===selectedKismetName),previewBoost=entry&&activeKismetSlot?microFateEffectScale({...plannerState.pacts,kismetSlots:{...plannerState.pacts.kismetSlots,[activeKismetSlot.key]:{name:entry.name}}},activeKismetSlot.key):null;
+  const mode=kismetCrafterMode(activeKismetSlot);
+  const entry=kismetCatalogSs13.find((item)=>item.name===selectedKismetName),previewBoost=entry&&mode.checkInstallBlock?microFateEffectScale({...plannerState.pacts,kismetSlots:{...plannerState.pacts.kismetSlots,[activeKismetSlot.key]:{name:entry.name}}},activeKismetSlot.key):null;
   // Past the game's install limit: Confirm is disabled and the preview says why (src/pact-limits.js kismetInstallBlock).
-  const installBlock=entry&&activeKismetSlot?kismetInstallBlock({...plannerState.pacts,kismetSlotMode:true},activeKismetSlot.key,entry.kind,pactCharacter()):null;
+  // Install Kismet has no node yet: each target says its own reason while placing.
+  const installBlock=entry&&mode.checkInstallBlock?kismetInstallBlock({...plannerState.pacts,kismetSlotMode:true},activeKismetSlot.key,entry.kind,pactCharacter()):null;
   const confirm=$("[data-confirm-kismet]");
   if(confirm){confirm.disabled=Boolean(installBlock);confirm.title=installBlock||"";}
-  $("#kismet-preview").innerHTML=(installBlock?`<p class="curse-limit-note">${escapeHtml(installBlock)}</p>`:"")+(entry?`<div class="kismet-preview-head"><img src="${entry.icon}" alt=""><div><strong>${gameName("kismet",entry.name)}</strong><small>${entry.rarity} · ${entry.kind=== "micro"?"Micro":"Medium"} Kismet${starTrailNote(previewBoost)?` · ${starTrailNote(previewBoost)}`:""}</small></div></div><ul>${kismetAffixesWithRolls(entry,selectedKismetRolls).map((affix)=>`<li>${previewBoost&&previewBoost.scale!==1?boostedKismetAffixHtml(affix,previewBoost):gameLineHtml("kismet",affix)}</li>`).join("")}</ul><p>Install to replace this ${entry.kind=== "micro"?"Micro":"Medium"} node.</p>`:"");
+  $("#kismet-preview").innerHTML=(installBlock?`<p class="curse-limit-note">${escapeHtml(installBlock)}</p>`:"")+(entry?`<div class="kismet-preview-head"><img src="${entry.icon}" alt=""><div><strong>${gameName("kismet",entry.name)}</strong><small>${entry.rarity} · ${entry.kind=== "micro"?"Micro":"Medium"} Kismet${starTrailNote(previewBoost)?` · ${starTrailNote(previewBoost)}`:""}</small></div></div><ul>${kismetAffixesWithRolls(entry,selectedKismetRolls).map((affix)=>`<li>${previewBoost&&previewBoost.scale!==1?boostedKismetAffixHtml(affix,previewBoost):gameLineHtml("kismet",affix)}</li>`).join("")}</ul><p>${escapeHtml(t(mode.previewHint))}</p>`:"");
 }
 function renderKismetDetails(){
   const entry=kismetCatalogSs13.find((item)=>item.name===selectedKismetName);
@@ -4237,31 +4271,91 @@ function selectKismetChoice(name){
   selectedKismetRolls=normalizeKismetRolls(entry);
   renderKismetChoices();renderKismetDetails();
 }
+// The crafter's frame for its mode (src/kismet-install.js kismetCrafterMode): opened from a node it reads as it always has;
+// from Install Kismet it shows the Micro / Medium switch, no Clear Slot, and Install for Confirm. Set on every open.
+function applyKismetCrafterMode(){
+  const mode=kismetCrafterMode(activeKismetSlot),dialog=$("#kismet-crafter"),kindSwitch=$("#kismet-kind-switch");
+  dialog.classList.toggle("kismet-install-mode",mode.install);
+  $("#kismet-crafter-title").textContent=t(mode.title);
+  $("[data-confirm-kismet]").textContent=t(mode.confirmLabel);
+  $("[data-clear-kismet-slot]").hidden=!mode.showClear;
+  kindSwitch.hidden=!mode.showKindSwitch;
+  kindSwitch.querySelectorAll("[data-kismet-install-kind]").forEach((button)=>{const active=button.dataset.kismetInstallKind===mode.kind;button.classList.toggle("active",active);button.setAttribute("aria-pressed",String(active));button.textContent=t(button.dataset.kismetInstallKind==="micro"?"Micro":"Medium");});
+}
 function openKismetCrafter(key,kind){
   activeKismetSlot={key,kind};
   const saved=plannerState.pacts.kismetSlots?.[key],entry=kismetCatalogSs13.find((item)=>item.name===saved?.name&&item.kind===kind)||kismetChoices()[0];
   selectedKismetName=entry?.name||"";
   selectedKismetRolls=entry?normalizeKismetRolls(entry,saved?.name===entry.name?saved.rolls:[]):[];
-  $("#kismet-crafter-title").textContent=t(kind==="micro"?"Select Micro Kismet":"Select Medium Kismet");
+  applyKismetCrafterMode();
   $("#kismet-search").value="";
   renderKismetChoices();renderKismetDetails();
   $("#kismet-crafter").showModal();
   $("#kismet-search").focus();
 }
+// Install Kismet: the crafter with no node, Micro first; Install closes it and waits for a click on a node of that kind.
+function openKismetInstaller(){
+  cancelKismetPlacement(); // a Kismet already waiting is dropped, its banner and rings with it
+  activeKismetSlot={key:null,kind:"micro",install:true};
+  $("#kismet-search").value="";
+  setKismetInstallKind("micro",{open:true});
+}
+function setKismetInstallKind(kind,{open=false}={}){
+  if(!activeKismetSlot?.install)return;
+  activeKismetSlot={...activeKismetSlot,kind:kind==="medium"?"medium":"micro"};
+  const entry=kismetChoices()[0];
+  selectedKismetName=entry?.name||"";
+  selectedKismetRolls=entry?normalizeKismetRolls(entry):[];
+  applyKismetCrafterMode();
+  renderKismetChoices();renderKismetDetails();
+  if(open){$("#kismet-crafter").showModal();$("#kismet-search").focus();}
+}
+function cancelKismetPlacement(render=true){
+  if(!pendingKismetPlacement)return;
+  pendingKismetPlacement=null;
+  if(render)renderPacts();
+}
+// A click on a pact node while a Kismet waits: a target of its kind installs it (the shared rule, src/kismet-install.js);
+// a target the game's limit refuses says why and keeps waiting; any other node does nothing.
+function placePendingKismet(node){
+  const pending=pendingKismetPlacement;
+  if(!pending||!node?.dataset.kismetNode||node.dataset.kismetKind!==pending.kind)return;
+  const entry=kismetCatalogSs13.find((item)=>item.name===pending.name&&item.kind===pending.kind);
+  if(!entry){cancelKismetPlacement();return;}
+  const result=installKismetInSlot(plannerState.pacts,node.dataset.kismetNode,entry,pending.rolls,pactCharacter());
+  if(result.block){showToast(result.block);return;}
+  pendingKismetPlacement=null;
+  renderKismetPlacement(); // the banner and rings go at once; the node shows its Kismet when the page renders
+  commitKismetSlots(result.slots);
+  showToast(result.replaced?t("{name} replaced {old}",{name:toastText(entry.name),old:toastText(result.replaced)}):t("{name} installed",{name:toastText(entry.name)}));
+}
+function commitKismetSlots(slots){
+  plannerState.pacts.kismetSlots=slots;
+  plannerState.pacts.kismetSlotMode=true;
+  hidePlannerTooltip();refreshPactCandidate();
+}
 function saveKismetSlot(clear=false){
   if(!activeKismetSlot)return;
-  const next={...(plannerState.pacts.kismetSlots||{})};
-  if(clear)delete next[activeKismetSlot.key];
+  if(activeKismetSlot.install){
+    if(clear)return;
+    const entry=kismetCatalogSs13.find((item)=>item.name===selectedKismetName&&item.kind===activeKismetSlot.kind);if(!entry)return;
+    pendingKismetPlacement={name:entry.name,kind:entry.kind,rolls:normalizeKismetRolls(entry,selectedKismetRolls)};
+    $("#kismet-crafter").close();activeKismetSlot=null;hidePlannerTooltip();
+    renderPacts();
+    $("#kismet-placement-prompt")?.scrollIntoView({block:"nearest",behavior:"smooth"});
+    return;
+  }
+  let slots;
+  if(clear)({slots}=clearKismetInSlot(plannerState.pacts,activeKismetSlot.key));
   else {
     const entry=kismetCatalogSs13.find((item)=>item.name===selectedKismetName&&item.kind===activeKismetSlot.kind);if(!entry)return;
     // The game's install limits (src/pact-limits.js: 9 Micro / 4 Medium Destinies; Undetermined Fate slots on top).
-    const block=kismetInstallBlock({...plannerState.pacts,kismetSlotMode:true},activeKismetSlot.key,entry.kind,pactCharacter());
-    if(block){showToast(block);return;}
-    next[activeKismetSlot.key]={name:entry.name,rolls:normalizeKismetRolls(entry,selectedKismetRolls)};
+    const result=installKismetInSlot(plannerState.pacts,activeKismetSlot.key,entry,selectedKismetRolls,pactCharacter());
+    if(result.block){showToast(result.block);return;}
+    slots=result.slots;
   }
-  plannerState.pacts.kismetSlots=next;
-  plannerState.pacts.kismetSlotMode=true;
-  $("#kismet-crafter").close();activeKismetSlot=null;hidePlannerTooltip();refreshPactCandidate();
+  $("#kismet-crafter").close();activeKismetSlot=null;
+  commitKismetSlots(slots);
 }
 const slateAsset=(name)=>`./src/assets/tli/slates/${name}`;
 const slateShapeArt=(shape,god=selectedSlateGod)=>{const cells={corner:[[0,0],[0,1],[1,1]],line:[[0,0],[0,1]],tee:[[0,0],[1,0],[1,1]],single:[[0,0]]}[shape]||[[0,0]];return `<span class="god-slate-shape ${slateGodKey(god)}">${cells.map(([x,y])=>`<i style="--x:${x};--y:${y}"></i>`).join("")}</span>`;};
@@ -5927,6 +6021,7 @@ function touchSlateActions(id) {
   ];
 }
 function openTouchSheet(target) {
+  if (pendingKismetPlacement && target?.closest?.("#pactspirits .pact-tree-node")) return false; // placing a Kismet: a tap places it
   const view = touchSheetView(target);
   if (!view) return false;
   touchSheet.open(view);
@@ -6219,6 +6314,7 @@ document.addEventListener("contextmenu", (event) => {
   if(suppressKismetContextMenu){event.preventDefault();return;}
   if(supportDrag){event.preventDefault();supportDrag.duplicate=true;suppressSupportContextMenu=true;supportDrag.ghost?.classList.add("copying");supportDrag.element.classList.remove("support-drag-source");return;}
   if(suppressSupportContextMenu){event.preventDefault();return;}
+  if(pendingKismetPlacement&&event.target.closest("#pactspirits .pact-tree-node")){event.preventDefault();return;}
   const filledFollowerSlot=event.target.closest("[data-follower-skill-slot].filled");
   if(filledFollowerSlot){event.preventDefault();hidePlannerTooltip();commitFollower(setFollowerSkill(plannerState,Number(filledFollowerSlot.dataset.followerSkillSlot),null),"Skill slot cleared");return;}
   const allocatablePactNode=event.target.closest(".pact-tree-node[data-pact-node-allocate]");
@@ -6416,6 +6512,15 @@ document.addEventListener("keydown",(event)=>{
 
 document.addEventListener("click", (event) => {
   if(slatePendingDrop&&finishPendingSlateDrop(event))return;
+  // A crafted Kismet waiting for its node (Install Kismet): a pact node click places it or does nothing; no allocate, no crafter.
+  if(pendingKismetPlacement){
+    const placingNode=event.target.closest("#pactspirits .pact-tree-node");
+    if(placingNode){event.preventDefault();hidePlannerTooltip();if(placingNode.classList.contains("kismet-placement-target"))placePendingKismet(placingNode);return;}
+    if(event.target.closest("[data-cancel-kismet-placement]")){cancelKismetPlacement();return;}
+  }
+  if(event.target.closest("[data-install-kismet]")){openKismetInstaller();return;}
+  const kismetInstallKind=event.target.closest("[data-kismet-install-kind]");
+  if(kismetInstallKind){setKismetInstallKind(kismetInstallKind.dataset.kismetInstallKind);return;}
   const pactAllocation=event.target.closest("[data-pact-node-allocate]");
   if(pactAllocation){
     const key=pactAllocation.dataset.pactNodeAllocate;
@@ -7107,7 +7212,7 @@ document.addEventListener("pointerdown",(event)=>{
     return;
   }
   const kismetNode=!touch&&event.target.closest(".pact-tree-node.has-kismet[data-kismet-node]");
-  if(kismetNode&&event.button===0&&plannerState.pacts.kismetSlotMode){
+  if(kismetNode&&event.button===0&&plannerState.pacts.kismetSlotMode&&!pendingKismetPlacement){
     const key=kismetNode.dataset.kismetNode,slot=plannerState.pacts.kismetSlots?.[key];
     const entry=kismetCatalogSs13.find((item)=>item.name===slot?.name&&item.kind===kismetNode.dataset.kismetKind);
     if(entry){
@@ -8075,6 +8180,7 @@ plannerSearchChip.addEventListener("click",(event)=>{
 });
 // Over a modal editor the docked panel would sit inert behind it: Ctrl+F is left to the browser there.
 const modalDialogOpen=()=>Boolean(document.querySelector("dialog:modal"));
+document.addEventListener("keydown",(event)=>{ if(event.key==="Escape"&&pendingKismetPlacement&&!modalDialogOpen()&&!event.defaultPrevented){ event.preventDefault(); cancelKismetPlacement(); } });
 window.addEventListener("keydown",(event)=>{
   const action=plannerSearchShortcut(event,{inputFocused:plannerSearchDialog.open&&document.activeElement===plannerSearchInput});
   if(!action)return;

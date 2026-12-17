@@ -200,7 +200,8 @@
       </section>
       <section id="section-panel-pacts" class="section-panel" role="tabpanel" aria-labelledby="section-tab-pacts" data-section-panel="pacts" hidden>
         <section id="pacts-view" class="app-view" hidden>
-          <div class="talent-page-heading"><div><p class="eyebrow">Build setup</p><h1>Pactspirits<button type="button" class="qol-help" data-qol-help="pacts" aria-label="Pactspirits controls">?</button></h1><p class="muted">Choose the spirits in each pact slot.</p></div><div class="talent-total"><span>Pactspirits</span><strong id="pactspirit-count">3/3</strong></div></div>
+          <div class="talent-page-heading"><div><p class="eyebrow">Build setup</p><h1>Pactspirits<button type="button" class="qol-help" data-qol-help="pacts" aria-label="Pactspirits controls">?</button></h1><p class="muted">Choose the spirits in each pact slot.</p></div><div class="pacts-heading-side"><button type="button" class="talent-action talent-action-kismet" data-install-kismet hidden>Install Kismet</button><div class="talent-total"><span>Pactspirits</span><strong id="pactspirit-count">3/3</strong></div></div></div>
+          <div id="kismet-placement-prompt" class="prism-placement-prompt kismet-placement-prompt" hidden><span id="kismet-placement-text"></span><button type="button" data-cancel-kismet-placement>Cancel</button></div>
           <div id="pactspirits" class="pactspirit-grid"></div>
           <div id="pact-kismet-summary" class="pact-kismet-summary" aria-live="polite"></div>
         </section>
@@ -239,7 +240,7 @@
     </dialog>
     <dialog id="kismet-crafter" class="kismet-crafter-dialog" aria-labelledby="kismet-crafter-title" data-phone-full>
       <header><h2 id="kismet-crafter-title">Select Kismet</h2><button type="button" data-close-kismet-crafter aria-label="Close Kismet crafter">×</button></header>
-      <div class="kismet-crafter-layout"><div class="kismet-choice-pane"><input id="kismet-search" type="search" placeholder="Search kismets…" aria-label="Search kismets"><div id="kismet-choice-list"></div></div><div class="kismet-detail-pane"><div id="kismet-roll-controls"></div><div id="kismet-preview"></div></div></div>
+      <div class="kismet-crafter-layout"><div class="kismet-choice-pane"><div id="kismet-kind-switch" class="kismet-kind-switch" role="group" aria-label="Kismet kind" hidden><button type="button" data-kismet-install-kind="micro">Micro</button><button type="button" data-kismet-install-kind="medium">Medium</button></div><input id="kismet-search" type="search" placeholder="Search kismets…" aria-label="Search kismets"><div id="kismet-choice-list"></div></div><div class="kismet-detail-pane"><div id="kismet-roll-controls"></div><div id="kismet-preview"></div></div></div>
       <footer><button type="button" data-clear-kismet-slot>Clear Slot</button><button type="button" data-confirm-kismet>Confirm</button><button type="button" data-close-kismet-crafter>Cancel</button></footer>
     </dialog>
     <dialog id="fate-slot-selector" class="fate-slot-dialog" aria-labelledby="fate-slot-title" data-phone-full>

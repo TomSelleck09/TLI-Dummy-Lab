@@ -35,13 +35,27 @@ const WHIRLWIND_RUN_NOTE = "Whirlwind Lv16 dummy run 2026-10-12 (Nameless Sword 
 const channelRelease = (note) => ({ kind: "channel-release", note });
 const channel = (note = "channel: one use per attack interval (weapon attack speed scaled); the channel is held at its max stacks (own buffs pre-built)") => ({ kind: "channel", note });
 
-// Ghost Blade cycle (provisional reading of the reference data text): each attack (blade + explosion) is followed by its guaranteed
+// Ghost Blade cycle (provisional reading of the reference data text): each attack (the blade) is followed by its guaranteed
 // Multistrike repeat ("+100% Multistrike chance"; "Multistrikes deal 15% increasing damage for every 1 Sentry deployed" →
 // the repeat at ×1.15 with one Sentry), after which the Sentry "can only attack again 1 s after launching a Multistrike"
-// (the interval is Cast Frequency scaled). So per cycle: 1 + 1.15 = 2.15 hits of each component over 1 ÷ attacks per second + 1 s.
-const GHOST_BLADE_HITS_PER_CYCLE = 1 + 1.15;
+// (the interval is Cast Frequency scaled). So per cycle: 1 + 1.15 = 2.15 blade hits over 1 ÷ attacks per second + 1 s.
+// The Explosion (row 861) fires once per Multistrike sequence, on the strike that reaches the Max Multistrike Count (2026-12-16; Split
+// 623651, proven at the data level): its "fire_check_label" sets the cast's bb var is_boom unless the owner has label 3100261 (condition
+// 881893, hasLabel 0), whose config_char_label name reads (translated) "Ghost Blade Einherjar: no explosion when the Multistrike reaches max count"
+// (Unbroken, record 872615744, sets it); the blade's shot listener (reason 7, on hit) runs reaction_check_bb (is_boom != 0) →
+// reaction_check_repeat (condition 166277, bCheckReachMaxIndex 1, bReachMaxIndex 1) → reaction_extra_attack (row 861, bHitParent 1, brother
+// group 2, no table: 100%). The skill's own text agrees (sourced: reference data SS14, research/refdata-ss14/fetch-cache/en_Ghost_Blade_Einherjar.html,
+// "Upon reaching the max Multistrike Count, this attack causes an explosion and deals 185% Weapon Attack Damage on hit"). Eruption's "chance for that cast's Multistrike Count to reach the max" (912594944, field 2006255) is the
+// support that buys more of them: the first strike dives to the max at its chance (src/minion-sentry-batch6.js MULTISTRIKE_DIVE_EXPLODES, the
+// link to 166277 inferred), 1 + X% Explosions per cycle. With its own +100% chance a sequence is the attack and one repeat, so one Explosion per cycle, on the
+// repeat: its weight is that strike's 1 + 15% (inferred: the Multistrike increment reaches the Explosion of the strike that spawns it;
+// ×1 if not). Your inherited Multistrike (2026-12-16, src/minion-sentry-batch6.js ownSentrySequence) lengthens the sequence: still one
+// Explosion per sequence, on its last strike, at that strike's weight. Component flag `multistrikeMaxCountOnly`: src/minion-sentry-batch6.js, which sets the cycle's counts for the Sentries
+// deployed and Heroes, gives such a component the last strike's weight (1 + increment) and the others the whole sequence's.
+const GHOST_BLADE_HITS = { blade: 1 + 1.15, explosion: 1.15 };
 const GHOST_BLADE_CYCLE = ({ weaponAttacksPerSecond }) => weaponAttacksPerSecond > 0 ? 1 / weaponAttacksPerSecond + 1 : Infinity;
-const GHOST_BLADE_NOTE = (part) => `Reference data: one ${part} hit per attack plus its guaranteed Multistrike repeat at +15% (one Sentry) = 2.15 hits per cycle; the cycle is one attack interval (1 ÷ weapon attacks per second) plus the 1 s Multistrike lock, both Cast Frequency scaled (provisional reading of the Multistrike text)`;
+const GHOST_BLADE_NOTE = "Reference data: one blade hit per attack plus its guaranteed Multistrike repeat at +15% (one Sentry) = 2.15 hits per cycle; the cycle is one attack interval (1 ÷ weapon attacks per second) plus the 1 s Multistrike lock, both Cast Frequency scaled (provisional reading of the Multistrike text)";
+const GHOST_BLADE_EXPLOSION_NOTE = "Reference data: upon reaching the max Multistrike Count, the attack causes an explosion; Split 623651: one Explosion per Multistrike sequence, on the strike that reaches the Max Multistrike Count (the cast's is_boom, unset by Unbroken's label 3100261, and condition 166277 \"reach max index\"); with the skill's own +100% chance that is the repeat, so 1.15 per cycle at its +15% increment (the increment on the Explosion inferred); the cycle as the blade's (provisional reading of the Multistrike text)";
 // Arrow Einherjar stacks: +8% additional per stack (multiplies), one stack per second up to 5, over an 8 s Sentry.
 const ARROW_STACK_AVERAGE_PERCENT = ((1 + 1.08 + 1.08 ** 2 + 1.08 ** 3 + 1.08 ** 4 + 3 * 1.08 ** 5) / 8 - 1) * 100;
 
@@ -357,16 +371,18 @@ const DEFINITIONS = [
   // 1001011724: their cadence is Cast Frequency. reference data: "Base Sentry Cast Frequency is 100% of average Weapon Attack
   // Speed", read as one attack per 1 ÷ weapon attacks per second (the build's Attack Speed bonuses do not scale it; Cast
   // Frequency lines do). One Sentry at a time (max base Sentry quantity 1) lasting 8 s, recast on expiry (best case).
-  { name: "Ghost Blade Einherjar", delivery: "attack-sentry", useModel: SENTRY(), sentry: { weaponAttackSpeed: true, note: "Attack Sentry: base Cast Frequency = 100% of the weapon's average Attack Speed, scaled by Cast Frequency lines (manual rule 1001011724), not by the build's Attack Speed" },
+  // `ownMultistrike`: its stone's own label 3001510 (record 934812, "Sentries placed by this skill can Multistrike") and its +100% chance on the
+  // Sentry (549425); read by src/sentry-multistrike.js (the "+X% additional damage for deployed Sentries when they Multistrike" lines).
+  { name: "Ghost Blade Einherjar", delivery: "attack-sentry", useModel: SENTRY(), sentry: { weaponAttackSpeed: true, ownMultistrike: { record: 934812, chanceRecord: 549425, chancePercent: 100 }, note: "Attack Sentry: base Cast Frequency = 100% of the weapon's average Attack Speed, scaled by Cast Frequency lines (manual rule 1001011724), not by the build's Attack Speed" },
     weaponScaling: { baseTypes: ["Physical"], restriction: null },
     conversion: [{ from: "Physical", to: "Erosion", percent: 100, source: "Reference data: Converts 100% of the Physical Damage dealt by the Sentries placed by this skill to Erosion Damage" }],
     components: [
       // Since the 2026-10-14 game patch reference data lists the blade at 93% (its level line 12: 69% → 93%, the game's row 860) and the
       // Explosion at 185% (line 15: 137% → 185%; was the blade's 107% → 144%).
-      { key: "blade", label: "Ghost Blade", groupId: 860, perUse: { perTick: GHOST_BLADE_HITS_PER_CYCLE, intervalSeconds: GHOST_BLADE_CYCLE, castFrequencyScaled: true }, ...provisional(GHOST_BLADE_NOTE("blade")) },
-      { key: "explosion", label: "Explosion", groupId: 861, perUse: { perTick: GHOST_BLADE_HITS_PER_CYCLE, intervalSeconds: GHOST_BLADE_CYCLE, castFrequencyScaled: true }, ...provisional(GHOST_BLADE_NOTE("explosion")) }
+      { key: "blade", label: "Ghost Blade", groupId: 860, perUse: { perTick: GHOST_BLADE_HITS.blade, intervalSeconds: GHOST_BLADE_CYCLE, castFrequencyScaled: true }, ...provisional(GHOST_BLADE_NOTE) },
+      { key: "explosion", label: "Explosion", groupId: 861, perUse: { perTick: GHOST_BLADE_HITS.explosion, intervalSeconds: GHOST_BLADE_CYCLE, castFrequencyScaled: true }, multistrikeMaxCountOnly: true, ...provisional(GHOST_BLADE_EXPLOSION_NOTE) }
     ],
-    notes: ["Ghost Blade Einherjar: Split 623651 fires row 860 (the blade, 69% → 93%) and row 861 (the Explosion, 137% → 185%). The Physical weapon damage is dealt as Erosion (provisional conversion rule). Build-wide Multistrike lines are not read; the skill's own +100% Multistrike chance is taken as one repeat per attack."] },
+    notes: ["Ghost Blade Einherjar: Split 623651 fires row 860 (the blade, 69% → 93%) on every attack and row 861 (the Explosion, 137% → 185%) once per Multistrike sequence, on the blade's hit of the strike that reaches the Max Multistrike Count (the repeat). The Physical weapon damage is dealt as Erosion (provisional conversion rule). Its Sentry's Multistrike chance is the skill's own +100% (one repeat per attack) + your inherited Multistrike chance, increment and initial count (src/minion-sentry-batch6.js ownSentrySequence; user decision 2026-12-16, open question sentry-multistrike)."] },
   { name: "Arrow Einherjar", delivery: "attack-sentry", useModel: SENTRY(), sentry: { weaponAttackSpeed: true, note: "Attack Sentry: base Cast Frequency = 100% of the weapon's average Attack Speed, scaled by Cast Frequency lines (manual rule 1001011724), not by the build's Attack Speed" },
     weaponScaling: { baseTypes: ["Physical"], restriction: null },
     components: [{ key: "arrows", label: "Arrow Einherjar", groupId: 870, perUse: { perTick: 1, intervalSeconds: ({ weaponAttacksPerSecond }) => weaponAttacksPerSecond > 0 ? 0.9 / weaponAttacksPerSecond : Infinity, castFrequencyScaled: true, falloff: { count: 3, factor: 0.3, reach: "fan", projectile: true } },

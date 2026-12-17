@@ -157,8 +157,14 @@ export function resolveSlateCandidate(captured, equippedIds, state = {}) {
       ? `${item.name}: only one Pedigree of Gods is active (Max Active Divinity Slate: 1); this copy is ignored.`
       : `${item.name}: only ${limit.limit} ${limit.group} slate${limit.limit === 1 ? " is" : "s are"} active (${item.divinityLimited}); this copy is ignored.`);
   }
+  // A Nether King's Brand slots, one per cell, as its own talents read them (baseTalentAffixes' scaling, from the slate before any
+  // Judgment target), so a copier's cell Brand is matched to them: a crafted slate's affixGroups.brand, a captured slate's brands.
+  const baseBrandSlots = new Map(allSlates.map((slate) => {
+    const slots = slate.affixGroups?.brand ?? (slate.brands?.length ? slate.brands : null);
+    return [slate.id, slots ? slots.map((affix) => (affix ? scaleJudgmentAffix(affix, slate.amplifiedPercent || 0, 0) : "")) : null];
+  }));
   for (const item of slates) if (isCopySlate(item)) {
-    item.copiedAffixSources = active.includes(item) ? copiedSlateAffixes(item, placements, active, source => source.baseTalentAffixes) : [];
+    item.copiedAffixSources = active.includes(item) ? copiedSlateAffixes(item, placements, active, source => source.baseTalentAffixes, source => baseBrandSlots.get(source.id) ?? null) : [];
     item.copiedTalents = item.copiedAffixSources.map(source => source.affix);
     item.resolvedCopiedTotals = {};
     item.copyStatus = "resolved-from-current-layout";

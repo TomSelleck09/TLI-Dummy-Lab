@@ -26,6 +26,7 @@ import { townStatIntake } from "./line-intake.js";
 import { townStatPool, townStatReader, maxSpellBurstAt } from "./stat-pool.js";
 import { MAX_RESISTANCE_DEFAULT_PERCENT } from "./game-attribute-defaults.js";
 import { townResistanceEntriesAt } from "./resistance-model.js";
+import { luckyCritChance } from "./lucky-damage.js";
 
 export const TAGS = Object.freeze({ SPELL: 6001100, ATTACK: 6001090, HIT: 6001060, DOT: 6001170, MINION: 6000340, DOT_STATE: 5100309, AILMENT_STATE: 5100001, IGNITE_STATE: 5100003, TRAUMA_STATE: 5100006, WILT_STATE: 5100007 });
 export const TYPE_ATTRIBUTES = Object.freeze({ Physical: 5002, Lightning: 5108, Cold: 5109, Fire: 5107, Erosion: 5402 });
@@ -414,14 +415,19 @@ export function plannerPanelValue(planner, id, context = mainSkillContext(planne
     const path = attack ? `(${context.critPath}.attackCrit.weaponRating + flatRating) × (1 + increasedRatingPercent) × additionalRatingFactor` : `(${context.critPath}.baseRating + flatRating) × (1 + increasedRatingPercent)`;
     return raw < 0 ? { raw, path: `${path}, before the planner's floor at 0 (no Critical Strike either way; the panel formula has no floor)` } : null;
   })();
+  // 20502 / 20506 are the main-hand chance with the Lucky step applied (the formula's 1 − (1 − p)^(L3000101 + 1) below 100%): attackCrit holds
+  // the plain weapon chance, so its Lucky step is taken here with the same flag the panel inputs read (crit.luckyCrit), as the planner's own
+  // attack chance takes it (a Lucky build's 46.63% weapon chance is the panel's 71.51%; 2026-12-16, the Ghost Blade fixture).
+  const attackLucky = (percent) => (crit?.luckyCrit && percent < 100 ? luckyCritChance(percent, 2) : percent);
+  const attackLuckyPath = crit?.luckyCrit ? ", with the Lucky step (crit.luckyCrit)" : "";
   switch (id) {
     case 21300: case 20600: if (negativeRating) return val(negativeRating.raw, negativeRating.path);
       return context.attack && crit?.attackCrit ? val(crit.attackCrit.rating, `${context.critPath}.attackCrit.rating`) : val(crit?.rating, `${context.critPath}.rating`);
     case 21301: case 20602: return context.attack && crit?.attackCrit ? val(crit.attackCrit.increasedRatingPercent, `${context.critPath}.attackCrit.increasedRatingPercent`) : val(crit?.increasedRatingPercent, `${context.critPath}.increasedRatingPercent`);
     case 21210: case 20502: if (negativeRating) return val(negativeRating.raw / 100, `${negativeRating.path} ÷ 100`);
-      return context.attack && crit?.attackCrit ? val(crit.attackCrit.chancePercent, `${context.critPath}.attackCrit.chancePercent`) : val(crit?.criticalChancePercent, `${context.critPath}.criticalChancePercent`);
+      return context.attack && crit?.attackCrit ? val(attackLucky(crit.attackCrit.chancePercent), `${context.critPath}.attackCrit.chancePercent${attackLuckyPath}`) : val(crit?.criticalChancePercent, `${context.critPath}.criticalChancePercent`);
     case 21212: case 20506: if (negativeRating) return val(negativeRating.raw / 100, `${negativeRating.path} ÷ 100`);
-      return context.attack && crit?.attackCrit ? val(Math.min(100, crit.attackCrit.chancePercent), `min(100, ${context.critPath}.attackCrit.chancePercent)`) : val(Math.min(100, crit?.criticalChancePercent), `min(100, ${context.critPath}.criticalChancePercent)`);
+      return context.attack && crit?.attackCrit ? val(Math.min(100, attackLucky(crit.attackCrit.chancePercent)), `min(100, ${context.critPath}.attackCrit.chancePercent${attackLuckyPath})`) : val(Math.min(100, crit?.criticalChancePercent), `min(100, ${context.critPath}.criticalChancePercent)`);
     case 21400: case 20700: return val(crit?.townDamagePercent ?? crit?.criticalDamagePercent, `${context.critPath}.criticalDamagePercent`);
     case 21000: return context.beam ? val(planner.beamCastRate?.castsPerSecond, "beamCastRate.castsPerSecond") : val(rate?.usesPerSecond, `skillHits[${hit?.name}].rate.usesPerSecond`);
     case 21001: return context.beam ? val(planner.beamCastRate?.increasedPercent, "beamCastRate.increasedPercent") : val(sum((rate?.castSpeedSources || []).filter((line) => !line.additional).map((line) => line.value)), "Σ rate.castSpeedSources (increased)");

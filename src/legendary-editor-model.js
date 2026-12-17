@@ -135,7 +135,10 @@ export function applyLegendaryEditorEdits(item, model, { texts = new Map(), corr
     if (to) records.push({ text: to, corroded: false, slot: null });
   }
   const modifiers = records.map((record) => record.text);
-  const corrodedModifierIndices = records.map((record, position) => (record.corroded ? position : -1)).filter((position) => position >= 0);
+  const nextCorroded = records.map((record, position) => (record.corroded ? position : -1)).filter((position) => position >= 0);
+  // The same positions keep the item's own order (a saved [3, 0] stays [3, 0]), so an unedited item saves unchanged.
+  const stored = item?.corrodedModifierIndices || [];
+  const corrodedModifierIndices = stored.length === nextCorroded.length && nextCorroded.every((position) => corroded.has(position)) ? [...stored] : nextCorroded;
   let legendaryModifiers;
   if (Array.isArray(item?.legendaryModifiers)) {
     legendaryModifiers = [...item.legendaryModifiers];

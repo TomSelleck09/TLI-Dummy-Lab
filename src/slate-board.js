@@ -219,12 +219,15 @@ export function repairSlatePlacements(placements, slates, equippedIds) {
   if (!moved.length&&!removed.length) return { placements, moved, removed };
   return { placements: kept, moved, removed };
 }
-export function adjacentSlateIds(slate, placements, slates) {
+// The cells of `other` that `slate` touches: on the side its copy rule names (above / below / on the left / on the right), on any of the
+// four sides for "all adjacent" (any other rule text), on any of the eight neighbours for a slate with no rule. Only grown cells count
+// (slateCells). Shared by the adjacency below and the Nether King cell copies.
+function touchedCells(slate, other, placements) {
   const own=slateCells(slate,placements[slate.id]); if (!own.length) return [];
   const ownKeys=new Set(own.map((cell)=>key(cell.column,cell.row)));
   const rule=slate.copyRule||"";
   const direction=rule.includes("above")?"above":rule.includes("below")?"below":rule.includes("on the left")?"left":rule.includes("on the right")?"right":null;
-  return slates.filter((other)=>other.id!==slate.id&&placements[other.id]).filter((other)=>slateCells(other,placements[other.id]).some((cell)=>{
+  return slateCells(other,placements[other.id]).filter((cell)=>{
     if(direction==="above")return ownKeys.has(key(cell.column,cell.row+1));
     if(direction==="below")return ownKeys.has(key(cell.column,cell.row-1));
     if(direction==="left")return ownKeys.has(key(cell.column+1,cell.row));
@@ -232,7 +235,30 @@ export function adjacentSlateIds(slate, placements, slates) {
     if(rule)return ownKeys.has(key(cell.column-1,cell.row))||ownKeys.has(key(cell.column+1,cell.row))||ownKeys.has(key(cell.column,cell.row-1))||ownKeys.has(key(cell.column,cell.row+1));
     for(let dc=-1;dc<=1;dc+=1) for(let dr=-1;dr<=1;dr+=1) if((dc||dr)&&ownKeys.has(key(cell.column+dc,cell.row+dr))) return true;
     return false;
-  })).map((other)=>other.id);
+  });
+}
+export function adjacentSlateIds(slate, placements, slates) {
+  if (!slateCells(slate,placements[slate.id]).length) return [];
+  return slates.filter((other)=>other.id!==slate.id&&placements[other.id]).filter((other)=>touchedCells(slate,other,placements).length).map((other)=>other.id);
+}
+/**
+ * The Brand on each Nether King cell `copier` touches, in the touched cells' order (null for a slate that does not grow). A Nether King's
+ * Divinity holds one Brand slot per cell: slot k sits on the cell of growth rank k (0 the Source, then each Offspring; the log's
+ * talentSlotList effectDevilBlockIdx k + 1, proven), and its Fixed nodes sit on no cell. A copy slate reads the cell it touches as the slate
+ * it copies from (user decision 2026-12-16, research/tob-aura-seal-compare-2026-12-16.md D2; the server computes the copies, so this is
+ * inferred from the panels the open question nether-king-cell-copy lists). `brandSlots` gives the slot list ("" for an empty slot), or null for a
+ * slate that stores none (an older slate with one affix list): such a slate keeps the whole-slate rule.
+ */
+function netherKingCellBrands(copier, source, placements, brandSlots) {
+  const growth = netherKingGrowthFor(source);
+  const placement = placements[source.id];
+  if (!growth || !placement) return null;
+  const ranks = growthRanks(source, growth, placement);
+  const grown = new Set(slateGrownIndexes(source, placement) || []);
+  const rankByCell = new Map(slateFootprint(source, placement).flatMap((cell, index) => (grown.has(index) ? [[key(cell.column, cell.row), ranks[index]]] : [])));
+  const slots = brandSlots(source);
+  if (!Array.isArray(slots)) return null;
+  return touchedCells(copier, source, placements).map((cell) => slots[rankByCell.get(key(cell.column, cell.row))]).filter(Boolean);
 }
 // Slates whose effect copies talents from adjacent slates (their tooltip lists the copied affixes).
 export const COPY_SLATE_TEMPLATES = ["Sparks of Moth Fire", "When Sparks Set the Prairie Ablaze", "Space Rift", "Residence of Stars"];
@@ -249,25 +275,36 @@ export const isSpaceRiftCopyable = (affix) => !!affix && !/^Copies?\b/i.test(aff
 const residenceEligible = /^[^:]+:\s*(?:Medium Talent|Medium Nether King Talent Node):/i;
 export const isResidenceCopyable = (affix) => !!affix && !/^Copies?\b/i.test(affix) && residenceEligible.test(affix);
 const COPY_LIST_RULES = { "Space Rift": isSpaceRiftCopyable, "Residence of Stars": isResidenceCopyable };
-export function copiedSlateAffixes(slate, placements, slates, affixesForSlate = (item) => item.fixed || item.affixes || []) {
+export function copiedSlateAffixes(slate, placements, slates, affixesForSlate = (item) => item.fixed || item.affixes || [], brandSlotsForSlate = (item) => item.affixGroups?.brand ?? (item.brands?.length ? item.brands : null)) {
   const template=slate.template || slate.name;
   // Copies are never copied again (user answer 2026-10-22; game hyperlink 758 Replicate, the keyword in every copy rule: "You can only
   // copy the original Talents on the Divinity Slate and cannot copy Talents obtained via other replication effects"). `affixesForSlate`
   // gives a slate's own talents (the calc passes baseTalentAffixes: no copied or projected line), and a copy slate's own rule line is
   // not a talent, so a Sparks of Moth Fire, Prairie, Space Rift or Residence of Stars beside a copy slate copies nothing from it.
   const ownTalents=(source)=>(affixesForSlate(source)||[]).filter((affix)=>affix&&!/^Copies?\b/i.test(affix));
+  // A Nether King's Divinity is copied cell by cell (netherKingCellBrands): each touched cell's Brand, never its Fixed nodes; a Brand the
+  // slate's own talents no longer hold (a slate past its Max Active count clears them) is not copied.
+  const cellTalents=(source)=>{
+    const brands=netherKingCellBrands(slate,source,placements,brandSlotsForSlate);
+    if(!brands)return null;
+    const own=new Set(ownTalents(source));
+    return brands.filter((affix)=>own.has(affix));
+  };
   if(COPY_LIST_RULES[template]){
     const neighbors=new Set(adjacentSlateIds(slate,placements,slates));
-    return slates.filter((item)=>neighbors.has(item.id)).flatMap((source)=>ownTalents(source).filter(COPY_LIST_RULES[template]).map((affix)=>({source:source.name,affix})));
+    return slates.filter((item)=>neighbors.has(item.id)).flatMap((source)=>(cellTalents(source)??ownTalents(source)).filter(COPY_LIST_RULES[template]).map((affix)=>({source:source.name,affix})));
   }
   if(template!=="Sparks of Moth Fire"&&template!=="When Sparks Set the Prairie Ablaze")return [];
-  // "Copies the last Talent … Unable to copy the Core Talent": the source's last original talent, nothing when that is a core.
+  // "Copies the last Talent … Unable to copy the Core Talent": the source's last original talent, nothing when that is a core. On a Nether
+  // King's Divinity, the Brand of each touched cell (cellTalents).
   const lastTalent=(source)=>{
     const affix=ownTalents(source).at(-1);
     return affix&&!/\bCore Talent\b/i.test(affix)?affix:null;
   };
   const neighbors=new Set(adjacentSlateIds(slate,placements,slates));
   return slates.filter((item)=>neighbors.has(item.id)).flatMap((source)=>{
+    const cells=cellTalents(source);
+    if(cells)return cells.filter((affix)=>!/\bCore Talent\b/i.test(affix)).map((affix)=>({source:source.name,affix}));
     const affix=lastTalent(source);
     return affix?[{source:source.name,affix}]:[];
   });

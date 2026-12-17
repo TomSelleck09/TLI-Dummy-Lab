@@ -381,6 +381,7 @@ export function engineLineStatus(text, planner = context) {
   if (found === null) for (const clause of [whole, ...rest]) { found = familyStatus(clause); if (found) break; }
   // Armor and Defense on every other origin (kismets, pacts, memories, prisms): In calc with a per-Armor reader, as on gear, talents and slates.
   if ((found === null || found === "No DPS effect") && [whole, ...rest].some(armorLine)) return armorLineStatus([whole, ...rest].find(armorLine), planner);
+  if ((found === null || found === "No DPS effect" || found === "Counted in stats") && [whole, ...rest].some((clause) => energyShieldLineStatus(clause, planner))) return "In calc";
   if ((found === null || found === "No DPS effect") && isCharacterStatLine(text)) return "Counted in stats";
   return found;
 }
@@ -544,16 +545,24 @@ const armorReader = (planner) => (planner?.lineEffects?.lines || []).some((line)
 const DEFENCE_READERS = {
   armor: armorReader,
   evasion: (planner) => (planner?.lineEffects?.lines || []).some((line) => line.active && line.status === "In calc" && ["perEvasion", "evadedRecently"].includes(line.condition)),
+  // Barrier Burst's Shield, and "Adds <Type> Damage equal to X% of Max Energy Shield …" (record 760948544, condition percentOfPool) while it holds.
   maxEnergyShield: (planner) => (planner?.skillHits || []).some((hit) => hit.modeled && hit.itemMainSkill?.kind === "barrierBurst")
+    || (planner?.lineEffects?.lines || []).some((line) => line.active && line.condition === "percentOfPool" && line.params?.pool === "maxEnergyShield")
+};
+// A plain Max Energy Shield line ("+N / +X% (additional) Max Energy Shield", "+N / +X% gear Energy Shield", "+X% Max Life and Max Energy Shield"):
+// In calc where a reader turns the Energy Shield into damage, else null (the stat sheet's Counted in stats). Ghost Blade ES audit G1, 2026-12-16.
+export const energyShieldLineStatus = (text, planner = context) => {
+  const parts = parseCharacterStatClause(text);
+  return parts.length && parts.some((part) => part.stat === "maxEnergyShield") && DEFENCE_READERS.maxEnergyShield(planner) ? "In calc" : null;
 };
 // The Armor a plain line writes: "+N / +X% (additional) Armor", "+N Armor and Evasion", "+X% Defense" (Armor, Evasion and Max Energy Shield). One rule
 // for all of them, held conditional bodies and a piece's own "+N gear Armor" included: In calc where a defence the line raises has a damage reader, else
 // Counted in stats (Thea Groundshaker audit §7, 2026-12-13: the percent Armor lines read In calc and the flat ones, "+X% Defense" and "+35% Armor if
 // you have Blocked recently" Counted in stats, though each moved the figure).
-const ARMOR_BODY = /^[+-][\d.]+%? (?:additional )?(Armor|Armor and Evasion|Defense)(?: \(multiplies\))?$/i;
+const ARMOR_BODY = /^[+-][\d.]+%? (?:additional )?(Armor|Armor and Evasion|Defense|Max Life and Defense)(?: \(multiplies\)|,? [+-][\d.]+% Physique)?$/i;
 // A piece's own flat Armor always counts; its "+X% gear Armor" raises the piece's flat Armor, which the gear badge checks (src/calculation-coverage.js).
 const FLAT_GEAR_ARMOR = /^\+[\d.]+ gear Armor$/i;
-const ARMOR_LINE_STATS = { armor: ["armor"], "armor and evasion": ["armor", "evasion"], defense: ["armor", "evasion", "maxEnergyShield"] };
+const ARMOR_LINE_STATS = { armor: ["armor"], "armor and evasion": ["armor", "evasion"], defense: ["armor", "evasion", "maxEnergyShield"], "max life and defense": ["armor", "evasion", "maxEnergyShield"] };
 /** The defences a plain line writing Armor raises, or null for any other line. */
 const armorLineStats = (text) => { const clean = normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim(), body = clean.match(ARMOR_BODY); return body ? ARMOR_LINE_STATS[body[1].toLowerCase()] : FLAT_GEAR_ARMOR.test(clean) ? ["armor"] : null; };
 const armorLine = (text) => armorLineStats(text) !== null;
@@ -616,6 +625,8 @@ export function heldStatLineStatus(text, planner = context) {
   if (/^[+-][\d.]+% additional Movement Speed$/i.test(clean) && perMetre()) return "In calc";
   const armor = armorLineStatus(clean, planner);
   if (armor) return armor;
+  const energyShield = energyShieldLineStatus(clean, planner);
+  if (energyShield) return energyShield;
   const itemDefence = itemDefenceLineStatus(clean, planner);
   if (itemDefence) return itemDefence;
   // "Your Evasion and Max Energy Shield are fixed at 0" (record 113804): In calc where a line of the build reads Evasion (the fix is what
@@ -1278,6 +1289,12 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
       const numbedRamp = cap(passive.from) === "Lightning" && (enemyBuffSet(planner.lineEffects?.state)?.types() ?? planner.lineEffects?.state?.enemyAilments ?? []).includes("Numbed");
       if (!numbedRamp && pairs.length && pairs.every(({ part, source }) => source && Math.abs(unit(part) - unit(source)) <= 1e-9 * Math.max(1, unit(source)))) return "No DPS effect";
     }
+    // An Attack Sentry granted Multistrike (src/sentry-multistrike.js, 2026-12-16) inherits the chance, increment and initial count lines:
+    // Provisional where only such a Sentry reads them (the inheritance is inferred).
+    if (passive.family === "multistrike" && !hits.some((hit) => hit.rate?.multistrike) && hits.some((hit) => { const sentry = hit.rate?.sentryMultistrike; return sentry?.active && !sentry.own && ["chance", "increment", "initial"].includes(passive.kind) && (Math.abs(sentry.stateFactor - 1) > 1e-12 || Math.abs(sentry.sequenceFactor - 1) > 1e-12); })) return "Provisional";
+    // A Sentry Multistriking in its own cycle (Ghost Blade Einherjar, profile sentry.ownMultistrike) inherits them too (src/sentry-multistrike.js
+    // reading (7), user decision 2026-12-16): its sequence reads them (src/minion-sentry-batch6.js ownSentrySequence). Provisional (inferred).
+    if (passive.family === "multistrike" && ["chance", "increment", "initial"].includes(passive.kind) && !hits.some((hit) => hit.rate?.multistrike) && hits.some((hit) => hit.profile?.sentry?.ownMultistrike && hit.rate?.usesPerSecond !== 0)) return "Provisional";
     const used = passive.family === "multistrike" ? hits.some((hit) => hit.rate?.multistrike)
       // Steep Strike chance (2026-10-14; src/skill-hit-model.js steepStrikeState): a Slash-Strike hit whose share follows it, or
       // Thunder Slash's Multistrike increment per +1% chance.

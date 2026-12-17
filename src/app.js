@@ -135,6 +135,7 @@ import { regularRevivedAffixesSs13, regularRevivedAffixNamesSs13, lunarPhaseRevi
 import { lunarPhaseRevivedAffixDetailsSs13 } from "./data/heroes/memory-revival-details-ss13.js";
 import { baseTraitDescriptionForLevel, withoutArtificialMoonLines, baseTraitLevelForMemory, slotTraitLevel, nonBaseTraitLevelExtras, artificialMoonGate, clampMemoryEnhancement, closestMemoryTier, memoryBaseStatLabel, memoryScaledBaseStat, rolledMemoryAffixText, memoryMaxEnhancementForRarity, memoryTierNumericValue, traitLevelBonusForEnhancement, memoryTraitLevelContribution, waxAndWaneLabel } from "./hero-memory-rules.js";
 import { baseTraitReducedLine, baseTraitReductionLabel, baseTraitSlotFit, baseTraitSlotNoteHtml, baseTraitSlotReduction } from "./base-trait-memory-preview.js";
+import { baseTraitBarMarkup, baseTraitRefusalReason } from "./hero-memory-base-bar.js";
 import { MAX_TALENT_POINTS, TALENT_THRESHOLDS, allocateTalentToMaxWithPrerequisites, allocateTalentWithPrerequisites, canAllocateTalent, pruneInvalidTalentRanks, removeTalentWithDependents, talentEffectText, talentPointTotals } from "./talent-rules.js";
 import { godTalentTreesSs13, talentFamiliesSs13, talentPickerGroups } from "./talent-selection-rules.js";
 import { SLATE_BOARD_ROWS, adjacentSlateIds, autoPlaceSlates, canPlaceSlate, isCopySlate, netherKingPreviewGrowth, repairSlatePlacements, slateArtTransform, slateGrownIndexes, slateOffsets, slateSize, slateThumbnail, slateTransformRules } from "./slate-board.js";
@@ -2104,7 +2105,21 @@ function renderTalents() {
   const changedTalentEffects = Object.entries(impact.talentDelta).filter(([,value]) => value !== 0);
   const candidateSummary = `<div class="candidate-effect-summary"><article><span>${t("Talent/slate damage multiplier")}</span><strong>×${impact.factors.damageMultiplier}</strong></article><article><span>${t("Sealed Mana Compensation")}</span><strong>+${impact.sealedManaCompensationPercent}%</strong></article><article><span>${t("Disintegrate additional stacks")}</span><strong>${impact.disintegrate.candidateAdditionalStacks}</strong></article></div>${changedTalentEffects.length ? `<div class="candidate-delta-list">${changedTalentEffects.map(([key,value]) => `<span>${effectLabel(key)} <strong>${formatEffect(key,value)}</strong></span>`).join("")}</div>` : `<p class="muted">${t("Talent ranks match the captured baseline.")}</p>`}`;
   $("#talent-audit").innerHTML = `${candidateSummary}<div class="audit-grid">${prismAudit}${displayNodes.filter((node) => rankFor(node) > 0 && node.coordinate.join(",")!==installedPrismCoordinate).map((node) => `<div class="audit-row"><span><strong>${nodeTitle(node)}</strong><small>Coordinate ${node.coordinate.join(" · ")} · Rank ${rankFor(node)}${node.reflectedFrom?` · Reflected from ${node.reflectedFrom}`:""}</small></span><span>${effectSummary(node, rankFor(node),node.reflectedFrom?inverseImageEffectMultiplier(installedPrism,node.type):1)}</span></div>`).join("")}</div>`;
+  // No tree in slot 1 yet: the panel is blank, no nodes, links or column numbers, only a prompt that opens the tree picker
+  // (user request 2026-12-16). activeTalentPanel's default is a UI fallback, not a selection, so its nodes are not drawn.
+  const noFirstTree=!selectedTrees[0];
+  $("#talents-view .talent-stage-wrap")?.classList.toggle("no-tree-selected",noFirstTree);
+  if(noFirstTree){
+    $("#talent-stage").innerHTML=`<button type="button" class="talent-empty-state" data-talent-first-pick><span class="talent-empty-plus" aria-hidden="true">+</span><strong>${t("Select your first talent tree")}</strong><small>${t("Its talents appear here.")}</small></button>`;
+  }
   setTalentSlateMode(talentSlateMode);
+}
+
+function openTalentTreePicker(slot){
+  pendingPrismPlacement=null;
+  setTalentSlateMode(false);
+  activeTalentSlot=slot;
+  renderTalents(); $("#talent-panel-picker").showModal();
 }
 
 function prismName(item){return item.type==="inverse"?"Inverse Image":`Ethereal Prism: ${item.base}`;}
@@ -2556,7 +2571,7 @@ function renderHeroTraitTree() {
     return `<button type="button" class="hero-choice${selected?" selected":""}${inactive?" is-inactive":""}${extraClass?` ${extraClass}`:""}" ${attributes}data-hero-trait-tooltip="${escapeHtml(name)}" data-hero-trait-level-key="${escapeHtml(levelKey)}" aria-label="${gameName("trait",name)}${selected?`, level ${level}${inactive?", inactive":""}`:""}" aria-pressed="${selected}"><span class="hero-choice-icon">${artwork(trait?.icon,name,"hero-choice-art")}</span><span class="hero-choice-name">${gameName("trait",name)}</span>${pill}</button>`;
   };
   const column=(head,choices,foot,{className="",attributes=""}={})=>`<div class="hero-trait-col${className?` ${className}`:""}"${attributes?` ${attributes}`:""}><header class="hero-col-head"><strong>${t(head)}</strong></header><div class="hero-col-choices">${choices}</div><div class="hero-col-memory">${foot}</div></div>`;
-  const baseMemorySlot=baseSlot?`<button type="button" class="hero-memory-socket base-memory-socket ${slottedBaseMemory?`filled memory-rarity-${escapeHtml(slottedBaseMemory.rarity)}`:""}" data-memory-tier="base" aria-label="${slottedBaseMemory?`Manage base trait ${gameName("memory",slottedBaseMemory.name)}${heroMemoryIsRevived(slottedBaseMemory)?", revived":""}`:"Add base trait memory"}">${slottedBaseMemory?artwork(heroMemoryIcon(slottedBaseMemory.type),slottedBaseMemory.name,"hero-memory-art")+memorySocketRevivalBadge(slottedBaseMemory)+enhancementBadge(slottedBaseMemory):'<b>+</b>'}</button>`:"";
+  const baseMemorySlot=baseSlot?`<button type="button" class="hero-memory-socket base-memory-socket ${slottedBaseMemory?`filled memory-rarity-${escapeHtml(slottedBaseMemory.rarity)}`:""}" data-memory-tier="base" aria-label="${slottedBaseMemory?`Manage base trait ${gameName("memory",slottedBaseMemory.name)}${heroMemoryIsRevived(slottedBaseMemory)?", revived":""}${baseTraitKeptFlag()?`, ${escapeHtml(baseTraitKeptFlag())}`:""}`:"Add base trait memory"}">${slottedBaseMemory?artwork(heroMemoryIcon(slottedBaseMemory.type),slottedBaseMemory.name,"hero-memory-art")+memorySocketRevivalBadge(slottedBaseMemory)+enhancementBadge(slottedBaseMemory):'<b>+</b>'}</button>`:"";
   // No base trait slot (no equipped memory with an Artificial Moon / Base Trait Slot revived affix; user 2026-10-30): no slot at all.
   const baseFoot=baseMemorySlot?`<small>${t("Base trait slot")}</small>${baseMemorySlot}`:"";
   const baseName=baseTrait?.name||selectedHero.trait;
@@ -2718,12 +2733,36 @@ function openHeroMemorySlot(memory,preferBase=false){
   if(regularOpen)return tier;
   return baseOpen?"base":null;
 }
+// The base trait slot's equip: the base-slot Equip button and a memory row dropped on the Base Trait Slot bar (user request
+// 2026-12-16) both call it. A memory that does not fit, or the one already slotted, changes nothing.
+function equipBaseTraitMemory(id){
+  const memory=plannerState.hero.memoryInventory?.find((item)=>item.id===id),slot=equippedBaseTraitSlot(plannerState.hero);
+  if(!memory||!slot||plannerState.hero.baseTraitMemoryId===memory.id||!canEquipBaseTraitMemory(memory))return false;
+  plannerState.hero.baseTraitMemoryId=memory.id;plannerState.hero.baseTraitMemoryRoll=slot.reduction;
+  persistPlannerState();renderHeroTraitTree();renderHeroMemoryInventory();return true;
+}
+function baseTraitRefusal(memory){
+  return baseTraitRefusalReason(memory,equippedBaseTraitSlot(plannerState.hero),Object.values(plannerState.hero.equippedMemoryIds||{}),{t,typeName:(type)=>displayGameText("memory",type),rarityName:(rarity)=>t(memoryRarityLabel(rarity))});
+}
+// A saved base-slot memory the slot refuses (wrong type, too high a rarity for its opener, revived, equipped elsewhere, or no slot open;
+// user request 2026-12-16): kept stored, never cleared on load, and flagged "Kept as saved: …" in the dialog row, the bar and the Hero
+// tab's socket tooltip. The calculation does not count it (memoryFitsBaseTraitSlot in src/hero-memory-model.js / hero-memory-rules.js).
+function baseTraitKeptFlag(){
+  const memory=baseTraitMemory();
+  if(!memory||baseTraitReduction()!==null)return "";
+  return t("Kept as saved: {flag}",{flag:baseTraitRefusal(memory)||t("Only a matching, unequipped memory fits this base trait slot")});
+}
+// The Base Trait Slot bar at the foot of the memory dialog, in both modes, while the slot is open (src/hero-memory-base-bar.js).
+function heroMemoryBaseBar(){
+  const slot=equippedBaseTraitSlot(plannerState.hero);
+  return slot?baseTraitBarMarkup({slot,memory:baseTraitMemory(),flag:baseTraitKeptFlag(),helpers:{t,escapeHtml,gameName,displayGameText,icon:heroMemoryIcon,rarityLabel:memoryRarityLabel,touch:touchDevice()}}):"";
+}
 function renderHeroMemoryInventory(){
   const inventory=plannerState.hero.memoryInventory||[];
   const equipped=plannerState.hero.equippedMemoryIds||{};
   const baseMode=activeHeroMemoryTier==="base",requiredType=equippedBaseTraitSlot(plannerState.hero)?.memoryType?.replace(/^Memory of /,"")||"";
   $("#hero-memory-title").textContent=baseMode?t("Hero Memories · Base Trait Slot"):t("Hero Memories"); $("#hero-memory-selector")?.classList.remove("memory-crafting"); setDialogHelp("#hero-memory-selector",null);
-  $("#hero-memory-content").innerHTML=`<div class="hero-memory-inventory"><div class="hero-memory-list">${baseMode?`<p class="hero-memory-slot-hint">${escapeHtml(t(touchDevice()?"This slot accepts {type}. Press and hold any memory to equip it in an open compatible slot.":"This slot accepts {type}. Right-click any memory to equip it in an open compatible slot.",{type:displayGameText("memory",`Memory of ${requiredType}`)}))}</p>`:""}${inventory.length?inventory.map((memory)=>{const tier=Object.keys(equipped).find((key)=>equipped[key]===memory.id),baseEquipped=plannerState.hero.baseTraitMemoryId===memory.id,compatible=canEquipBaseTraitMemory(memory),disabled=baseMode?!compatible&&!baseEquipped:!tier&&otherEquippedRevivedMemory(memory),available=tier||baseEquipped||openHeroMemorySlot(memory,baseMode),lunar=!tier&&!baseMode&&lunarPhaseMismatch(memory);return `<article class="hero-memory-item memory-rarity-${escapeHtml(memory.rarity)} ${available&&!lunar?"":"incompatible"}" data-memory-inventory-id="${escapeHtml(memory.id)}"><img src="${heroMemoryIcon(memory.type)}" alt=""><div><strong>${gameName("memory",memory.name)}</strong><small>${gameName("memory",memory.type)} · ${escapeHtml(memoryRarityLabel(memory.rarity))}${tier?` · ${t("Equipped at Lv.{level}",{level:tier.match(/level(\d+)$/)?.[1]})}`:""}${baseEquipped?` · ${t("Base trait slot")}`:""}</small></div><button type="button" ${baseMode?`data-equip-base-memory="${escapeHtml(memory.id)}" ${disabled?`disabled title="${escapeHtml(t("Only a matching, unequipped memory fits this base trait slot"))}"`:""}`:`data-equip-crafted-memory="${escapeHtml(memory.id)}" ${lunar?`title="${escapeHtml(lunarPhaseRefusal(lunar))}" `:""}${disabled?`disabled title="${escapeHtml(t("Only one revived memory can be equipped"))}"`:""}`}>${t(baseMode?baseEquipped?"Unequip":compatible?"Equip":"Unavailable":tier?"Unequip":"Equip")}</button><button type="button" data-copy-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Copy"))} ${gameName("memory",memory.name)}">${t("Copy")}</button><button type="button" data-edit-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Edit"))} ${gameName("memory",memory.name)}">✎</button><button type="button" data-delete-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Delete"))} ${gameName("memory",memory.name)}">×</button></article>`;}).join(""):`<div class="hero-memory-empty">${t("No memories crafted yet")}<br><button type="button" class="button" data-craft-hero-memory>${t("Craft your first Memory")}</button></div>`}</div><div class="hero-memory-inventory-footer">${baseMode?plannerState.hero.baseTraitMemoryId?`<button type="button" class="button button-secondary" data-clear-base-memory>${t("Unequip slot")}</button>`:"":plannerState.hero.memories?.[activeHeroMemoryTier]?`<button type="button" class="button button-secondary" data-clear-hero-memory>${t("Unequip slot")}</button>`:""}<button type="button" class="button" data-craft-hero-memory>${t("Craft Memory")}</button></div></div>`;
+  $("#hero-memory-content").innerHTML=`<div class="hero-memory-inventory"><div class="hero-memory-list">${baseMode?`<p class="hero-memory-slot-hint">${escapeHtml(t(touchDevice()?"This slot accepts {type}. Press and hold any memory to equip it in an open compatible slot.":"This slot accepts {type}. Right-click any memory to equip it in an open compatible slot.",{type:displayGameText("memory",`Memory of ${requiredType}`)}))}</p>`:""}${inventory.length?inventory.map((memory)=>{const tier=Object.keys(equipped).find((key)=>equipped[key]===memory.id),baseEquipped=plannerState.hero.baseTraitMemoryId===memory.id,compatible=canEquipBaseTraitMemory(memory),disabled=baseMode?!compatible&&!baseEquipped:!tier&&!baseEquipped&&otherEquippedRevivedMemory(memory),available=tier||baseEquipped||openHeroMemorySlot(memory,baseMode),lunar=!tier&&!baseMode&&!baseEquipped&&lunarPhaseMismatch(memory),kept=baseEquipped?baseTraitKeptFlag():"";return `<article class="hero-memory-item memory-rarity-${escapeHtml(memory.rarity)} ${available&&!lunar?"":"incompatible"}${tier||baseEquipped?" is-equipped":""}" data-memory-inventory-id="${escapeHtml(memory.id)}" draggable="${touchDevice()?"false":"true"}"><img src="${heroMemoryIcon(memory.type)}" alt="" draggable="false"><div><strong>${gameName("memory",memory.name)}</strong><small>${gameName("memory",memory.type)} · ${escapeHtml(memoryRarityLabel(memory.rarity))}${tier?` · ${t("Equipped at Lv.{level}",{level:tier.match(/level(\d+)$/)?.[1]})}`:""}${baseEquipped?` · ${t("Equipped in base trait slot")}`:""}${kept?` · <span class="affix-level-warning" data-base-trait-kept>${escapeHtml(kept)}</span>`:""}</small></div><button type="button" ${baseMode?`data-equip-base-memory="${escapeHtml(memory.id)}" ${disabled?`disabled title="${escapeHtml(baseTraitRefusal(memory))}"`:""}`:`data-equip-crafted-memory="${escapeHtml(memory.id)}" ${lunar?`title="${escapeHtml(lunarPhaseRefusal(lunar))}" `:""}${disabled?`disabled title="${escapeHtml(t("Only one revived memory can be equipped"))}"`:""}`}>${t(baseMode?baseEquipped?"Unequip":compatible?"Equip":"Unavailable":tier||baseEquipped?"Unequip":"Equip")}</button><button type="button" data-copy-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Copy"))} ${gameName("memory",memory.name)}">${t("Copy")}</button><button type="button" data-edit-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Edit"))} ${gameName("memory",memory.name)}">✎</button><button type="button" data-delete-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Delete"))} ${gameName("memory",memory.name)}">×</button></article>`;}).join(""):`<div class="hero-memory-empty">${t("No memories crafted yet")}<br><button type="button" class="button" data-craft-hero-memory>${t("Craft your first Memory")}</button></div>`}</div>${heroMemoryBaseBar()}<div class="hero-memory-inventory-footer">${baseMode?plannerState.hero.baseTraitMemoryId?`<button type="button" class="button button-secondary" data-clear-base-memory>${t("Unequip slot")}</button>`:"":plannerState.hero.memories?.[activeHeroMemoryTier]?`<button type="button" class="button button-secondary" data-clear-hero-memory>${t("Unequip slot")}</button>`:""}<button type="button" class="button" data-craft-hero-memory>${t("Craft Memory")}</button></div></div>`;
 }
 function startHeroMemoryCraft(memory=null){
   editingMemoryId=memory?.id||null; memoryCraftRow=null; memoryPanelQuery="";
@@ -3056,6 +3095,49 @@ $("#hero-memory-content")?.addEventListener("contextmenu",(event)=>{
   event.preventDefault(); setMemoryRowValue(key,""); memoryCraftRow=key; renderHeroMemoryCraft(); $(`#hero-memory-content [data-memory-row="${key}"]`)?.focus({preventScroll:true});
 });
 $("#hero-memory-content")?.addEventListener("input",(event)=>{ if(memoryDraft&&event.target.matches?.("[data-affix-panel-search]")){ memoryPanelQuery=event.target.value; applyPanelSearch(event.target.closest("[data-memory-panel]")); } });
+// Drag a memory row onto the Base Trait Slot bar (user request 2026-12-16; mouse only: touch drags are blocked at "dragstart" below).
+// The dragged id is kept here (getData is empty during dragover); the bar is never re-rendered during a drag, only its classes and
+// subtitle change, and every drag state is cleared on drop (the re-render detaches the row, so its dragend may never arrive).
+let draggedBaseMemoryId=null,baseBarSubtitle=null;
+function clearBaseBarDrag(){
+  const bar=$("#hero-memory-content [data-base-trait-bar]");
+  if(bar){bar.classList.remove("drop-ok","drop-no");const subtitle=bar.querySelector("[data-base-trait-bar-subtitle]");if(subtitle&&baseBarSubtitle!==null)subtitle.innerHTML=baseBarSubtitle;}
+  baseBarSubtitle=null;
+}
+$("#hero-memory-content")?.addEventListener("dragstart",(event)=>{
+  const row=event.target.closest?.(".hero-memory-item[data-memory-inventory-id]");
+  if(!row||memoryDraft)return;
+  draggedBaseMemoryId=row.dataset.memoryInventoryId;hidePlannerTooltip();
+  if(event.dataTransfer){event.dataTransfer.effectAllowed="move";event.dataTransfer.setData("text/plain",draggedBaseMemoryId);}
+});
+$("#hero-memory-content")?.addEventListener("dragover",(event)=>{
+  const bar=event.target.closest?.("[data-base-trait-bar]");
+  if(!bar||!draggedBaseMemoryId)return;
+  const memory=plannerState.hero.memoryInventory?.find((item)=>item.id===draggedBaseMemoryId);
+  const fits=Boolean(memory)&&plannerState.hero.baseTraitMemoryId!==memory.id&&canEquipBaseTraitMemory(memory);
+  const subtitle=bar.querySelector("[data-base-trait-bar-subtitle]");
+  if(fits){
+    event.preventDefault();if(event.dataTransfer)event.dataTransfer.dropEffect="move";
+    if(!bar.classList.contains("drop-ok")){clearBaseBarDrag();bar.classList.add("drop-ok");}
+    return;
+  }
+  if(event.dataTransfer)event.dataTransfer.dropEffect="none";
+  if(!bar.classList.contains("drop-no")){
+    clearBaseBarDrag();bar.classList.add("drop-no");
+    if(subtitle){baseBarSubtitle=subtitle.innerHTML;subtitle.textContent=plannerState.hero.baseTraitMemoryId===memory?.id?t("Already in the base trait slot"):baseTraitRefusal(memory);}
+  }
+});
+$("#hero-memory-content")?.addEventListener("dragleave",(event)=>{
+  const bar=event.target.closest?.("[data-base-trait-bar]");
+  if(bar&&!bar.contains(event.relatedTarget))clearBaseBarDrag();
+});
+$("#hero-memory-content")?.addEventListener("drop",(event)=>{
+  const bar=event.target.closest?.("[data-base-trait-bar]"),id=draggedBaseMemoryId;
+  draggedBaseMemoryId=null;clearBaseBarDrag();
+  if(!bar||!id)return;
+  event.preventDefault();equipBaseTraitMemory(id);
+});
+$("#hero-memory-content")?.addEventListener("dragend",()=>{draggedBaseMemoryId=null;clearBaseBarDrag();});
 // Tab moves only through the card's typed values, wrapping (as the gear crafter, user request 2026-12-03); from a strip or panel box to
 // the first value after the selected row. Enter commits a typed value, Esc puts back its last committed value.
 function memoryCardKeydown(event){
@@ -5079,7 +5161,7 @@ function heroMemoryTooltipContent(element){
   const implicitText=memoryScaledBaseStat(memory.baseStat,memory.type,memory.enhancementLevel,memory.waxAndWane,memory.rarity);
   const implicitLine=baseTraitReducedLine(implicitText,reduction),implicit=reduction===null?implicitText:{plain:true,effect:implicitLine.text,tagHtml:implicitLine.tagHtml};
   const revival=[memory.waxAndWane?`Wax and Wane · ${waxAndWaneLabel(memory.rarity,memory.enhancementLevel)}`:"",memory.risingMoon?"Rising Moon · fixed affix tier increased":""].filter(Boolean);
-  return {memoryHtml:`<div class="memory-tooltip-head"><img src="${heroMemoryIcon(memory.type)}" alt=""><div><strong>${gameName("memory",memory.name||memory.type)}</strong><small>${escapeHtml(t(memoryRarityLabel(memory.rarity||"normal"))).toUpperCase()} · ${escapeHtml(t("HERO MEMORY"))}</small></div></div>${memoryRevivalBadge(memory)}<div class="memory-tooltip-body">${lunar?`<p class="affix-level-warning memory-lunar-refusal">${escapeHtml(lunarPhaseRefusal(lunar))}</p>`:""}<p>Enhancement Level <b>${memory.enhancementLevel}/${memoryMaxEnhancementForRarity(memory.rarity)}</b></p><p>Trait Level <b>${memoryTraitLevelText(memory,!baseSlotted&&Object.values(plannerState.hero.equippedMemoryIds||{}).includes(id))}</b></p>${reduction===null?"":`<p>Base Trait Slot <b>${baseTraitReductionLabel(reduction)} to base stats and random affixes</b></p>`}${section("Implicit",[implicit])}${section("Memory Revival",revival.map(effect=>({effect,status:equipped?"Applied to rolls":"Not equipped"})))}${memory.revivedAffix?`<section><h4>Revived Affix${lunarPhaseRevivedAffixesSs13.includes(normalizeRevivedAffix(memory.revivedAffix))?" · Lunar Phase":""}</h4>${memoryRevivedAffixMarkup(memory)}${memory.revivedAffix==="Ceaseless Tide"?`<p>When equipped on Sing with the Tide: +80% additional Tide Effect and ×0.8 cast speed while in Bard. Movement is not simulated.</p>`:""}${coverageBadge(!equipped?"Not equipped":memory.revivedAffix==="Ceaseless Tide"&&memoryModel.ceaselessTide?"In calc":equippedBaseTraitSlot(plannerState.hero)?.source.id===memory.id?"Enables base slot":(catsNightSafariStatus(currentPlanner(),memory)||revivedAffixCoverage(currentPlanner(),memory))?.status||"Not modeled",(catsNightSafariStatus(currentPlanner(),memory)||revivedAffixCoverage(currentPlanner(),memory))?.reason||"")}</section>`:""}${section("Fixed Affixes",fixed)}${section("Random Affixes",random)}</div><small>${element.dataset.memoryInventoryId?"Right-click to equip or unequip":"Right-click to unequip"}</small>`,rarity:memory.rarity||"normal"};
+  return {memoryHtml:`<div class="memory-tooltip-head"><img src="${heroMemoryIcon(memory.type)}" alt=""><div><strong>${gameName("memory",memory.name||memory.type)}</strong><small>${escapeHtml(t(memoryRarityLabel(memory.rarity||"normal"))).toUpperCase()} · ${escapeHtml(t("HERO MEMORY"))}</small></div></div>${memoryRevivalBadge(memory)}<div class="memory-tooltip-body">${lunar?`<p class="affix-level-warning memory-lunar-refusal">${escapeHtml(lunarPhaseRefusal(lunar))}</p>`:""}${baseSlotted&&reduction===null?`<p class="affix-level-warning" data-base-trait-kept>${escapeHtml(baseTraitKeptFlag())}</p>`:""}<p>Enhancement Level <b>${memory.enhancementLevel}/${memoryMaxEnhancementForRarity(memory.rarity)}</b></p><p>Trait Level <b>${memoryTraitLevelText(memory,!baseSlotted&&Object.values(plannerState.hero.equippedMemoryIds||{}).includes(id))}</b></p>${reduction===null?"":`<p>Base Trait Slot <b>${baseTraitReductionLabel(reduction)} to base stats and random affixes</b></p>`}${section("Implicit",[implicit])}${section("Memory Revival",revival.map(effect=>({effect,status:equipped?"Applied to rolls":"Not equipped"})))}${memory.revivedAffix?`<section><h4>Revived Affix${lunarPhaseRevivedAffixesSs13.includes(normalizeRevivedAffix(memory.revivedAffix))?" · Lunar Phase":""}</h4>${memoryRevivedAffixMarkup(memory)}${memory.revivedAffix==="Ceaseless Tide"?`<p>When equipped on Sing with the Tide: +80% additional Tide Effect and ×0.8 cast speed while in Bard. Movement is not simulated.</p>`:""}${coverageBadge(!equipped?"Not equipped":memory.revivedAffix==="Ceaseless Tide"&&memoryModel.ceaselessTide?"In calc":equippedBaseTraitSlot(plannerState.hero)?.source.id===memory.id?"Enables base slot":(catsNightSafariStatus(currentPlanner(),memory)||revivedAffixCoverage(currentPlanner(),memory))?.status||"Not modeled",(catsNightSafariStatus(currentPlanner(),memory)||revivedAffixCoverage(currentPlanner(),memory))?.reason||"")}</section>`:""}${section("Fixed Affixes",fixed)}${section("Random Affixes",random)}</div><small>${element.dataset.memoryInventoryId?"Right-click to equip or unequip":"Right-click to unequip"}</small>`,rarity:memory.rarity||"normal"};
 }
 // A linked slate's Judgment boost as the calc reads it (40 + its Effect Increase Multipliers; src/nether-king-authority.js).
 function judgmentLinkPercentOf(id){return currentPlanner()?.resolvedSlates?.find((item)=>item.id===id)?.judgmentLinkPercent??JUDGMENT_LINK_EFFECT_PERCENT;}
@@ -6526,9 +6608,9 @@ document.addEventListener("click", (event) => {
   if(equipBaseMemoryButton){
     const memory=plannerState.hero.memoryInventory?.find((item)=>item.id===equipBaseMemoryButton.dataset.equipBaseMemory),slot=equippedBaseTraitSlot(plannerState.hero);
     if(!slot||!canEquipBaseTraitMemory(memory)&&plannerState.hero.baseTraitMemoryId!==memory?.id)return;
-    if(plannerState.hero.baseTraitMemoryId===memory.id){plannerState.hero.baseTraitMemoryId="";plannerState.hero.baseTraitMemoryRoll=null;}
-    else{plannerState.hero.baseTraitMemoryId=memory.id;plannerState.hero.baseTraitMemoryRoll=slot.reduction;}
-    persistPlannerState();renderHeroTraitTree();renderHeroMemoryInventory();return;
+    if(plannerState.hero.baseTraitMemoryId===memory.id){plannerState.hero.baseTraitMemoryId="";plannerState.hero.baseTraitMemoryRoll=null;persistPlannerState();renderHeroTraitTree();renderHeroMemoryInventory();}
+    else equipBaseTraitMemory(memory.id);
+    return;
   }
   if(event.target.closest("[data-clear-hero-memory]")){ unequipHeroMemory(activeHeroMemoryTier); return; }
   if(event.target.closest("[data-craft-hero-memory]")){ startHeroMemoryCraft(); return; }
@@ -6584,7 +6666,7 @@ document.addEventListener("click", (event) => {
     return;
   }
   const equipMemoryButton=event.target.closest("[data-equip-crafted-memory]");
-  if(equipMemoryButton){ const memory=plannerState.hero.memoryInventory?.find((item)=>item.id===equipMemoryButton.dataset.equipCraftedMemory); if(memory){const tier=Object.keys(plannerState.hero.equippedMemoryIds||{}).find((key)=>plannerState.hero.equippedMemoryIds[key]===memory.id);if(tier)unequipHeroMemory(tier);else equipHeroMemory(memory);} return; }
+  if(equipMemoryButton){ const memory=plannerState.hero.memoryInventory?.find((item)=>item.id===equipMemoryButton.dataset.equipCraftedMemory); if(memory){const tier=Object.keys(plannerState.hero.equippedMemoryIds||{}).find((key)=>plannerState.hero.equippedMemoryIds[key]===memory.id);if(tier)unequipHeroMemory(tier);else if(plannerState.hero.baseTraitMemoryId===memory.id){hidePlannerTooltip();plannerState.hero.baseTraitMemoryId="";plannerState.hero.baseTraitMemoryRoll=null;persistPlannerState();renderHeroTraitTree();renderHeroMemoryInventory();showToast("Base trait memory unequipped");}else equipHeroMemory(memory);} return; }
   const deleteMemoryButton=event.target.closest("[data-delete-crafted-memory]");
   if(deleteMemoryButton){ const id=deleteMemoryButton.dataset.deleteCraftedMemory; plannerState.hero.memoryInventory=(plannerState.hero.memoryInventory||[]).filter((memory)=>memory.id!==id); for(const [tier,equippedId] of Object.entries(plannerState.hero.equippedMemoryIds||{}))if(equippedId===id){ delete plannerState.hero.equippedMemoryIds[tier]; plannerState.hero.memories[tier]=""; plannerState.hero.memoryTraitLevels[tier]=0; } clearInvalidBaseTraitMemory(); persistPlannerState(); renderHeroTraitTree(); renderHeroMemoryInventory(); showToast("Memory deleted"); return; }
   if(event.target.closest("[data-save-crafted-memory]")){ if(!memoryDraft?.rarity||!memoryDraft.baseStat)return; if(editingMemoryId&&(Object.values(plannerState.hero.equippedMemoryIds||{}).includes(editingMemoryId)||plannerState.hero.baseTraitMemoryId===editingMemoryId)&&otherEquippedRevivedMemory(memoryDraft)){showToast("Only one revived memory can be equipped");return;} plannerState.hero.memoryInventory||=[]; const enhancementLevel=clampMemoryEnhancement(memoryDraft.enhancementLevel,memoryDraft.rarity),memory={...memoryDraft,enhancementLevel,traitLevelBonus:traitLevelBonusForEnhancement(enhancementLevel),id:editingMemoryId||globalThis.crypto?.randomUUID?.()||`memory-${Date.now()}`,name:memoryDraft.type}; const index=plannerState.hero.memoryInventory.findIndex((item)=>item.id===memory.id); if(index>=0)plannerState.hero.memoryInventory[index]=memory; else plannerState.hero.memoryInventory.push(memory); for(const [tier,equippedId] of Object.entries(plannerState.hero.equippedMemoryIds||{}))if(equippedId===memory.id){ if(memory.type!==heroMemoryTypeForTier(tier)){delete plannerState.hero.equippedMemoryIds[tier];plannerState.hero.memories[tier]="";plannerState.hero.memoryTraitLevels[tier]=0;}else{plannerState.hero.memories[tier]=memory.name;plannerState.hero.memoryTraitLevels[tier]=traitLevelBonusForEnhancement(memory.enhancementLevel);} } clearInvalidBaseTraitMemory(); const lunarToast=unequipMismatchedLunarMemories(); memoryDraft=null; editingMemoryId=null; persistPlannerState(); renderHeroTraitTree(); renderHeroMemoryInventory(); showToast(lunarToast?`${t("{name} saved", { name: toastText(memory.name) })} · ${lunarToast}`:t("{name} saved", { name: toastText(memory.name) })); return; }
@@ -6595,8 +6677,9 @@ document.addEventListener("click", (event) => {
     activeTalentSlot=Number(talentSlotButton.dataset.talentSlot);
     const selected=plannerState.talents.selectedTrees[activeTalentSlot];
     if (selected) { activeWorkspaceView="talents"; activeTalentPanel=selected; renderTalents(); saveWorkspaceLocation(); return; }
-    renderTalents(); $("#talent-panel-picker").showModal();
+    openTalentTreePicker(activeTalentSlot);
   }
+  if (event.target.closest("[data-talent-first-pick]")) openTalentTreePicker(0);
   const talentSlatesButton=event.target.closest("[data-talent-slates]");
   if(talentSlatesButton){ activeWorkspaceView="talents"; setTalentSlateMode(true); renderTalents(); renderSlates(); saveWorkspaceLocation(); }
   const selectPanelButton=event.target.closest("[data-select-panel]");

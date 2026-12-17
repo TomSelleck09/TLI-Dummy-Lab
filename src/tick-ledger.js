@@ -17,7 +17,7 @@
 // triggerBusLayer, placeHitGains, paralysisLayer, frostbiteLayer; the timed corrections on the DoT, beam and Minion paths).
 import { TICK_LAYERS, TICK_LAYER_KEYS, compileYougaProgram, yougaCoreHit } from "./tick-youga-layers.js";
 import { GENERAL_LAYERS, GENERAL_ORDER, addTarget, createLayerContext, dotStateGates, finishTarget, generalHeldLayers, minionTypeModifiers } from "./tick-layers.js";
-import { compilePlainProgram, lingerReactivationLayer, ownPerUse, plainUseKind, repeatEffects, timerField } from "./tick-plain-skills.js";
+import { areaEffects, compilePlainProgram, lingerReactivationLayer, ownPerUse, plainUseKind, repeatEffects, timerField, withOnHit } from "./tick-plain-skills.js";
 import { usesPerPlacement } from "./tick-engine.js";
 import { compileAilmentProgram } from "./tick-ailments.js";
 import { compileMinionProgram } from "./tick-minions.js";
@@ -274,18 +274,27 @@ export function compileTickLedger(planner, { seconds = 54, live = TICK_LAYER_KEY
   // the hit (True Flame Immolation's consume and refill).
   // Entities a cast left that a later cast re-activates (Groundshaker: Collapse) build from zero on the loop (src/tick-plain-skills.js
   // lingerReactivationLayer), on a static stream too (Groundshaker triggered by an Activation Medium).
+  // A static stream that lands an area (a Sentry or a Terra an Activation Medium casts: rate.trigger with a Terra / Sentry duration, one rate of
+  // its own) keeps the trigger's timing (a use every 1 ÷ rate from its first trigger, no use time), and each use lands the area's ticks over its
+  // life at the planner's cadence (src/tick-plain-skills.js areaEffects, the area kind's placement), not the whole use on the use's frame
+  // (2026-12-16: the Ghost Blade ES build's Rhythm-triggered Sentries landed 8 s of four Sentries' attacks on one frame every 8 s). `live: []`
+  // keeps every skill a static stream, its whole use at the use.
+  const areaStream = (hit) => live.length > 0 && hit.rate?.terraDurationSeconds > 0 && !hit.rate.rateComponents?.length && !hit.rate.bombs;
   const layeredStream = (hit) => {
     const live = layered.get(hit.key);
     // Its Demolisher Charge runs live (an Activation Medium's casts on their own frames: src/tick-plain-skills.js demolisherLayer).
     const demolisher = plain?.demolisherLayers.get(hit.key) || null;
     const path = demolisher?.path ?? (live ? live.path : paths[hit.key]);
     const lingering = lingerReactivationLayer(hit, path, demolisher?.buff);
-    if (!live && !lingering && !demolisher) return hitActions(hit);
+    const area = areaStream(hit);
+    if (!live && !lingering && !demolisher && !area) return hitActions(hit);
     paths[hit.key] = lingering ? lingering.path : path;
     if (lingering) assumptions.push({ id: `tick:lingering:${hit.setupKey ?? hit.key}`, value: lingering.report.events, text: `${lingering.report.label}: ${lingering.report.events} (provisional: open question groundshaker-collapse).` });
     const onHit = [...(lingering?.onHit || []), ...(demolisher?.onHit || []), ...(live?.onHit || [])], onUse = live?.onUse || [], after = [...(live?.after || []), ...(lingering?.after || [])];
-    const strike = (effect) => ({ ...effect, ...(onHit.length ? { onHit: [...(effect.onHit || []), ...onHit] } : {}) });
-    return hitActions(hit).map((action) => ({ ...action, effects: [...onUse, ...action.effects.map((effect) => effect.kind === "hit" ? strike(effect) : effect), ...after] }));
+    const landing = area ? areaEffects(hit, paths[hit.key], readings.areaTicks ?? "planner", paths) : null;
+    if (landing) assumptions.push({ id: `tick:areaStream:${hit.setupKey ?? hit.key}`, value: readings.areaTicks ?? "planner", text: `${hit.name}: each use (${Math.round(hit.rate.usesPerSecond * 1e4) / 1e4} a second, from ${Math.round((hit.rate.firstUseSeconds ?? 0) * 1e4) / 1e4} s) lands a ${hit.rate.terraDurationSeconds} s area, its ticks over its life. ${landing.text} (open question tick-area-ticks).` });
+    const strike = (effect) => landing ? landing.effects.map((tick) => onHit.length ? withOnHit(tick, onHit) : tick) : [{ ...effect, ...(onHit.length ? { onHit: [...(effect.onHit || []), ...onHit] } : {}) }];
+    return hitActions(hit).map((action) => ({ ...action, effects: [...onUse, ...action.effects.flatMap((effect) => effect.kind === "hit" ? strike(effect) : [effect]), ...after] }));
   };
   const allActions = [...hits.flatMap((hit) => hit === core ? contextActions : placed.has(hit) ? [] : layeredStream(hit)), ...(core ? [] : contextActions), ...(plain?.actions || []), ...(ailmentProgram?.actions || []), ...(minions?.actions || [])];
   const allPeriodics = [...(general?.periodics || []), ...(plain?.periodics || []), ...(ailmentProgram?.periodics || [])];

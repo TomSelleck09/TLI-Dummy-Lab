@@ -143,6 +143,27 @@ const isCut = (table) => Boolean(table && typeof table === "object" && Object.va
 const entries = (table) => Object.entries(table || {}).filter(([, value]) => !(value && typeof value === "object" && "..." in value)).map(([, value]) => value);
 
 /**
+ * A Nether King's Divinity's Brand talent ids in Brand slot order (slot k on the cell of growth rank k: 0 the Source, then each Offspring).
+ * The dump's talentSlotList gives each Brand its cell (effectDevilBlockIdx 1–3, proven: the logs list it beside each Brand); a copy slate
+ * copies the Brand of the cell it touches (2026-12-16), so the slots follow the cells. EnchantTalentList's order when the slot list is
+ * missing, repeats a cell or names a talent the list does not hold. An empty slot is "".
+ */
+export function netherKingBrandSlotOrder(item) {
+  const listed = entries(item?.EnchantTalentList).map(String);
+  const slots = entries(item?.talentSlotList).filter((slot) => slot && typeof slot === "object" && slot.talentId != null);
+  if (!slots.length) return listed;
+  const byCell = [];
+  for (const slot of slots) {
+    const index = Number(slot.effectDevilBlockIdx);
+    if (!Number.isInteger(index) || index < 1 || index > 3 || byCell[index - 1] != null) return listed;
+    byCell[index - 1] = String(slot.talentId);
+  }
+  if (!listed.every((id) => byCell.includes(id)) || byCell.filter(Boolean).length !== listed.length) return listed;
+  const last = byCell.length;
+  return Array.from({ length: last }, (_, index) => byCell[index] ?? "");
+}
+
+/**
  * Finds every GetPlayerData dump in a log. Returns only sanitised build data, timestamps and counts; the raw log
  * text is not kept. Account ids are used in memory to group dumps by character and are not returned. Each dump carries
  * `accountGroup`, a small number per login account (from `accountGroups`, a Map the caller may share across files), and
@@ -1300,7 +1321,8 @@ function legendarySlateRecord({ entry, item, id, gameName, idMap, record }) {
       if (!known) { problems.push(`fixed node ${talentId}`); return ""; }
       return `Nether King: ${node[2]}: ${effect}`;
     });
-    const brand = entries(item.EnchantTalentList).map((talentId) => { const value = netherKingNodeAffix(talentId) || slateTalentAffix(talentId, idMap); if (!value) problems.push(`brand node ${talentId}`); return value || ""; });
+    // The Brands in their cells' slot order (netherKingBrandSlotOrder: talentSlotList's effectDevilBlockIdx).
+    const brand = netherKingBrandSlotOrder(item).map((talentId) => { if (!talentId) return ""; const value = netherKingNodeAffix(talentId) || slateTalentAffix(talentId, idMap); if (!value) problems.push(`brand node ${talentId}`); return value || ""; });
     while (fixed.length < 2) fixed.push("");
     while (brand.length < 3) brand.push("");
     crafted = { id, name, god: "Nether King", shape: "authority", rotation: 0, flipX: 1, flipY: 1, affixes: [...fixed, ...brand].filter(Boolean), affixGroups: { fixed: fixed.slice(0, 2), brand: brand.slice(0, 3) }, rarity: "legendary", icon: "" };

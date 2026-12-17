@@ -91,7 +91,7 @@ const subPath = (path, key, parts) => ({ ...path, key, source: path.key, parts, 
 
 const later = (seconds, effect) => seconds > 0 ? { kind: "delay", seconds, effects: [effect] } : effect;
 // The layers' on-hit events on an area's hits, wherever the delay puts them.
-const withOnHit = (effect, onHit) => effect.kind === "hit" ? { ...effect, onHit: [...(effect.onHit || []), ...onHit] } : effect.effects ? { ...effect, effects: effect.effects.map((inner) => withOnHit(inner, onHit)) } : effect;
+export const withOnHit = (effect, onHit) => effect.kind === "hit" ? { ...effect, onHit: [...(effect.onHit || []), ...onHit] } : effect.effects ? { ...effect, effects: effect.effects.map((inner) => withOnHit(inner, onHit)) } : effect;
 
 // Tick times of one component of an area, each with its share of the planner's per-use count.
 function tickTimes(detail, reading) {
@@ -102,19 +102,30 @@ function tickTimes(detail, reading) {
   return reading === "planner" && rest > 1e-9 ? [...ticks, { seconds: over, share: rest / total }] : ticks;
 }
 
-function areaEffects(hit, path, reading, paths) {
-  const effects = [], counts = [];
+// The parts that land on one schedule (the same tick interval and life, or one hit at the same moment) are one sub-path, so a tick is one hit
+// record of the skill: its typed parts (one strike's damage types, conversions, added parts) and its strikes count once in the trigger bus's
+// event (src/trigger-bus.js eventFor: one event per landing of each strike, the typed parts of a strike sharing it) and fire the layers' on-hit
+// events once, as a cast skill's whole-path hit does. One sub-path per part made every typed part its own hit event (2026-12-16).
+export function areaEffects(hit, path, reading, paths) {
+  const effects = [], counts = [], groups = new Map();
   path.parts.forEach((part, index) => {
     const component = componentOf(hit, part);
     const detail = String(component?.hitsDetail ?? "").match(TICK_DETAIL);
-    const key = `${hit.key}:part${index}`;
-    paths[key] = subPath(path, key, [part]);
-    if (detail) {
-      const ticks = tickTimes(detail, reading);
-      for (const tick of ticks) effects.push(later(tick.seconds, { kind: "hit", path: key, count: tick.share }));
-      counts.push(`${component.label}: ${ticks.length} events, every ${detail[2]} s over ${detail[3]} s`);
-    } else effects.push(later(ENDS_THE_AREA.test(component?.note ?? "") ? hit.rate.autoRecast?.lifeSeconds ?? hit.rate.terraDurationSeconds : 0, { kind: "hit", path: key }));
+    const at = detail ? null : ENDS_THE_AREA.test(component?.note ?? "") ? hit.rate.autoRecast?.lifeSeconds ?? hit.rate.terraDurationSeconds : 0;
+    const schedule = detail ? `ticks:${detail[2]}:${detail[3]}` : `at:${at}`;
+    if (!groups.has(schedule)) groups.set(schedule, { key: `${hit.key}:part${index}`, detail, at, parts: [], labels: [] });
+    const group = groups.get(schedule);
+    group.parts.push(part);
+    if (component?.label && !group.labels.includes(component.label)) group.labels.push(component.label);
   });
+  for (const group of groups.values()) {
+    paths[group.key] = subPath(path, group.key, group.parts);
+    if (group.detail) {
+      const ticks = tickTimes(group.detail, reading);
+      for (const tick of ticks) effects.push(later(tick.seconds, { kind: "hit", path: group.key, count: tick.share }));
+      counts.push(`${group.labels.join(", ")}: ${ticks.length} events, every ${group.detail[2]} s over ${group.detail[3]} s`);
+    } else effects.push(later(group.at, { kind: "hit", path: group.key }));
+  }
   return { effects, text: counts.join("; ") };
 }
 

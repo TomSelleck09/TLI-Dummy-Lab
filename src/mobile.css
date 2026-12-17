@@ -296,7 +296,7 @@ html[data-pointer="touch"] :is(.catalogue-skill-row .skill-primary-socket,.catal
   body.layout-tabs.unified-planner #talents-view :is(.talent-tree-slot,.talent-divinity-link,.talent-slot-total){box-sizing:border-box;min-height:60px;height:auto;margin:0;padding:6px 8px}
   body.layout-tabs.unified-planner #talents-view .talent-tree-slot{grid-template-columns:44px minmax(0,1fr);gap:10px}
   body.layout-tabs.unified-planner #talents-view .talent-tree-slot .talent-panel-art{width:44px!important;height:44px!important}
-  body.layout-tabs.unified-planner #talents-view .talent-tree-slot .talent-panel-art img{opacity:1;filter:url(#overview-emblem-alpha) brightness(0) saturate(100%) var(--talent-color-filter) drop-shadow(0 0 0 var(--talent-emblem)) drop-shadow(0 3px 2px #05080c)}
+  body.layout-tabs.unified-planner #talents-view .talent-tree-slot .talent-panel-art img{opacity:1;filter:brightness(0) saturate(100%) var(--talent-color-filter) drop-shadow(0 0 0 var(--talent-emblem)) drop-shadow(0 3px 2px #05080c)}
   body.layout-tabs.unified-planner #talents-view .talent-tree-slot strong{margin:0;font-size:14px;line-height:1.2}
   body.layout-tabs.unified-planner #talents-view .talent-tree-slot em{font-size:12px}
   body.layout-tabs.unified-planner #talents-view .talent-divinity-link{display:grid;grid-template-columns:44px minmax(0,1fr);align-items:center;gap:10px}

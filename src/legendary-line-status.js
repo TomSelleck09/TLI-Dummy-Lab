@@ -15,6 +15,7 @@ const FIREBIRD_TRIGGER_LINE = /^When you have a Barrier ?, triggers the Main Ski
 import { TRINITY_MULTIPLE_LINE, TRINITY_RANDOM_LINE, TRINITY_ONLY_ELEMENTAL_LINE, TRINITY_NO_CONVERSION_LINE } from "./trinity.js";
 import { TROOP_FAMILIES } from "./moto-iris-traits.js";
 import { STORM_PATTERNS } from "./heart-of-the-storm.js";
+import { sentryMultistrikeLineStatus } from "./sentry-multistrike.js";
 
 const active = (yes) => (yes ? "In calc" : "Inactive");
 
@@ -112,12 +113,21 @@ const FIXED_SUPPORT_MULTIPLIER = /^Support Skill's Mana Multiplier is fixed at (
 
 // Stray Bird's Return's return line (src/planner.js strayBirdReturn): why it reads Inactive in this build, for its badge title.
 const STRAY_RETURN_LINE = /^Normal Projectiles will return after reaching their max range and will hit enemies on their path again$/i;
+const RETURN_CHANCE_LINE = /^\+?[\d.]+ ?% chance for Attack Horizontal Projectiles to return$/i;
 /** The badge title for a legendary-audit line that reads Inactive in this build, else "". */
 export function legendaryLineReason(text, planner) {
   const line = String(text || "").replace(/\s+/g, " ").trim();
+  // Imperial Iron Sentry's Sentry Multistrike option (src/sentry-multistrike.js): the reason of an Inactive / No DPS effect badge.
+  const sentry = planner?.activation ? sentryMultistrikeLineStatus(line, planner) : null;
+  if (sentry && (sentry.status === "Inactive" || sentry.status === "No DPS effect")) return sentry.reason;
   if (STRAY_RETURN_LINE.test(line) && planner?.activation && !(planner.skillHits || []).some((hit) => hit.strayBirdReturn?.active)) {
     if (planner.lineEffects?.state?.carino?.returning) return "Carino's Evil Ouroboros return is modeled instead";
     return "No modeled Projectile hit passes through the dummy and returns: it needs Projectile Penetration, or an Attack Horizontal Projectile with Stray Bird's always Penetrate";
+  }
+  // Nether King's "X% chance for Attack Horizontal Projectiles to return" (record 763512704; src/planner.js projectileReturnChance).
+  if (RETURN_CHANCE_LINE.test(line) && planner?.activation) {
+    const chance = planner.projectileReturnChance;
+    if (!chance?.setups?.some((setup) => setup.active)) return chance?.reason || (chance?.setups?.length ? chance.setups.map((setup) => `${setup.name}: ${setup.reason}`).join("; ") : "no modeled Attack Horizontal Projectile skill of yours");
   }
   return "";
 }
@@ -128,6 +138,10 @@ const modelAilmentNames = (planner) => enemyBuffSet(planner?.mechanics?.enemyAil
 
 export function legendaryLineStatus(text, planner, engines) {
   const line = String(text || "").replace(/\s+/g, " ").trim();
+  // "Sentries can perform Multistrike" and "+X% additional damage for deployed Sentries when they Multistrike" (records 205403328 / 747056704;
+  // src/sentry-multistrike.js, 2026-12-16): Provisional where a Sentry's hits take them, else No DPS effect / Inactive with the reason.
+  const sentryMultistrike = sentryMultistrikeLineStatus(line, planner);
+  if (sentryMultistrike) return sentryMultistrike.status;
   // Item-triggered buff and hit skills (census 2026-10-26 #2 / #7; src/empower-buffs.js): "+X% chance to trigger Lv. N Bull's Rage and
   // Burst of Anger on hit. Cooldown: 4 s" (their Euphoria buffs), "… Frost Shield and Delayed Pain …" (Frost Shield's hits; Delayed
   // Pain is Defensive) and "Triggers Lv. N Fearless Warcry when hitting an enemy" (its Warcry buff).
@@ -163,18 +177,25 @@ export function legendaryLineStatus(text, planner, engines) {
   // lets an Attack Horizontal Projectile pass through the dummy to return (on one dummy a pierce adds nothing else).
   const strayReturns = () => (planner.skillHits || []).filter((hit) => hit.strayBirdReturn?.active);
   const carinoReturns = () => (planner.lineEffects?.state?.carino?.returning?.setups || []).filter((setup) => setup.active);
+  // Nether King's chance return (record 763512704; src/planner.js projectileReturnChance): Provisional where a modeled projectile of yours returns
+  // by it (the copies' independent rolls, the whole way back and a Sentry's attacks not rolling it are inferred), Inactive otherwise.
+  const chanceReturns = () => (planner.projectileReturnChance?.setups || []).filter((setup) => setup.active);
+  if (RETURN_CHANCE_LINE.test(line)) {
+    if (!planner?.activation) return "Provisional";
+    return chanceReturns().length ? "Provisional" : "Inactive";
+  }
   if (/^Normal Projectiles will return after reaching their max range and will hit enemies on their path again$/i.test(line)) {
     if (!planner?.activation) return "In calc";
     return strayReturns().length ? "In calc" : "Inactive";
   }
   if (/^\+[\d.]+ ?% additional Returning Projectile Damage(?: for Attack Horizontal Projectiles)?$/i.test(line)) {
     if (!planner?.activation) return "In calc";
-    return strayReturns().length || carinoReturns().length ? "In calc" : "Inactive";
+    return strayReturns().length || carinoReturns().length || chanceReturns().length ? "In calc" : "Inactive";
   }
   // Banishment's Projection grants the same label with no tag at 5 stacks (affix 270587072 row 3): "Horizontal Projectiles always Penetrate".
   if (/^(?:Attack )?Horizontal Projectiles always Penetrate$/i.test(line)) {
     if (!planner?.activation) return "In calc";
-    if (strayReturns().some((hit) => hit.strayBirdReturn.alwaysPenetrate) || carinoReturns().some((setup) => setup.alwaysPenetrate)) return "In calc";
+    if (strayReturns().some((hit) => hit.strayBirdReturn.alwaysPenetrate) || carinoReturns().some((setup) => setup.alwaysPenetrate) || chanceReturns().some((setup) => setup.alwaysPenetrate)) return "In calc";
     // Held on a Horizontal Projectile skill of the board (Attack ones for the Stray Bird wording) but with no return that needs it: a pierce
     // adds nothing on one dummy (15 T Homing Frost Bolt audit B10: Banishment's Projection at 5 stacks read Inactive).
     const attackOnly = /^Attack /i.test(line);

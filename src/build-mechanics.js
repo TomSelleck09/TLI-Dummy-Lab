@@ -14,7 +14,7 @@ import { supportEffectsFor, SCORCHING_BEAM_DEDICATED_SUPPORTS } from "./support-
 import { curseTakenEffect, curseTakenLine, curseGameValue, NO_DUMMY_EFFECT_CURSES } from "./curse-effects.js";
 import { triggeredCurseRank, curseOverLimitWarning } from "./curse-limit.js";
 import { doubleDamageForSkill } from "./double-damage.js";
-import { mainAttributeBonusRemoved, isTowerSequenceLine } from "./gear-unique-modules.js";
+import { mainAttributeBonusRemoved } from "./gear-unique-modules.js";
 import { collectAllReapingSources } from "./reaping-model.js";
 import { buildWideAilmentBlock, blockedAilmentsOf } from "./ailment-blocks.js";
 import { damageTypeRestriction, restrictionLine } from "./damage-type-restriction.js";
@@ -489,10 +489,10 @@ export function collectBuildMechanics({ cursedAilments = [], main, setups = [], 
     // Item-granted supports: game node 244 installs support stone P1-level on skillPos 1 (the Main Skill),
     // e.g. TOWER Sequence "Main Skill is supported by Lv. 25 Cataclysm" (affix 202674 family). Cataclysm
     // feeds the installed-support path (theoretical-sources.js); other names stay unmodeled. An item grant takes the build's
-    // support level lines (user decision 2026-10-27; src/planner.js resolveSetupSupports); a TOWER Sequence grant keeps its
-    // printed level (user-confirmed 2026-10-11 for the tower's Lv.25 Cataclysm; kept pending the user's word).
+    // support level lines (user decision 2026-10-27; src/planner.js resolveSetupSupports), a TOWER Sequence grant too (user decision
+    // 2026-12-16, replacing the 2026-10-11 "the tower's Lv.25 Cataclysm is fixed": the TOWER rows are the same node 244 grants).
     match = text.match(/^(?:The )?Main Skill is supported by (?:a )?Lv\. (\d+) ([\w' :()-]+?)$/i);
-    if (match && match[2] === "Cataclysm" && beamActive) { const level = Number(match[1]) + (isTowerSequenceLine(text) ? 0 : Number(grantedSupportLevelBonus(match[2])) || 0); grantedSupports.push({ name: match[2], level, source: line.source, text }); mark(line, `Cataclysm support on the Main Skill (item-granted, Lv.${level})`); continue; }
+    if (match && match[2] === "Cataclysm" && beamActive) { const level = Number(match[1]) + (Number(grantedSupportLevelBonus(match[2])) || 0); grantedSupports.push({ name: match[2], level, source: line.source, text }); mark(line, `Cataclysm support on the Main Skill (item-granted, Lv.${level})`); continue; }
     // Also "Trigger(s) Lv. 19 X Curse on hit. Cooldown: 1 s." and "Nearby enemies within 10m are cursed by …" (gear-pact
     // batch chunk 2: crafted wordings that read nothing before).
     // Nether King Ultimate nodes (slates audit 2026-10-22): "Triggers Lv. 1 Timid Curse when you or your Minions deal damage to enemies.
@@ -886,16 +886,22 @@ export function collectBuildMechanics({ cursedAilments = [], main, setups = [], 
   // Damage types the build deals, for penetration: Fire (the beam and Ignite path, as before), the damage-type
   // tags of active skills (Wilting Beam: Erosion), and the types of ailments with a base (Wilt: Erosion).
   const dealtTypes = new Set(["Fire"]);
+  // `ownDealtTypes`: the types your own damage deals, for the line conditions' "dealt <Type> recently" readers (src/planner.js
+  // dealtDamageTypes). A Summon skill's damage is its Minions' (their hits raise trigger 1000047, not your 1000030: Prophet's Dirge's per-type
+  // rows 1033360248 run on 1000030 with the type tag), so a Summon setup's tags stay out of it (Ghost Blade ES audit G6, 2026-12-16: Module:
+  // God of Swords' Physical tag counted a fourth type for the Dirge). The penetration ledger keeps them (`dealtTypes`).
+  const ownDealtTypes = new Set(["Fire"]);
   for (const setup of setups) {
     if (!activeNames.has(setup.name)) continue;
     // A modeled hit's measured types (the hit pass, 2026-11-05) replace its tag guess.
     const measured = dealtTypesBySetup?.get?.(setup.setupKey);
-    if (measured) { for (const type of measured) dealtTypes.add(type); continue; }
-    for (const tag of setup.tags || []) { const type = ["Physical", "Fire", "Cold", "Lightning", "Erosion"].find((item) => item.toLowerCase() === String(tag).toLowerCase()); if (type) dealtTypes.add(type); }
+    if (measured) { for (const type of measured) { dealtTypes.add(type); ownDealtTypes.add(type); } continue; }
+    const summon = (setup.tags || []).some((tag) => /^Summon$/i.test(String(tag)));
+    for (const tag of setup.tags || []) { const type = ["Physical", "Fire", "Cold", "Lightning", "Erosion"].find((item) => item.toLowerCase() === String(tag).toLowerCase()); if (type) { dealtTypes.add(type); if (!summon) ownDealtTypes.add(type); } }
   }
   const ailmentBaseLines = [...modifierTexts, ...scopedAilmentLines];
-  if ((({ base, flatBase }) => base.length || flatBase.length)(collectAilmentTypedSources("wilt", ailmentBaseLines))) dealtTypes.add("Erosion");
-  if ((({ base, flatBase }) => base.length || flatBase.length)(collectAilmentTypedSources("trauma", ailmentBaseLines))) dealtTypes.add("Physical");
+  if ((({ base, flatBase }) => base.length || flatBase.length)(collectAilmentTypedSources("wilt", ailmentBaseLines))) { dealtTypes.add("Erosion"); ownDealtTypes.add("Erosion"); }
+  if ((({ base, flatBase }) => base.length || flatBase.length)(collectAilmentTypedSources("trauma", ailmentBaseLines))) { dealtTypes.add("Physical"); ownDealtTypes.add("Physical"); }
   const generic = collectGenericDamageLines({ modifierTexts, hitSkill, hitActive: Boolean(hitSkill) && activeNames.has("Scorching Beam"), dotMain: main, heroMemories, skip: (line) => recognized.has(normalizePercentageText(line.text)), dealtTypes: [...dealtTypes] });
   const ignitePenetration = [];
   const penetrationSources = [];
@@ -951,7 +957,7 @@ export function collectBuildMechanics({ cursedAilments = [], main, setups = [], 
     }
   }
   for (const entry of Object.values(allTypes)) entry.percent = round(entry.sources.reduce((sum, line) => sum + line.value, 0));
-  const penetration = { firePercent: round(penetrationSources.reduce((sum, line) => sum + line.value, 0)), sources: penetrationSources, byType: penetrationByType, dealtTypes: [...dealtTypes], allTypes };
+  const penetration = { firePercent: round(penetrationSources.reduce((sum, line) => sum + line.value, 0)), sources: penetrationSources, byType: penetrationByType, dealtTypes: [...dealtTypes], ownDealtTypes: [...ownDealtTypes], allTypes };
 
   // The star bonus is its own factor, so it cancels in the ramp's ratio to the full channel (2026-11-30).
   const superchargeFactorAt = (stacks) => (1 + superchargeFlat / 100) * (1 + perStackSupercharge * stacks / 100);

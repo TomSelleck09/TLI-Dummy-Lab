@@ -151,6 +151,11 @@ const RULES = [
   // which carry the same payload; 2026-11-09): one factor on the pool.
   rule("^NUM% additional (Armou?r|Evasion)(?: \\(multiplies\\))?$", (m) => [c(defenseKey[lower(m[2])], "additional", +m[1])]),
   rule("^NUM% Defense$", (m) => [c("defense", "increased", +m[1])]),
+  // Pantheon's Elegy: God of Might's Dirge "+60% additional Max Life and Defense, +40% Physique" (record 1033360234, raw rows: one node 101
+  // writing attrs 4001 / 4002 / 1601 / 1001 mod 4 at 60 on the holder, and field 2010019 Physique +40, no gate; proven): one additional factor
+  // on Armor, Evasion, Max Energy Shield and Max Life each; Physique has no reader (No DPS effect). "+X% additional Defense" alone is the same
+  // write on the three defences. The Ghost Blade ES Hero Ranking panel's "Additional Max Life Bonus 60%" shows it held (audit G5, 2026-12-16).
+  rule("^NUM% additional (Max Life and )?Defense(?:,? NUM% Physique)?$", (m) => [...(m[2] ? [c("maxLife", "additional", +m[1])] : []), ...["armor", "evasion", "maxEnergyShield"].map((stat) => c(stat, "additional", +m[1]))]),
   // "Your Max Energy Shield is fixed at 0" (No Loose Ends; game affix 103360004: node 336 sets attribute 1601 Max Energy Shield to p0):
   // the pool reads the fixed value whatever its lines add (src/effective-hp.js pool; 2026-11-05).
   rule("^Your Max Energy Shield is fixed at NUM$", (m) => [c("maxEnergyShield", "fixed", +m[1])]),

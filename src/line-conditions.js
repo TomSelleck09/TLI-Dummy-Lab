@@ -96,6 +96,8 @@ export const atFullMana = (state) => state.mana !== "low" && (state.manaRemainin
 const notFullLifeReason = (state) => state.life === "low" ? `not at Full Life (${state.lifeReason})` : `Life sealed to ${state.lifeRemainingPercent}%: not at Full Life (Full Life needs at least ${FULL_LIFE_AT_LEAST_PERCENT}% unsealed, user-confirmed 2026-10-12)`;
 const notFullManaReason = (state) => state.mana === "low" ? `not at Full Mana (${state.manaReason})` : `Mana sealed to ${state.manaRemainingPercent}%: not at Full Mana (at least ${FULL_MANA_AT_LEAST_PERCENT}% unsealed, by analogy with Full Life; provisional)`;
 const N = "([+-]?\\d+(?:\\.\\d+)?)";
+// The planner's resource pools in the line state (src/planner.js lineConditionState.stats), by the wording's name.
+const POOL_STATS = { "Energy Shield": "maxEnergyShield", Life: "maxLife", Mana: "maxMana" };
 const num = (value) => Number(String(value).replace("−", "-"));
 
 // Support clause words (src/support-effects.js WEAPON_WORDS).
@@ -747,6 +749,14 @@ const LINE_RULES = [
   // Clenched Spring (game recipe 112034, 2026-10-28: node 114 from attr 40011 Armor, every p0, into Attack-tagged added Physical
   // Damage p1 - p2): the Armor pool ÷ N, linear (node 114), × the added line.
   [new RegExp(`^(Adds \\d+(?:\\.\\d+)? - \\d+(?:\\.\\d+)? (?:Physical|Fire|Cold|Lightning|Erosion) Damage(?: to (?:Attacks and Spells|Attacks|Spells))?) per (\\d+) Armor$`), (m) => ({ body: m[1], key: "perArmor", params: { every: num(m[2]) } })],
+  // Cicada Shell (and its Vorax graft) "Adds Elemental Damage equal to 1.4% of Max Energy Shield to Attacks and Spells" (record 760948544:
+  // three node 114 from attr 1601 final, `from` 16011 fromMod 5, into Fire / Cold / Lightning flat, 51071 / 51091 / 51081 toMod 1, at
+  // p0 ÷ 100, no tag, no cap): each element gets X% of the pool's final value, linear. The body is "Adds 1 - 1 <Type> Damage to …" scaled by
+  // the pool × X% (scaleBody), so the hit readers take it as a plain added line. Elemental is Fire, Cold and Lightning each (Ghost Blade ES
+  // audit G1, 2026-12-16; the Hero Ranking panel's "Adds … Flat Damage to Attacks 811" = 1.4% × 57,932).
+  // Only the Energy Shield pool: no record reads Max Life or Max Mana this way (Focus Blessing's "… equal to 1% of Max Mana …", record 90183, is
+  // the Blessing model's own base-effect reading, src/blessing-model.js).
+  [new RegExp(`^Adds (Physical|Fire|Cold|Lightning|Erosion|Elemental) Damage equal to ${N}% of Max (Energy Shield) to (Attacks and Spells|Attacks|Spells)$`), (m) => ({ bodies: (m[1] === "Elemental" ? ["Fire", "Cold", "Lightning"] : [m[1]]).map((type) => `Adds 1 - 1 ${type} Damage to ${m[4]}`), key: "percentOfPool", params: { pool: POOL_STATS[m[3]], label: `Max ${m[3]}`, percent: num(m[2]) } })],
   // Unbreakable Armor (game recipe 918454528: gate 300, the rounded Armor attr 4001 ≥ p0).
   [new RegExp(`^(.+?) when having at least ${N} Armor$`), (m) => ({ body: m[1], key: "armorAtLeast", params: { value: num(m[2]) } })],
   // "… when Armor is no lower than N" / "When Armor is no lower than N, …" (records 222266304, 692404, 103214: gate 300 on Armor, not rounded;
@@ -1131,6 +1141,13 @@ function resolveKey(condition, state) {
       const raw = perSteps(armor, params.every);
       const steps = params.per ? Math.min(raw, params.cap / Math.abs(params.per)) : raw;
       return steps > 0 ? on(`Armor ${round(armor)} (${armorLabel(state)}) ÷ ${params.every} = ${round(raw)}${steps < raw ? `, capped at +${params.cap}%` : ""}`, { factor: steps }) : off(`Armor ${round(armor)}: none`);
+    }
+    case "percentOfPool": {
+      // The pool's final value in the fight (record 760948544 reads fromMod 5): the planner's combat pool (src/planner.js settles this key
+      // again once the held conditional Max Energy Shield has joined the pool).
+      const pool = Number(state.stats?.[params.pool]) || 0;
+      const value = pool * params.percent / 100;
+      return value > 0 ? on(`${params.percent}% of ${params.label} ${round(pool)} = ${round(value)} per type (node 114 from the final ${params.label}, linear)`, { factor: value }) : off(`${params.label} ${round(pool)}: none`);
     }
     case "armorAtLeast": {
       const armor = params.exact ? combatArmorValue(state) : Math.round(combatArmorValue(state));

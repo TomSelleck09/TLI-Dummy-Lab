@@ -34,7 +34,10 @@ const JOINED = [
   [/(is enhanced by Obliterate) (Skills not enhanced by Obliterate cannot inflict Deterioration)$/, "$1\n$2"],
   // Legendary Soldier Spectacles: "Enemies with Notoriety have Giantism -50% additional damage against Distant enemies" (records 41688284 and
   // 608539, two lines in game; src/soldier-arena.js reads the first, the Distance group the second).
-  [/^(Enemies with Notoriety have Giantism) ([+-][\d.]+ ?% additional damage against Distant enemies)$/, "$1\n$2"]
+  [/^(Enemies with Notoriety have Giantism) ([+-][\d.]+ ?% additional damage against Distant enemies)$/, "$1\n$2"],
+  // Imperial Iron Sentry's Multistrike option (records 205403328 and 747056704, two lines in game; src/sentry-multistrike.js): "Sentries can perform
+  // Multistrike +105% additional damage for deployed Sentries when they Multistrike".
+  [/^(Sentries can perform Multistrike) (\+?\(?[\d.]+(?: ?[–-] ?[\d.]+\))? ?% additional damage for deployed Sentries when they Multistrike)$/, "$1\n$2"]
 ];
 
 /** The text with the known joined legendary lines split at their line breaks (the same string when nothing matches). */

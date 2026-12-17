@@ -1359,6 +1359,19 @@ function clauseStatus(clause, support, ctx) {
     case "multistrike":
       if (engine !== "skill-hit" || !ctx.speedType) return s("Not modeled", "Multistrike is read for skill hits only");
       if (ctx.speedType !== "attack-speed") return s("Inactive", "Multistrike needs an Attack Skill (reference data glossary)");
+      // A Sentry Multistrikes only with label 3001510 (src/sentry-multistrike.js, 2026-12-16): the build's "Sentries can perform Multistrike"
+      // (record 205403328) lets an Attack Sentry Multistrike from your inherited chance (manual 1001011723), its strikes at its Cast Frequency
+      // (Attack Speed lines do not reach it). Ghost Blade Einherjar's own label comes with its own cycle, which reads its own +100% and the
+      // inherited lines (since 2026-12-16).
+      if (ctx.sentry && !ctx.channeled && !tags.has("Mobility")) {
+        // A skill with its own label (Ghost Blade Einherjar) inherits the support's chance / increment / initial count (src/sentry-multistrike.js
+        // reading (7), user decision 2026-12-16): its Sentry's sequence reads them (src/minion-sentry-batch6.js ownSentrySequence).
+        const own = ctx.profile?.sentry?.ownMultistrike;
+        if (own) return ["chance", "increment", "initial"].includes(clause.kind) ? s("Provisional", `${ctx.skillName || "this Sentry"} Multistrikes by its own label (record ${own.record}) and inherits your Multistrike (game manual 1001011723: a Sentry's stats are your own; user decision 2026-12-16): ${clause.kind === "chance" ? "its Sentry's chance is its own +" + own.chancePercent + "% + this, so more strikes per sequence, one Explosion each at the Max Multistrike Count" : clause.kind === "increment" ? "one attr 6350 pool with its own 15% per Sentry, × Heroes" : "the first strike's count starts higher"} (src/minion-sentry-batch6.js ownSentrySequence; the inheritance and the repeats' time are inferred: open question sentry-multistrike)`, ["skill-hit"]) : s("No DPS effect", "a Sentry's strikes follow its Cast Frequency, which this clause does not change (src/sentry-multistrike.js)");
+        if (!ctx.sentryMultistrikeGrant) return s("No DPS effect", "a Sentry cannot Multistrike (game manual 1001011723) unless it has label 3001510 (\"Sentries can perform Multistrike\", record 205403328), which the build does not grant");
+        if (clause.kind === "chance" || clause.kind === "increment" || clause.kind === "initial") return s("Provisional", "the build lets Sentries Multistrike (\"Sentries can perform Multistrike\", record 205403328): the Sentry inherits your Multistrike chance, increment and initial count (game manual 1001011723); each strike keeps one Sentry cast interval, so it moves damage through the increment and the \"+X% additional damage for deployed Sentries when they Multistrike\" lines (src/sentry-multistrike.js; open question sentry-multistrike)", ["skill-hit"]);
+        return s("No DPS effect", "a Sentry's strikes follow its Cast Frequency, which this clause does not change (src/sentry-multistrike.js)");
+      }
       if (ctx.channeled || ctx.sentry || tags.has("Mobility")) return s("No DPS effect", "Mobility, Channeled and Sentry skills cannot Multistrike (reference data glossary)");
       if (clause.kind === "flurry") return s("Provisional", `the repeat attacks are capped at ${clause.value} and each takes the Max Multistrike Count's increment and "+X% on reaching the Max Multistrike Count" bonus, and counts as a Max Multistrike Count event (game affix 711264384; src/skill-hit-model.js multistrikeSequence; provisional)`, ["skill-hit"]);
       if (clause.kind === "buffDamage" || clause.kind === "buffSpeed" || clause.kind === "buffCap") {

@@ -244,6 +244,10 @@
   #feedback-dialog:not(#_)>.feedback-note{flex:none;margin:0;padding:8px 14px 0;font-size:12px}
   #feedback-dialog:not(#_)>.feedback-actions{flex:none;gap:8px;margin:0;padding:10px 12px var(--phone-foot-pad)}
   #feedback-dialog:not(#_)>.feedback-actions>button{flex:1 1 0;min-height:44px}
+  #feedback-dialog:not(#_)>.feedback-send-status{flex:none;margin:0;padding:8px 14px 0;font-size:12px}
+  #feedback-dialog:not(#_)>.feedback-actions:has(+.feedback-alt){padding-bottom:2px}
+  #feedback-dialog:not(#_)>.feedback-alt{flex:none;justify-content:center;margin:0;padding:0 12px var(--phone-foot-pad)}
+  #feedback-dialog:not(#_)>.feedback-alt>button{min-height:44px;padding:0 12px}
 
   /* --- The small ones stay centred: the confirms and an inventory item's actions. --- */
   .reset-build-confirm:not(.import-build-dialog){box-sizing:border-box;width:min(340px,calc(100vw - 24px));max-width:none;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);padding:20px}

@@ -64,11 +64,19 @@ export function mobilityReaders(planner) {
 export const markReaders = (planner) => unique(namedClauses(supportClauses(planner).filter((clause) => clause.condition === "markedByOwnHits" || clause.kind === "enhancedMark")));
 
 /** Stray Bird's Return on a build with a modeled Projectile hit (Carino's Evil Ouroboros has its own row, src/hero-trait-modules.js). */
+// Nether King's "X% chance for Attack Horizontal Projectiles to return" (record 763512704, src/planner.js) on an Attack Horizontal Projectile
+// skill of yours with a modeled hit (its tags with its supports' changes; not a Sentry's: its attacks are its own casts).
 export function returningReaders(planner) {
   if (planner.lineEffects?.state?.carino?.returning) return [];
-  const projectile = new Set(activeSetups(planner).filter((setup) => (setup.tags || []).includes("Projectile")).map((setup) => setup.setupKey));
-  if (!(planner.skillHits || []).some((hit) => hit.modeled && projectile.has(hit.setupKey))) return [];
-  return unique(named(ownClauses(planner).filter(({ text }) => /^Normal Projectiles will return after reaching their max range\b/i.test(text))));
+  const setups = activeSetups(planner), modeled = (keys) => (planner.skillHits || []).some((hit) => hit.modeled && keys.has(hit.setupKey));
+  const projectile = new Set(setups.filter((setup) => (setup.tags || []).includes("Projectile")).map((setup) => setup.setupKey));
+  const tagsOf = (setup) => { const tags = new Set(setup.tags || []); for (const tag of setup.supportAddedTags || []) tags.add(tag); for (const tag of setup.supportRemovedTags || []) tags.delete(tag); return tags; };
+  const sentryKeys = new Set((planner.skillHits || []).filter((hit) => hit.profile?.sentry).map((hit) => hit.setupKey));
+  const attackHorizontal = new Set(setups.filter((setup) => { const tags = tagsOf(setup); return ["Attack", "Horizontal", "Projectile"].every((tag) => tags.has(tag)) && !sentryKeys.has(setup.setupKey); }).map((setup) => setup.setupKey));
+  return unique([
+    ...(modeled(projectile) ? named(ownClauses(planner).filter(({ text }) => /^Normal Projectiles will return after reaching their max range\b/i.test(text))) : []),
+    ...(modeled(attackHorizontal) ? named(ownClauses(planner).filter(({ text }) => /^\+?[\d.]+% chance for Attack Horizontal Projectiles to return$/i.test(text))) : [])
+  ]);
 }
 
 /** The modeled lines and skills that read "Hit or blocked recently", as "source: text", switched on or off alike. */

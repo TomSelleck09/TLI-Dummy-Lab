@@ -28,6 +28,7 @@ import { legendaryGameBaseLines } from "./legendary-base-lines.js";
 import { legendaryGameBase } from "./first-aember.js";
 import { corrosionPoolForItem, matchCorrosionEntry } from "./corrosion-implicit-options.js";
 import { beltBlendsSs13 } from "./data/gear/belt-blends-ss13.generated.js";
+import { equippedBaseTraitSlot, memoryFitsBaseTraitSlot } from "./data/heroes/memory-revival-ss13.js";
 import { towerSequencesSs13 } from "./data/gear/tower-sequences-ss13.generated.js";
 import { voraxCraftingSs13 } from "./data/gear/vorax-crafting-ss13.generated.js";
 import { voraxLegendaryAffixPool } from "./vorax-legendary-pool.js";
@@ -486,6 +487,13 @@ function resolveMemories(build, report, state, hero) {
     }
     add(report, "hero", "imported", `${label}: ${rarity === "epic" ? "Rare" : rarity === "legendary" ? "Epic" : rarity[0].toUpperCase() + rarity.slice(1)} ${enhancementLevel}, ${memory.fixedAffixes.length + memory.randomAffixes.length} affixes`);
   });
+  // A Base-slot memory the slot's rules refuse (type, rarity, revived, no slot open) is kept as the code holds it, never dropped; the
+  // calculation already leaves it out (memoryFitsBaseTraitSlot), and the dialog flags it "Kept as saved" (2026-12-16).
+  const baseId = state.hero.baseTraitMemoryId;
+  if (baseId) {
+    const base = state.hero.memoryInventory.find((memory) => memory.id === baseId), slot = equippedBaseTraitSlot(state.hero);
+    if (!memoryFitsBaseTraitSlot(base, slot, Object.values(state.hero.equippedMemoryIds || {}))) add(report, "hero", "notes", `${base?.type || "Memory"} (Base): ${slot ? `the base trait slot takes ${slot.memoryType}, ${slot.maxRarity === "ultimate" ? "any rarity" : `${slot.maxRarity === "legendary" ? "Epic" : "Rare"} or lower`}, without a revived affix` : "no equipped memory opens the base trait slot"}; kept as the code holds it, not counted`);
+  }
 }
 
 /** The code's trait levels against the planner's (memory-derived; gear "+N Hero Trait Level" lines are added by the calculation). */

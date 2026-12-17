@@ -164,7 +164,9 @@ export function sendToast(copyKind, copied) {
   return "GitHub opened. Paste your build code into Build code";
 }
 
-// ---- Drafts: { [draftKey]: { values, includeBuildCode } } under FEEDBACK_DRAFTS_KEY. Every access is guarded. ----
+// ---- Drafts: { [draftKey]: { values, includeBuildCode, codeChoice? } } under FEEDBACK_DRAFTS_KEY. Every access is guarded.
+// codeChoice (2026-12-16) marks a build-code box the player toggled, so an unticked box stays unticked though the bug form
+// now starts ticked (src/feedback-dialog.js initialIncludeBuildCode); a draft without it keeps its old meaning. ----
 
 /** "calculation", "bug", or "answer:<question id>" (an answer draft belongs to its question). */
 export function draftKeyFor(formKey, context = {}) {
@@ -201,18 +203,18 @@ function writeAll(storage, drafts) {
   } catch { return false; }
 }
 
-/** The saved draft for a key ({ values, includeBuildCode }) or null. */
+/** The saved draft for a key ({ values, includeBuildCode }, plus codeChoice: true when the player toggled the box) or null. */
 export function readDraft(storage, draftKey) {
   const draft = readAll(storage)[draftKey];
   if (!draft || typeof draft !== "object") return null;
   const values = draft.values && typeof draft.values === "object" ? Object.fromEntries(Object.entries(draft.values).filter(([, value]) => typeof value === "string")) : {};
-  return { values, includeBuildCode: Boolean(draft.includeBuildCode) };
+  return { values, includeBuildCode: Boolean(draft.includeBuildCode), ...(draft.codeChoice === true ? { codeChoice: true } : {}) };
 }
 
 /** Saves (or, when empty, removes) one draft; other drafts and other storage keys are untouched. */
-export function saveDraft(storage, draftKey, { values = {}, includeBuildCode = false } = {}) {
+export function saveDraft(storage, draftKey, { values = {}, includeBuildCode = false, codeChoice = false } = {}) {
   const drafts = readAll(storage);
-  if (Object.keys(values).length || includeBuildCode) drafts[draftKey] = { values, includeBuildCode: Boolean(includeBuildCode) };
+  if (Object.keys(values).length || includeBuildCode || codeChoice) drafts[draftKey] = { values, includeBuildCode: Boolean(includeBuildCode), ...(codeChoice ? { codeChoice: true } : {}) };
   else delete drafts[draftKey];
   return writeAll(storage, drafts);
 }

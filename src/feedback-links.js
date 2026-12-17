@@ -15,6 +15,13 @@ export const ANSWER_TEMPLATE = "open-question-answer.yml";
 export const CALCULATION_TEMPLATE = "calculation-report.yml";
 export const BUG_TEMPLATE = "planner-bug.yml";
 export const ANSWER_URL_MAX = 6000;
+/**
+ * The report helper (a Cloudflare Worker, report-worker/) that posts a report as a GitHub issue for the player: POST
+ * `${REPORT_ENDPOINT}/report` (src/feedback-direct-send.js). "" turns direct sending off: the dialog then only opens the
+ * pre-filled GitHub form, as before. The user's Cloudflare worker (2026-12-16; until it is deployed a send falls back). Tests pass `reportEndpoint` to createFeedbackDialog; a local check may use
+ * "?report-endpoint=http://localhost:<port>" in the address (localhost only, src/feedback-direct-send.js).
+ */
+export const REPORT_ENDPOINT = "https://reports.tli-dummy-lab.workers.dev";
 
 /** The planner-bug form's area options, in form order (src/feedback-forms.js). */
 export const BUG_AREAS = FEEDBACK_FORMS.bug.fields.find((field) => field.id === "area").options;

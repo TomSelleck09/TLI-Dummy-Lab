@@ -892,8 +892,10 @@ body.unified-planner .view-tab.active{border:0!important;border-left:2px solid #
   body.unified-planner #talents-view .talent-divinity-link{height:100%;min-height:0}
   body.unified-planner #talents-view .talent-tree-slot{grid-template-columns:66px minmax(0,1fr);gap:13px;padding:14px}
   body.unified-planner #talents-view .talent-tree-slot .talent-panel-art{position:relative;width:62px!important;height:62px!important;display:grid;place-items:center;overflow:visible}
-  body.unified-planner #talents-view .talent-tree-slot .talent-panel-art img,body.unified-planner.layout-tabs #overview-board .overview-tree-art .talent-panel-art img{width:100%;height:100%;object-fit:contain;transform:scale(1.14);opacity:1;filter:brightness(0) saturate(100%) var(--talent-color-filter) drop-shadow(0 0 0 var(--talent-emblem)) drop-shadow(0 0 0 var(--talent-emblem)) drop-shadow(0 0 0 var(--talent-emblem)) drop-shadow(0 0 0 var(--talent-emblem)) drop-shadow(0 0 0 var(--talent-emblem)) drop-shadow(0 3px 2px #05080c) drop-shadow(0 0 8px color-mix(in srgb,var(--talent-emblem) 65%,transparent))}
-  body.unified-planner #talents-view .talent-tree-slot.active .talent-panel-art img{opacity:1;filter:brightness(0) saturate(100%) var(--talent-color-filter) drop-shadow(0 0 0 var(--talent-emblem)) drop-shadow(0 0 0 var(--talent-emblem)) drop-shadow(0 0 0 var(--talent-emblem)) drop-shadow(0 0 0 var(--talent-emblem)) drop-shadow(0 0 0 var(--talent-emblem)) drop-shadow(0 3px 2px #05080c) drop-shadow(0 0 13px var(--talent-emblem))}
+  /* One zero-radius tint shadow, as the Overview's: five stacked ones lifted the old faded emblem files, but on the solid
+     silhouettes (2026-12-16) they only fatten the edges (user: "too thick"). Same for the active glow and the picker. */
+  body.unified-planner #talents-view .talent-tree-slot .talent-panel-art img,body.unified-planner.layout-tabs #overview-board .overview-tree-art .talent-panel-art img{width:100%;height:100%;object-fit:contain;transform:scale(1.14);opacity:1;filter:brightness(0) saturate(100%) var(--talent-color-filter) drop-shadow(0 0 0 var(--talent-emblem)) drop-shadow(0 3px 2px #05080c) drop-shadow(0 0 8px color-mix(in srgb,var(--talent-emblem) 65%,transparent))}
+  body.unified-planner #talents-view .talent-tree-slot.active .talent-panel-art img{opacity:1;filter:brightness(0) saturate(100%) var(--talent-color-filter) drop-shadow(0 0 0 var(--talent-emblem)) drop-shadow(0 3px 2px #05080c) drop-shadow(0 0 10px color-mix(in srgb,var(--talent-emblem) 80%,transparent))}
   body.unified-planner #talents-view .talent-tree-slot>span:last-child{min-width:0}
   body.unified-planner #talents-view .talent-tree-slot small{font-size:.66rem;letter-spacing:.045em}
   body.unified-planner #talents-view .talent-tree-slot strong{margin:5px 0 4px;font-family:Georgia,serif;font-size:.9rem;line-height:1.15}
@@ -1014,7 +1016,7 @@ body.unified-planner .talent-node.legendary-node.selected{border-color:#ff9a3d;b
 .talent-family-god-of-war{--talent-emblem:#f06c69;--talent-color-filter:invert(58%) sepia(52%) saturate(1208%) hue-rotate(313deg) brightness(101%) contrast(89%)}
 .talent-family-goddess-of-deception{--talent-emblem:#c276ed;--talent-color-filter:invert(62%) sepia(55%) saturate(1045%) hue-rotate(231deg) brightness(98%) contrast(90%)}
 .talent-family-god-of-machines{--talent-emblem:#52d6dc;--talent-color-filter:invert(77%) sepia(45%) saturate(756%) hue-rotate(132deg) brightness(91%) contrast(91%)}
-.talent-picker-art img{width:100%;height:100%;object-fit:contain;image-rendering:auto;opacity:1;filter:brightness(0) saturate(100%) var(--talent-color-filter) drop-shadow(0 0 0 var(--talent-emblem)) drop-shadow(0 0 0 var(--talent-emblem)) drop-shadow(0 0 0 var(--talent-emblem)) drop-shadow(0 0 0 var(--talent-emblem)) drop-shadow(0 0 0 var(--talent-emblem)) drop-shadow(0 2px 1px #05080c) drop-shadow(0 0 8px color-mix(in srgb,var(--talent-emblem) 70%,transparent))}
+.talent-picker-art img{width:100%;height:100%;object-fit:contain;image-rendering:auto;opacity:1;filter:brightness(0) saturate(100%) var(--talent-color-filter) drop-shadow(0 0 0 var(--talent-emblem)) drop-shadow(0 2px 1px #05080c) drop-shadow(0 0 8px color-mix(in srgb,var(--talent-emblem) 70%,transparent))}
 .planner-tooltip.slate-tooltip{width:min(330px,calc(calc(100vw / var(--page-zoom)) - 24px));max-height:calc(calc(100vh / var(--page-zoom)) - 24px);padding:13px 14px;border:1px solid #786044;border-bottom:2px solid #25cdec;border-radius:7px;clip-path:none;overflow:auto;color:#e6eaf0;background:#141a1a}
 .slate-tooltip-head{display:grid;grid-template-columns:44px minmax(0,1fr);gap:10px;align-items:center}.slate-tooltip-head img{width:42px;height:42px;object-fit:contain}.planner-tooltip .slate-tooltip-head strong{display:block;color:var(--talent-emblem,#41c9ed);font-size:.85rem;line-height:1.25}.planner-tooltip .slate-tooltip-head small{display:block;margin-top:5px;color:#aeb5c0;font-size:.62rem}.planner-tooltip.slate-tooltip .slate-craft-affix-preview{margin-top:12px;padding-top:10px}.planner-tooltip.slate-tooltip .slate-craft-affix-preview li{white-space:normal}
 .slate-craft-card[class*="talent-family-"]>strong{color:var(--talent-emblem)}
@@ -3644,6 +3646,15 @@ body.unified-planner #equipment-view .inventory-item .inventory-item-icon img[sr
 .reset-build-confirm .feedback-note{margin-top:14px;color:#a9b5c4;font-size:.74rem}
 .feedback-dialog>.feedback-actions{margin-top:14px}
 .reset-build-confirm [data-feedback-send]:disabled{opacity:.45;cursor:default;filter:none}
+/* Direct send (2026-12-16): the failure line above the buttons, the "Open on GitHub instead" link-button under them, the sent view. */
+.reset-build-confirm .feedback-send-status{margin-top:10px;color:#ffbd8b;font-size:.74rem}
+.feedback-send-status[hidden]{display:none}
+.reset-build-confirm .feedback-alt{display:flex;justify-content:flex-end;margin-top:6px}
+.reset-build-confirm .feedback-github-link{min-height:0;padding:2px 0;border:0;color:#a9b5c4;background:none;font-size:.72rem;font-weight:400;text-decoration:underline;text-underline-offset:2px}
+.reset-build-confirm .feedback-github-link:disabled{opacity:.45;cursor:default;filter:none}
+.reset-build-confirm .feedback-github-link:focus-visible{outline:2px solid #f9ca65;outline-offset:2px}
+.feedback-sent{align-content:start}
+.feedback-sent-link{color:#f0c77e}
 @media(max-width:480px){.feedback-dialog{padding:16px}.feedback-code-row{flex-direction:column;align-items:stretch}}
 
 /* Keep the slate workspace tied to the panel, regardless of parked slate count. */
@@ -4976,10 +4987,10 @@ body.unified-planner.layout-tabs #overview-board .overview-memory.filled .art-fr
    over as the tree list's does (overflow visible, no extra scale). */
 body.unified-planner.layout-tabs #overview-board .overview-tree-art .talent-panel-art{display:grid;place-items:center;overflow:visible}
 body.unified-planner.layout-tabs #overview-board .overview-tree-art .talent-panel-art img{width:100%;height:100%;transform:none;object-fit:contain;object-position:center;-webkit-mask-image:none;mask-image:none}
-/* Overview tree emblems (user, 2026-10-30): the emblem art fades towards its right edge in the file itself (max alpha 72 at the
-   left, 10-28 at the right); the SVG filter #overview-emblem-alpha (index.html) makes it a solid silhouette first (alpha x30, then a 0.3 px blur on the edge), then the tree list's
-   tint and glow follow, so left and right read alike. The Talents tab list is unchanged. */
-body.unified-planner.layout-tabs #overview-board .overview-tree-art .talent-panel-art img{filter:url(#overview-emblem-alpha) brightness(0) saturate(100%) var(--talent-color-filter) drop-shadow(0 0 0 var(--talent-emblem)) drop-shadow(0 3px 2px #05080c) drop-shadow(0 0 8px color-mix(in srgb,var(--talent-emblem) 65%,transparent))}
+/* Overview tree emblems (user, 2026-10-30): the tree list's tint and glow. The emblem files used to fade towards their lower
+   right (alpha 72 at the left, 2-30 at the right) and an SVG alpha filter lifted them here; since 2026-12-16 the files are solid
+   silhouettes themselves (research/talent-icons-2026-12-16/), so no filter is needed. */
+body.unified-planner.layout-tabs #overview-board .overview-tree-art .talent-panel-art img{filter:brightness(0) saturate(100%) var(--talent-color-filter) drop-shadow(0 0 0 var(--talent-emblem)) drop-shadow(0 3px 2px #05080c) drop-shadow(0 0 8px color-mix(in srgb,var(--talent-emblem) 65%,transparent))}
 /* Overview follower (user, 2026-10-30): the portrait takes the follower card's rarity background (the selector rule above), with
    the gear tiles' 7 px corners and the art clipped; each Tartarus Skill circle is ringed in the skill's rarity accent (the picker's
    tint class: --follower-accent / --follower-glow), as thick as the Main Skill ring, with a soft glow. */
@@ -5957,3 +5968,34 @@ body.layout-tabs.unified-planner #skills-view>.compact-energy-panel .panel-headi
 .aura-reservation-status{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;padding:7px 14px;border:1px solid #6b3a33;border-radius:6px;background:linear-gradient(160deg,#2a1c1a,#1b1517 78%);box-shadow:inset 0 1px 0 rgba(255,231,165,.05);font-size:.8rem}
 .aura-reservation-status strong{color:#ff9a7d}
 .aura-reservation-status span{color:#cbb9a6}
+/* Hero Memories dialog: the Base Trait Slot bar under the memory list (src/hero-memory-base-bar.js; user request 2026-12-16).
+   A dragged memory row turns it gold (drop-ok) or red with the reason (drop-no). */
+.hero-memory-base-bar{flex:none;box-sizing:border-box;min-height:72px;margin:12px 18px 0;padding:12px;border:1px solid #786044;border-radius:6px;background:#1d2632}
+body.unified-planner .hero-memory-base-bar{background:linear-gradient(100deg,rgba(210,151,63,.09),#192131 48%)}
+.hero-memory-base-bar-target{display:flex;align-items:center;gap:12px;min-height:46px;padding:4px 8px;border:1px dashed rgba(249,202,101,.55);border-radius:5px;transition:border-color .12s,box-shadow .12s,background-color .12s}
+.hero-memory-base-bar.drop-ok .hero-memory-base-bar-target{border-style:solid;border-color:#f9ca65;background-color:rgba(249,202,101,.08);box-shadow:0 0 12px rgba(249,202,101,.35)}
+.hero-memory-base-bar.drop-no .hero-memory-base-bar-target{border-style:solid;border-color:#ff6b6b}
+.hero-memory-base-bar.drop-no [data-base-trait-bar-subtitle]{color:#ff8b8b}
+.hero-memory-base-bar-target>*{pointer-events:none}
+.hero-memory-base-bar-target>.hero-memory-base-bar-remove{pointer-events:auto}
+.hero-memory-base-bar-tile{flex:none;display:grid;place-items:center;box-sizing:border-box;width:48px;height:48px;border-radius:5px}
+.hero-memory-base-bar-tile.empty{border:1px dashed rgba(249,202,101,.55);background:rgba(10,14,20,.45)}
+.hero-memory-base-bar-tile.filled{border:1px solid var(--memory-accent);background:var(--memory-tint)}
+.hero-memory-base-bar-tile img{width:40px;height:40px;object-fit:contain}
+.hero-memory-base-bar-text{flex:1;min-width:0}
+.hero-memory-base-bar-text strong,.hero-memory-base-bar-text small{display:block}
+.hero-memory-base-bar-text strong{color:#f9ca65;font-size:.86rem}
+.hero-memory-base-bar-text small{margin-top:4px;color:#a8b4c2;font-size:.68rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hero-memory-base-bar-remove{flex:none;padding:6px 9px;border:1px solid #3a4654;border-radius:4px;color:#dce6ef;background:#252f3c;cursor:pointer}
+body.unified-planner .hero-memory-base-bar-remove{border-color:#8d6937;color:#e6c991;background:linear-gradient(180deg,#3e3326,#1b2026)}
+body.unified-planner .hero-memory-base-bar-remove:hover{border-color:#e7b35d;color:#fff1bd;background:linear-gradient(180deg,#604525,#222329)}
+.hero-memory-item[draggable="true"]{cursor:grab}
+
+/* Talent panel with no tree in slot 1 (user request 2026-12-16): no nodes, links or column numbers, one prompt that opens the tree picker. */
+.talent-stage-wrap.no-tree-selected .talent-thresholds{visibility:hidden}
+.talent-stage-wrap.no-tree-selected .talent-stage{display:grid;place-items:center}
+.talent-empty-state{grid-column:1/-1;grid-row:1/-1;place-self:center;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;width:360px;max-width:calc(100% - 24px);height:140px;padding:12px 18px;border:1px dashed rgba(249,202,101,.4);border-radius:12px;background:rgba(11,17,24,.55);color:#9aa4b1;cursor:pointer;text-align:center;font:inherit;transition:border-color .15s,background .15s}
+.talent-empty-state:hover,.talent-empty-state:focus-visible{border-color:rgba(249,202,101,.75);background:rgba(249,202,101,.06);outline:none}
+.talent-empty-state .talent-empty-plus{color:#f9ca65;font-size:1.5rem;line-height:1}
+.talent-empty-state strong{color:#f9ca65;font-family:"Palatino Linotype","Book Antiqua",Georgia,serif;font-size:1rem;font-weight:700;letter-spacing:.02em}
+.talent-empty-state small{color:#8a94a1;font-size:.82rem}

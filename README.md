@@ -4,6 +4,8 @@ An unofficial, fan-made build planner and damage calculator for **Torchlight: In
 
 **▶ Use it in your browser: [tomselleck09.github.io/TLI-Dummy-Lab](https://tomselleck09.github.io/TLI-Dummy-Lab/)**
 
+**🎬 Video walkthrough: [TLI Dummy Lab overview on YouTube](https://www.youtube.com/watch?v=ueSJLbi8B-c)**
+
 > **Calculations are a work in progress.** Many mechanics are modeled, but some are only partly modeled or not modeled yet. Every tooltip line has a badge (*In calc*, *Not modeled*, and so on), so you can see what is counted. Treat the figures as estimates, not exact in-game numbers.
 
 ## Modeled builds

@@ -1021,9 +1021,9 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
     if (/Intelligence \(main-stat damage\)$/.test(note)) return mainStatLineStatus(text, planner) ?? intelligenceLineStatus(planner);
     if (note.startsWith("Not on dummy")) return "Not on dummy";
     if (note.startsWith("No DPS effect")) return "No DPS effect";
-    // Redundant stacks (residual batch §7 cosmetic): with own buffs pre-built the channel is held full, so a higher Max only
-    // matters through a per-stack line (Supercharge, "per additional Max Channeled Stack"); without one it changes nothing.
-    if (note === "Max channeled stacks" && planner?.conditions?.prebuiltSelfBuffs !== false && plannerEngines(planner)?.beam) {
+    // Redundant stacks (residual batch §7 cosmetic): a higher Max only matters through a per-stack line (Supercharge, "per additional Max Channeled
+    // Stack"), whose ramp the windows build from the minimum (skill-built buffs start at 0, user rule 2026-12-17); without one it changes nothing.
+    if (note === "Max channeled stacks" && plannerEngines(planner)?.beam) {
       const perStack = (planner.mechanics?.channel?.perStackSupercharge || 0) > 0 || (planner.modifierTexts || []).some((line) => /for every \+1 additional Max Channeled Stack|per channeled stack|every channeled stack|excess stacks? of Min Channeled Stacks/i.test(String(line.text)));
       if (!perStack) return "No DPS effect";
     }
@@ -1492,9 +1492,9 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
   }
   // Rally's "+1 Synthetic Troop Minions summoned at a time" (Module summons included, up to the skill's max quantity: user-supplied
   // 2026-10-19, Google AI Mode answer): the model already counts a Synthetic Troop summon's published maximum ("This skill summons
-  // up to N Minions") from the first cast, so it changes nothing there. A module also holds its max (4 by default, user-supplied
-  // 2026-10-21) when own buffs are pre-built; for every Synthetic Troop Rally then only speeds the cold-start ramp, or adds Minions
-  // with "troopMaxMinions" off (one per summon + N) (src/minion-damage-model.js).
+  // up to N Minions") from the first cast, so it changes nothing there. A module holds its max (4 by default, user-supplied 2026-10-21) in the
+  // sustained figure; the windows bring the Minions out one summon at a time (skill-built buffs start at 0, user rule 2026-12-17), so Rally speeds
+  // that ramp, or adds Minions with "troopMaxMinions" off (one per summon + N) (src/minion-damage-model.js).
   if (planner?.activation && /^Synthetic Troop Minions summoned at a time \+?\d+$/i.test(text)) {
     const troops = (planner.minions || []).filter((minion) => minion.modeled && ["synthetic-troop", "module"].includes(minion.family));
     return !troops.length ? "Inactive" : troops.some((minion) => minion.troopCount?.off || minion.troopCount?.rampIntervalSeconds != null) ? "In calc" : "No DPS effect";
@@ -2501,7 +2501,7 @@ function uncarriedPreviewStatus(text, planner) {
     if (!plannerEngines(planner)?.channeled) return "Inactive";
     // A higher Max with the channel held full and no per-stack line: no change (the carried note path says the same).
     const perStack = (planner.mechanics?.channel?.perStackSupercharge || 0) > 0 || (planner.modifierTexts || []).some((line) => /for every \+1 additional Max Channeled Stack|per channeled stack|every channeled stack|excess stacks? of Min Channeled Stacks/i.test(String(line.text)));
-    return /^\+\d+ (?:to )?Max/i.test(text) && planner.conditions?.prebuiltSelfBuffs !== false && !perStack && plannerEngines(planner)?.beam ? "No DPS effect" : "In calc";
+    return /^\+\d+ (?:to )?Max/i.test(text) && !perStack && plannerEngines(planner)?.beam ? "No DPS effect" : "In calc";
   }
   // Precise: Acuteness / Corrosion Focus Buffs (src/build-mechanics.js): base ailment, chance and typed additional damage reach
   // every modeled hit (the ailment needs a hit to apply).

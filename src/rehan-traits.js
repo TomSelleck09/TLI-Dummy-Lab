@@ -224,7 +224,7 @@ const spiritEligible = (main, starfall) => {
  * @param {object} p
  * @param {string} p.heroId the selected loadout
  * @param {object[]} p.modifierTexts the build's lines (before the derived lines)
- * @param {object} p.requestedConditions the combat conditions (the best-case switches, prebuiltSelfBuffs)
+ * @param {object} p.requestedConditions the combat conditions (the best-case switches)
  * @param {object|null} p.facts the hit pass's measured rates (null before it): { meleeCasts, channelStacks, skillUses, rangedUses,
  *   attackUses, attackCritUses, hitUses, mainUses, spiritMainUses (your own Main Skill uses without the press share: the Seething Spirit's
  *   cadence), burstCritChance, attackIncreasedPercent, rageAttackSpeedPercent }
@@ -238,7 +238,9 @@ export function rehanState({ heroId = "", modifierTexts = [], requestedCondition
   const has = (key) => Boolean(one(key));
   const anger = heroId === ANGER;
   const measured = Boolean(facts);
-  const prebuilt = requestedConditions.prebuiltSelfBuffs !== false;
+  // Rage is held full at engagement (the windows read the cycle's average; a fill opening is not modeled yet, open question
+  // rehan-rage-opening; the switch went with the skill-built rule of 2026-12-17).
+  const prebuilt = true;
   const maxRage = KEYWORDS.rage.maxRage + plainSum(modifierTexts, MAX_RAGE);
   const enters = has("enter");
   // In Berserk stat source 24 reads Max Rage × config_c 1640 on both loadouts: client code, no line needed.

@@ -16,6 +16,7 @@ import { enemyBuffSet, playerBuffSet } from "./unit-buff-set.js";
 import { plainUseKind } from "./tick-plain-skills.js";
 import { blessingDurationSeconds, refreshLayerPattern } from "./blessing-layers.js";
 import { incisiveLayer } from "./tick-trigger-main.js";
+import { anyGainStartsFull } from "./gain-start.js";
 // Your buffs from your unit buff set (W9 step 2, planner.playerBuffs): the Blessings' entries in the Blessing model's shape (name "Focus",
 // stacks, maxStacks, gainSources, consumptionCycle …), and Aim's and Periodic Burst's series (the planner's own model objects); the
 // planner's fields with TLI_BUFF_SET=off.
@@ -113,7 +114,9 @@ export function createLayerContext(planner, options) {
   const cooldownLines = planner.aim?.cooldownSources || [];
   const ctx = {
     planner, options, live: new Set(options.live || []), labels: new Map((options.layers || GENERAL_LAYERS).map((layer) => [layer.key, layer.label])),
-    prebuilt: planner.conditions?.prebuiltSelfBuffs !== false,
+    // An internal reading only since the switch went (user rule 2026-12-17): the parity reading reapBlessing "held" (src/tick-ledger.js) holds
+    // the on-target Blessings at engagement.
+    prebuilt: true,
     castAdditional: additional,
     targets: [],
     speeds: {
@@ -237,7 +240,8 @@ export function swiftBoltLayer(ctx) {
     if (!match) continue;
     const per = Number(match[1]), cap = per * Number(match[2]), collector = target.core ? "swiftBolt" : `castsRecently:${target.hit.key}`;
     target.addModifier(line, { collector, perStack: true, percent: per, capPercent: cap, steadyAmount: line.value });
-    ctx.collectors.push({ key: collector, windowSeconds: RECENT_SECONDS, ...(ctx.prebuilt ? { seed: seedWindow(target.hit.rate.usesPerSecond) } : {}) });
+    // Each entry is a cast of the skill (a skill use), so the window starts empty at engagement (skill-built buffs start at 0, user rule 2026-12-17).
+    ctx.collectors.push({ key: collector, windowSeconds: RECENT_SECONDS });
     target.onUse.push({ kind: "collect", collector });
     ctx.reported("castsRecently").events = `one entry per use (game recipe 277886048; triggered casts counted, provisional), read for 120 ticks, up to ${match[2]}`;
   }
@@ -254,8 +258,11 @@ export function spellAggressionLayer(ctx) {
     if (isSpell(target.hit)) target.onUse.push({ kind: "buff", buff: "spellAggression", seconds: SPELL_AGGRESSION_SECONDS });
   }
   if (!any) { for (const target of ctx.targets) target.onUse = target.onUse.filter((effect) => effect.buff !== "spellAggression"); return; }
-  if (ctx.prebuilt && ctx.first("spellAggression")) ctx.initialBuffs.push({ buff: "spellAggression", seconds: SPELL_AGGRESSION_SECONDS });
-  ctx.reported("spellAggression").events = `every Spell cast renews it (game recipe 174779504, buff 3421, ${SPELL_AGGRESSION_SECONDS} s)${ctx.prebuilt ? "; held at engagement (prebuilt)" : ""}`;
+  // Gained on a Spell cast (a skill use), so from the first Spell cast (skill-built buffs start at 0, user rule 2026-12-17); a build that holds it
+  // statically ("Has Spell Aggression", Fervor's) has it at engagement.
+  const held = Boolean(ctx.planner.lineEffects?.combat?.buffs?.spellAggressionStatic);
+  if (held && ctx.first("spellAggression")) ctx.initialBuffs.push({ buff: "spellAggression", seconds: SPELL_AGGRESSION_SECONDS });
+  ctx.reported("spellAggression").events = `every Spell cast renews it (game recipe 174779504, buff 3421, ${SPELL_AGGRESSION_SECONDS} s)${held ? "; held at engagement (a static holder)" : "; from the first Spell cast"}`;
 }
 
 export function periodicBurstLayer(ctx) {
@@ -399,6 +406,15 @@ const busRenews = (ctx, name) => Boolean(ctx.bus?.owned?.useBlessings?.includes(
 // "after using Mobility Skills" lines are (held, nothing to time). So with the Blessing pre-built at engagement it stays held for the fight
 // instead of lapsing after its duration with nothing on the layers renewing a use gain; the trigger bus renews it from the loop's uses instead.
 const mobilityHeld = (ctx, entry, name) => (entry?.gainSources || []).some((item) => item.available !== false && /\bwhen using (?:a )?Mobility Skills?\b/i.test(String(item.text || ""))) && !busRenews(ctx, name);
+// Skill-built buffs start at 0 (user rule 2026-12-17; src/gain-start.js): a Blessing is full at engagement when one of its gains needs no skill use
+// (a timer, moving, standing still, being hit, a static "Own N stacks"; with both a timer and a use gain it starts full, user answer 2026-12-18). One
+// gained only on skill uses (a press, a Mobility use, a Tangle cast, a Spell Burst consumption, an Elixir cast, the True Flame refill) starts at 0
+// and the loop's uses build it (the trigger bus's use gains, the timed streams). When nothing on the loop builds it, it stays held (as before).
+const blessingGains = (entries, entry) => [...(entry?.gainSources || []), ...entries.filter((item) => item.convertedTo === entry?.name).flatMap((item) => item.gainSources || [])];
+const blessingStartsFull = (entries, entry) => Boolean(entry) && ((entry.ownStacks || 0) > 0 || anyGainStartsFull(blessingGains(entries, entry)));
+// (True Flame Immolation's casts refill Focus and Tenacity on the loop: src/tick-layers.js trueFlameLayer.)
+const trueFlameRefills = (ctx, entry) => entry?.consumptionCycle?.source === "True Flame Immolation" && ctx.targets.some((target) => target.hit.name === "True Flame Immolation" && target.hit.rate?.usesPerSecond > 0);
+const loopBuildsBlessing = (ctx, entry, name) => busRenews(ctx, name) || (entry?.layers?.streams || []).length > 0 || trueFlameRefills(ctx, entry);
 
 // A Blessing's timed gains on the loop, each stream of the model ("every N s", Thea's cycle with its phases, one per Spell Burst activation, and the
 // gains of a Blessing converted into this one: src/blessing-model.js layers.streams) from its own phase. They need no target, so the Blessing is
@@ -453,7 +469,7 @@ export function blessingLayer(ctx) {
       const gains = onTargetBlessing(focus);
       if (gains) { addTargetBlessing(ctx, { buff: "focus", name: "Focus", stacks: focus.stacks, seconds, gains, hitPlaced: placeHitGains(ctx, gains, "focus", seconds, focus.maxStacks, focus) }); any = true; }
       // A Blessing the trigger bus builds from its only gains, on Regains or your Minions' damage (W10 step 3c), starts at 0 as well.
-      else if (ctx.prebuilt && !ctx.bus?.busBuildsBlessing?.("Focus")) ctx.initialBuffs.push(mobilityHeld(ctx, focus, "Focus") ? { buff: "focus", stacks: focus.stacks, seconds: Infinity, refresh: true } : prebuiltBlessing("focus", focus, seconds, { spent: godsBoonSpendsFocus(planner) }));
+      else if (!ctx.bus?.busBuildsBlessing?.("Focus") && (blessingStartsFull(entries, focus) || !loopBuildsBlessing(ctx, focus, "Focus"))) ctx.initialBuffs.push(mobilityHeld(ctx, focus, "Focus") && !blessingStartsFull(entries, focus) ? { buff: "focus", stacks: focus.stacks, seconds: Infinity, refresh: true } : prebuiltBlessing("focus", focus, seconds, { spent: godsBoonSpendsFocus(planner) }));
     }
   }
   // Agility a Regain spends (node 623, W10 step 4a): the planner holds the cycle's average (src/consumption-procs.js regainAgilitySpend). The loop
@@ -481,14 +497,16 @@ export function blessingLayer(ctx) {
       placeTimedGains(ctx, agility, "agility", seconds);
       if (gains) addTargetBlessing(ctx, { buff: "agility", name: "Agility", stacks: agility.stacks, seconds, gains, hitPlaced: placeHitGains(ctx, gains, "agility", seconds, agility.maxStacks, agility) });
       // Pre-built Agility a Regain spends on the loop starts at its stacks before the spend (the Regains take them from there).
-      else if (ctx.prebuilt && !ctx.bus?.busBuildsBlessing?.("Agility")) ctx.initialBuffs.push(busSpends ? { buff: "agility", stacks: agility.heldBeforeConsumption ?? agility.stacks, seconds, refresh: true } : mobilityHeld(ctx, agility, "Agility") ? { buff: "agility", stacks: agility.stacks, seconds: Infinity, refresh: true } : prebuiltBlessing("agility", agility, seconds));
+      else if (!ctx.bus?.busBuildsBlessing?.("Agility") && (blessingStartsFull(entries, agility) || !loopBuildsBlessing(ctx, agility, "Agility"))) ctx.initialBuffs.push(busSpends ? { buff: "agility", stacks: agility.heldBeforeConsumption ?? agility.stacks, seconds, refresh: true } : mobilityHeld(ctx, agility, "Agility") && !blessingStartsFull(entries, agility) ? { buff: "agility", stacks: agility.stacks, seconds: Infinity, refresh: true } : prebuiltBlessing("agility", agility, seconds));
       if (busSpends) any = true;
     }
   }
   const fromZero = (ctx.targetBlessings || []).map((item) => `${item.name} from 0, built on ${[item.gains.reap ? "the Reaps" : "", item.gains.hits.length ? "the hits" : ""].filter(Boolean).join(" and ")} (its only gains)`);
-  const mobility = ctx.prebuilt ? [focus?.stacks > 0 && !onTargetBlessing(focus) && mobilityHeld(ctx, focus, "Focus") ? "Focus" : null, agility?.stacks > 0 && !spentOnRegain && !onTargetBlessing(agility) && mobilityHeld(ctx, agility, "Agility") ? "Agility" : null].filter(Boolean) : [];
-  const held = mobility.length ? `${mobility.join(" and ")} held for the fight (gained when using Mobility Skills: active while a Mobility skill is on the board, user rule 2026-10-14); ` : "";
-  if (any) ctx.reported("blessings").events = `Focus ${focus?.stacks ?? 0}, Agility ${agility?.stacks ?? 0}: ${fromZero.length ? `${fromZero.join("; ")}; ` : ""}${held}${ctx.prebuilt ? "the rest full at engagement (prebuilt), " : "from zero, "}each gain renews every stack held for its full duration (SS14 client; open question blessing-layer-timers)`;
+  const mobility = [focus?.stacks > 0 && !onTargetBlessing(focus) && mobilityHeld(ctx, focus, "Focus") && !blessingStartsFull(entries, focus) ? "Focus" : null, agility?.stacks > 0 && !spentOnRegain && !onTargetBlessing(agility) && mobilityHeld(ctx, agility, "Agility") && !blessingStartsFull(entries, agility) ? "Agility" : null].filter(Boolean);
+  const held = mobility.length ? `${mobility.join(" and ")} held for the fight (gained when using Mobility Skills and nothing on the loop renews it); ` : "";
+  const startText = (name, entry) => !entry?.stacks || onTargetBlessing(entry) ? null : blessingStartsFull(entries, entry) ? `${name} full at engagement (a gain needs no skill use)` : loopBuildsBlessing(ctx, entry, name) ? `${name} from 0, built by the loop's uses (skill-built buffs start at 0)` : null;
+  const starts = [startText("Focus", focus), startText("Agility", agility)].filter(Boolean);
+  if (any) ctx.reported("blessings").events = `Focus ${focus?.stacks ?? 0}, Agility ${agility?.stacks ?? 0}: ${fromZero.length ? `${fromZero.join("; ")}; ` : ""}${held}${starts.length ? `${starts.join("; ")}; ` : ""}each gain renews every stack held for its full duration (SS14 client; open question blessing-layer-timers)`;
 }
 
 /**
@@ -1491,7 +1509,9 @@ export function trueFlameLayer(ctx) {
     if (refill > 0) target.after.push({ kind: "buff", buff, seconds: Infinity, stacks: refill, maxStacks: max, refresh: true });
     // Other gains between casts at their rate (a timed line, an Elixir cast): one stack per 1 ÷ rate s.
     if (cycle.gainPerSecond > 0 && !cycle.fills && ctx.first(`trueFlameGain:${buff}`)) ctx.periodics.push({ key: `trueFlameGain:${buff}`, actor: "player", label: `${entry.name} Blessing gains between True Flame casts`, intervalSeconds: 1 / cycle.gainPerSecond, effects: [{ kind: "buff", buff, seconds: Infinity, stacks: 1, maxStacks: max, refresh: true }] });
-    if (ctx.prebuilt && buff === "tenacity" && ctx.first("tenacityStart")) ctx.initialBuffs.push({ buff, stacks: cycle.held ?? entry.stacks, seconds: Infinity, refresh: true });
+    // The refill is a cast (a skill use): Tenacity starts at 0 and the casts build it, unless a gain of it needs no skill use (skill-built buffs
+    // start at 0, user rule 2026-12-17).
+    if (buff === "tenacity" && blessingStartsFull(ownBlessingEntries(ctx.planner), entry) && ctx.first("tenacityStart")) ctx.initialBuffs.push({ buff, stacks: cycle.held ?? entry.stacks, seconds: Infinity, refresh: true });
   }
   ctx.reported("trueFlame").events = `each cast reads Focus ${focus.consumptionCycle.held} and Tenacity ${tenacity.consumptionCycle.held} (the planner's held stacks), removes them all and grants ${focus.consumptionCycle.refill} / ${tenacity.consumptionCycle.refill} back (${Math.round(focus.consumptionCycle.cooldownRecoveryPercent * 100) / 100}% Cooldown Recovery Speed)`;
 }

@@ -150,6 +150,7 @@ import { activationMediumDotTrigger } from "./trigger-interval.js";
 import { skillTimingSs13 } from "./data/skills/skill-timing-ss13.generated.js";
 import { standStillBreak, breakingPresses, breakWindowSeconds, breakShares, breakMix } from "./standing-still-break.js";
 import { meanSustained, rememberTurnPlanners, supportRotation, turnFactor, turnGrants, turnParts, turnText } from "./rotating-supports.js";
+import { configFields } from "./config-chips.js";
 import { blessingUseWindow, pressRotation, collectPressInputs, mobilityNeeds, mobilityWindowSplit, mobilityWindowMovesDamage, mobilityPressInterval, setupTrigger, useTrigger, PRESS_SWITCH, resolveSkillUse, skillUseText } from "./press-schedule.js";
 import { idleBuffReason } from "./skill-coverage.js";
 import { scorchingBeamCritical, critLineReading, CRIT_NO_EXTRA_DAMAGE_LINE } from "./scorching-beam-critical.js";
@@ -1062,7 +1063,10 @@ function buildLineConditionState({ state, requestedConditions, conditions, lowRe
     cooldownSkillActive: skillHitSources.some((source) => (skillHitTiming(source.profile)?.cooldownSeconds || 0) > 0),
     mainCanSpellBurst: Boolean(resolvedMain && activeNames.has(resolvedMain.name) && (resolvedMain.tags || []).includes("Spell")) && modifierTexts.some((line) => /^\+\d+ Max Spell Burst$/i.test(String(line.text ?? "").trim())),
     channeledMain: beam || Boolean(resolvedMain?.tags?.includes("Channeled") && activeNames.has(resolvedMain.name)),
-    prebuiltSelfBuffs: requestedConditions.prebuiltSelfBuffs !== false,
+    // Skill-built buffs start at 0 (user rule 2026-12-17; no switch since): the own-stack readers not yet built cast by cast in the windows
+    // (channelMax, Throne, Rapid Sweep's Gale, Harmonious Field, Prairie Fire, own-buff stacks) hold their cap (an internal reading; their
+    // functions keep a cold option for the unit tests).
+    prebuiltSelfBuffs: true,
     // Hit by an enemy recently: best case by the user's decision (2026-10-12), switched with Blocked recently.
     hitRecently: requestedConditions.blockedRecently !== false,
     // Regain events (src/regain-model.js, 2026-10-14; settled in src/combat-states.js): the Regain stat totals and the
@@ -1200,7 +1204,7 @@ function buildLineConditionState({ state, requestedConditions, conditions, lowRe
     // sheet's increased Movement Speed) × its additional factors; refined after the line resolver with the held conditional lines.
     movementSpeedAdditionalFactor: preMovement.additionalFactor,
     playerMoveSpeed: playerMoveSpeed({ increasedPercent: preMovement.percent, additionalFactor: preMovement.additionalFactor }),
-    windStalker: windStalkerState({ heroId: state.hero.selectedHeroId, modifierTexts, hero: state.hero, moving: conditions.moving, prebuiltSelfBuffs: requestedConditions.prebuiltSelfBuffs !== false, movementSpeedPercent: preMovement.percent, skillEffectDurationPercent: stat("skillEffectDuration"),
+    windStalker: windStalkerState({ heroId: state.hero.selectedHeroId, modifierTexts, hero: state.hero, moving: conditions.moving, movementSpeedPercent: preMovement.percent, skillEffectDurationPercent: stat("skillEffectDuration"),
       multistrikes: (() => {
         const passiveChance = passiveSupportLines(modifierTexts).multistrike.filter((line) => line.kind === "chance").reduce((sum, line) => sum + line.value, 0);
         return skillHitSources.some((source) => { const setup = source.setup || {}; const tags = new Set(setup.tags || source.profile?.tags || []); return activeNames.has(setup.name) && tags.has("Attack") && !tags.has("Mobility") && !tags.has("Channeled") && !source.profile?.sentry && passiveChance + (source.profile?.ownMultistrikeChancePercent || 0) + (setup.supportEffects?.multistrike || []).filter((line) => line.kind === "chance").reduce((sum, line) => sum + line.value, 0) > 0; });
@@ -1459,7 +1463,7 @@ function withRecountConditionAssumptions(recount, groups, planner) {
     ...(planner.empowerEffects?.entries || []).map((entry) => ({ id: `empower:${entry.kind}:${entry.setupKey}`, value: entry.value, text: entry.text })),
     // Elixir Effects up on the dummy (core audit B8, src/elixir-model.js): uptime from Charging Progress per second only.
     ...(planner.lineEffects?.combat?.elixir?.setups || []).filter((setup) => setup.uptime > 0).map((setup) => ({ id: `elixir:${setup.setupKey}`, value: setup.uptime, text: elixirSetupText(setup, planner.lineEffects.combat.elixir) })),
-    { id: "prebuiltSelfBuffs", value: conditions.prebuiltSelfBuffs !== false, text: `Own buffs pre-built before engaging: ${conditions.prebuiltSelfBuffs !== false ? "yes" : "no"}.` },
+    { id: "skillBuiltBuffs", value: "from 0", text: "Own buffs from a skill use build from 0; buffs built over time start full (user rule 2026-12-17); the dummy starts clean." },
     barrierAssumption(planner),
     // Flippable best-case assumptions (bestCaseAssumptions below; the Config tab's "Best-case assumptions" list): Hit or blocked
     // recently, the Ice Cage and the other timed pact / kismet effects, Ill Omen beyond the dummy, the Trait Skill on cooldown.
@@ -1534,14 +1538,14 @@ export function bestCaseAssumptions(planner) {
   const mark = planner.mark;
   if (mark?.sources?.length) {
     const on = requested.targetMarked !== false;
-    items.push({ id: "condition:targetMarked", toggle: "targetMarked", label: "Dummy always Marked", on, value: Boolean(mark.active), note: !on ? off : mark.active ? `Best case: +${Math.round(mark.critDamageTakenPercent * 100) / 100}% additional Critical Strike Damage taken (Mark, ×(1 + ${Math.round(mark.effectPercent * 100) / 100}% Mark Effect))` : `Not applied: ${mark.reason}`,
+    items.push({ ...configFields({ category: "assumed", source: { kind: "other", name: "Mark" }, effect: mark.active ? `+${Math.round(mark.critDamageTakenPercent * 10) / 10}% crit damage taken` : null }), id: "condition:targetMarked", toggle: "targetMarked", label: "Dummy always Marked", on, value: Boolean(mark.active), note: !on ? off : mark.active ? `Best case: +${Math.round(mark.critDamageTakenPercent * 100) / 100}% additional Critical Strike Damage taken (Mark, ×(1 + ${Math.round(mark.effectPercent * 100) / 100}% Mark Effect))` : `Not applied: ${mark.reason}`,
       text: `Mark on the dummy: ${!on ? "inactive (condition off)" : mark.active ? `${mark.reason}; ${mark.critOnlyLine?.text || ""}` : `not applied: ${mark.reason}`}.` });
   } else {
     // No Mark source: a support whose own hits keep the dummy Marked (Target Projection) reads the same switch.
     const marks = markReaders(planner), on = requested.targetMarked !== false;
-    if (marks.length) items.push({ id: "condition:targetMarked", toggle: "targetMarked", label: "Dummy always Marked", on, value: on, note: on ? "Best case: the supported skill's hits keep the dummy Marked" : off, text: `Mark on the dummy: ${on ? "held by the supported skill's own hits (best case)" : "inactive (condition off)"}; lines: ${marks.join("; ")}.` });
+    if (marks.length) items.push({ ...configFields({ category: "assumed", source: { kind: "other", name: "Mark" } }), id: "condition:targetMarked", toggle: "targetMarked", label: "Dummy always Marked", on, value: on, note: on ? "Best case: the supported skill's hits keep the dummy Marked" : off, text: `Mark on the dummy: ${on ? "held by the supported skill's own hits (best case)" : "inactive (condition off)"}; lines: ${marks.join("; ")}.` });
   }
-  if (hit) items.push({ ...hit, toggle: "blockedRecently", label: "Hit or blocked recently", on: requested.blockedRecently !== false, note: requested.blockedRecently === false ? off : planner.block?.recentlyActive ? "Best case: hit and blocked recently (common in maps and against bosses)" : "Best case: hit recently · no Block chance, so Blocked recently lines stay off" });
+  if (hit) items.push({ ...hit, ...configFields({ category: "assumed", source: { kind: "other", name: "Hit or blocked recently" }, notOnDummy: true }), toggle: "blockedRecently", label: "Hit or blocked recently", on: requested.blockedRecently !== false, note: requested.blockedRecently === false ? off : planner.block?.recentlyActive ? "Best case: hit and blocked recently (common in maps and against bosses)" : "Best case: hit recently · no Block chance, so Blocked recently lines stay off" });
   // Centralize (Ronin core) "Consumes half of current Fervor Rating when hit" (src/combat-states.js): best case not hit, its own
   // switch, separate from "Hit or blocked recently". Game recipe 570574 (user decision 2026-10-25): being hit halves the Rating; the
   // "-0.8% additional damage" is additional damage taken from hits (a defence), so the switch now only decides the Fervor halving.
@@ -1549,7 +1553,7 @@ export function bestCaseAssumptions(planner) {
   if (centralize?.hasFervor) {
     const on = requested.centralizeNotHit !== false;
     const hitText = `${centralize.fixed ? `hit: the fixed ${centralize.heldRating} Fervor Rating refuses the halving (game code 0x14207caf0: no change while a fixed value is held), nothing consumed, ${centralize.rating} left for every Fervor reader` : `hit at ${centralize.heldRating} Fervor Rating: ${centralize.consumed} consumed, ${centralize.rating} left for every Fervor reader (provisional)`}; its "-${centralize.perPointPercent}% additional damage" line is damage taken from hits (game recipe 570574), a defence`;
-    items.push({ id: "condition:centralizeNotHit", toggle: "centralizeNotHit", label: "Centralize: not hit (no Fervor consumed)", on, value: on, note: on ? "Best case: not hit, so no Fervor Rating is consumed" : `Off: ${hitText}`,
+    items.push({ ...configFields({ category: "assumed", source: { kind: "core", name: "Centralize" } }), id: "condition:centralizeNotHit", toggle: "centralizeNotHit", label: "Centralize: not hit (no Fervor consumed)", on, value: on, note: on ? "Best case: not hit, so no Fervor Rating is consumed" : `Off: ${hitText}`,
       text: `Centralize (${centralize.sources.join(", ")}): ${on ? "not hit (best-case assumption: being hit halves the Fervor Rating), no Fervor Rating consumed; its damage line is a defence (game recipe 570574: additional damage taken from hits)" : hitText}.` });
   }
   // Synthetic Troop Minions (modules and Synthetic Troop summons; user-supplied / user decision 2026-10-21, src/minion-damage-model.js):
@@ -1558,7 +1562,7 @@ export function bestCaseAssumptions(planner) {
   if (troops.length) {
     const on = (requested.troopMaxMinions ?? requested.moduleMaxMinions) !== false;
     const counts = troops.map((minion) => `${minion.summon}: ${minion.count}`).join(", ");
-    items.push({ id: "condition:troopMaxMinions", toggle: "troopMaxMinions", label: "Synthetic Troop Minions at their max", on, value: on,
+    items.push({ ...configFields({ category: "derived", source: { kind: "skill", name: troops[0].summon }, sourceText: counts }), id: "condition:troopMaxMinions", toggle: "troopMaxMinions", label: "Synthetic Troop Minions at their max", on, value: on,
       note: on ? `Best case: ${counts} out (each summon's max, all out before engaging; modules up to 4: user-supplied 2026-10-21, not tested in game)` : `Off: one Minion per summon (${counts})`,
       text: `Synthetic Troop Minions out: ${counts}${on ? " (each summon's max, all summoned before engaging when own buffs are pre-built; modules up to 4 by default: user-supplied 2026-10-21, Google AI Mode answer)" : " (switched off: one per summon)"}.` });
   }
@@ -1568,7 +1572,7 @@ export function bestCaseAssumptions(planner) {
   if (regain && regainLines.length) {
     const on = requested.regainEvents !== false;
     const because = regain.missingFrom === "self-drain" ? `missing Life / Energy Shield from self-drain (${regain.drains.filter((drain) => drain.active).map((drain) => drain.source).join(", ")})` : regain.missingFrom === "attack crits" ? `triggered on attack Critical Strike (${regain.drivenBy.join(", ")}; user-stated 2026-10-14)` : "missing Life / Energy Shield from hit recently (best case)";
-    items.push({ id: "condition:regainEvents", toggle: "regainEvents", label: "Regain events", on, value: regain.active, note: !on ? off : regain.active ? `Best case: Regains every interval (${regain.ratePerSecond}/s) on hit; ${because}` : `Not applied: ${regain.reason}`,
+    items.push({ ...configFields({ category: "derived", source: { kind: "other", name: "Regain" }, effect: regain.active ? `${Math.round(regain.ratePerSecond * 100) / 100} Regains/s` : null, sourceText: regain.active ? because : null }), id: "condition:regainEvents", toggle: "regainEvents", label: "Regain events", on, value: regain.active, note: !on ? off : regain.active ? `Best case: Regains every interval (${regain.ratePerSecond}/s) on hit; ${because}` : `Not applied: ${regain.reason}`,
       text: `Regain events: ${!on ? "inactive (condition off)" : regain.active ? `active (best-case assumption: ${regain.reason})` : `not applied: ${regain.reason}`}; lines: ${regainLines.join("; ")}.` });
   }
   // The Life balance (src/life-balance.js, 2026-11-11 build audit G4): listed when the build consumes a share of current Life.
@@ -1576,7 +1580,7 @@ export function bestCaseAssumptions(planner) {
   if (consumesCurrentLife(planner)) {
     const on = requested.lifeBalance !== false;
     const pinnedLow = planner.lineEffects?.state?.lowLifeAssumed;
-    items.push({ id: "condition:lifeBalance", toggle: "lifeBalance", label: "Current Life from the Life balance (consumes against Regain)", on, value: Boolean(balance?.settled),
+    items.push({ ...configFields({ category: "derived", source: { kind: "other", name: "Life" }, effect: balance?.settled ? `${Math.round(balance.useWeightedLifePercent * 10) / 10}% Life` : null }), id: "condition:lifeBalance", toggle: "lifeBalance", label: "Current Life from the Life balance (consumes against Regain)", on, value: Boolean(balance?.settled),
       note: !on ? "Off: the Life group's Full Life / Low Life choice (every consume reads Max Life or 35%)" : balance?.settled ? `Settled: ${balance.useWeightedLifePercent}% current Life at your uses (consumes read ${balance.consumeWeightedLifePercent}%), Low Life on ${Math.round(balance.lowLifeShare * 10000) / 100}% of uses` : pinnedLow ? "Not applied: Low Life is pinned (the Life group)" : `Not applied: ${planner.lineEffects?.state?.lifeBalanceSkipped || "the uses are measured by the hit pass"}`,
       text: `Life balance: ${!on ? "switched off; the Life group decides current Life" : balance?.settled ? `${balance.text} (frame model from the SS14 client; the Restoration Over Time duration and the Regain gate's denominator are inferred: open questions life-balance-restoration-duration, life-balance-regain-gate)` : pinnedLow ? "Low Life is pinned on the Config tab, so every consume reads 35% of Max Life" : `not settled: ${planner.lineEffects?.state?.lifeBalanceSkipped || "no measured uses"}; the Life group decides current Life`}.` });
   }
@@ -1585,21 +1589,21 @@ export function bestCaseAssumptions(planner) {
   if (returning.length) {
     // Nether King's chance return (projectileReturn: a share of the uses) is named with its share.
     const on = requested[RETURNING_SWITCH] !== false, names = (planner.skillHits || []).filter((item) => item.strayBirdReturn?.active || item.projectileReturn?.active).map((item) => item.projectileReturn?.active && !item.strayBirdReturn?.active ? `${item.name} (${Math.round(item.projectileReturn.share * 10000) / 100}% of its uses)` : item.name);
-    items.push({ id: `condition:${RETURNING_SWITCH}`, toggle: RETURNING_SWITCH, label: "Returning projectiles hit the dummy", on, value: names.length > 0, note: !on ? off : names.length ? `Best case: each projectile of ${names.join(", ")} hits the dummy again on its way back` : "Not applied: no Projectile skill here passes through the dummy",
+    items.push({ ...configFields({ category: "assumed", source: { kind: names.length ? "skill" : "other", name: names.length ? String(names[0]).replace(/ \(.*$/, "") : "Returning projectiles" } }), id: `condition:${RETURNING_SWITCH}`, toggle: RETURNING_SWITCH, label: "Returning projectiles hit the dummy", on, value: names.length > 0, note: !on ? off : names.length ? `Best case: each projectile of ${names.join(", ")} hits the dummy again on its way back` : "Not applied: no Projectile skill here passes through the dummy",
       text: `Returning projectiles: ${!on ? "inactive (condition off)" : names.length ? `${names.join(", ")}: each projectile passes through the dummy and hits it once more on its way back (best case, provisional)` : "no Projectile skill here passes through the dummy (Penetration)"}; lines: ${returning.join("; ")}.` });
   }
   const ice = iceCageAssumption(planner);
   if (ice) items.push(ice);
   // Aegis of Fire up when a hit lands (defence audit 2026-10-13; src/aegis-of-fire.js): Effective HP only, no damage figure.
   const aegis = aegisOfFireAssumption(planner);
-  if (aegis) items.push(aegis);
+  if (aegis) items.push({ ...configFields({ category: "assumed", source: { kind: "skill", name: "Aegis of Fire" } }), ...aegis });
   // Bard Song (Sing with the Tide; hero trait audit B13, src/selena-leftover-traits.js): the bubble cadence on the non-channeled skills,
   // listed when Selena – Sing with the Tide has such a skill. On: applied (the provisional reading); off: they keep their own casts.
   const bard = planner.singWithTheTide?.bardSong;
   if (bard?.selected && (bard.skills || []).length) {
     const on = requested[BARD_SONG_SWITCH] !== false;
     const names = (planner.skillHits || []).filter((hit) => hit.rate?.bardSong?.bound === "bubble").map((hit) => `${hit.name} (a bubble every ${hit.rate.bardSong.bubbleSeconds} s)`);
-    items.push({ id: `condition:${BARD_SONG_SWITCH}`, toggle: BARD_SONG_SWITCH, label: "Bard Song cadence (Sing with the Tide)", on, value: on && names.length > 0,
+    items.push({ ...configFields({ category: "assumed", source: { kind: "hero", name: "Sing with the Tide" } }), id: `condition:${BARD_SONG_SWITCH}`, toggle: BARD_SONG_SWITCH, label: "Bard Song cadence (Sing with the Tide)", on, value: on && names.length > 0,
       note: !on ? "Off: the non-channeled skills keep their own casts" : names.length ? `Reading: ${names.join(", ")}; ${bard.detail} (provisional)` : "Not applied: no skill here casts manually (channeled, Mobility, triggered, rate-driven, Combo, Sentry and Terra-bound skills keep their cadence)",
       text: `Bard Song (hero trait audit B13, provisional): ${!on ? "switched off; the non-channeled skills keep their own casts" : names.length ? `${names.join(", ")}; ${bard.detail}` : "no skill takes the bubble cadence in this build"}.` });
   }
@@ -1608,15 +1612,15 @@ export function bestCaseAssumptions(planner) {
     const on = requested[effect.id] !== false;
     const same = (planner.lineEffects.combat.timedEffects || []).filter((item) => item.id === effect.id);
     const active = same.some((item) => item.active);
-    items.push({ id: `condition:${effect.id}`, toggle: effect.id, label: `${effect.label}${effect.source && effect.source !== effect.label ? ` (${effect.source})` : ""}`, on, value: active, note: !on ? off : active ? `Best case: ${effect.summary}` : `Not applied: ${effect.reason}`,
+    items.push({ ...configFields(effect.config || {}), rowLabel: effect.label, id: `condition:${effect.id}`, toggle: effect.id, label: `${effect.label}${effect.source && effect.source !== effect.label ? ` (${effect.source})` : ""}`, on, value: active, note: !on ? off : active ? `Best case: ${effect.summary}` : `Not applied: ${effect.reason}`,
       text: `${effect.label} (${effect.source}): ${!on ? "inactive (condition off)" : active ? `best case, ${effect.summary || "applied"}` : `not applied: ${effect.reason}`}${on && active ? `; ${effect.reason}` : ""}.` });
   }
   // Ill Omen (src/ill-omen.js; the training dummy is immune, user-confirmed 2026-12-03): a best-case switch only for Reap Purification's
   // provisional continuous reading. Without it the recount assumptions state that the dummy is immune (withRecountConditionAssumptions).
-  if (planner.illOmen?.reapPurification?.active) items.push({ id: "condition:illOmen", toggle: "illOmen", label: "Ill Omen with Reap Purification (every stack, a Boss included)", on: requested.illOmen !== false, value: planner.illOmen.main.applied, note: requested.illOmen === false ? off : `Best case: ${planner.illOmen.main.short || "Reap Purification"} (provisional)`, text: `${planner.illOmen.main.text} Ominous from ${planner.illOmen.ominousSource}; Cumulative Efficiency ${planner.illOmen.efficiency.percent}%${planner.illOmen.efficiency.capped ? " (capped at 100%)" : ""}.` });
+  if (planner.illOmen?.reapPurification?.active) items.push({ ...configFields({ category: "assumed", source: { kind: "other", name: "Ill Omen" } }), id: "condition:illOmen", toggle: "illOmen", label: "Ill Omen with Reap Purification (every stack, a Boss included)", on: requested.illOmen !== false, value: planner.illOmen.main.applied, note: requested.illOmen === false ? off : `Best case: ${planner.illOmen.main.short || "Reap Purification"} (provisional)`, text: `${planner.illOmen.main.text} Ominous from ${planner.illOmen.ominousSource}; Cumulative Efficiency ${planner.illOmen.efficiency.percent}%${planner.illOmen.efficiency.capped ? " (capped at 100%)" : ""}.` });
   // Iris Nourishment (src/minion-damage-model.js): the Trait Skill pressed on cooldown; a trait that auto-triggers it forces it on.
   const nourishment = (planner.minions || []).map((minion) => minion.magus?.nourishment).find(Boolean);
-  if (nourishment && !nourishment.autoTrait) items.push({ id: "condition:traitSkillOnCooldown", toggle: "traitSkillOnCooldown", label: "Trait Skill pressed on cooldown (Nourishment)", on: requested.traitSkillOnCooldown !== false, value: requested.traitSkillOnCooldown !== false, note: requested.traitSkillOnCooldown === false ? "Off: never cast, no Nourishment" : `Best case: cast every ${nourishment.traitCooldownSeconds ?? 5} s for Nourishment stacks`, text: `Trait Skill: ${requested.traitSkillOnCooldown !== false ? `best case, cast every ${nourishment.traitCooldownSeconds ?? 5} s for Nourishment stacks` : "never cast (condition off)"}.` });
+  if (nourishment && !nourishment.autoTrait) items.push({ ...configFields({ category: "choice", source: { kind: "hero", name: "Trait Skill" } }), id: "condition:traitSkillOnCooldown", toggle: "traitSkillOnCooldown", label: "Trait Skill pressed on cooldown (Nourishment)", on: requested.traitSkillOnCooldown !== false, value: requested.traitSkillOnCooldown !== false, note: requested.traitSkillOnCooldown === false ? "Off: never cast, no Nourishment" : `Best case: cast every ${nourishment.traitCooldownSeconds ?? 5} s for Nourishment stacks`, text: `Trait Skill: ${requested.traitSkillOnCooldown !== false ? `best case, cast every ${nourishment.traitCooldownSeconds ?? 5} s for Nourishment stacks` : "never cast (condition off)"}.` });
   // Youga – The Ultimate One (src/youga-ultimate-one.js; provisional readings): the trait skills pressed on cooldown (the same
   // switch as Iris' Trait Skill), Recalled projectiles hitting the dummy, and Clockwork Core's every-Tangle-triggers reading.
   const youga = planner.yougaUltimateOne;
@@ -1624,17 +1628,17 @@ export function bestCaseAssumptions(planner) {
     const traitNames = ["vault", "descent", "selves"].map((key) => youga.traitSkills?.[key] ? { vault: "Stasis Vault", descent: "Supreme Descent", selves: "Selves of All Realms" }[key] : null).filter(Boolean);
     if (traitNames.length && !items.some((item) => item.toggle === "traitSkillOnCooldown")) {
       const on = requested.traitSkillOnCooldown !== false;
-      items.push({ id: "condition:traitSkillOnCooldown", toggle: "traitSkillOnCooldown", label: `Trait Skills pressed on cooldown (${traitNames.join(", ")})`, on, value: on, note: on ? `Best case: each cast at t = 0 and whenever off cooldown${youga.vault ? `; Stasis Vault up ${Math.round(youga.vault.uptime * 1000) / 10}%` : ""}${youga.selves ? `; Selves of All Realms up ${Math.round(youga.selves.uptime * 1000) / 10}%` : ""}` : "Off: never pressed (no Vault, Recall, Chains or Selves)",
+      items.push({ ...configFields({ category: "choice", source: { kind: "hero", name: traitNames[0] } }), id: "condition:traitSkillOnCooldown", toggle: "traitSkillOnCooldown", label: `Trait Skills pressed on cooldown (${traitNames.join(", ")})`, on, value: on, note: on ? `Best case: each cast at t = 0 and whenever off cooldown${youga.vault ? `; Stasis Vault up ${Math.round(youga.vault.uptime * 1000) / 10}%` : ""}${youga.selves ? `; Selves of All Realms up ${Math.round(youga.selves.uptime * 1000) / 10}%` : ""}` : "Off: never pressed (no Vault, Recall, Chains or Selves)",
         text: `Youga trait skills (${traitNames.join(", ")}): ${on ? "best case, pressed whenever off cooldown (cast at t = 0)" : "never pressed (condition off)"}.` });
     }
     if (youga.core?.applied && youga.traitSkills?.vault && youga.projectile?.canRecall) {
       const on = requested.yougaRecall !== false;
-      items.push({ id: "condition:yougaRecall", toggle: "yougaRecall", label: "Recalled projectiles hit the dummy", on, value: on && (youga.solved?.recallHitsPerUse || 0) > 0, note: !on ? "Off: Recalls give Centralization but no extra hit" : `Best case: each Recall is one more full-damage hit (${Math.round((youga.solved?.recallHitsPerUse || 0) * 1000) / 1000} per use; Max Recall Count ${youga.projectile.maxRecall}, base 1 once per trajectory: user-supplied 2026-10-18)`,
+      items.push({ ...configFields({ category: "assumed", source: { kind: "hero", name: "Stasis Vault" } }), id: "condition:yougaRecall", toggle: "yougaRecall", label: "Recalled projectiles hit the dummy", on, value: on && (youga.solved?.recallHitsPerUse || 0) > 0, note: !on ? "Off: Recalls give Centralization but no extra hit" : `Best case: each Recall is one more full-damage hit (${Math.round((youga.solved?.recallHitsPerUse || 0) * 1000) / 1000} per use; Max Recall Count ${youga.projectile.maxRecall}, base 1 once per trajectory: user-supplied 2026-10-18)`,
         text: `Recall (user-supplied 2026-10-18; the return path crossing the dummy is a best case): ${on ? `a projectile the Core fires inside the Stasis Vault (the player's casts fire nothing: user-decided 2026-10-18) that passes through the dummy, touches the vault and is Recalled hits it again at full damage, once per Recall (${Math.round((youga.solved?.recallHitsPerUse || 0) * 1000) / 1000} extra hits per use)` : "Recalled projectiles are not counted as hitting the dummy (condition off)"}.` });
     }
     if (youga.core?.applied) {
       const on = requested.clockworkTangles !== false;
-      items.push({ id: "condition:clockworkTangles", toggle: "clockworkTangles", label: "Clockwork Core: every Tangle triggers the skill", on, value: on, note: on ? `Reading: ${youga.tangles.max} Tangles on the Core, each casting ${youga.main.name} at its casting interval (Core triggers, no Spell Burst; user-supplied 2026-10-18); only the Core triggers hit: the player's casts only summon or move the Core (user-decided 2026-10-18 from game-code evidence)` : "Off: one use per casting interval (the ordinary Tangle reading)",
+      items.push({ ...configFields({ category: "assumed", source: { kind: "hero", name: "Clockwork Core" } }), id: "condition:clockworkTangles", toggle: "clockworkTangles", label: "Clockwork Core: every Tangle triggers the skill", on, value: on, note: on ? `Reading: ${youga.tangles.max} Tangles on the Core, each casting ${youga.main.name} at its casting interval (Core triggers, no Spell Burst; user-supplied 2026-10-18); only the Core triggers hit: the player's casts only summon or move the Core (user-decided 2026-10-18 from game-code evidence)` : "Off: one use per casting interval (the ordinary Tangle reading)",
         text: `Clockwork Core (user-supplied 2026-10-18): ${on ? `${youga.tangles.max} Tangles attached to the Core each trigger ${youga.main.name} at its casting interval; only these Core triggers hit, the player's casts only summon or move the Core (user-decided 2026-10-18 from game-code evidence); Tangle casts cannot activate Spell Burst` : "one use per casting interval (condition off)"}.` });
     }
   }
@@ -1643,7 +1647,7 @@ export function bestCaseAssumptions(planner) {
   const tangles = planner.tangles;
   if (tangles && tangles.activated > 1 && (tangles.setups || []).some((setup) => !setup.clockworkCore)) {
     const on = requested.tangleTriggers !== false;
-    items.push({ id: "condition:tangleTriggers", toggle: "tangleTriggers", label: "Every activated Tangle triggers its Spell", on, value: Boolean(tangles.triggers?.applied), note: on ? `Reading: ${tangles.activated} Tangles attached to the dummy, each casting the Spell at its casting interval (uses × ${tangles.activated}; manual rule 1001020420, provisional)` : "Off: one use per casting interval",
+    items.push({ ...configFields({ category: "assumed", source: { kind: "other", name: "Tangle" } }), id: "condition:tangleTriggers", toggle: "tangleTriggers", label: "Every activated Tangle triggers its Spell", on, value: Boolean(tangles.triggers?.applied), note: on ? `Reading: ${tangles.activated} Tangles attached to the dummy, each casting the Spell at its casting interval (uses × ${tangles.activated}; manual rule 1001020420, provisional)` : "Off: one use per casting interval",
       text: `Tangle cadence (core audit B8; provisional): ${tangles.triggers?.text || ""}.` });
   }
   // Command (Mighty Guard; src/minion-cores.js commandState): listed when a Command gain line and a Synthetic Troop Minion are present.
@@ -1651,14 +1655,14 @@ export function bestCaseAssumptions(planner) {
   if (command && (planner.minions || []).some((minion) => minion.modeled && COMMAND_FAMILIES.includes(minion.family))) {
     const on = requested.fullCommand !== false;
     const held = `${command.perSecond} Command per second against a return of ${command.returnPerSecond} + ${command.returnPerPoint} per point (13 + 0.7 per point × Command Return Speed) holds ${command.points} Command`;
-    items.push({ id: "condition:fullCommand", toggle: "fullCommand", label: "Command held (Command per second)", on, value: on && command.value > 0, note: on ? `${held}, +${command.value}% additional damage for Synthetic Troop Minions (game attrs 3620, 3621)` : "Off: no Command held",
+    items.push({ ...configFields({ category: "derived", source: { kind: "core", name: "Command" }, effect: on && command.value > 0 ? `+${command.value}% troop damage` : null, sourceText: on ? `${command.points} Command held` : null }), id: "condition:fullCommand", toggle: "fullCommand", label: "Command held (Command per second)", on, value: on && command.value > 0, note: on ? `${held}, +${command.value}% additional damage for Synthetic Troop Minions (game attrs 3620, 3621)` : "Off: no Command held",
       text: `Command (${command.sources.map((item) => item.source ?? item).join(", ")}): ${on ? `${held} × 3% = +${command.value}% additional Synthetic Troop Minion damage (game attrs 3620, 3621, hyperlink 750's 13 / 10 / 7, manual 1001011927; Command Return Speed scaling the per-point part too: user decision 2026-11-23)` : "no Command held (condition off)"}.` });
   }
   // Storm's Command (core audit B8, src/storm-command.js): each Warcry on the board cast whenever its cooldown is ready.
   const warcry = planner.lineEffects?.combat?.warcry;
   if (warcry?.hasWarcries) {
     const on = requested.warcriesOnCooldown !== false;
-    items.push({ id: "condition:warcriesOnCooldown", toggle: "warcriesOnCooldown", label: "Warcries cast on cooldown (Storm's Command)", on, value: Boolean(warcry.active), note: on ? (warcry.active ? `Best case: ${warcry.count} different Warcries cast in the last ${warcry.windowSeconds} s, +${warcry.value}% additional Attack Damage` : `Not applied: ${warcry.reason}`) : "Off: no Warcry cast, no Storm's Command bonus",
+    items.push({ ...configFields({ category: "choice", source: { kind: "core", name: "Storm's Command" }, effect: warcry.active ? `+${warcry.value}% additional Attack Damage` : null }), id: "condition:warcriesOnCooldown", toggle: "warcriesOnCooldown", label: "Warcries cast on cooldown (Storm's Command)", on, value: Boolean(warcry.active), note: on ? (warcry.active ? `Best case: ${warcry.count} different Warcries cast in the last ${warcry.windowSeconds} s, +${warcry.value}% additional Attack Damage` : `Not applied: ${warcry.reason}`) : "Off: no Warcry cast, no Storm's Command bonus",
       text: `Storm's Command (${warcry.sources.join(", ")}): ${warcry.reason}. The Warcries' own casts are not taken from the main skill's time.` });
   }
   // Cruelty / Precise: Cruelty (skill-mechanics census batch 2; src/aura-effects.js auraOwnStackEffect): the Aura's own stacks.
@@ -1666,7 +1670,7 @@ export function bestCaseAssumptions(planner) {
   if (crueltyAuras.length || (planner.aura?.entries || []).some((entry) => /^(?:Precise: )?Cruelty$/.test(entry.name))) {
     const on = requested.crueltyStacks !== false;
     const held = crueltyAuras.find((entry) => entry.ownStackEffect);
-    items.push({ id: "condition:crueltyStacks", toggle: "crueltyStacks", label: "Cruelty stacks held at the cap", on, value: Boolean(held), note: on ? (held ? `Best case: ${held.ownStackEffect.stacks} stacks × ${held.ownStackEffect.perStackPercent}% = ×${Math.round(held.ownStackEffect.factor * 1e4) / 1e4} additional Aura Effect` : "Not applied") : "Off: no stacks (the Aura's base effect only)",
+    items.push({ ...configFields({ category: "derived", source: { kind: "aura", name: (held || crueltyAuras[0])?.name || "Cruelty" }, effect: held ? `${held.ownStackEffect.stacks} / ${held.ownStackEffect.maxStacks ?? held.ownStackEffect.stacks} stacks` : null, uptime: held ? 1 : null }), id: "condition:crueltyStacks", toggle: "crueltyStacks", label: "Cruelty stacks held at the cap", on, value: Boolean(held), note: on ? (held ? `Best case: ${held.ownStackEffect.stacks} stacks × ${held.ownStackEffect.perStackPercent}% = ×${Math.round(held.ownStackEffect.factor * 1e4) / 1e4} additional Aura Effect` : "Not applied") : "Off: no stacks (the Aura's base effect only)",
       text: `Cruelty stacks (game affix 50355540; provisional): ${on ? `${held ? held.ownStackEffect.stacks : 40} stacks held (${held ? held.ownStackEffect.chancePercent : 40}% chance for ${held ? held.ownStackEffect.stacksPerGain : 5} stacks per hit on an Elite; the dummy is a Boss), +${held ? held.ownStackEffect.perStackPercent : 2.5}% additional Aura Effect each, one term` : "none (condition off)"}.` });
   }
   return items;
@@ -1676,20 +1680,27 @@ export function bestCaseAssumptions(planner) {
 // moved lines such as Rushed) and "damage is always active since mobility skills usage is constant with most builds as long as
 // they have a mobility skill in their skills somewhere" (after using Mobility Skills lines, Blessing gains). Listed only when a
 // modeled line depends on them; each is switched off through combat.bestCaseOverrides.
+// The setupKey of the Mobility skill the press rotation presses (the Config tab nests "Moved recently" and "Mobility Skill used recently"
+// under its Skill use row; display only): the first pressed skill whose name is on the line state's Mobility list.
+function pressedMobilityKey(planner) {
+  const names = new Set(planner.lineEffects?.state?.mobilitySkillNames || []);
+  return (planner.hitRateFacts?.pressInputs?.skills || []).find((skill) => skill.kind === "pressed" && names.has(skill.name))?.key ?? null;
+}
+
 function movementBestCase(planner, requested) {
   const off = "Off: left out of the dummy figures";
   const items = [];
   const moved = movedReaders(planner);
   if (moved.length) {
     const on = requested.movedRecently !== false;
-    items.push({ id: "condition:movedRecently", toggle: "movedRecently", label: "Moved recently", on, value: on, note: on ? "Best case: you reposition between attacks, even when standing still is chosen" : off, text: `Moved recently: ${on ? "active (best-case assumption, user rule 2026-10-14: you are always moving in the real game; held even while standing still)" : "inactive (condition off)"}; lines: ${moved.join("; ")}.` });
+    items.push({ ...configFields({ category: "choice", source: { kind: "other", name: "Movement" }, providedBy: pressedMobilityKey(planner) }), id: "condition:movedRecently", toggle: "movedRecently", label: "Moved recently", on, value: on, note: on ? "Best case: you reposition between attacks, even when standing still is chosen" : off, text: `Moved recently: ${on ? "active (best-case assumption, user rule 2026-10-14: you are always moving in the real game; held even while standing still)" : "inactive (condition off)"}; lines: ${moved.join("; ")}.` });
   }
   const mobility = mobilityReaders(planner);
   if (mobility.length) {
     const on = requested.mobilitySkillUsed !== false;
     const names = planner.lineEffects?.state?.mobilitySkillNames || [];
     const value = on && names.length > 0;
-    items.push({ id: "condition:mobilitySkillUsed", toggle: "mobilitySkillUsed", label: "Mobility Skill used recently", on, value, note: !on ? off : names.length ? `Best case: ${names.join(", ")} used constantly` : "Not applied: no Mobility Skill on the skill board", text: `Mobility Skill used recently: ${!on ? "inactive (condition off)" : names.length ? `active (best-case assumption, user rule 2026-10-14: mobility skill use is constant; ${names.join(", ")} on the skill board)` : "not applied: no Mobility Skill on the skill board"}; lines: ${mobility.join("; ")}.` });
+    items.push({ ...configFields({ category: "choice", source: { kind: names.length ? "skill" : "other", name: names[0] || "Mobility Skill" }, providedBy: pressedMobilityKey(planner) }), id: "condition:mobilitySkillUsed", toggle: "mobilitySkillUsed", label: "Mobility Skill used recently", on, value, note: !on ? off : names.length ? `Best case: ${names.join(", ")} used constantly` : "Not applied: no Mobility Skill on the skill board", text: `Mobility Skill used recently: ${!on ? "inactive (condition off)" : names.length ? `active (best-case assumption, user rule 2026-10-14: mobility skill use is constant; ${names.join(", ")} on the skill board)` : "not applied: no Mobility Skill on the skill board"}; lines: ${mobility.join("; ")}.` });
   }
   return items;
 }
@@ -1705,7 +1716,7 @@ export function iceCageAssumption(planner) {
   const detail = cages.map((cage) => `${cage.source}: up to ${cage.stacks} × +${cage.perStackPercent}% additional Cold Damage taken, ${cage.heldStacks} on average${cage.active ? ` (+${cage.valuePercent}% applied)` : ` (not applied: ${cage.reason})`}`).join("; ");
   const ramp = active ? iceCageRampText(cages) : "";
   const note = !on ? "Off: the Ice Cage Cold Damage taken is left out" : active ? `Best case: up to ${cages[0].stacks} × +${cages[0].perStackPercent}% Cold Damage taken, multiplied, each pulse renewing them for ${cages[0].layerSeconds} s from a cast at t = 0 in the 5 s / 20 s windows, ${cages[0].heldStacks} on average in sustained figures` : `Not applied: ${cages[0].reason}`;
-  return { id: "condition:icePrison", toggle: "icePrison", label: "Ice Cage (Ice Puppet)", on, value: active, note, text: `Ice Cage (Ice Puppet): ${on ? `best case, ${cages[0].heldStacks} stacks on average on a Frostbitten dummy (provisional cast timing)` : "inactive (condition off)"}; ${detail}${ramp ? `; ${ramp}` : ""}.` };
+  return { ...configFields({ category: "derived", source: { kind: "pact", name: "Ice Puppet" }, effect: active ? `${cages[0].heldStacks} Ice Cage stacks` : null }), id: "condition:icePrison", toggle: "icePrison", label: "Ice Cage (Ice Puppet)", on, value: active, note, text: `Ice Cage (Ice Puppet): ${on ? `best case, ${cages[0].heldStacks} stacks on average on a Frostbitten dummy (provisional cast timing)` : "inactive (condition off)"}; ${detail}${ramp ? `; ${ramp}` : ""}.` };
 }
 
 function movementAssumption(planner) {
@@ -1818,6 +1829,7 @@ export function calculatePlanner(input) {
 // row comes back with the gear. The switches known today keep their own rows (tests/best-case-rows.test.js), so the extra pass runs only for
 // such a leftover. Keys that are never a row: "Own buffs built before the fight" (always in the Scenario section) and the choices' keys but the
 // two that are also switches.
+// (prebuiltSelfBuffs: the retired "Own buffs built before the fight" switch, user rule 2026-12-17; a saved override is ignored, never checked.)
 const KEYS_WITHOUT_ROW = new Set(["prebuiltSelfBuffs", ...exclusiveConditionGroups.flatMap((group) => group.alternatives.flatMap((option) => Object.keys(option.overrides)))].filter((key) => key !== "blockedRecently" && key !== "mobilitySkillUsed"));
 const switchFigures = (planner) => [planner.damagePaths?.sustained?.totalDps ?? planner.dummyRecount?.steady?.dps ?? 0, dummyTwentySecondDps(planner) || 0];
 // A row's label where no list names the switch: its id in words ("followerAffixFortifyLine" → "Follower affix fortify line").
@@ -3026,7 +3038,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Empower and Warcry buffs (census 2026-10-26 #1 / #3 / #7; src/empower-buffs.js): resolved here for Thunderlight Bond's Numbed
   // Effect and Lucky Damage (read by the line effects below); their damage lines join the ledgers with the other Empower effects.
   const empowerBuffContext = { ...(summonCasts.length ? { summonMediumCasts: summonCasts } : {}), ...(hitRateFacts?.mobilityCooldownLines ? { mobilityCooldownLines: hitRateFacts.mobilityCooldownLines } : {}), moving: requestedConditions.moving !== false, mobilityUsesPerSecond: boardMobilityUses(setups, requestedConditions, hitRateFacts?.pressInputs?.skills ?? null, skillUse), ...(mobilityUsesNote(setups, requestedConditions, hitRateFacts?.pressInputs?.skills ?? null) ? { mobilityUsesNote: mobilityUsesNote(setups, requestedConditions, hitRateFacts.pressInputs.skills) } : {}), manaLeftPercent: lineConditionState.manaRemainingPercent ?? 100, mainChanneled: (resolvedMain?.tags || []).includes("Channeled"), focusBlessingStacks: (playerBuffSet(lineConditionState)?.staged("blessing") ? lineConditionState.playerBuffs.stacks("Focus", { stage: "blessing" }) : lineConditionState.blessingStacks?.Focus) || 0, minionCount: (playerBuffSet(lineConditionState)?.level("Minions") ?? lineConditionState.minionCount) || 0, spiritMagi: damageSources.some((source) => source.status === "modeled" && source.profile?.engine === "minion" && source.profile?.family === "spirit-magus"), hitsPerSecond: hitRateFacts?.hitsPerSecond ?? null, ...(hitRateFacts?.demolisherEvents ? { demolisherEvents: hitRateFacts.demolisherEvents } : {}), ...(hitRateFacts?.bySetup ? { hitCooldowns: new Map([...hitRateFacts.bySetup].filter(([, entry]) => entry?.press?.cooldownSeconds > 0).map(([key, entry]) => [key, entry.press.cooldownSeconds])) } : {}), anyHit: activeNames.has("Scorching Beam") || skillHitSources.length > 0, ...(() => { const hasty = followerHastyHowl(followerSelection(state), requestedConditions); return hasty ? { followerHastyHowl: hasty } : {}; })() };
-  const empowerEarly = resolveEmpowerEffects({ setups, activeNames, modifierTexts, enemyAilments: mechanics.enemyAilments.types.map((type) => type.name), enemyBuffs: mechanics.enemyAilments.set, prebuiltSelfBuffs: requestedConditions.prebuiltSelfBuffs !== false, multistrikeEventsPerSecond: hitRateFacts?.multistrikeEventsPerSecond ?? null, context: empowerBuffContext, warcriesOnCooldown: requestedConditions.warcriesOnCooldown !== false, itemSkillLevel });
+  const empowerEarly = resolveEmpowerEffects({ setups, activeNames, modifierTexts, enemyAilments: mechanics.enemyAilments.types.map((type) => type.name), enemyBuffs: mechanics.enemyAilments.set, multistrikeEventsPerSecond: hitRateFacts?.multistrikeEventsPerSecond ?? null, context: empowerBuffContext, warcriesOnCooldown: requestedConditions.warcriesOnCooldown !== false, itemSkillLevel });
   lineConditionState.numbedEffectBuffs.push(...empowerEarly.numbedEffectBuffs);
   // The Empower model's steady uptimes and the Warcry buffs on your unit buff set (W9 step 2; the Empower skills counted as before).
   putEmpowerBuffs(lineConditionState.playerBuffs, { skills: lineConditionState.sageInputs?.empowerSkills || [], entries: empowerEarly.entries });
@@ -3109,7 +3121,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       const entries = earlyBlessings.entries.map((entry) => withGainRecords(entry, bareText));
       const measured = hitRateFacts?.blessingGains ?? null;
       blessingRepentance = { needs: new Set(entries.flatMap((entry) => agilityRecordNeeds(entry))) };
-      lineConditionState.repentance = resolveRepentance({ texts: lineTexts, gains: blessingGainEvents(entries, gainFacts(measured)), firstSeconds: measured?.firstDamageSeconds ?? null, prebuilt: requestedConditions.prebuiltSelfBuffs !== false });
+      lineConditionState.repentance = resolveRepentance({ texts: lineTexts, gains: blessingGainEvents(entries, gainFacts(measured)), firstSeconds: measured?.firstDamageSeconds ?? null });
     }
   }
   // Repentance (src/repentance.js): a stack on every gain of any Blessing, so its held stacks read each gain's event rate from its record, as the
@@ -3587,7 +3599,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   {
     const isBuff = (line) => line.empowerBuff || line.warcryBuff;
     const earlyLines = new Set(empowerEarly.lines.filter(isBuff));
-    const settled = resolveEmpowerEffects({ setups, activeNames, modifierTexts: modifierTexts.filter((line) => !earlyLines.has(line)), enemyAilments: mechanics.enemyAilments.types.map((type) => type.name), enemyBuffs: mechanics.enemyAilments.set, prebuiltSelfBuffs: requestedConditions.prebuiltSelfBuffs !== false, multistrikeEventsPerSecond: hitRateFacts?.multistrikeEventsPerSecond ?? null, context: empowerBuffContext, warcriesOnCooldown: requestedConditions.warcriesOnCooldown !== false, itemSkillLevel });
+    const settled = resolveEmpowerEffects({ setups, activeNames, modifierTexts: modifierTexts.filter((line) => !earlyLines.has(line)), enemyAilments: mechanics.enemyAilments.types.map((type) => type.name), enemyBuffs: mechanics.enemyAilments.set, multistrikeEventsPerSecond: hitRateFacts?.multistrikeEventsPerSecond ?? null, context: empowerBuffContext, warcriesOnCooldown: requestedConditions.warcriesOnCooldown !== false, itemSkillLevel });
     const lateLines = settled.lines.filter(isBuff), key = (line) => `${line.source}|${line.text}`;
     if ([...earlyLines].map(key).join("\n") !== lateLines.map(key).join("\n")) {
       for (let index = modifierTexts.length - 1; index >= 0; index--) if (earlyLines.has(modifierTexts[index])) modifierTexts.splice(index, 1);
@@ -4252,7 +4264,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // pre-built (Rapid Sweep's Gale stacks), the summoner's Command (the Command supports) and the player's hits per second (Calibrate).
     enemyCrowdControl: lineEffects.combat?.crowdControl || [],
     // Wiring audit W6a item 1: the support clauses' crowd control readings (src/combat-states.js), for their badges.
-    supportCrowdControl: lineEffects.combat?.supportCrowdControl || [], prebuiltSelfBuffs: requestedConditions.prebuiltSelfBuffs !== false,
+    supportCrowdControl: lineEffects.combat?.supportCrowdControl || [], prebuiltSelfBuffs: true,
     ...(() => { const command = commandAt(statPool, "supportConditions", { list: [...modifierTexts, ...commandSupportLines(setups, activeNames)], reduce: (lines) => commandState(lines, { full: requestedConditions.fullCommand !== false, minionsCrit: Boolean(lineConditionState.minionsCrit) }) }); if (statOracle) observeCommand(statOracle, "supportConditions", [...modifierTexts, ...commandSupportLines(setups, activeNames)], command); playerBuffs.setLevel("Command", command?.points || 0); return { commandPoints: command?.points || 0, commandReason: !command ? "no Command source (\"+N Command per second\")" : !command.full ? "full Command is switched off (condition \"fullCommand\")" : null }; })(),
     // M1 2026-11-30: a Minion's Energy Shield (Synthetic Troop: Force Field's badge) reaches damage only through Moto's Heroic Sacrifice
     // (record 996398784), read while Charge Calling is pressed with the trait picked (src/minion-damage-model.js troopShield).
@@ -4375,8 +4387,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // up to the held level. A timed own-buff part on the skill's DoT (fixed at each application, so the Reaps settle it), sustained the ledger's.
   for (const setup of setups.filter((item) => item.enabled !== false && activeNames.has(item.name))) {
     for (const clause of (setup.supportEffects?.clauses || []).filter((item) => item.condition === "sacrificeStacks" && item.active && item.sacrifice)) {
-      const { lifeStacksPerSecond, reapStacksPerSecond, selfHolds, factor, perStackPercent } = clause.sacrifice, prebuilt = requestedConditions.prebuiltSelfBuffs !== false;
-      if (prebuilt && selfHolds) continue;
+      // The self-damage gains come from the cast Terra's area (a skill use), so the stacks start at 0 at engagement (skill-built buffs start at 0,
+      // user rule 2026-12-17; they were held at engagement with own buffs pre-built).
+      const { lifeStacksPerSecond, reapStacksPerSecond, factor, perStackPercent } = clause.sacrifice;
       const sustained = factor - 1, rate = lifeStacksPerSecond + reapStacksPerSecond;
       const level = (time) => Math.min(sustained, (1 + perStackPercent / 100) ** (rate * time) - 1);
       const points = [[0, level(0.5 / 30)]];
@@ -4389,7 +4402,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Empower Skill effects on the build's other damage (src/empower-effects.js; frost-terra audit 2026-10-13): Ice Bond's
   // Euphoria and a skill's hit debuff (Blizzard), scaled by Empower Effect. A hit debuff shared here leaves that skill's own
   // hit ledger (it reads the shared line like every other source).
-  const empowerEffects = resolveEmpowerEffects({ setups, activeNames, damagingSetupKeys, hitProfiles: new Map(skillHitSources.map((source) => [source.setupKey, source.profile])), modifierTexts, enemyAilments: mechanics.enemyAilments.types.map((type) => type.name), enemyBuffs: mechanics.enemyAilments.set, prebuiltSelfBuffs: requestedConditions.prebuiltSelfBuffs !== false, multistrikeEventsPerSecond: hitRateFacts?.multistrikeEventsPerSecond ?? null, context: empowerBuffContext, warcriesOnCooldown: requestedConditions.warcriesOnCooldown !== false, itemSkillLevel });
+  const empowerEffects = resolveEmpowerEffects({ setups, activeNames, damagingSetupKeys, hitProfiles: new Map(skillHitSources.map((source) => [source.setupKey, source.profile])), modifierTexts, enemyAilments: mechanics.enemyAilments.types.map((type) => type.name), enemyBuffs: mechanics.enemyAilments.set, multistrikeEventsPerSecond: hitRateFacts?.multistrikeEventsPerSecond ?? null, context: empowerBuffContext, warcriesOnCooldown: requestedConditions.warcriesOnCooldown !== false, itemSkillLevel });
   // The Empower / Warcry buff lines (src/empower-buffs.js) joined the build before the line effects (empowerEarly, so the beam and DoT
   // ledgers read them, as a gear line); the other Empower effects (Ice Bond, hit debuffs) join here. Burst of Anger's Attack Aggression
   // adds nothing when the build already holds Attack Aggression (src/combat-states.js). Their Cast Speed joins the character's.
@@ -4399,7 +4412,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // 2026-11-20; src/skill-hit-debuffs.js): Shadow Shot: Eradicate's buff 11200, "+10% additional Erosion Hit Damage taken" × (1 + Well-Fought
   // Battle's 3 × 13.75%) × (1 + its +198% additional Empower Effect). Held at min(1, duration ÷ use interval); from the skill's first hit in the
   // windows and the 60 s recount (an enemy timed part).
-  const skillHitDebuffs = resolveSkillHitDebuffs({ statReader: statPool, ...(statOracle ? { statPool: statOracle } : {}), setups, activeNames, damagingSetupKeys, modifierTexts, bySetup: hitRateFacts?.bySetup ?? null, prebuiltSelfBuffs: requestedConditions.prebuiltSelfBuffs !== false, skillEffectDurationPercent: lineConditionState.skillEffectDurationPercent, hitTypes: new Map(skillHitSources.map((source) => [source.setupKey, sourceDealtTypes(source, dealtBySetup)])) });
+  const skillHitDebuffs = resolveSkillHitDebuffs({ statReader: statPool, ...(statOracle ? { statPool: statOracle } : {}), setups, activeNames, damagingSetupKeys, modifierTexts, bySetup: hitRateFacts?.bySetup ?? null, skillEffectDurationPercent: lineConditionState.skillEffectDurationPercent, hitTypes: new Map(skillHitSources.map((source) => [source.setupKey, sourceDealtTypes(source, dealtBySetup)])) });
   if (skillHitDebuffs.lines.length) {
     modifierTexts.push(...skillHitDebuffs.lines);
     (lineEffects.combat.timedEffects ||= []).push(...skillHitDebuffs.timedEffects);
@@ -5174,9 +5187,6 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     if (shadeEffects) common.heroEffects = { ...(common.heroEffects || {}), crimsonShade: shadeEffects };
     // Lines for triggered skills (Hair-trigger, src/combat-states.js; core audit batch B3): applied by the hit model to triggered uses.
     common.triggeredSkillAdditional = lineEffects.combat?.buffs?.triggeredSkillAdditional || [];
-    // Own buffs built before engaging (condition prebuiltSelfBuffs, default on): Focus points ready at 0 s, the windows' steady rate
-    // for rate-model, Terra and channel skills (src/skill-hit-model.js; user decision 2026-10-22).
-    common.prebuiltSelfBuffs = requestedConditions.prebuiltSelfBuffs !== false;
     common.frameSnap = frameSnapTimers;
     // Census batch 6: the skills on the board (Scorching Pulse's Flame Core retrigger; src/minion-sentry-batch6.js).
     common.boardSkillNames = new Set(setups.filter((item) => item.enabled !== false && activeNames.has(item.name)).map((item) => item.name));
@@ -5683,8 +5693,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Commander's Gambit (core audit B7, src/minion-cores.js): your held Blessings on the Minions at three times your max stacks.
   const commanderGambit = commanderGambitState(modifierTexts, blessings);
   // Bond (Boss / Burning Aggression; src/minion-cores.js bondState) and Orders' Summon Skill Cast Speed (summonCastSpeed).
-  // Bond builds from 0 in the windows whatever prebuiltSelfBuffs says (user decision 2026-11-30; src/minion-cores.js bondState).
-  const minionBond = bondState(modifierTexts, { prebuilt: requestedConditions.prebuiltSelfBuffs !== false });
+  // Bond builds from 0 in the windows (user decision 2026-11-30; src/minion-cores.js bondState).
+  const minionBond = bondState(modifierTexts);
   const minionSummonCast = summonCastSpeed(modifierTexts);
   // Warden's Breastpin and its Vorax grafts (legendary audit batch 8; F5 2026-12-14, research/build-6t-punisher-audit-2026-12-14.md): "75% of
   // Critical Strike Rating and Critical Strike Damage are also applied to Minions" (record 760155: node 111 hands row 1 to the Minions; its two
@@ -5721,7 +5731,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Census batch 6 (src/minion-sentry-batch6.js): the summoner's stats and states the Minion support clauses and module lines read.
   const minionBatch6 = batch6MinionContext({ setups, activeNames, modifierTexts, stats: lineEffects.state?.stats || lineConditionState.stats || {}, blessings, darkGate: lineConditionState.darkGate,
     commandPoints: minionCommand?.points || 0, enemyAilments: enemyBuffSet(mechanics.enemyAilments)?.types() ?? mechanics.enemyAilments.types.map((type) => type.name), minionsOwned: Number(lineConditionState.minionCount) || 0,
-    prebuilt: requestedConditions.prebuiltSelfBuffs !== false, wicked: batch6Build.wicked });
+    wicked: batch6Build.wicked });
   // Indifference's Minion half (G4, 2026-11-12; research/build-10t-iris2-erosion-magus-audit-2026-11-12.md): record 759880384 writes attr 5719
   // mod 4 twice with the same clamp(0, (max - used Energy) ÷ 5, 50), the second on the Minion tag 5002060, so the Minions take "+1% additional
   // Minion Damage for every 5 remaining Energy, up to +50%" at the board's Energy left, the value the player half reads (src/core-talent-model.js;
@@ -5761,9 +5771,10 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       // Iris Nourishment: the Trait Skill is pressed whenever off cooldown (best case, default on); the combat condition
       // "traitSkillOnCooldown" set to false never presses it (user run A, 2026-10-12).
       traitSkill: requestedConditions.traitSkillOnCooldown === false ? "none" : "cooldown",
-      // Synthetic Troop Minions (modules and summons, 2026-10-21): all summoned before engaging when own buffs are pre-built (default),
-      // else one summon at a time; "troopMaxMinions" off (or a saved "moduleMaxMinions" off) reads one Minion per summon.
-      ...(copies.groups.length ? { countLevel: copies.countLevel(minionSetups[0]?.setupKey, null) } : {}), ...(summonCasts.length ? { summonCasts } : {}), ...(bondDeaths ? { bondDeaths } : {}), prebuilt: requestedConditions.prebuiltSelfBuffs !== false, troopMaxMinions: (requestedConditions.troopMaxMinions ?? requestedConditions.moduleMaxMinions) !== false,
+      // Synthetic Troop Minions (modules and summons, 2026-10-21): a summon is a skill use, so in the windows they come out one summon at a time
+      // (skill-built buffs start at 0, user rule 2026-12-17), the sustained figure at the max (src/minion-damage-model.js calculateMinion's warm
+      // opening); "troopMaxMinions" off (or a saved "moduleMaxMinions" off) reads one Minion per summon.
+      ...(copies.groups.length ? { countLevel: copies.countLevel(minionSetups[0]?.setupKey, null) } : {}), ...(summonCasts.length ? { summonCasts } : {}), ...(bondDeaths ? { bondDeaths } : {}), troopMaxMinions: (requestedConditions.troopMaxMinions ?? requestedConditions.moduleMaxMinions) !== false,
       // "Minions deal X% additional damage to Life" (one 1 + Σ term, research §16) needs damage reaching target Life, as the player's.
       targetLife: conditions.targetLife !== false,
       // The Marked dummy (src/mark-effect.js, settled above): its crit-damage-taken reaches the Minion hits' crit share (2026-10-14).
@@ -6086,9 +6097,10 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   const guarded = (label, compute) => {
     try { return compute(); } catch (error) { shadowWarnings.push(`${label} could not be calculated (${error?.message || error}); it is left blank.`); return null; }
   };
-  // Cold start (prebuiltSelfBuffs off; CLAUDE.md): channeled stacks ramp from the minimum over the window, on every path.
-  // The ramp multiplies the beam, the DoTs and the Reaps that settle them (1 when stacks are pre-built or without Supercharge).
-  const coldStartRamp = (seconds) => requestedConditions.prebuiltSelfBuffs !== false ? 1 : mechanics.channelRamp(seconds, beamCastRate.castsPerSecond);
+  // Channeled stacks need a skill use (one per paid channel step), so they ramp from the minimum over the window on every path (skill-built
+  // buffs start at 0, user rule 2026-12-17; src/gain-start.js). The ramp multiplies the beam, the DoTs and the Reaps that settle them (1 without
+  // Supercharge); the sustained figure keeps the full channel.
+  const coldStartRamp = (seconds) => mechanics.channelRamp(seconds, beamCastRate.castsPerSecond);
   // Timed and stacking effects (src/timed-effects.js; pact scripted-effects batch 2026-10-13): Ice Cage, Melting Flames, Witch
   // Antelope's Paralysis, Bitter Thunder, Numbed, … Every ledger holds their sustained value; the 5 s / 20 s windows and the
   // recount scale each source by the time average of its factor (a cast at t = 0; debuffs from zero on the clean dummy). On a
@@ -6292,13 +6304,14 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     return Math.min(own, mainPressShare / Math.max(1e-9, useTime));
   };
   // First application of the Main Skill's triggered DoT (user decision 2026-10-22): Activation Medium: Terra fires at max Terra
-  // Charge, full at engagement with own buffs built before the fight (prebuiltSelfBuffs), else after one full charge; an "Always
+  // Charge, full at engagement (Terra Charge restores over time, no skill use: skill-built buffs start at 0 only for a skill-use gain,
+  // user rule 2026-12-17); an "Always
   // attempts to trigger" medium (Wind Rhythm, Boss / Elite, Perpetual Motion) fires at engagement. null keeps the first application
   // one interval in (a manual cast at its use time, an "every X s" medium X s in). The windows (src/skill-dot-model.js) and the
   // recount's use schedule (below) start there; other DoTs keep one interval in (the recount schedules only the Main Skill).
   const dotFirstApplication = (source) => {
     if (!resolvedMain || source.setupKey !== resolvedMain.setupKey) return null;
-    if (activationMediumTerra.active && source.profile.recast) return requestedConditions.prebuiltSelfBuffs !== false ? 0 : null;
+    if (activationMediumTerra.active && source.profile.recast) return 0;
     return windRhythmFor(source)?.startsReady ? 0 : null;
   };
   // A skill DoT's shared layers, with its modifier lines placed from the game recipes (TLI_DOT_PATH; src/recipe-dot-layers.js).
@@ -6623,9 +6636,6 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       for (const item of opening?.reapingBySource || []) if (item.timed && item.steadyDps > 0) factors.set(`${item.trigger}|${item.baseDurationSeconds}|${item.baseRecoverySeconds}`, item.dps / item.steadyDps);
       return factors.size ? (source, dot) => dot.key === "ignite" ? factors.get(`${source.trigger}|${source.baseDurationSeconds}|${source.baseRecoverySeconds}`) ?? 1 : 1 : null;
     };
-    // Own buffs pre-built (user, 2026-10-09): channel stacks are already full when
-    // the window starts; the dummy still starts clean, so DoTs build from zero.
-    const prebuiltSelfBuffs = requestedConditions.prebuiltSelfBuffs !== false;
     // Approaching Nightfall (revived memory affix, record 10140181; src/approaching-nightfall.js; 2026-11-12, 20 T Mind Control audit G5): every Reap
     // of yours settles its percent of what the DoTs still hold, then removes every DoT until its next application. A window's DoTs, Reaps and the
     // settlement are the steady cycle's (the tick engine runs the windows and the recount).
@@ -6710,7 +6720,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       const totalDps = beamDps + hits.reduce((sum, hit) => sum + hit.dps, 0) + dots.reduce((sum, dot) => sum + dot.dps, 0) + reaping.reapingDps + illOmenWindowDps + (turbulence?.dps || 0);
       return { seconds, beamDps, hits, dots, reaping, illOmen: illOmen ? { dps: illOmenWindowDps, basisDps: stackBuildingDps, factor: illOmen.main.factor } : null, turbulence, totalDps, totalDamage: seconds ? totalDps * seconds : null };
     };
-    return { sustained: window(0), fiveSeconds: window(5), twentySeconds: window(20), channel: mechanics.channel, prebuiltSelfBuffs };
+    return { sustained: window(0), fiveSeconds: window(5), twentySeconds: window(20), channel: mechanics.channel };
   })();
   // The standing-still break's sustained mix (standStillMix above): each source's still figure × its factor 1 − f + f × broken ÷ still. The Reaps
   // that settle a broken DoT keep the still DoT (not mixed).
@@ -6776,7 +6786,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       // A triggered Main Skill DoT ready at engagement (dotFirstApplication above: Activation Medium: Terra with pre-built Terra
       // Charge, Wind Rhythm) starts its schedule at that first application (user decision 2026-10-22).
       firstUseSeconds: !activeNames.has("Scorching Beam") && scheduleHit && mainUsesPerSecond === scheduleHit.rate.usesPerSecond ? scheduleHit.rate.firstUseSeconds : !activeNames.has("Scorching Beam") && !scheduleHit && mainDot && mainUsesPerSecond === mainDot.applicationsPerSecond && Number.isFinite(mainDot.firstApplicationSeconds) ? mainDot.firstApplicationSeconds : !activeNames.has("Scorching Beam") && !scheduleHit && mainMinion && mainUsesPerSecond === minionBasicRate ? mainMinion.cycle.firstHitSeconds : null,
-      critChancePercent: beamCritical.criticalChancePercent, prebuiltSelfBuffs: requestedConditions.prebuiltSelfBuffs !== false, timedDotLayers,
+      critChancePercent: beamCritical.criticalChancePercent, timedDotLayers,
       // Automatic mode: the clean dummy's Affliction builds from 0 (and drops on removing Reaps) over the timeline.
       // The tick engine (src/tick-recount.js, chunk 15) runs the Reaps on whole 1/30 s frames on the final pass; this timeline is continuous.
       options: { afflictionModel: afflictionRating ? "simulated" : "configured" }

@@ -4317,6 +4317,48 @@ body .loadout-tab .loadout-tab-rename:focus{border-bottom-color:#e8b660}
 .config-skill-use-control input{width:5.2rem}
 .config-skill-use-unit{color:#a9bac8;font-size:.72rem;font-weight:700;margin-left:-.2rem}
 
+/* Config tab redesign (user-approved mockup 2026-12-17; src/configuration-panel.js): the time bar, picture buttons on the
+   exclusive groups, switch rows with a source picture, an effect chip and an uptime bar, and the switches a pressed Mobility
+   skill keeps nested under its Skill use row. */
+.config-choice-icon{flex:none;margin:-2px 0}
+.config-choice-group>span{flex:1 1 12rem}
+.config-time{padding:.45rem 0 .2rem}
+.config-time-bar{display:flex;gap:2px;height:46px;border:1px solid #3b4a59;border-radius:5px;overflow:hidden;background:#0d1620}
+.config-time-segment{display:flex;align-items:center;gap:.45rem;min-width:0;padding:0 .55rem;overflow:hidden;background:#2a2015;color:#ffd39b;box-shadow:inset 0 -2px 0 #f09a42}
+.config-time-segment.pressed{background:#1d2b39;color:#bfe0ff;box-shadow:inset 0 -2px 0 #5aa2d6}
+.config-time-segment.free{background:#141c25;color:#8ea0ad;box-shadow:inset 0 -2px 0 #3b4a59}
+.config-time-segment.narrow{justify-content:center;padding:0 2px;min-width:30px}
+.config-time-segment .config-projectile-icon{width:28px;height:28px}
+.config-time-label{display:flex;flex-direction:column;min-width:0;line-height:1.2}
+.config-time-label strong{overflow:hidden;font-size:.76rem;text-overflow:ellipsis;white-space:nowrap}
+.config-time-label small{color:#c9b28f;font-size:.66rem;font-variant-numeric:tabular-nums}
+.config-time-segment.pressed .config-time-label small{color:#9fbad0}
+.config-time-lines{margin:.45rem 0 0;padding:0;list-style:none;color:#a9bac8;font-size:.7rem;line-height:1.45}
+.config-time-lines li:before{content:"";display:inline-block;width:.45rem;height:.45rem;margin-right:.45rem;border-radius:2px;background:#5aa2d6;vertical-align:.05rem}
+#configuration-view .config-banner .config-switch-row{align-items:center;justify-content:flex-start}
+#configuration-view .config-banner .config-switch-row>.config-row-text{flex:1 1 auto}
+#configuration-view .config-banner .config-switch-row>input{flex:none;margin-left:auto}
+.config-row-icon{display:grid;flex:none;place-items:center;width:32px;height:32px}
+.config-row-icon .config-projectile-icon{width:32px;height:32px}
+.config-icon-fallback{box-sizing:border-box;border:1px solid #695039;border-radius:50%;background:radial-gradient(circle at 50% 40%,#2b3340,#121a23)}
+.config-row-meta{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .5rem;margin-top:.25rem}
+.config-chip{display:inline-block;padding:.08rem .45rem;border:1px solid;border-radius:999px;font-size:.64rem;font-weight:700;line-height:1.4;white-space:nowrap}
+.config-chip-effect{border-color:#3f7a48;color:#9fec65;background:#13261a}
+.config-chip-warn{border-color:#8a3a35;color:#ff9d90;background:#2a1414}
+.config-uptime{display:inline-flex;align-items:center;gap:.35rem}
+.config-uptime-track{display:inline-block;width:72px;height:6px;border-radius:3px;background:#0b131c;box-shadow:inset 0 0 0 1px #2f3d4b;overflow:hidden}
+.config-uptime-track>span{display:block;height:100%;background:linear-gradient(90deg,#f09a42,#ffd39b)}
+#configuration-view .config-banner .config-uptime small{display:inline;color:#a9bac8;font-size:.64rem;font-variant-numeric:tabular-nums}
+.config-switch-row.is-off .config-row-icon{opacity:.45;filter:grayscale(.7)}
+.config-skill-use-group{border-bottom:1px solid #ffffff12}
+.config-skill-use-group:last-child{border-bottom:0}
+.config-skill-use-group>.config-choice{border-bottom:0}
+.config-sub-switches{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .5rem;margin:-.15rem 0 .5rem 2.6rem}
+.config-sub-label{color:#8ea0ad;font-size:.66rem}
+.config-sub-switch{display:inline-flex;align-items:center;gap:.35rem;padding:.18rem .55rem .18rem .35rem;border:1px solid #3b4a59;border-radius:999px;color:#dcebf5;background:#18232e;font-size:.68rem;cursor:pointer}
+.config-sub-switch.is-off{color:#7f909d}
+.config-sub-switch input{margin:0}
+
 /* Section "?" help: hidden quality-of-life controls per section (src/qol-help.js). */
 button.qol-help{display:inline-grid;place-items:center;flex:none;box-sizing:border-box;width:18px;height:18px;min-width:0;min-height:0;margin:0 0 0 .5rem;padding:0;vertical-align:middle;border:1px solid #786044;border-radius:50%;background:rgba(16,20,27,.65);color:var(--gold);-webkit-text-fill-color:currentColor;font:700 .68rem/1 Georgia,serif;font-style:normal;letter-spacing:0;text-transform:none;text-indent:0;text-shadow:none;cursor:help;box-shadow:none}
 button.qol-help:hover,button.qol-help:focus-visible{border-color:var(--gold);color:#ffd29a;box-shadow:0 0 6px rgba(249,202,101,.35);outline:none}
@@ -5315,6 +5357,11 @@ body.layout-tabs .toggle-row input[type="checkbox"]{flex:none;box-sizing:border-
 body.layout-tabs .toggle-row input[type="checkbox"]:before{top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#a08a60;transform:none}
 body.layout-tabs .toggle-row input[type="checkbox"]:checked{border-color:#f9ca65;background:#f9ca65}
 body.layout-tabs .toggle-row input[type="checkbox"]:checked:before{background:#1a1206;transform:translateX(16px)}
+/* The Config tab's nested sub-switches (redesign 2026-12-17): the same gold pill, a little smaller. */
+body.layout-tabs .config-sub-switch input[type="checkbox"]{flex:none;box-sizing:border-box;width:30px;height:17px;margin:0;border:1px solid #786044;border-radius:9px;background:#141a22}
+body.layout-tabs .config-sub-switch input[type="checkbox"]:before{top:2px;left:2px;width:11px;height:11px;border-radius:50%;background:#a08a60;transform:none}
+body.layout-tabs .config-sub-switch input[type="checkbox"]:checked{border-color:#f9ca65;background:#f9ca65}
+body.layout-tabs .config-sub-switch input[type="checkbox"]:checked:before{background:#1a1206;transform:translateX(13px)}
 /* Feedback dialog "Include my build code": the Config tab's gold pill switch (user request 2026-12-16). */
 #feedback-dialog .feedback-check input[type="checkbox"]{flex:none;box-sizing:border-box;width:36px;height:20px;margin:0;border:1px solid #786044;border-radius:10px;background:#141a22}
 #feedback-dialog .feedback-check input[type="checkbox"]:before{top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#a08a60;transform:none}

@@ -20,8 +20,8 @@ import { maxChargeCount, setupTagsWithSupportChanges } from "./max-charges.js";
 //   Charges" line of the build (G5, user decision 2026-11-30: record 139226 writes field 2006020 with no tag), up to Y. Provisional
 //   (open question mass-effect-max-charges-sources): records and a user-approved Google AI Mode answer, not an in-game test.
 // - Well-Fought Battle (reference data): "The supported skill X% Effect every time it is cast, stacking up to N time(s)": N stacks with
-//   own buffs built before engaging (combat condition prebuiltSelfBuffs, CLAUDE.md), else 1 (the first cast). The stack
-//   duration is not published (provisional).
+//   the cap in the sustained figure; the windows build it one stack per cast (src/empower-buffs.js wellFoughtSteps; skill-built buffs start at
+//   0, user rule 2026-12-17). The stack duration is not published (provisional).
 // - "+X% Empower Skill Effect" lines on the character (increased, every Empower skill).
 // - Blizzard: Freezing Point (Magnificent; reference data): "The supported skill becomes an Empower Skill and no longer has a casting
 //   action", "Debuffs inflicted when the supported skill hits are now affected by Empower Effect", "The cooldown of the supported
@@ -64,8 +64,8 @@ export const EMPOWER_BUFF_SKILLS = new Map(EMPOWER_BUFF_NAMES.map((name) => [nam
 // Bull's Rage (reference data, Lv20 reference text; level table Lv1 17.5% … Lv22 27.8% … Lv30 30.2%): "Casts the skill and gains
 // Euphoria: +27% additional Melee Skill Damage while the skill lasts. Lasts 6s."; cooldown 10 s (reference data, game Split data).
 // 2026-10-14 (provisional):
-// - value = the level-table Euphoria × Empower Effect (Well-Fought Battle held at its 3 stacks with own buffs built before
-//   engaging, the prebuiltSelfBuffs condition; Mass Effect; "+X% Empower Skill Effect").
+// - value = the level-table Euphoria × Empower Effect (Well-Fought Battle at its 3 stacks in the sustained figure, built cast by cast in the
+//   windows; Mass Effect; "+X% Empower Skill Effect").
 // - use period = max(trigger interval, effective cooldown): Activation Medium: Multistrike triggers it at the build's Max
 //   Multistrike Count events (interval = max(the medium's 0.1 s, 1 / events per second)), the rule user-confirmed 2026-10-12
 //   for Activation Medium: Boss. Without a trigger it is cast whenever its cooldown is ready (best case, like Blizzard).
@@ -130,7 +130,7 @@ export function untaggedMaxChargeLines(modifierTexts = []) {
 // game affix 12665181 attr 3401 additional on Empower-tagged effects; core audit B8): { factor, sources }.
 export function empowerEffectFactor(clauses = [], { globalIncreasedPercent = 0, globalSources = [], prebuiltSelfBuffs = true, globalAdditional = null, globalCharges = [] } = {}) {
   const empower = clauses.filter((clause) => clause.family === "empower");
-  const sources = [...globalSources];
+  const sources = [...globalSources], perCast = [];
   let increasedPercent = globalIncreasedPercent, additionalFactor = 1;
   for (const item of globalAdditional?.sources || []) {
     additionalFactor *= Math.max(0, 1 + item.value / 100);
@@ -146,9 +146,12 @@ export function empowerEffectFactor(clauses = [], { globalIncreasedPercent = 0, 
       const moved = globalCharges.length && clause.value * (chargeBonus - globalCharges.reduce((sum, line) => sum + (line.value || 0), 0)) / (clause.per || 1) < (clause.cap ?? Infinity);
       sources.push({ source: clause.source, text: clause.text, value: round(value), reading: `${clause.value}% × ${chargeBonus} Max Charges bonus${chargeText} (provisional)`, ...(moved ? { chargeLines: globalCharges.map(({ source, text, value: lineValue }) => ({ source, text, value: lineValue })) } : {}) });
     } else if (clause.kind === "perCast") {
+      // Well-Fought Battle: one stack per cast (a skill use), so the sustained figure holds the cap and the windows build it cast by cast (each
+      // cast's own Effect: src/empower-buffs.js wellFoughtSteps; skill-built buffs start at 0, user rule 2026-12-17).
       const stacks = prebuiltSelfBuffs ? clause.cap : 1;
       increasedPercent += clause.value * stacks;
-      sources.push({ source: clause.source, text: clause.text, value: round(clause.value * stacks), reading: `${stacks} stack${stacks === 1 ? "" : "s"} (${prebuiltSelfBuffs ? "own buffs built before engaging" : "cold start: the first cast"}; provisional)` });
+      perCast.push({ value: clause.value, cap: clause.cap, stacks });
+      sources.push({ source: clause.source, text: clause.text, value: round(clause.value * stacks), reading: `${stacks} stack${stacks === 1 ? "" : "s"} (${prebuiltSelfBuffs ? "the cap: the windows build it one stack per cast" : "cold start: the first cast"}; provisional)` });
     } else if (clause.kind === "conditionalEffect") {
       // Thrive in Adversity (census item #2; recipes 878319232 / 446292160): ±X% Effect with / without an Elite within 20 m; the
       // dummy is an Elite (a Boss) within 10 m (src/support-effects.js resolveEliteEffect).
@@ -161,7 +164,7 @@ export function empowerEffectFactor(clauses = [], { globalIncreasedPercent = 0, 
       sources.push({ source: clause.source, text: clause.text, value: clause.value, reading: "additional (multiplies)" });
     }
   }
-  return { factor: (1 + increasedPercent / 100) * additionalFactor, increasedPercent: round(increasedPercent), additionalFactor: round(additionalFactor), sources };
+  return { factor: (1 + increasedPercent / 100) * additionalFactor, increasedPercent: round(increasedPercent), additionalFactor: round(additionalFactor), sources, ...(perCast.length ? { perCast, perCastAdditional: additionalFactor } : {}) };
 }
 
 /**

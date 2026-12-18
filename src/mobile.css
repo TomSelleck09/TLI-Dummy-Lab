@@ -387,6 +387,16 @@ html[data-pointer="touch"] :is(.catalogue-skill-row .skill-primary-socket,.catal
   body.layout-tabs #configuration-view .config-projectile-control input{min-height:40px;font-size:16px}
   body.layout-tabs #configuration-view .config-banner .combat-number-controls span{font-size:13px}
   body.layout-tabs #configuration-view .combat-number-controls input{min-height:40px;font-size:16px}
+  /* Config redesign (2026-12-17): switch rows keep the picture and the switch on one line, the chips and uptime wrap under the text;
+     the time bar keeps its height and shows pictures only in narrow segments; sub-switches sit under the row, not indented. */
+  body.layout-tabs #configuration-view .config-switch-row{gap:.6rem}
+  body.layout-tabs #configuration-view .config-chip{font-size:12px}
+  body.layout-tabs #configuration-view .config-uptime-track{width:60px}
+  body.layout-tabs #configuration-view .config-time-bar{height:44px}
+  body.layout-tabs #configuration-view .config-time-label strong{font-size:12px}
+  body.layout-tabs #configuration-view .config-time-lines{font-size:12px}
+  body.layout-tabs #configuration-view .config-sub-switches{margin-left:0}
+  body.layout-tabs #configuration-view .config-sub-switch{min-height:36px;font-size:13px}
 
   /* Builds: the four library buttons two to a row, a build's own buttons under its name. */
   body.layout-tabs .builds-page{padding:4px 0 0}

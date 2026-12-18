@@ -23,7 +23,7 @@
 //   1 + u × (a·b − 1) against (1 + u(a − 1)) × (1 + u(b − 1)), 0.16% apart on the 15 T fixture (u 0.9756).
 // - The distance is where you stand (the Distance exclusive group): close to the dummy reads 0 m (point blank, as the "up to" travel lines
 //   do), the Distant alternatives 6 m and 10 m.
-// - The windows and the 60 s recount take the averages from engagement (Storm and its layers pre-built under prebuiltSelfBuffs); the cycle's
+// - The windows and the 60 s recount take the averages from engagement (Storm and its layers held: the layers' build-up from the uses is not modeled yet, research/skill-built-buffs-zero-2026-12-17.md step 6); the cycle's
 //   0.2 s gaps are not placed on the loop.
 import { normalizePercentageText } from "./percentage-text.js";
 import { buffRecordRows } from "./unit-buff-writes.js";

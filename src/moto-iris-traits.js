@@ -264,7 +264,7 @@ export const nourishmentEffectFactor = ({ empowerFactor = 1, empowerSharePercent
  * @param {object} p
  * @param {string} p.heroId
  * @param {object[]} p.modifierTexts the build's lines (trait lines origin "trait", revived lines origin "memory")
- * @param {object} p.requestedConditions best-case switches (motoOverload, traitSkillOnCooldown, irisVigilant, prebuiltSelfBuffs)
+ * @param {object} p.requestedConditions best-case switches (motoOverload, traitSkillOnCooldown, irisVigilant)
  * @param {object|null} p.command src/minion-cores.js commandState (Charge Forward's Command)
  * @param {object} p.stats { maxLife, maxEnergyShield, armor } (Peril of Synthetic Troops, Nature's Party's Rock Magus)
  * @param {number} p.castSpeedPercent the character's increased Cast Speed (Windrider's channel interval)
@@ -277,7 +277,8 @@ export function motoIrisState({ heroId = "", modifierTexts = [], requestedCondit
   if (!B6_HEROES.has(heroId)) return null;
   const lines = linesOf(modifierTexts, heroId);
   const M = MOTO_PATTERNS, I = IRIS_PATTERNS;
-  const prebuilt = requestedConditions.prebuiltSelfBuffs !== false;
+  // Full Bloom and Breeze build from 0 in the windows (skill-built buffs start at 0, user rule 2026-12-17; src/minion-damage-model.js).
+  const prebuilt = false;
   const traitPressed = requestedConditions.traitSkillOnCooldown !== false;
   const families = new Set(minions.map((item) => item.family));
   const hasMinion = minions.length > 0, hasTroop = TROOP_FAMILIES.some((family) => families.has(family)), hasMagus = families.has("spirit-magus");
@@ -696,7 +697,7 @@ export function b6LineStatus(heroId, text, state) {
         return matters ? inCalc(`+${v.growthPerBreeze} × ${breeze?.max ?? "max"} Breeze = +${(breeze?.max || 0) * v.growthPerBreeze} Growth (Growth ${growth}: Stage ${merged[0].magus?.stage ?? "?"}${merged[0].heroTraits.merging?.receivedPercent ? `, Merging Stream +${merged[0].heroTraits.merging.receivedPercent}% Origin Effect received` : ""})`) : neutral(`+${(breeze?.max || 0) * v.growthPerBreeze} Growth (Growth ${growth}): the Stage does not change and no per-Growth line reads it (the Physique and Skill Area parts have no DPS effect)`);
       }
       case "tangoNoCooldown": return !merged.length ? inactive(none) : ult ? (v.softStorm?.blocksUse ? inactive("Soft Storm: the Magi cannot use the Ultimate") : inCalc(`the Merged Magus's ${ult.name}: ${ult.reason}`)) : inactive("no Ultimate damage row");
-      case "tangoGain": return merged.length ? (state.prebuilt ? neutral("Breeze is held at its max (Q-H13), so the Ultimate's Breeze changes no figure; its Life cost has no DPS effect") : inCalc("Breeze builds from 5 on merging (own buffs not pre-built): each Ultimate adds its stacks")) : inactive(none);
+      case "tangoGain": return merged.length ? inCalc("Breeze builds from 5 on merging in the windows (skill-built buffs start at 0, user rule 2026-12-17): each Ultimate adds its stacks; the sustained figure holds its max (Q-H13)") : inactive(none);
       case "whisper": case "whisperCap": return !merged.length ? inactive(none) : breeze?.whisper > 0 ? inCalc(`+${breeze.whisper} to Max Breeze Stacks from the Merged Magus's Enhanced Skills (held: Q-H13); the Life restore has no DPS effect`) : inactive("the Merged Magus never uses an Enhanced Skill (0% Enhanced-skill chance)");
       // A support's "+N to Max Summonable Minions" (Elemental Duo, G3 2026-11-12) puts a second Magus of a skill in a free map slot.
       case "mapCap": { const raised = magi.filter((minion) => (minion.count || 1) > 1); return raised.length ? inCalc(`room for ${raised.map((minion) => `${minion.count} × ${minion.name}`).join(", ")} (one per Magus skill + ${v.mapCap}; a summon support's Max Summonable Minions fills it; provisional)`) : magi.length ? neutral("every Magus skill's Magus is already out (no map cap binds without a Max Summonable line)") : inactive("no modeled Spirit Magus"); }

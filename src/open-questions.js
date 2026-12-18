@@ -5048,12 +5048,80 @@ export const OPEN_QUESTIONS = Object.freeze([
     source: "src/tick-plain-skills.js; tests/tick-engine-references.test.js; research/tick-engine-prototype-2026-10-31.md",
     appliesWhen: (ctx) => engineDrives(ctx) && (ctx.skillHits.some((hit) => hit.rate?.terraDurationSeconds > 0) || (ctx.planner.follower?.damageSources || []).some((source) => source.area))
   },
+  // Skill-built buffs start at 0 (user rule 2026-12-17; research/skill-built-buffs-zero-2026-12-17.md): the provisional links of the openings.
+  {
+    id: "youga-core-first-cast",
+    title: "Is the Clockwork Core out before the first cast?",
+    question: "The Clockwork Core is summoned by a cast of the skill it supports. Does it fire its first Tangle only after your first cast of that skill in the fight?",
+    evidence: "provisional",
+    current: "Provisional (user answer 2026-12-18, superseding the 2026-10-09 rule that had it up at engagement): the Core appears after the first cast of the supported skill, its Tangles fire on their first tick after it (src/tick-youga-layers.js), and stays up (recast within its 8 s, best case). The sustained figure is unchanged.",
+    alternatives: [
+      { reading: "The Core is up at engagement (summoned before the fight)", effect: "Youga Forking Thunder 5 s ×1.029, Homing Frost Bolt ×1.035" }
+    ],
+    test: "Start the meter, then cast the Core-supported skill once: the first Core bolt lands only after that cast.",
+    source: "src/tick-youga-layers.js coreSummonLayer; research/youga-recall-mechanics-2026-10-18.md R1",
+    appliesWhen: (ctx) => engineDrives(ctx) && ctx.supports.has("Clockwork Core")
+  },
+  {
+    id: "night-feather-focus-opening",
+    title: "Does Night Feather's Focus Blessing start at 0 at the start of a fight?",
+    question: "Witch of the Night gains a Focus Blessing every 1 s while Night Feather Entanglement is at max stacks, and its stacks come from the Clockwork Core's activated Tangles. With the Core summoned only by your first cast, is that Focus at 0 when the fight starts?",
+    evidence: "provisional",
+    current: "Provisional (skill-built buffs start at 0, user rule 2026-12-17; the Core after its first cast, user answer 2026-12-18): the gain is read as needing a skill use (src/gain-start.js), so the Focus starts at 0 in the windows and builds one a second; the loop runs the 1 s gain from tick 1, not from Night Feather's first max (residual). The sustained figure is unchanged. Moved (5 s / 20 s / 60 s): Youga Forking Thunder ×0.6518 / ×0.9258 / ×0.9766, 15 T Homing Frost Bolt ×0.7128 / ×0.9420 / ×0.9815.",
+    alternatives: [
+      { reading: "A timer gain, so the Focus is full at engagement", effect: "Youga Forking Thunder 5 s ×1.534, 15 T Homing Frost Bolt ×1.403 of today's" },
+      { reading: "The gain starts only once Night Feather first reaches max stacks after the Core's summon", effect: "a later opening than today's (not sized)" }
+    ],
+    test: "Start a fresh dummy run with Witch of the Night: count the Focus Blessing stacks in the first seconds.",
+    source: "src/gain-start.js; src/tick-layers.js blessingStartsFull; record 5583405 (Night Feather's Focus gain), 1447677 (its stacks)",
+    appliesWhen: (ctx) => engineDrives(ctx) && ctx.hasText(/Night Feather Entanglement/i)
+  },
+  {
+    id: "empower-well-fought-opening",
+    title: "Does Well-Fought Battle build one stack per cast from the first cast of the fight?",
+    question: "Well-Fought Battle adds Effect every time the supported skill is cast, up to N stacks. Does the first cast of the fight read one stack, the second two, and do the stacks last from cast to cast?",
+    evidence: "provisional",
+    current: "Provisional (skill-built buffs start at 0, user rule 2026-12-17): the k-th cast reads min(k, N) stacks, kept from cast to cast (the stack duration is not published); the sustained figure holds N. Read on the Empower buffs cast on a period or a stored-charge bank and on an Empower-tagged hit debuff (src/empower-buffs.js wellFoughtSteps, src/skill-hit-debuffs.js); Ice Bond's Euphoria, Aim, a buff cast once and a Minion Empower keep N from engagement.",
+    alternatives: [
+      { reading: "The stacks lapse between casts (a short duration)", effect: "the windows and the sustained figure lower; Erika's Bull's Rage at 1 stack ×0.95" },
+      { reading: "The stacks are kept from before the fight", effect: "the windows as before 2026-12-18 (Erika 5 s ×1.054)" }
+    ],
+    test: "Cast the supported Empower skill three times on the dummy and compare the buff's tooltip value after each cast.",
+    source: "src/empower-effects.js empowerEffectFactor perCast; src/empower-buffs.js wellFoughtSteps; src/skill-hit-debuffs.js settleSkillHitDebuffStarts",
+    appliesWhen: (ctx) => engineDrives(ctx) && ctx.supports.has("Well-Fought Battle")
+  },
+  {
+    id: "mobility-first-press",
+    title: "Do the Mobility-gained buffs start at the first Mobility press?",
+    question: "Blessings gained when using Mobility Skills and the \"after using Mobility Skills\" lines need a Mobility press. Are they up only from the first press of the fight?",
+    evidence: "provisional",
+    current: "Provisional (user answer 2026-12-18): a Blessing gained on a Mobility use starts at 0 and the loop's presses build it (src/tick-layers.js, the trigger bus's use gains); when nothing on the loop renews it, it stays held. The \"after using Mobility Skills\" lines are still held from engagement in the windows (their opening, the first press's use time, is not modeled yet); the sustained figure keeps the 2026-10-14 held reading.",
+    alternatives: [
+      { reading: "Held from engagement (the 2026-10-14 rule)", effect: "the windows' opening as before 2026-12-18" }
+    ],
+    test: "Watch the Blessing icon at the start of a dummy run: it appears with the first Mobility press.",
+    source: "src/tick-layers.js blessingLayer; src/gain-start.js; research/skill-built-buffs-zero-2026-12-17.md §6",
+    appliesWhen: (ctx) => engineDrives(ctx) && ctx.hasText(/when using (?:a )?Mobility Skills?|after using Mobility Skills?/i)
+  },
+  {
+    id: "rehan-rage-opening",
+    title: "How long does Rage take to fill at the start of a fight?",
+    question: "Rage comes from your Melee casts, consumes, channel stacks and the Spirit's casts (skill uses). Is Berserk entered only once that Rage has filled after engagement?",
+    evidence: "provisional",
+    current: "Provisional: not modeled. Rage is held full at engagement, so a permanent Berserk is up from t = 0 in the windows (the skill-built rule of 2026-12-17 would build it from the first use; the fill opening needs a timed part, left for later). The sustained figure is the cycle's own.",
+    alternatives: [
+      { reading: "Berserk from the time Max Rage ÷ the Rage gained out of Berserk", effect: "the 5 s window lower on a Rehan build; sustained unchanged" }
+    ],
+    test: "Note when the Berserk icon first appears in a dummy run started fresh.",
+    source: "src/rehan-traits.js; research/skill-built-buffs-zero-2026-12-17.md §5",
+    appliesWhen: (ctx) => engineDrives(ctx) && ["rehan-anger", "rehan-seething-silhouette"].includes(ctx.heroId) && Boolean(ctx.lineState.rehan?.rage?.enters)
+  },
   {
     id: "tick-demolisher-opening",
     title: "Is a Demolisher Charge banked when the fight starts?",
     question: "A skill gains a Demolisher Charge every N s and holds it. Does a Hammer of Ash that has been waiting start the fight with one?",
     evidence: "provisional",
-    current: "Provisional: yes with own buffs built before engaging (prebuiltSelfBuffs), as Focus points, channel stacks and Terra Charge are; the planner's average has no opening. Supported by a creator's video (2026-12-12, the 12 T Groundshaker build's run 1): its first cast consumes a charge (the Deterioration icon reads 4, 8 and 19 at 0.65, 1.15 and 2.15 s, which fits a charge on the first cast, none on the second, before Raging Warcry's buff, and one on each later cast). Max one charge held, from the skill text \"if this skill doesn't have Demolisher Charge\". After the opening the charge restores from the cast that spent it (open question demolisher-share-per-use), a Warcry's Restoration Speed only once its buff is up on the loop.",
+    current: "Provisional: yes. The charge restores over time while none is held (no skill use), so it is banked at engagement as Terra Charge and timer Focus points are (skill-built buffs start at 0 only for a skill-use gain, user rule 2026-12-17); the planner's average has no opening. Supported by a creator's video (2026-12-12, the 12 T Groundshaker build's run 1): its first cast consumes a charge (the Deterioration icon reads 4, 8 and 19 at 0.65, 1.15 and 2.15 s, which fits a charge on the first cast, none on the second, before Raging Warcry's buff, and one on each later cast). Max one charge held, from the skill text \"if this skill doesn't have Demolisher Charge\". After the opening the charge restores from the cast that spent it (open question demolisher-share-per-use), a Warcry's Restoration Speed only once its buff is up on the loop.",
     alternatives: [
       { reading: "The first charge comes one interval in", effect: "Hammer of Ash 20 s: 6 charged attacks of 30 either way, the first at 3.3 s, not 0.7 s" }
     ],
@@ -5223,7 +5291,7 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Does a summon cast belong to the fight?",
     question: "The recount starts a Minion's first use after its summon cast, from the start of the fight, and the cast takes no time from your other skills. In a real fight the Minion is usually out before the first hit. How should the opening read?",
     evidence: "provisional",
-    current: "Provisional: as the planner reads it. The tick engine makes the summon a player cast from t = 0, beside the player's other skills, and with own buffs not prebuilt each further summon adds its Minions on its own tick. With the meter on the first hit the question goes away: Huge Ember run 2 reads 125.4 from engagement and 142.5 from the first hit, against 153 in game.",
+    current: "Provisional: as the planner reads it. The tick engine makes the summon a player cast from t = 0, beside the player's other skills, and each further summon adds its Synthetic Troop Minions on its own tick (a summon is a skill use: skill-built buffs start at 0, user rule 2026-12-17). With the meter on the first hit the question goes away: Huge Ember run 2 reads 125.4 from engagement and 142.5 from the first hit, against 153 in game.",
     alternatives: [
       { reading: "The Minions are out before engaging, as other own buffs are", effect: "the first hit comes one summon cast earlier: 1.25 s on a module, 1 s on a Spirit Magus" },
       { reading: "The summon takes the player's cast time", effect: "the player's first use waits for it, on a build that summons during the fight" }

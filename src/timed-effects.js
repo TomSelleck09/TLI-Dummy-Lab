@@ -10,7 +10,7 @@
 //
 // User decisions (2026-10-13): a cooldown buff or debuff starts with a cast at t = 0 in the 5 s / 20 s windows (best case)
 // and the sustained figure uses its long-run uptime; debuffs on the dummy build from zero (the dummy starts clean); own buffs
-// built before engaging start full (prebuiltSelfBuffs). Ice Cage: 1 stack per second from t = 0 (in-game tooltip, Ice Puppet
+// a skill use builds start at 0, own buffs built over time start full (user rule 2026-12-17). Ice Cage: 1 stack per second from t = 0 (in-game tooltip, Ice Puppet
 // Lv2, user 2026-10-13).
 //
 // Schedules:

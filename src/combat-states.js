@@ -21,10 +21,12 @@ import { ELIXIR_PROGRESS_LINE, ELIXIR_EFFECT_LINE, ELIXIR_ADDITIONAL_EFFECT_LINE
 import { deteriorationDurationBucket } from "./deterioration-duration.js";
 import { resolveSoldierArena, isArenaLine, arenaLineKey } from "./soldier-arena.js";
 import { barrierGainHold, BARRIER_SECONDS } from "./barrier-sources.js";
+import { anyGainStartsFull } from "./gain-start.js";
 import { BANQUET, BANQUET_LINE } from "./consumption-procs.js";
 import { REPENTANCE_PATTERNS, REPENTANCE_SOURCE, repentanceOpening } from "./repentance.js";
 import { memoText } from "./text-memo.js";
 import { recipeDataVersion } from "./recipe-interpreter.js";
+import { sourceKindOfOrigin } from "./config-chips.js";
 
 // Your Blessings from your unit buff set (W9 step 2: the early Blessing pass, src/planner.js), else the state's fields (TLI_BUFF_SET=off).
 const ownBlessingStacks = (state) => { const own = playerBuffSet(state); return own?.staged("blessing") ? own.blessingStacks() : state.blessingStacks; };
@@ -828,6 +830,9 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     }
   }
   const hasSpellAggression = spellAggressionLines.length > 0;
+  // Held with no skill use (a static "Has Spell Aggression", Fervor's): the loop has it at engagement; "when casting a Spell Skill" only from the
+  // first Spell cast (skill-built buffs start at 0, user rule 2026-12-17; src/tick-layers.js spellAggressionLayer).
+  const spellAggressionStatic = find(PATTERNS.spellAggressionGain).length > 0 || (hasFervor && fervorAggressionLines.length > 0);
   for (const line of spellAggressionLines.filter((item) => !fervorAggressionLines.includes(item))) entry(line, true, "Spell Aggression held");
   const perCast = find(PATTERNS.spellAggressionPerCast);
   // Burning Touch (chunk 4, 2026-11-01; game record 648060544): each Main Spell cast adds a 4 s stack of buff 20391 (cap 10, affix 885799744
@@ -921,6 +926,9 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // Both buffs are one buff each whoever gives them, and need a Barrier up (tag 4011900): Guard's is held (user-confirmed 2026-10-10), another source's runs its
   // 10 s and waits for the next gain (barrierGainHold).
   const barrierUp = state.barrier ? 1 : barrierGainHold(state.barrierGains, BARRIER_SECONDS).held;
+  // A Barrier source that needs no skill use (moving, being hit, a timer) has the Barrier up at engagement; one from a skill's uses (Guard: one per
+  // 5 uses) builds from the first gain (skill-built buffs start at 0, user rule 2026-12-17).
+  const barrierStartsFull = (gains) => anyGainStartsFull((gains?.sources || []).map((item) => item.skillUse ? { trigger: 1000074 } : { text: item.text }));
   let thrillOff = 1;
   const bothLines = find(PATTERNS.bothBarriers), bothHold = bothLines.map((line) => barrierGainHold(state.barrierGains, num(line.clean.match(PATTERNS.bothBarriers)[1])));
   if (bothLines.length) {
@@ -932,7 +940,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
       const sources = { Elemental: "Thrill Barrier", Physical: "Hardened Barrier" };
       for (const [type, value] of [["Elemental", elemental], ["Physical", physical]]) if (value > 0) derive(`+${value}% additional ${type} Damage`, `${line.source}: ${sources[type]}`, `${sources[type]} ${round(hold.share * 100)}% of the time`, true);
       if (hold.cycleSeconds) timedEffects.push({ id: "barrierBuffs", label: "Thrill Barrier and Hardened Barrier", source: line.source, text: line.clean, target: "self", toggle: false, provisional: true, enabled: true, active: true,
-        parts: Object.values(sources).map((name) => ({ type: null, reach: "all", percent: 20, schedule: { kind: "periodic", durationSeconds: Math.min(seconds, BARRIER_SECONDS), periodSeconds: hold.cycleSeconds, startSeconds: state.prebuiltSelfBuffs === false ? hold.cycleSeconds - BARRIER_SECONDS : 0 }, scopeSource: `${line.source}: ${name}` })) });
+        parts: Object.values(sources).map((name) => ({ type: null, reach: "all", percent: 20, schedule: { kind: "periodic", durationSeconds: Math.min(seconds, BARRIER_SECONDS), periodSeconds: hold.cycleSeconds, startSeconds: barrierStartsFull(state.barrierGains) ? 0 : hold.cycleSeconds - BARRIER_SECONDS }, scopeSource: `${line.source}: ${name}` })) });
       thrillOff = 1 - hold.share;
     }
   }
@@ -1827,7 +1835,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // `listed`: the recount lists the effect once, under its condition (src/planner.js), not per line; parameter lines (radius,
   // cooldown) share the effect's status and reason.
   const addTimed = (effect, line, paramLines = []) => {
-    timedEffects.push({ toggle: true, provisional: true, ...effect, source: line.source, text: line.clean });
+    timedEffects.push({ toggle: true, provisional: true, ...effect, source: line.source, text: line.clean, config: { category: "derived", source: { kind: sourceKindOfOrigin(line.origin), name: line.source }, ...(effect.config || {}) } });
     entry(line, effect.active, effect.reason, { provisional: effect.provisional !== false, enemyDebuff: effect.target === "enemy", bodies: effect.bodies || [], ...(effect.status ? { status: effect.status } : {}) });
     entries[entries.length - 1].listedAs = `condition:${effect.id}`;
     for (const param of paramLines.filter(Boolean)) { entry(param, effect.active, `${effect.label}: ${effect.reason}`, { provisional: true, ...(effect.status ? { status: effect.status } : {}) }); entries[entries.length - 1].listedAs = `condition:${effect.id}`; }
@@ -2326,9 +2334,10 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     const charge = held.reachesMax ? sum(values(PATTERNS.mirroredCharge)) : 0, buff = round(MIRRORED_SHADE.damagePerStack * held.stacks), damage = round(sum(values(PATTERNS.mirroredDamage)) * held.anyShare);
     const allowed = conditionOn("mirroredShade"), active = allowed && Boolean(state.mainIsTerra);
     const label = "Mirrored Shade (Icemirror)", buffSource = `${line.source}: ${label}, its own stacks`;
-    const reason = !allowed ? offReason("mirroredShade") : !state.mainIsTerra ? "no Main Terra Skill to stand on" : `best case: the player stands on the Main Terra Skill, one Mirrored Shade every ${interval} s, each renewing them all for ${MIRRORED_SHADE.seconds} s: ${round(held.stacks)} of ${maxStacks} stacks held${prebuilt ? " (own buff, pre-built: full from t = 0)" : ` (from ${interval} s in the windows)`}: +${buff}% additional Terra Skill Damage (${MIRRORED_SHADE.damagePerStack}% × stacks, one factor)${damage ? `, +${damage}% while having it` : ""}${charge ? `; max stacks reached: +${charge} Max Terra Charge Stacks` : ""}`;
+    const reason = !allowed ? offReason("mirroredShade") : !state.mainIsTerra ? "no Main Terra Skill to stand on" : `best case: the player stands on the Main Terra Skill, one Mirrored Shade every ${interval} s, each renewing them all for ${MIRRORED_SHADE.seconds} s: ${round(held.stacks)} of ${maxStacks} stacks held (from ${interval} s in the windows: the cast Terra first): +${buff}% additional Terra Skill Damage (${MIRRORED_SHADE.damagePerStack}% × stacks, one factor)${damage ? `, +${damage}% while having it` : ""}${charge ? `; max stacks reached: +${charge} Max Terra Charge Stacks` : ""}`;
     addTimed({ id: "mirroredShade", label, target: "self", enabled: allowed, active, reason, summary: `standing on the Main Terra Skill, ${round(held.stacks)} Mirrored Shade held: +${buff}%${damage ? ` and +${damage}%` : ""} additional Terra Skill Damage`,
-      parts: active && !prebuilt ? [{ type: null, reach: "all", percent: buff, schedule: { kind: "ramp", maxStacks: Math.max(1, Math.round(held.peak)), intervalSeconds: interval, startStacks: 0 }, scopeSource: buffSource }, ...(damage ? [{ type: null, reach: "all", percent: damage, schedule: { kind: "ramp", maxStacks: 1, intervalSeconds: interval, startStacks: 0 }, scopeSource: `${line.source}: ${label}` }] : [])] : [],
+      // Standing on a Terra needs the cast Terra (a skill use): from 0, one stack an interval (skill-built buffs start at 0, user rule 2026-12-17).
+      parts: active ? [{ type: null, reach: "all", percent: buff, schedule: { kind: "ramp", maxStacks: Math.max(1, Math.round(held.peak)), intervalSeconds: interval, startStacks: 0 }, scopeSource: buffSource }, ...(damage ? [{ type: null, reach: "all", percent: damage, schedule: { kind: "ramp", maxStacks: 1, intervalSeconds: interval, startStacks: 0 }, scopeSource: `${line.source}: ${label}` }] : [])] : [],
       bodies: [`+${buff}% additional Terra Skill Damage`, ...(damage ? [`+${damage}% additional Terra Skill Damage`] : [])], derived: damage ? [[`+${damage}% additional Terra Skill Damage`, "Mirrored Shade held (best case)"]] : [] },
       line, [...find(PATTERNS.mirroredMax), ...find(PATTERNS.mirroredDamage), ...find(PATTERNS.mirroredCharge)]);
     if (active) derive(`+${buff}% additional Terra Skill Damage`, buffSource, `${round(held.stacks)} Mirrored Shade stacks`, true);
@@ -2357,7 +2366,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     // Everything it gives is Attack Damage and Attack Aggression (Attack Damage and Attack Speed): a build with no Attack hit takes none of it
     // (badge movement probe 2026-11-15: In calc on the Youga Homing Frost Bolt probe, a Spell build, moving nothing).
     const noAttack = active && !state.attackHits;
-    addTimed({ id: "felineStimulant", label: "Feline Stimulant (Kitty Express)", target: "self", enabled: allowed, active, reason: noAttack ? `${reason}; the build has no Attack hit, the only thing Feline Stimulant and Attack Aggression reach` : reason, ...(noAttack ? { status: "No DPS effect" } : {}), summary: `${round(hold.meanStacks)} Feline Stimulant stacks held`, parts: openingParts, bodies: derivedLines.map(([text]) => text), derived: derivedLines },
+    addTimed({ id: "felineStimulant", label: "Feline Stimulant (Kitty Express)", target: "self", enabled: allowed, active, reason: noAttack ? `${reason}; the build has no Attack hit, the only thing Feline Stimulant and Attack Aggression reach` : reason, ...(noAttack ? { status: "No DPS effect" } : {}), summary: `${round(hold.meanStacks)} Feline Stimulant stacks held`, config: { effect: `+${buff}% additional Attack Damage`, uptime: hold.anyShare ?? 1, sourceText: `${round(hold.meanStacks)} stacks held` }, parts: openingParts, bodies: derivedLines.map(([text]) => text), derived: derivedLines },
       line, [...find(PATTERNS.felineMax), ...find(PATTERNS.felineDamage), ...find(PATTERNS.felineAggression)]);
   }
 
@@ -2709,7 +2718,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // The Infiltrations' inflicters, settled from the pass's entries (a follower affix's is the follower's).
   const ownInfiltration = new Set(ownInfiltrationTypes(entries));
   for (const hold of passSet.list) if (/ Infiltration$/.test(hold.name)) hold.inflictedBy = ownInfiltration.has(hold.label) ? "you" : "follower";
-  return withDummyHolds({ supportCrowdControl: supportCrowdControlStatus, crowdControl: [...ccSchedules.keys()], ownCrowdControl: [...ccSchedules.keys()].filter((type) => ownCcTypes.has(type)), crowdControlShares: Object.fromEntries([...ccSchedules].map(([type, schedule]) => [type, round(Math.min(1, sustainedLevel(schedule)))])), crowdControlReaders, ailmentReaders, centralize, regain, warcry: stormCommand, elixir: elixirs, numbedRevived: revivedNumbed, entries,derived, buffs: { fervorRating, fervorLive, fervorEffectPercent: fervorEffect, fervorAttackAilment, fervorSkillArea, ...(godOfWarSkillArea.length ? { godOfWarSkillArea } : {}), triggeredSkillAdditional, hasAttackAggression, hasSpellAggression, attackAggressionEffectPercent: hasAttackAggression ? aggressionEffect("attack") : 0, spellAggressionEffectPercent: hasSpellAggression ? aggressionEffect("spell") + perCastEffect : 0, hasHasten, hasProfane, fortitudeStacks }, debuffs: { ...debuffs, infiltration: [...debuffs.infiltration], ownInfiltration: ownInfiltrationTypes(entries), followerInfiltration: [...debuffs.infiltration].filter(followerOnlyInfiltration) }, lucky, enemyDebuffCores: { selfDelusion, juggernaut, openWounds, escalatingAffliction }, iceCage, timedEffects, ...(arena ? { arena: { window: arena.window, renown: arena.renown, giantism: arena.giantism } } : {}), chanceParalysis, deemedRerun }, passSet.list, Object.fromEntries(ccForeignBy), { crowdControl: Object.fromEntries([...ccSchedules.keys()].map((type) => [type, { schedule: ccSchedules.get(type), scripted: ccScripted.get(type) ?? null, recipe: ccRecipeHolds.get(type) || [] }])), counters: busCounters, intimidated: busIntimidated, paralysis: busParalysis,
+  return withDummyHolds({ supportCrowdControl: supportCrowdControlStatus, crowdControl: [...ccSchedules.keys()], ownCrowdControl: [...ccSchedules.keys()].filter((type) => ownCcTypes.has(type)), crowdControlShares: Object.fromEntries([...ccSchedules].map(([type, schedule]) => [type, round(Math.min(1, sustainedLevel(schedule)))])), crowdControlReaders, ailmentReaders, centralize, regain, warcry: stormCommand, elixir: elixirs, numbedRevived: revivedNumbed, entries,derived, buffs: { fervorRating, fervorLive, fervorEffectPercent: fervorEffect, fervorAttackAilment, fervorSkillArea, ...(godOfWarSkillArea.length ? { godOfWarSkillArea } : {}), triggeredSkillAdditional, hasAttackAggression, hasSpellAggression, ...(spellAggressionStatic ? { spellAggressionStatic: true } : {}), attackAggressionEffectPercent: hasAttackAggression ? aggressionEffect("attack") : 0, spellAggressionEffectPercent: hasSpellAggression ? aggressionEffect("spell") + perCastEffect : 0, hasHasten, hasProfane, fortitudeStacks }, debuffs: { ...debuffs, infiltration: [...debuffs.infiltration], ownInfiltration: ownInfiltrationTypes(entries), followerInfiltration: [...debuffs.infiltration].filter(followerOnlyInfiltration) }, lucky, enemyDebuffCores: { selfDelusion, juggernaut, openWounds, escalatingAffliction }, iceCage, timedEffects, ...(arena ? { arena: { window: arena.window, renown: arena.renown, giantism: arena.giantism } } : {}), chanceParalysis, deemedRerun }, passSet.list, Object.fromEntries(ccForeignBy), { crowdControl: Object.fromEntries([...ccSchedules.keys()].map((type) => [type, { schedule: ccSchedules.get(type), scripted: ccScripted.get(type) ?? null, recipe: ccRecipeHolds.get(type) || [] }])), counters: busCounters, intimidated: busIntimidated, paralysis: busParalysis,
     // First Flake of Strange Snow's deemed rating (W10 step 2): the types it counted, its per-type value and cap, and the rating it gave.
     deemedFrostbite: deemedFrostbite ? { ...deemedFrostbite, types: [...deemedFrostbite.types], rating: debuffs.frostbiteRating } : null });
 }

@@ -50,18 +50,6 @@ function manualConditionsHtml(planner, probe, activeNames) {
   return rows.length ? rows.join("") : `<p class="stat-sheet-note">${t("This build has no conditions to switch.")}</p>`;
 }
 
-function choicesHtml(assumptions, format) {
-  return assumptions.map((item) => {
-    const best = item.best ?? item.chosen;
-    const figures = item.compared.map((option) => `${t(option.label)}: ${format(option.twentySecondDps)}`).join(" · ");
-    const buttons = item.compared.map((option, index) => {
-      const selected = option.label === item.chosen;
-      return `<button type="button" class="${selected ? "active" : ""}" aria-pressed="${selected}" data-config-choice="${escapeHtml(item.group)}" data-choice-index="${index}">${escapeHtml(t(option.label))}${option.label === best ? `<em>${t("best")}</em>` : ""}</button>`;
-    }).join("");
-    return `<div class="config-choice"><span><strong>${escapeHtml(t(item.group))}</strong><small>${escapeHtml(t("20 s DPS, steady comparison (the sidebar's window is the tick engine's)"))} · ${escapeHtml(figures)}</small></span><div class="config-segmented" role="group" aria-label="${escapeHtml(item.group)}">${buttons}</div></div>`;
-  }).join("");
-}
-
 // Advanced (user-approved cleanup 2026-11-12, research/advanced-inputs-and-projectiles-2026-11-12.md Part A): only the inputs that
 // can move a figure for this build show. Peak Affliction, Target Fire Resistance, manual Aim uptime, Well-Fought Battle stacks and
 // Idyll stacks are gone (their keys stay valid in saves; the calculation reads their defaults: src/combat-condition-mode.js
@@ -164,35 +152,145 @@ export function clampCombatValue(key, raw, { min = null, max = null } = {}) {
   return value;
 }
 
+// ---- Config tab redesign (user-approved mockup, 2026-12-17) ----
+// The sections, in order: The fight (the scenario switches), Your time in the fight (the press rotation as one bar), Your choices
+// (the exclusive groups as picture buttons, the Skill use rows with the switches a pressed Mobility skill keeps nested under it),
+// Worked out from the build and Assumed (the best-case switches by `category`, src/config-chips.js), then Projectiles and Advanced.
+// Every switch keeps its data-best-case attribute and handler; a switch with no category reads as assumed.
+
+const pct = (share) => `${Math.round(share * 1000) / 10}%`;
+const seconds = (value) => `${Math.round(value * 100) / 100}`;
+const PLACEHOLDER = '<span class="config-row-icon config-icon-fallback" aria-hidden="true"></span>';
+
+// Small pictures for the exclusive groups' options, keyed by the condition each option writes (its `overrides`), not by its label.
+const svg = (body) => `<svg class="config-choice-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+const CHOICE_ICONS = {
+  "moving:true": svg('<circle cx="14" cy="4.5" r="2"/><path d="M9 21l2.5-6 2.5 2.5V21"/><path d="M7 12l3-4.5 4 1.5 2.5 3.5 3 .5"/><path d="M11.5 15L10 8.5"/><path d="M3 9h3M2 13h3"/>'),
+  "moving:false": svg('<circle cx="12" cy="4.5" r="2"/><path d="M12 7.5v7.5M12 15l-2.5 6M12 15l2.5 6M8 11h8"/>'),
+  "nearTarget:true": svg('<circle cx="7" cy="12" r="2.2"/><circle cx="15" cy="12" r="4.5"/><circle cx="15" cy="12" r="1.2"/>'),
+  "nearTarget:false": svg('<circle cx="3.5" cy="12" r="1.8"/><path d="M7 12h6" stroke-dasharray="1.5 2"/><circle cx="18.5" cy="12" r="4"/><circle cx="18.5" cy="12" r="1"/>')
+};
+const choiceIcon = (option) => {
+  const entries = Object.entries(option?.overrides || {});
+  return entries.length === 1 ? CHOICE_ICONS[`${entries[0][0]}:${entries[0][1]}`] || "" : "";
+};
+
+function choiceGroupsHtml(assumptions, format) {
+  return assumptions.map((item) => {
+    const best = item.best ?? item.chosen;
+    const figures = item.compared.map((option) => `${t(option.label)}: ${format(option.twentySecondDps)}`).join(" · ");
+    const title = `${t("20 s DPS, steady comparison (the sidebar's window is the tick engine's)")} · ${figures}`;
+    const buttons = item.compared.map((option, index) => {
+      const selected = option.label === item.chosen;
+      return `<button type="button" class="${selected ? "active" : ""}" aria-pressed="${selected}" data-config-choice="${escapeHtml(item.group)}" data-choice-index="${index}">${choiceIcon(option)}${escapeHtml(t(option.label))}${option.label === best ? `<em>${t("best")}</em>` : ""}</button>`;
+    }).join("");
+    return `<div class="config-choice config-choice-group" title="${escapeHtml(title)}"><span><strong>${escapeHtml(t(item.group))}</strong><small>${escapeHtml(t("Best: {option}", { option: t(best) }))}</small></span><div class="config-segmented" role="group" aria-label="${escapeHtml(item.group)}">${buttons}</div></div>`;
+  }).join("");
+}
+
+/**
+ * The press rotation as bar segments (display only): the Main Skill's share of your time and each pressed skill's share
+ * (press time ÷ interval, from the hit pass's press inputs). Null when no skill is pressed beside the Main Skill.
+ */
+export function timeBarSegments(planner) {
+  const inputs = planner?.hitRateFacts?.pressInputs;
+  if (!planner?.pressRotation || !inputs?.skills?.length) return null;
+  const pressed = inputs.skills.filter((skill) => skill.kind === "pressed" && skill.intervalSeconds > 0 && skill.pressSeconds > 0);
+  if (!pressed.length) return null;
+  const setups = planner.activation?.setups || [];
+  const mainKey = inputs.fillerKey ?? planner.mainSkill?.setupKey ?? null;
+  const mainName = setups.find((setup) => setup.setupKey === mainKey)?.name || planner.mainSkill?.name || "Main Skill";
+  const trigger = (planner.triggerSkills || []).find((item) => item.modeled !== false && item.main?.setupKey && item.main.setupKey === mainKey);
+  const busy = pressed.reduce((total, skill) => total + skill.pressSeconds / skill.intervalSeconds, 0);
+  const scale = busy > 1 ? 1 / busy : 1;
+  const free = inputs.main?.kind === "free";
+  const segments = [{ kind: "main", setupKey: mainKey, name: mainName, via: trigger?.name || null, share: Math.max(0, 1 - busy) * (busy > 1 ? 0 : 1), free }];
+  for (const skill of pressed) segments.push({ kind: "pressed", setupKey: skill.key, name: skill.name, share: (skill.pressSeconds / skill.intervalSeconds) * scale, everySeconds: skill.intervalSeconds, why: skill.cadence ? "buffs" : skill.demolisher ? "charge" : null });
+  return { segments, texts: (planner.pressRotation.assumptions || []).map((item) => item.text) };
+}
+
+function timeBarHtml(bar, icon) {
+  const parts = bar.segments.filter((segment) => segment.share > 0);
+  // A Main Skill you do not cast yourself (a Tangle's, a trigger's) loses no time: the rest of the bar is free time.
+  const label = (segment) => segment.free ? t("Free time") : segment.via ? `${segment.via} → ${segment.name}` : segment.name;
+  const segmentsHtml = parts.map((segment) => {
+    const wide = segment.share >= 0.14;
+    const text = `${label(segment)}: ${pct(segment.share)}`;
+    return `<span class="config-time-segment ${segment.kind}${segment.free ? " free" : ""}${wide ? "" : " narrow"}" style="flex-basis:${(segment.share * 100).toFixed(3)}%" title="${escapeHtml(text)}">${segment.free ? "" : icon(segment.name)}${wide ? `<span class="config-time-label"><strong>${escapeHtml(segment.free ? t("Free time") : segment.via ? `${displayGameText("skill", segment.via)} → ${displayGameText("skill", segment.name)}` : displayGameText("skill", segment.name))}</strong><small>${pct(segment.share)}</small></span>` : ""}</span>`;
+  }).join("");
+  const lines = bar.segments.filter((segment) => segment.kind === "pressed").map((segment) => {
+    const key = segment.why === "buffs" ? "{skill} pressed every {seconds} s ({share} of your time) to keep its buffs up" : segment.why === "charge" ? "{skill} pressed every {seconds} s ({share} of your time) once per Demolisher Charge" : "{skill} pressed every {seconds} s ({share} of your time)";
+    return `<li>${escapeHtml(t(key, { skill: displayGameText("skill", segment.name), seconds: seconds(segment.everySeconds), share: pct(segment.share) }))}</li>`;
+  });
+  const main = bar.segments[0];
+  if (main?.free) lines.unshift(`<li>${escapeHtml(t("{skill} is not cast by you, so it loses no time", { skill: displayGameText("skill", main.name) }))}</li>`);
+  return `<div class="config-time" title="${escapeHtml(bar.texts.join("\n"))}"><div class="config-time-bar" role="img" aria-label="${escapeHtml(parts.map((segment) => `${label(segment)} ${pct(segment.share)}`).join(", "))}">${segmentsHtml}</div><ul class="config-time-lines">${lines.join("")}</ul></div>`;
+}
+
+const rowLabel = (item) => t(item.rowLabel || item.label);
+const switchInput = (item) => `<input type="checkbox" data-best-case="${escapeHtml(item.toggle)}"${item.on !== false ? " checked" : ""}>`;
+const uptimeHtml = (uptime) => Number.isFinite(uptime) ? `<span class="config-uptime" title="${escapeHtml(t("Up {share} of the time", { share: pct(uptime) }))}"><span class="config-uptime-track"><span style="width:${(uptime * 100).toFixed(1)}%"></span></span><small>${pct(uptime)}</small></span>` : "";
+
+function switchRowHtml(item, picture) {
+  const off = item.on === false;
+  const sub = off ? item.note : item.sourceText || item.note || "";
+  const chips = [
+    item.effect && !off ? `<span class="config-chip config-chip-effect">${escapeHtml(item.effect)}</span>` : "",
+    item.notOnDummy ? `<span class="config-chip config-chip-warn">${t("not on the dummy")}</span>` : "",
+    off ? "" : uptimeHtml(item.uptime)
+  ].join("");
+  return `<label class="toggle-row config-switch-row${off ? " is-off" : ""}" title="${escapeHtml(item.text)}">${picture(item.source) || PLACEHOLDER}<span class="config-row-text"><strong>${escapeHtml(rowLabel(item))}</strong>${sub ? `<small>${escapeHtml(sub)}</small>` : ""}${chips ? `<span class="config-row-meta">${chips}</span>` : ""}</span>${switchInput(item)}</label>`;
+}
+
+const subSwitchesHtml = (items) => items.length ? `<div class="config-sub-switches"><span class="config-sub-label">${t("Keeps:")}</span>${items.map((item) => `<label class="config-sub-switch${item.on === false ? " is-off" : ""}" title="${escapeHtml(item.text)}">${switchInput(item)}<span>${escapeHtml(rowLabel(item))}</span></label>`).join("")}</div>` : "";
+
 /**
  * Markup for the Config tab card.
  * `planner`: the current planner; `combat`: plannerState.combat; `probe`: the same build's planner in automatic mode (only
- * needed in manual mode); `activeNames`: the active skill names; `open`: { scenario, manual, choices, assumptions, advanced };
- * `format`: the number formatter.
+ * needed in manual mode); `activeNames`: the active skill names; `open`: { scenario, manual, choices, derived, assumptions, advanced };
+ * `format`: the number formatter; `icon(name)`: a skill picture; `iconFor(source)`: the picture of a switch's source
+ * ({ kind, name }; "" when there is none: a neutral placeholder shows).
  */
-export function configurationPanelMarkup({ planner, combat, probe = null, activeNames = new Set(), open = {}, format = String, icon = () => "" }) {
+export function configurationPanelMarkup({ planner, combat, probe = null, activeNames = new Set(), open = {}, format = String, icon = () => "", iconFor = null }) {
   const automatic = combat.conditionMode !== "manual";
-  const prebuilt = planner.conditions?.prebuiltSelfBuffs !== false;
   const scenario = [
     toggleRow({ label: "Best case", note: "Conditions this build can create are on. Off: only what you switch on below.", attrs: "data-auto-combat-conditions", checked: automatic }),
-    toggleRow({ label: "Own buffs built before the fight", note: prebuilt ? "Channel stacks and other own buffs start full; the dummy starts clean" : "Windows start cold: channel stacks at their minimum", attrs: 'data-combat-condition="prebuiltSelfBuffs"', checked: prebuilt }),
     // Other active skills pressed on the dummy (src/press-schedule.js; condition castOtherSkills, default on, 2026-11-05).
     toggleRow({ label: PRESS_SWITCH_LABEL, note: PRESS_SWITCH_HELP, attrs: `data-combat-condition="${PRESS_SWITCH}"`, checked: combat.conditions?.[PRESS_SWITCH] !== false }),
     automatic ? "" : section({ key: "manual", title: "Manual conditions", count: applicableManualConditions(planner, probe).length, open: open.manual, body: manualConditionsHtml(planner, probe, activeNames) })
   ].join("");
-  const choices = automatic ? planner.assumptions || [] : [];
-  const bestCase = planner.bestCaseAssumptions || [];
-  // The press rotation's lines (one per pressed skill and the Main Skill's share; src/press-schedule.js), listed above the switches.
-  const pressLines = (planner.pressRotation?.assumptions || []).filter((item) => item.id === "pressRotation" || /^pressRotation:(?!free$|unresolved$)/.test(item.id));
-  const bestCaseBody = `${pressLines.map((item) => `<p class="stat-sheet-note config-press-line">${escapeHtml(item.text)}</p>`).join("")}${bestCase.map((item) => `<label class="toggle-row" title="${escapeHtml(item.text)}"><span><strong>${escapeHtml(t(item.label))}</strong><small>${escapeHtml(item.note || item.text)}</small></span><input type="checkbox" data-best-case="${escapeHtml(item.toggle)}"${item.on !== false ? " checked" : ""}></label>`).join("")}`;
+  const picture = (source) => {
+    if (!source) return "";
+    const own = iconFor ? iconFor(source) : "";
+    if (own) return `<span class="config-row-icon">${own}</span>`;
+    const skill = ["skill", "aura"].includes(source.kind) && source.name ? icon(source.name) : "";
+    return skill ? `<span class="config-row-icon">${skill}</span>` : "";
+  };
+  const groups = automatic ? planner.assumptions || [] : [];
+  const bestCase = (planner.bestCaseAssumptions || []).filter((item) => item?.toggle);
+  const categoryOf = (item) => ["choice", "derived", "assumed"].includes(item.category) ? item.category : "assumed";
+  const skillUse = skillUseRows(planner);
+  const skillUseKeys = new Set(skillUse.map((row) => row.setupKey));
+  const nested = new Map();
+  const plainChoices = [];
+  for (const item of bestCase.filter((entry) => categoryOf(entry) === "choice")) {
+    if (item.providedBy && skillUseKeys.has(item.providedBy)) nested.set(item.providedBy, [...(nested.get(item.providedBy) || []), item]);
+    else plainChoices.push(item);
+  }
+  const derived = bestCase.filter((item) => categoryOf(item) === "derived");
+  const assumed = bestCase.filter((item) => categoryOf(item) === "assumed");
+  const skillUseBody = skillUse.map((row) => `<div class="config-skill-use-group">${skillUseHtml([row], combat, icon)}${subSwitchesHtml(nested.get(row.setupKey) || [])}</div>`).join("");
+  const choicesBody = `${choiceGroupsHtml(groups, format)}${skillUseBody}${plainChoices.map((item) => switchRowHtml(item, picture)).join("")}`;
+  const choiceCount = groups.length + skillUse.length + plainChoices.length;
+  const bar = timeBarSegments(planner);
   const advanced = advancedHtml(planner, combat, probe);
   const projectileRows = projectileLandingRows(planner);
-  const skillUse = skillUseRows(planner);
   const sections = [
-    section({ key: "scenario", title: "Scenario", open: open.scenario !== false, body: scenario }),
-    choices.length ? section({ key: "choices", title: "Choices that can't both hold", count: choices.length, open: open.choices !== false, body: choicesHtml(choices, format) }) : "",
-    bestCase.length || pressLines.length ? section({ key: "assumptions", title: "Best-case assumptions", count: bestCase.length + pressLines.length, open: open.assumptions, body: bestCaseBody, extraClass: "best-case-assumptions" }) : "",
-    skillUse.length ? section({ key: "skillUse", title: "Skill use", count: skillUse.length, open: open.skillUse !== false, body: skillUseHtml(skillUse, combat, icon), extraClass: "config-projectiles config-skill-use" }) : "",
+    section({ key: "scenario", title: "The fight", open: open.scenario !== false, body: scenario }),
+    bar ? section({ key: "time", title: "Your time in the fight", open: open.time !== false, body: timeBarHtml(bar, icon), extraClass: "config-time-section" }) : "",
+    choiceCount ? section({ key: "choices", title: "Your choices", count: choiceCount, open: open.choices !== false, body: choicesBody, extraClass: "config-projectiles config-skill-use config-choices" }) : "",
+    derived.length ? section({ key: "derived", title: "Worked out from the build", count: derived.length, open: open.derived !== false, body: derived.map((item) => switchRowHtml(item, picture)).join(""), extraClass: "config-switch-section" }) : "",
+    assumed.length ? section({ key: "assumptions", title: "Assumed · turn off if it doesn't happen", count: assumed.length, open: open.assumptions !== false, body: assumed.map((item) => switchRowHtml(item, picture)).join(""), extraClass: "best-case-assumptions config-switch-section" }) : "",
     projectileRows.length ? section({ key: "projectiles", title: "Projectiles hitting the dummy", count: projectileRows.length, open: open.projectiles !== false, body: projectileHitsHtml(projectileRows, combat, icon), extraClass: "config-projectiles" }) : "",
     advanced ? section({ key: "advanced", title: "Advanced", open: open.advanced, body: advanced }) : ""
   ].join("");

@@ -35,16 +35,15 @@ export function bestCaseCombat(combat = {}, defaults = {}) {
 
 export function requestedCombatConditions(combat = {}) {
   const conditions = { ...(combat.conditions || {}) };
-  // Own buffs built before the fight (2026-10-14): a stored conditions.prebuiltSelfBuffs false no longer counts, because the
-  // blank build behind new and imported builds (src/app.js) stored it false without the user choosing it, so it cannot be
-  // told apart from that bug. The user's choice lives in combat.bestCaseOverrides.prebuiltSelfBuffs (applied below).
-  conditions.prebuiltSelfBuffs = true;
+  // "Own buffs built before the fight" is gone (user rule 2026-12-17: skill-built buffs start at 0, buffs built over time start full; no switch).
+  // A saved conditions.prebuiltSelfBuffs or combat.bestCaseOverrides.prebuiltSelfBuffs stays valid and is ignored.
+  delete conditions.prebuiltSelfBuffs;
   if (combat.conditionMode !== "manual") {
     for (const id of automaticCombatConditionIds) conditions[id] = true;
   }
   // Best-case assumption switches (Config tab "Best-case assumptions" list; src/planner.js bestCaseAssumptions): a stored
   // switch wins in both modes, so Hit or blocked recently (automatic above) can still be turned off. "Set all to best case"
   // clears them.
-  for (const [id, on] of Object.entries(combat.bestCaseOverrides || {})) if (typeof on === "boolean") conditions[id] = on;
+  for (const [id, on] of Object.entries(combat.bestCaseOverrides || {})) if (typeof on === "boolean" && id !== "prebuiltSelfBuffs") conditions[id] = on;
   return conditions;
 }

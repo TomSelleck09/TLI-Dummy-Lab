@@ -339,7 +339,12 @@ export function godsBoonCycle({ maxFocus, cooldownSeconds, instantRefill = false
   // stream refills them one gain at a time, beside the cycle's 6 s gains (4 T Thea audit G7, 2026-11-23; was an instant refill, Focus held
   // at max). The same frame walk as the cycle alone, with the stream's gains added.
   if (instantRefill && Number(otherGainPerSecond) > 0) {
-    const walked = boonCycle({ F, cooldownSeconds, prebuilt, buffSeconds, perStackSeconds, durationSeconds, cycleGains, extraEverySeconds: 1 / Number(otherGainPerSecond) });
+    const walk = (seeded) => boonCycle({ F, cooldownSeconds, prebuilt: seeded, buffSeconds, perStackSeconds, durationSeconds, cycleGains, extraEverySeconds: 1 / Number(otherGainPerSecond) });
+    // The cycle's 6 s gains are a timer (Split 879174), so Focus is full at engagement whenever they run; with only the other stream (a skill use:
+    // a Spell Burst consumption) the windows start at 0 (skill-built buffs start at 0, user rule 2026-12-17) and the steady half keeps the seeded
+    // walk's figures, whose phase the opening would move (the note's 6.5).
+    const seeded = walk(prebuilt), cold = !cycleGains && prebuilt && seeded ? walk(false) : null;
+    const walked = cold ? { ...seeded, prebuilt: false, focusAt: cold.focusAt, times: cold.times, firstBoonSeconds: cold.firstBoonSeconds } : seeded;
     // The refill time: F gains at the two streams' combined rate (what the cooldown is compared with).
     if (walked) return { ...walked, eventRefill: Number(otherGainPerSecond), refillSeconds: round(F / (Number(otherGainPerSecond) + (cycleGains ? 1 / perStackSeconds : 0))) };
   }
@@ -438,7 +443,7 @@ function otherGainRate(entry) {
  * @param {object} p
  * @param {string} p.heroId
  * @param {object[]} p.modifierTexts the build's lines
- * @param {object} p.requestedConditions best-case switches (traitSkillOnCooldown, theaInsideRealm, prebuiltSelfBuffs)
+ * @param {object} p.requestedConditions best-case switches (traitSkillOnCooldown, theaInsideRealm)
  * @param {object|null} p.blessings the Blessing model's result with Thea's inputs (src/blessing-model.js calculateBlessings)
  * @param {object} p.facts { anyDamage, life ("low" | "full"), enemyCrowdControl: [names] }
  */
@@ -450,7 +455,9 @@ export function theaState({ heroId = "", modifierTexts = [], requestedConditions
   const entries = Object.fromEntries((blessings?.entries || []).map((entry) => [entry.name, entry]));
   const held = (name) => entries[name]?.stacks || 0;
   const maxOf = (name) => entries[name]?.maxStacks ?? 4;
-  const prebuilt = requestedConditions.prebuiltSelfBuffs !== false;
+  // Divine Blessing's cycle is a timer (Split 879174), so its Blessings are full at engagement (skill-built buffs start at 0 only for a skill-use
+  // gain, user rule 2026-12-17; godsBoonCycle splits a use-only stream).
+  const prebuilt = true;
   const traitPressed = requestedConditions.traitSkillOnCooldown !== false;
   const anyDamage = facts.anyDamage !== false;
   const dealsErosion = facts.dealsErosion !== false;

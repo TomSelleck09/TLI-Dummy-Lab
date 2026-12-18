@@ -62,7 +62,7 @@ export function barrierGainRate({ modifierTexts = [], guardSources = [], moving 
   for (const guard of guardSources) {
     const uses = usesPerSecondFor(guard.setupKey);
     const perSecond = Number.isFinite(uses) && uses > 0 ? uses / 5 : 0;
-    sources.push({ source: guard.source, text: guard.trigger, perSecond, active: perSecond > 0, reason: perSecond > 0 ? `${Math.round(uses * 1000) / 1000} uses/s ÷ 5` : "the supported skill's use rate is not modeled" });
+    sources.push({ source: guard.source, text: guard.trigger, perSecond, active: perSecond > 0, skillUse: true, reason: perSecond > 0 ? `${Math.round(uses * 1000) / 1000} uses/s ÷ 5` : "the supported skill's use rate is not modeled" });
   }
   for (const line of modifierTexts) {
     if (line.origin === "derived") continue;

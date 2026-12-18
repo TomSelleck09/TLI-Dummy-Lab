@@ -9,6 +9,7 @@ import { followerPathMode, followerRecipe, followerRecipeMatch, followerRecipeNu
 import { refreshTimeline } from "./blessing-layers.js";
 import { enemyBuffSet, ownCombatHeld } from "./unit-buff-set.js";
 import { MAX_RESISTANCE_DEFAULT_PERCENT } from "./game-attribute-defaults.js";
+import { roundForChip } from "./config-chips.js";
 // Your held buffs (Fervor, Hasten, Profane, Aggression) from your unit buff set (W9 step 2), else the combat pass's `buffs` (TLI_BUFF_SET=off).
 const heldBuffs = (state) => ownCombatHeld(state) ?? state?.buffs;
 
@@ -961,6 +962,21 @@ export function followerModifierTexts(state) {
 const ctxEntry = (ctx) => ctx?.cadence?.get(ctx?.skill?.name) || followerCadence({ skills: ctx?.skill ? [{ skill: ctx.skill }] : [] }).get(ctx?.skill?.name) || null;
 // A time-averaged buff's share of the time (`timeShare` on its main text): the crit models split a part-time crit term into on / off
 // states (src/crit-time-states.js; research/lucky-crit-mechanics-2026-10-27.md).
+// The Config tab's row data for a follower buff switch (display only, redesign 2026-12-17; src/config-chips.js): the Tartarus skill that
+// gives it, the follower's cast period, the buff's full value (before the time average) and its uptime.
+function followerConfig(derived, entry, skillName, selection) {
+  const periodic = derived?.periodic || null;
+  const uptime = derived?.timeShare > 0 ? derived.timeShare : periodic?.durationSeconds > 0 && periodic.periodSeconds > 0 ? Math.min(1, periodic.durationSeconds / periodic.periodSeconds) : periodic ? 1 : null;
+  let effect = derived?.text || null;
+  const lead = effect ? effect.match(/^([+-]?)(\d+(?:\.\d+)?)%/) : null;
+  if (lead) {
+    const full = periodic?.fullPercent > 0 ? periodic.fullPercent : derived.timeShare > 0 && derived.timeShare < 1 ? Number(lead[2]) / derived.timeShare : null;
+    if (full) effect = `${lead[1] || "+"}${roundForChip(full)}%${effect.slice(lead[0].length)}`;
+  }
+  const name = selection?.follower?.displayName || "Follower";
+  return { category: "derived", source: { kind: skillName ? "followerSkill" : "follower", name: skillName || name, follower: name }, ...(effect ? { effect } : {}), ...(uptime !== null ? { uptime } : {}),
+    sourceText: entry?.periodSeconds > 0 ? `${name} follower · every ${roundForChip(entry.periodSeconds)} s` : `${name} follower` };
+}
 const followerTimeShare = (derived, item) => (item?.text === derived?.text && derived?.timeShare > 0 && derived.timeShare < 1 ? { timeShare: derived.timeShare } : {});
 // The follower's ally Skill Area buffs (4.5 T Berserking, user-approved 2026-11-29; game records): Raging Warcry's buff 12030 (Split 582365, 3 s)
 // holds affix 2278685, attr 6201 mod 3 = p0 × GetEffectScale on the Attack tag 6001090 on the holder; Leap Attack's own affix 1593589 (trigger
@@ -2648,7 +2664,7 @@ export function followerLineStatus(text, kind = "skill") {
 function applyAffixEffect(result, reading, base, { selection, near, on }) {
   const { effect } = reading;
   const derived = effect.derive(reading.match, reading.ctx) || {};
-  const timed = { id: effect.id, label: effect.label, source: `${selection.follower.displayName} follower`, target: effect.target, toggle: true, enabled: on, parts: [] };
+  const timed = { id: effect.id, label: effect.label, source: `${selection.follower.displayName} follower`, target: effect.target, toggle: true, enabled: on, parts: [], config: followerConfig(derived, reading.ctx?.cadence?.get(reading.ctx?.skill?.name), reading.ctx?.skill?.name || null, selection) };
   if (derived.inactive) {
     const reason = !on ? `the "${effect.label}" best-case switch is off: left out` : derived.inactive;
     result.lines.push({ ...base, status: "Inactive", reason, toggle: effect.id, derivedText: null, active: false });
@@ -2718,14 +2734,14 @@ export function resolveFollowerEffects(selection, state = {}, { infiltrationHeld
       if (derived.inactive) {
         const reason = !on ? `the "${buff.label}" best-case switch is off: left out` : derived.inactive;
         result.lines.push({ ...base, status: "Inactive", reason, toggle: buff.id, derivedText: null, active: false });
-        result.timedEffects.push({ id: buff.id, label: buff.label, source: `${selection.follower.displayName} follower`, target: buff.target, toggle: true, enabled: on, active: false, reason, summary: derived.inactive, parts: [] });
+        result.timedEffects.push({ id: buff.id, label: buff.label, source: `${selection.follower.displayName} follower`, target: buff.target, toggle: true, enabled: on, config: followerConfig(derived, cadence.get(line.skill?.name), line.skill?.name || null, selection), active: false, reason, summary: derived.inactive, parts: [] });
         continue;
       }
       const active = on && followerBuffInside(buff, near, state);
       const reason = !on ? `the "${buff.label}" best-case switch is off: left out` : !active ? followerBuffOutsideReason(buff, state) : buff.reason;
       result.lines.push({ ...base, status: active ? "In calc" : "Inactive", reason, toggle: buff.id, derivedText: derived.text, active, summary: derived.summary });
       result.buffs.push({ id: buff.id, label: buff.label, source: line.source, active, on, text: derived.text, summary: derived.summary, reason });
-      result.timedEffects.push({ id: buff.id, label: buff.label, source: `${selection.follower.displayName} follower`, target: buff.target, toggle: true, enabled: on, active, reason, summary: derived.summary, parts: [] });
+      result.timedEffects.push({ id: buff.id, label: buff.label, source: `${selection.follower.displayName} follower`, target: buff.target, toggle: true, enabled: on, config: followerConfig(derived, cadence.get(line.skill?.name), line.skill?.name || null, selection), active, reason, summary: derived.summary, parts: [] });
       if (active) result.derived.push({ text: derived.text, source: `${line.source}: ${buff.label}`, origin: derived.origin, multiplier: 1, derivedFrom: line.text, lineEffect: { conditional: true, key: "follower", conditionText: reason, provisional: true, ...followerTimeShare(derived, derived) } });
       // The same buff on your Minions where the record also writes on the follower's allies (Periodic Burst, G6 2026-11-30).
       if (active) for (const item of derived.texts || []) result.derived.push({ text: item.text, source: `${line.source}: ${buff.label}`, origin: item.origin || derived.origin, multiplier: 1, derivedFrom: line.text, lineEffect: { conditional: true, key: "follower", conditionText: reason, provisional: true, ...followerTimeShare(derived, item) } });
@@ -2744,7 +2760,7 @@ export function resolveFollowerEffects(selection, state = {}, { infiltrationHeld
         const reason = !on ? `the "${buff.label}" best-case switch is off: left out` : derived.inactive;
         result.lines.push({ text: line.text, source: line.source, skill: line.skill?.name || null, status: "Inactive", reason, toggle: buff.id, derivedText: null, active: false });
         result.buffs.push({ id: buff.id, label: buff.label, source: line.source, active: false, on, text: null, summary: derived.inactive, reason });
-        result.timedEffects.push({ id: buff.id, label: buff.label, source: `${selection.follower.displayName} follower`, target: buff.target, toggle: true, enabled: on, active: false, reason, summary: derived.inactive, parts: [] });
+        result.timedEffects.push({ id: buff.id, label: buff.label, source: `${selection.follower.displayName} follower`, target: buff.target, toggle: true, enabled: on, config: followerConfig(derived, cadence.get(line.skill?.name), line.skill?.name || null, selection), active: false, reason, summary: derived.inactive, parts: [] });
         continue;
       }
       const active = on && followerBuffInside(buff, near, state);
@@ -2760,7 +2776,7 @@ export function resolveFollowerEffects(selection, state = {}, { infiltrationHeld
       result.buffs.push({ id: buff.id, label: buff.label, source: line.source, active, on, text: shown, summary: derived.summary, reason });
       if (active && derived.illWill) result.illWill = { ...derived.illWill, source: line.source };
       // Listed in the Config tab's best-case assumptions as "<label> (<follower> follower)" (src/planner.js bestCaseAssumptions).
-      result.timedEffects.push({ id: buff.id, label: buff.label, source: `${selection.follower.displayName} follower`, target: buff.target, toggle: true, enabled: on, active, reason, summary: derived.summary, parts: active ? derived.parts || periodicPartsOf(derived, `${line.source}: ${buff.label}`) : [] });
+      result.timedEffects.push({ id: buff.id, label: buff.label, source: `${selection.follower.displayName} follower`, target: buff.target, toggle: true, enabled: on, config: followerConfig(derived, cadence.get(line.skill?.name), line.skill?.name || null, selection), active, reason, summary: derived.summary, parts: active ? derived.parts || periodicPartsOf(derived, `${line.source}: ${buff.label}`) : [] });
       if (active) for (const item of texts) result.derived.push({ text: item.text, source: `${line.source}: ${buff.label}`, origin: item.origin, multiplier: 1, derivedFrom: line.text, lineEffect: { conditional: true, key: "follower", conditionText: reason, provisional: true, ...followerTimeShare(derived, item) }, ...(derived.reapWindow && item.text === derived.text ? { followerReapWindow: derived.reapWindow } : {}), ...(derived.infiltration && item.text === derived.text ? { followerInfiltration: derived.infiltration } : {}) });
       continue;
     }

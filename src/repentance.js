@@ -13,6 +13,7 @@
 // being hit, …) holds the cap, as it holds its Blessing at the max (src/blessing-model.js). With a gain that needs no target it is built before engaging;
 // gained only from the dummy it starts at 0 (user decision 2026-11-02, the Blessings' rule). Pure module.
 import { mergedRefreshStats, refreshLayerStats } from "./blessing-layers.js";
+import { anyGainStartsFull } from "./gain-start.js";
 
 export const REPENTANCE = Object.freeze({ buff: 11210, affix: 319376192, cap: 4, seconds: 8, damagePerStack: 4, tags: [5200058] });
 export const REPENTANCE_SOURCE = "Repentance (game buff 11210)";
@@ -30,10 +31,9 @@ export const repentanceFactor = (stacks) => (1 + REPENTANCE.damagePerStack / 100
  * @param {string[]} p.texts the build's lines
  * @param {object[]} p.gains blessingGainEvents: { source, text, blessing, ratePerSecond (null: no rate here), chance (1: evenly spaced), needsDummy, how }
  * @param {number|null} p.firstSeconds your first damage event on the dummy
- * @param {boolean} p.prebuilt own buffs built before engaging
  * @returns {null|object} { cap, stacks, factorPercent, shares, fromZero, ratePerSecond, firstSeconds, reason }
  */
-export function resolveRepentance({ texts = [], gains = [], firstSeconds = null, prebuilt = true } = {}) {
+export function resolveRepentance({ texts = [], gains = [], firstSeconds = null } = {}) {
   const read = (pattern) => texts.map((text) => String(text).match(pattern)).filter(Boolean).map((match) => Number(match[1]));
   const perGain = read(REPENTANCE_PATTERNS.gain).reduce((sum, value) => sum + value, 0);
   if (!(perGain > 0)) return null;
@@ -49,7 +49,8 @@ export function resolveRepentance({ texts = [], gains = [], firstSeconds = null,
     const held = stats();
     return { mean: held.mean, shares: held.shares, factor: stats(repentanceFactor).mean };
   })();
-  const fromZero = gains.every((gain) => gain.needsDummy) || !prebuilt;
+  // From 0 unless a Blessing gain needs no skill use and no dummy event (a timer, moving, …): skill-built buffs start at 0 (user rule 2026-12-17).
+  const fromZero = !anyGainStartsFull(gains);
   // The opening's rate: the gains with one (a gain without adds to it, so the build-up reads late by at most that).
   const rate = unrated.length === gains.length ? null : gains.reduce((sum, gain) => sum + (gain.ratePerSecond ?? 0) * (gain.chance ?? 1), 0);
   const list = gains.map((gain) => `${gain.blessing}: ${gain.how}`).join("; ");

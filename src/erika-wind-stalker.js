@@ -41,8 +41,9 @@
 // - Standing still with no Stalker gain at Max Multistrike Count: Stalker only from own buffs built before engaging (4 s),
 //   then none.
 // - Windows (5 s / 20 s, recount): Stalker gains at each Max Multistrike Count event from t = 0 (every multistriking hit's
-//   events merged, the k-th of a hit at k ÷ its event rate); own buffs built before engaging (prebuiltSelfBuffs) start full,
-//   Hunting Instinct included; otherwise Interest starts at the first hit.
+//   events merged, the k-th of a hit at k ÷ its event rate): Stalker needs those attacks (a skill use) and Interest the damage on the
+//   dummy, so both start at 0 at engagement (skill-built buffs start at 0, user rule 2026-12-17; Hunting Instinct's Interest is a dummy
+//   gain, the 2026-11-02 rule, user answer 2026-12-18); moving holds Stalker full.
 //
 // User-confirmed 2026-10-14 (Cat's Night Safari): "the 5 Interest stacks are not used up when Hunting Instinct starts; they
 // are simply locked." So when Hunting Instinct ends after 30 s the stacks are still 5 and it restarts at once: one continuous
@@ -130,11 +131,10 @@ export function catsNightSafariMemory(hero = {}) {
  * @param {object[]} p.modifierTexts
  * @param {object} p.hero planner state.hero
  * @param {boolean} p.moving the Movement group's choice
- * @param {boolean} p.prebuiltSelfBuffs
  * @param {boolean} p.multistrikes an active Attack skill (not Mobility, Channeled or Sentry) has Multistrike chance
  * @param {number} p.skillEffectDurationPercent Stalker's buff carries the Skill Effect Duration tag
  */
-export function windStalkerState({ heroId, modifierTexts = [], hero = {}, moving = false, prebuiltSelfBuffs = true, multistrikes = false, movementSpeedPercent = 0, skillEffectDurationPercent = 0 } = {}) {
+export function windStalkerState({ heroId, modifierTexts = [], hero = {}, moving = false, multistrikes = false, movementSpeedPercent = 0, skillEffectDurationPercent = 0 } = {}) {
   if (heroId !== WIND_STALKER) return null;
   const lines = readWindStalkerLines(modifierTexts);
   const memory = catsNightSafariMemory(hero);
@@ -148,7 +148,7 @@ export function windStalkerState({ heroId, modifierTexts = [], hero = {}, moving
   const { interest, catDive } = movementReaders(lines, movementSpeedPercent);
   const moonMark = lines.moonMark ? { meters: Number(lines.moonMark.match[1]), effectPercent: lines.moonMark.match[2] != null ? Number(lines.moonMark.match[2]) : 0, active: sustained, source: lines.moonMark.source, text: lines.moonMark.text } : null;
   return {
-    active: true, heroId, lines, moving: Boolean(moving), prebuiltSelfBuffs: prebuiltSelfBuffs !== false, multistrikes: Boolean(multistrikes),
+    active: true, heroId, lines, moving: Boolean(moving), multistrikes: Boolean(multistrikes),
     stalker: { gainsFromMovement: Boolean(lines.movementGain), maxCountGain, maxStackBonus, initial, sustained, perStackPercent: STALKER.perStackAdditionalPercent, initialMaxStacks: STALKER.initialMaxStacks, durationSeconds: STALKER.durationSeconds * Math.max(0, 1 + (Number(skillEffectDurationPercent) || 0) / 100) },
     movementSpeedPercent: Number(movementSpeedPercent) || 0, interest, catDive, moonMark,
     scratch,
@@ -204,7 +204,8 @@ export function resolveWindStalker({ state, hits = [] } = {}) {
   const gainPerSecond = base.maxCountGain * eventsPerSecond;
   const fromMovement = base.gainsFromMovement && state.moving;
   const held = fromMovement ? maxStacks : gainPerSecond > 0 ? Math.floor(refreshLayerStats([{ intervalSeconds: 1 / eventsPerSecond, stacks: base.maxCountGain }], base.durationSeconds, maxStacks).mean + EPS) : 0;
-  const prebuilt = state.prebuiltSelfBuffs;
+  // Skill-built and dummy-gained, so never pre-built (user rule 2026-12-17; was own buffs built before engaging, prebuiltSelfBuffs).
+  const prebuilt = false;
   const prebuiltStacks = prebuilt && (base.gainsFromMovement || base.maxCountGain > 0) ? maxStacks : 0;
   const initialBonus = (stacks) => base.initial ? Math.floor(stacks / base.initial.per + EPS) * base.initial.count : 0;
   // Cat's Scratch: held while Max Multistrike Count events come at least every 4 s (its duration).
@@ -260,7 +261,7 @@ export function resolveWindStalker({ state, hits = [] } = {}) {
 
   const assumptions = [];
   assumptions.push({ id: "windStalker:stalker", value: held, text: held > 0
-    ? `Erika (Wind Stalker): ${held} Stalker stack${held === 1 ? "" : "s"} held (max ${maxStacks}${base.maxStackBonus && events ? `: 3 + Cat's Vision's +${base.maxStackBonus}` : ""}) — ${fromMovement ? "moving (Movement group): gained from movement" : `${round(gainPerSecond)} gains/s from Max Multistrike Count events (Cat's Punches), each renewing every stack for ${base.durationSeconds} s`}; +${STALKER.perStackAdditionalPercent}% additional damage per stack on every strike of a Multistrike sequence that rolls an extra attack, the first included (user decision 2026-12-07)${base.initial ? `; +${initialBonus(held)} initial Multistrike Count (Cat's Punches)` : ""}. ${prebuilt ? "Own buffs built before engaging: full from t = 0." : stalkerEvents.length ? `Cold start: 1 stack per Max Multistrike Count event, full at ${round(stalkerEvents[stalkerEvents.length - 1])} s.` : ""} Provisional (keyword; sequence reading in src/skill-hit-model.js).`
+    ? `Erika (Wind Stalker): ${held} Stalker stack${held === 1 ? "" : "s"} held (max ${maxStacks}${base.maxStackBonus && events ? `: 3 + Cat's Vision's +${base.maxStackBonus}` : ""}) — ${fromMovement ? "moving (Movement group): gained from movement" : `${round(gainPerSecond)} gains/s from Max Multistrike Count events (Cat's Punches), each renewing every stack for ${base.durationSeconds} s`}; +${STALKER.perStackAdditionalPercent}% additional damage per stack on every strike of a Multistrike sequence that rolls an extra attack, the first included (user decision 2026-12-07)${base.initial ? `; +${initialBonus(held)} initial Multistrike Count (Cat's Punches)` : ""}. ${prebuilt ? "Own buffs built before engaging: full from t = 0." : stalkerEvents.length ? `From 0 at engagement (a skill use each): 1 stack per Max Multistrike Count event, full at ${round(stalkerEvents[stalkerEvents.length - 1])} s.` : ""} Provisional (keyword; sequence reading in src/skill-hit-model.js).`
     : `Erika (Wind Stalker): no Stalker on the dummy — ${!events ? "no Attack skill Multistrikes" : base.maxCountGain > 0 ? "no Stalker gain" : "standing still and no Stalker gain at Max Multistrike Count (Cat's Punches)"}${prebuiltStacks > 0 ? `; own buffs built before engaging hold ${prebuiltStacks} for the first ${base.durationSeconds} s` : ""}.` });
   if (hi) assumptions.push({ id: "windStalker:huntingInstinct", value: round(hi.uptime), text: `Hunting Instinct (${HUNTING_INSTINCT.revivedAffix} on ${hi.memory}; the dummy is an Elite): 1 Interest per 1 s of damage, 5 → Hunting Instinct for 30 s; the 5 Interest are locked, not used up, so it restarts as soon as it ends (uptime 100% after the first activation; user-confirmed 2026-10-14). ${prebuilt ? "Own buffs built before engaging: up from t = 0." : `First up at ${round(hi.firstActiveSeconds)} s (Interest from the first hit at ${round(firstHitSeconds)} s).`}` });
   if (state.catDive) assumptions.push({ id: "windStalker:catDive", value: round(diveChance), text: `Cat Dive (provisional): ${round(diveChance)}% chance per strike of a Multistrike sequence that rolls an extra attack (${state.catDive.perPercent}% × ${round(state.catDive.movementSpeedPercent)}% Movement Speed, held in full because movement is constant; capped at 100%) to deal the Max Multistrike Count attack's damage increment instead of its own; the first strike rolls too (SS14 client, user decision 2026-12-07) and a dive is not a Max Multistrike Count event (reading user-confirmed 2026-10-14).${events ? "" : " No Attack skill Multistrikes, so it changes nothing."}` });

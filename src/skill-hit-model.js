@@ -732,7 +732,7 @@ export function movementFocusProfile(profile, moveSpeed) {
   return { ...profile, focus: { ...profile.focus, pointsPerSecond }, useModel: { ...profile.useModel, usesPerSecond, firstUseSeconds: pointsPerSecond > 0 ? perUse / pointsPerSecond : Infinity, note } };
 }
 
-export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = null, prebuiltSelfBuffs = true, luckyDamageRolls = 1, luckyState = null, deterioration = null, setup, profile, modifierTexts = [], castSpeed = { factor: 1, sources: [] }, attackSpeed = null, weapon = null, crit = {}, auraEntries = [], aim = null, intelligenceAdditionalPercent = 0, intelligenceSource = null, mainStatPoints = null, target = {}, targetCursed = false, targetCurseCount = 0, enemyAilments = null, extraTaken = [], windows = [5, 20], nearTarget = true, multistrikeEffects = null, extraCritOnly = [], movedRecently = true, multistrikeEventsPerSecond = null, heroEffects = null, triggeredSkillAdditional = [], tangleSkill = false, extraTriggeredUses = null, takenConversion = null, frameSnap = false, damageToLife = null, burstChargeTrigger = null, recipeState = null, boardSkillNames = null, movementSpeedPercent = 0, moveSpeed = null, projectileQuantityFixed = false, tagSpeedLines = [], attributePool = null, measuredDealtTypes = null, spellTagOnAttack = false, rotation = null, projectileHits = null, isMainSkill = null, spellBurstUseStreams = null, deteriorationShared = null, attackSpeedToChargePool = null, steepStrikeTrigger = null, steepTriggerOtherCasts = null, comboShared = null, demolisherChargeGains = null, demolisherEvents = null, demolisherWalk = false, standingStill = null, lineIntake = null, statPool = null, statReader = null, speedPool = null, blurHeldShare = null } = {}) {
+export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = null, luckyDamageRolls = 1, luckyState = null, deterioration = null, setup, profile, modifierTexts = [], castSpeed = { factor: 1, sources: [] }, attackSpeed = null, weapon = null, crit = {}, auraEntries = [], aim = null, intelligenceAdditionalPercent = 0, intelligenceSource = null, mainStatPoints = null, target = {}, targetCursed = false, targetCurseCount = 0, enemyAilments = null, extraTaken = [], windows = [5, 20], nearTarget = true, multistrikeEffects = null, extraCritOnly = [], movedRecently = true, multistrikeEventsPerSecond = null, heroEffects = null, triggeredSkillAdditional = [], tangleSkill = false, extraTriggeredUses = null, takenConversion = null, frameSnap = false, damageToLife = null, burstChargeTrigger = null, recipeState = null, boardSkillNames = null, movementSpeedPercent = 0, moveSpeed = null, projectileQuantityFixed = false, tagSpeedLines = [], attributePool = null, measuredDealtTypes = null, spellTagOnAttack = false, rotation = null, projectileHits = null, isMainSkill = null, spellBurstUseStreams = null, deteriorationShared = null, attackSpeedToChargePool = null, steepStrikeTrigger = null, steepTriggerOtherCasts = null, comboShared = null, demolisherChargeGains = null, demolisherEvents = null, demolisherWalk = false, standingStill = null, lineIntake = null, statPool = null, statReader = null, speedPool = null, blurHeldShare = null } = {}) {
   // A Focus skill that gains its Focus Pts per metre moved (Thunder Focus) at the player's movement speed (user decision 2026-11-10).
   profile = movementFocusProfile(profile, moveSpeed);
   // The Main Skill is the planner's Main Skill (isMainSkill, from src/planner.js resolvedMain; 2026-11-15): every active-slot skill of a
@@ -1804,7 +1804,7 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
   const demolisherGainStreams = demolisherEventGains.map((gain) => ({ gateFrames: Math.round(gain.gateSeconds * 30), intervals: gain.streams.filter((stream) => stream.usesPerSecond > 0).map((stream) => 30 / stream.usesPerSecond) }));
   const demolisherLinger = collapseLinger ? { lifeFrames: Math.ceil(collapseLinger.lingerSeconds * 30 - 1e-6), joinFrames: COLLAPSE_JOIN_FRAMES } : null;
   // What the joint walk of the build's Demolisher Charges reads of this skill (src/demolisher-events.js), where an Activation Medium: Demolisher listens.
-  const demolisherWalkSkill = profile.demolisher && intervalSeconds > 0 && ownUsesPerSecond > 0 && !demolisherInstant ? { key: setup?.setupKey, baseSeconds: profile.demolisher.everySeconds, staticPercent: demolisherStaticPercent, streams: demolisherStreams, gains: demolisherGainStreams, linger: demolisherLinger, opensCharged: prebuiltSelfBuffs } : null;
+  const demolisherWalkSkill = profile.demolisher && intervalSeconds > 0 && ownUsesPerSecond > 0 && !demolisherInstant ? { key: setup?.setupKey, baseSeconds: profile.demolisher.everySeconds, staticPercent: demolisherStaticPercent, streams: demolisherStreams, gains: demolisherGainStreams, linger: demolisherLinger, opensCharged: true } : null;
   // A Restoration Speed buff this very charge casts (Raging Warcry on Activation Medium: Demolisher; Thea Groundshaker audit F6, 2026-12-13): the share, the
   // charges a second and the lingering entities from the walk of both.
   const demolisherOnEvents = demolisherWalkSkill && demolisherEvents?.skills?.length && demolisherTimed.some((line) => line.event) ? (() => {
@@ -1838,10 +1838,12 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
   // "activation-medium-first-trigger". Before 2026-10-22 every trigger read one trigger interval in.
   // Bard Song: the first bubble lands one channel interval in with own buffs pre-built (the song one stack short of max at engagement,
   // best case), a whole bubble in on a cold start.
-  // A rate model built from an own resource (a Focus skill's points, `readyWhenPrebuilt`) is ready at 0 s with own buffs built
-  // before engaging (prebuiltSelfBuffs, default on; user decision 2026-10-22); off, its first use waits for the points to fill.
+  // A rate model built from an own resource (a Focus skill's points, `readyWhenPrebuilt`) is ready at 0 s when the points need no skill use and
+  // no dummy event (Corrosion Focus's timer, Thunder Focus's metres moved: user decision 2026-10-22, kept by the skill-built rule of 2026-12-17);
+  // points gained only from the dummy (`pointsFromDummy`: Acuteness Focus's Melee hits, Ice Focus's hits on a Frostbitten enemy) start at 0, so
+  // its first use waits for them (the 2026-11-02 rule).
   // A triggered Combo skill's first whole cycle ends at its last step's trigger (its steps: cycleSteps below).
-  const firstUseSeconds = bombs ? bombs.firstSeconds : triggered ? (triggerLine?.startsReady ? 0 : triggerInterval) + (cycleTriggerSteps ? (cycleTriggerSteps - 1) * triggerStepSeconds : 0) : rateModel ? (rateModel.readyWhenPrebuilt && prebuiltSelfBuffs ? 0 : rateModel.firstUseSeconds ?? intervalSeconds) : release ? intervalSeconds : bardSong ? (bardSpec.prebuilt ? bardSong.channelIntervalSeconds : bardSongUseTime) : useTime != null ? useTime : null;
+  const firstUseSeconds = bombs ? bombs.firstSeconds : triggered ? (triggerLine?.startsReady ? 0 : triggerInterval) + (cycleTriggerSteps ? (cycleTriggerSteps - 1) * triggerStepSeconds : 0) : rateModel ? (rateModel.readyWhenPrebuilt && !rateModel.pointsFromDummy ? 0 : rateModel.firstUseSeconds ?? intervalSeconds) : release ? intervalSeconds : bardSong ? (bardSpec.prebuilt ? bardSong.channelIntervalSeconds : bardSongUseTime) : useTime != null ? useTime : null;
   if (terra) notes.push(`${profile.name}: ${terra.note}`);
   if (heldProjectileSeconds) notes.push(`${profile.name}: ${profile.heldProjectile.note}`);
   if (profile.demolisher) notes.push(`${profile.name}: a Demolisher Charge takes ${round(demolisherReadySeconds ?? demolisherEvery)} s from the use that spends the last one; ${round(demolisherShare * 100)}% of ${release ? "release cycles" : "uses"} (${round(ownUsesPerSecond)} per second, whatever casts them) consume one.`);
@@ -3470,11 +3472,11 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
   // a triggered skill's first use waits for its first trigger, above). Whole uses: one at firstUseSeconds, then one every
   // 1 / usesPerSecond (without a first-use time, the first one interval in). Before 2026-10-21 the windows counted
   // floor(seconds × rate), the first use one whole interval in: Erika's Frost Shield (6 s cooldown) read 0 in the 5 s window
-  // while the recount had it in. A rate-model, Terra or channel skill runs at its continuous rate. With own buffs built before
-  // engaging (prebuiltSelfBuffs, default on: Focus points, channel stacks and Terra Charge full) its windows read the steady rate
-  // and the recount starts it ready (a Focus skill at 0 s, a Terra or channel skill at its use time); with them off, both wait
-  // for its first use (user decision 2026-10-22). A rate model that is a trigger (a gear / pact triggered skill, Rehan's Burst)
-  // waits for its first trigger either way.
+  // while the recount had it in. A rate-model, Terra or channel skill runs at its continuous rate. Terra Charge and Focus points from a
+  // timer or movement need no skill use, so a Terra skill's and such a Focus skill's windows read the steady rate and the recount starts
+  // it ready (a Focus skill at 0 s, a Terra at its use time; user decision 2026-10-22); a channel's stacks and Focus points from the dummy
+  // build from 0, so those windows wait for the first use (skill-built buffs start at 0, user rule 2026-12-17). A rate model that is a
+  // trigger (a gear / pact triggered skill, Rehan's Burst) waits for its first trigger either way.
   // An outside trigger with its own first use (Dual Kismet: Hunter's Hand, src/main-skill-retriggers.js: 0.5 s after the first
   // Attack Horizontal Projectile use) counts its whole uses on its own schedule; the rest of the rate keeps the skill's first use.
   // Banishment's Steep Strike trigger (steepRetrigger) runs on the skill's own schedule one Wait (0.2 s) later.
@@ -3487,7 +3489,9 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     const first = Number.isFinite(firstUseSeconds) && firstUseSeconds >= 0 ? firstUseSeconds : 1 / restRate;
     return scheduleUses(seconds, first, restRate) + separateTriggers.reduce((total, item) => total + scheduleUses(seconds, item.firstUseSeconds, item.usesPerSecond), 0);
   };
-  const steadyWindow = (terra || channel || rateModel?.readyWhenPrebuilt) && prebuiltSelfBuffs;
+  // A channel's stacks need its uses (skill-built buffs start at 0, user rule 2026-12-17): its windows wait for its first use. Terra Charge
+  // restores over time, so a Terra skill keeps the steady rate.
+  const steadyWindow = terra || (rateModel?.readyWhenPrebuilt && !rateModel.pointsFromDummy);
   const continuousWindowDps = (seconds) => steadyWindow ? dps : dps * Math.max(0, seconds - (Number.isFinite(firstUseSeconds) && firstUseSeconds >= 0 ? firstUseSeconds : 0)) / seconds;
   const windowDps = (seconds) => !(usesPerSecond > 0) ? 0 : bombs && Number.isFinite(bombs.firstSeconds) ? (seconds + 1e-9 < bombs.firstSeconds ? 0 : perUse * (Math.floor((seconds - bombs.firstSeconds) * usesPerSecond + 1e-9) + 1) / seconds) : terra || channel || rateModel ? continuousWindowDps(seconds) : cycleSteps ? cycleWindowDamage(seconds) / seconds : perUse * windowUses(seconds) / seconds;
   // The primary part: the first own part that deals damage (2026-11-05: a part a Trinity pick or "-100% Gear Physical Damage" leaves at 0,

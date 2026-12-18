@@ -25,14 +25,15 @@
 //   (that each repeat runs the release step is inferred); a repeat of a triggered use raises nothing.
 // - triggered (Activation Medium, item, hero and outside triggers, the Main Spell repeat): 1000069 and 1000060, never 1000074.
 // A channel (a held channel, Scorching Beam, a channelled DoT-only skill such as Wilting Beam): each loop step that pays its cost raises 1000074
-// (proven), and the instance's 1000069 (and 1000060 when triggered) comes once, at its creation: before engagement with prebuiltSelfBuffs (the
-// channel's stacks are held at engagement), else at its first use on the loop; a triggered channel's loop steps raise nothing.
+// (proven), and the instance's 1000069 (and 1000060 when triggered) comes once, at its creation: at its first use on the loop (the channel is not
+// running at engagement: skill-built buffs start at 0, user rule 2026-12-17); a triggered channel's loop steps raise nothing.
 // A Tangle skill's casts (planner.tangles: the Clockwork Core's, a Banishment: Tangle skill's) go through the trigger routine with the tag 6400008
 // (proven): every use not cast by Spell Burst is a triggered use (the planner's ccEvents reading, "Tangle casts included"), carrying 6400008 and, read
 // so, the Tangle tag 6000089 (inferred: the tag "when Tangle casts a skill", record 1073837, reads). A DoT-only skill's cast is triggered when the
 // planner triggers it (Activation Medium: Terra, Wind Rhythm on a Terra, a DoT trigger), else yours. The listeners: a Blessing gained on a use (rows on buffs 320 / 340 / 380: Erika's
 // "Focus Blessing when using a Non-Main Skill", "Agility Blessing when using Mobility Skills", "Focus Blessing when Tangle casts a skill"): a gain
-// that needs no target, so the Blessing stays pre-built at engagement (prebuiltSelfBuffs) and the loop's uses now renew it; crowd control a row
+// on a skill use, so the Blessing starts at 0 at engagement and the loop's uses build it (skill-built buffs start at 0, user rule 2026-12-17; a
+// timer gain beside it starts it full, src/tick-layers.js); crowd control a row
 // holds on a triggered use or a cast (Weaken 279824224); Willpower's stacks (record 905178944: 1000074 on the supported skill, while standing still,
 // up to the stone's cap, held while standing still), pre-built at engagement, else built from your own uses of that skill; and the "if you have used
 // a <tag> Skill recently" windows (node 306, 4 s, refreshed on each fitting use of yours), held at engagement when pre-built.
@@ -396,9 +397,9 @@ export function compileTriggerBus(planner, { mode = undefined, blessingSeconds =
   // Use events (step 3b; header): one per use of yours on the loop, split by the planner's sources, each source raising the use ids the client
   // raises for it (USE_SOURCE_TRIGGERS).
   const useIds = USE_TRIGGERS.filter((id) => ids.has(id));
-  // Own buffs built before engaging (prebuiltSelfBuffs): a channel's instance was created before engagement, Willpower and the "used recently"
-  // windows are held at engagement.
-  const prebuilt = planner?.conditions?.prebuiltSelfBuffs !== false;
+  // Skill-built buffs start at 0 (user rule 2026-12-17; src/gain-start.js): a channel's instance is created on the loop at its first use, and
+  // Willpower and the "used recently" windows (a skill use each) start at 0 at engagement and build from the loop's uses.
+  const prebuilt = false;
   const modeledHits = new Map((planner?.skillHits || []).filter((hit) => hit?.modeled && !hit.inactiveReason).map((hit) => [hit.key, hit]));
   const tangleKeys = new Set((planner?.tangles?.setups || []).map((item) => item.setupKey));
   // A DoT-only skill the planner triggers (src/planner.js: Wind Rhythm on a Terra, a DoT trigger, Activation Medium: Terra on the Main Skill).
@@ -423,8 +424,8 @@ export function compileTriggerBus(planner, { mode = undefined, blessingSeconds =
     const triggers = useIds.filter((id) => variantsByTrigger[id]);
     return { kind: "use", trigger: triggers[0] ?? null, triggers, holder: "you", setupKey, skill, tags, variants, variantsByTrigger, hitsPerUnit: 1, critChecksPerUnit: 1, critShare: 0, triggeredShare: variants.filter((variant) => variant.source === "triggered").reduce((sum, variant) => sum + variant.share, 0) };
   };
-  // A channel's uses are its paid loop steps (release: 1000074); its instance's creation is one event of its own, raised on the loop only when the
-  // channel was not running at engagement (prebuiltSelfBuffs off). Else a use is a creation and its release.
+  // A channel's uses are its paid loop steps (release: 1000074); its instance's creation is one event of its own, raised on the loop at its first
+  // use (the channel is not running at engagement: skill-built buffs start at 0). Else a use is a creation and its release.
   const useEventsOf = (setup, setupKey, skill, profileTags, shares, options = {}, channel = false) => {
     if (!channel) { const event = makeUseEvent(setup, setupKey, skill, profileTags, shares, options); return event ? { event, creation: null } : null; }
     const event = makeUseEvent(setup, setupKey, skill, profileTags, shares, { ...options, phases: ["release"] });
@@ -753,9 +754,8 @@ export function compileTriggerBus(planner, { mode = undefined, blessingSeconds =
 
   // 7. Willpower (step 3b; record 905178944: on 1000074 of the supported skill ("this skill"), while standing still, one stack of buff 16240 up to
   // P1, held for good while standing still). The planner holds the stone's cap while standing still (src/support-effects.js resolveCondition, its
-  // clause active) and reads nothing when the skill's uses are all triggered. On the loop: an own buff whose gain needs no target, so full at
-  // engagement with prebuiltSelfBuffs (the planner's value on every tick); off, from 0, one stack per 1000074 of that skill (presses, Spell Burst's
-  // automatic casts, the Multistrike repeats of your uses, a channel's paid loop steps; never a triggered use). Its reader: the clause's ledger line
+  // clause active) and reads nothing when the skill's uses are all triggered. On the loop: a gain on a skill use, so from 0 at engagement
+  // (skill-built buffs start at 0, user rule 2026-12-17), one stack per 1000074 of that skill (presses, Spell Burst's automatic casts, the Multistrike repeats of your uses, a channel's paid loop steps; never a triggered use). Its reader: the clause's ledger line
   // on that skill's hits, ((1 + X%)^stacks − 1).
   const willpower = [];
   if (all && ids.has(MANUAL_USE_TRIGGER)) for (const [setupKey, effects] of Object.entries(planner?.supportEffects || {})) {
@@ -827,7 +827,7 @@ export function compileTriggerBus(planner, { mode = undefined, blessingSeconds =
 
   // 8. "if you have used a <tag> Skill recently" (step 3b; records 437971, 556993 and kin: node 306 mode 2 on 1000074 with the tag, a 4 s buff
   // refreshed by each use of yours that carries it). The planner holds the line while a skill you use yourself has the tag (src/line-conditions.js
-  // usedSkillTag). On the loop: the window, held at engagement with prebuiltSelfBuffs (a use needs no target), refreshed by each fitting use, and its
+  // usedSkillTag). On the loop: the window, opened by the first fitting use (a skill use: skill-built buffs start at 0), refreshed by each, and its
   // derived damage lines on the hits read the share of the tick it is held. Penetration and Regain bodies keep the planner's reading.
   const recentWindows = [];
   if (all && ids.has(MANUAL_USE_TRIGGER)) for (const entry of (planner?.lineEffects?.lines || []).filter((item) => item.condition === "usedSkillTag" && item.status === "In calc" && item.active !== false)) {
@@ -1361,7 +1361,7 @@ export function createTriggerBusRuntime(compiled, { buffExpiryFrame, fixedInterv
   const useTally = { uses: 0, creations: 0, byTrigger: Object.fromEntries(USE_TRIGGERS.filter((id) => compiled.ids?.has?.(id)).map((id) => [id, 0])), bySetup: {} };
   // The channels whose instance was created on the loop (their creation raised once).
   const created = new Set();
-  // Willpower's stacks (kind "selfStacks"): full at engagement with prebuiltSelfBuffs, else from 0; no expiry while standing still.
+  // Willpower's stacks (kind "selfStacks"): from 0 at engagement (a skill use each); no expiry while standing still.
   // A granted listener (section 12, the follower's Fervor) starts with nothing granted: branches added by `grant`, the stacks their weighted sum.
   const selfStacks = new Map(compiled.listeners.filter((listener) => listener.kind === "selfStacks").map((listener) => [listener.key, listener.granted ? { listener, stacks: 0, gains: 0, stackTicks: 0, branches: [], ungranted: 1 } : { listener, stacks: Math.min(listener.cap, Math.max(0, listener.startStacks ?? 0)), gains: 0, stackTicks: 0 }]));
   const branchStacks = (state) => state.branches.reduce((sum, branch) => sum + branch.weight * branch.stacks, 0);
@@ -1408,7 +1408,7 @@ export function createTriggerBusRuntime(compiled, { buffExpiryFrame, fixedInterv
     return clamp01(1 - miss);
   };
   const shareOf = (name) => shareIn(enemy, name);
-  // A window of yours held at engagement (step 3b, `initialHeld`: a "used recently" window with prebuiltSelfBuffs): one certain entry from frame 0.
+  // A window of yours held at engagement (step 3b, `initialHeld`; no reader since the skill-built rule of 2026-12-17): one certain entry from frame 0.
   for (const listener of compiled.listeners.filter((item) => item.kind === "selfBuff" && item.initialHeld)) {
     const queue = queueOf(listener), state = mapOf(listener).get(listener.name);
     queue.entries.push({ expiryFrame: buffExpiryFrame(0, listener.seconds), log: 0, certain: 1 });

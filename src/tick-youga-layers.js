@@ -9,7 +9,7 @@
 import {
   GENERAL_LAYERS, RECENT_SECONDS, SPELL_AGGRESSION_SECONDS, TICKS_PER_SECOND, aimLayer, ailmentTypeLayer, blessingLayer, curseLayer, finishTarget,
   followerProgram, frailLayer, frostbiteLayer, generalHeldLayers, markLayer, numbedLayer, paralysisLayer, penetrationLayer, periodicBurstLayer,
-  prepareEvery, repentanceLayer, seedWindow, spellAggressionLayer, swiftBoltLayer, tidewellLayer, timedLayer, triggerBusLayer
+  prepareEvery, repentanceLayer, spellAggressionLayer, swiftBoltLayer, tidewellLayer, timedLayer, triggerBusLayer
 } from "./tick-layers.js";
 
 // Forking Thunder's spear (SS14 Split 957208, shot struct 930564): 3000 units/s (forks 2600), bModifySpeedByShotSpeedAttribute on, no speed
@@ -65,13 +65,12 @@ function coreSummon(ctx) {
   const { hit } = ctx.core;
   const nightFeather = ctx.isLive("tangleStacks") ? [{ kind: "buff", buff: "nightFeather", seconds: Infinity }] : [];
   const core = [{ kind: "buff", buff: "coreActive", seconds: Infinity }, ...nightFeather];
-  // Own buffs built before engaging (user rule 2026-10-09, prebuiltSelfBuffs): the Core was summoned before the fight and is up at engagement,
-  // its Tangles charged at t = 0 (SS14 client: they fire on their first tick) (chunk 15 session 2: the summon cast ran cold against that rule,
-  // ×0.904 on the 5 s window). Off: no Core until a cast of the supported skill makes one (R1: research/youga-recall-mechanics-2026-10-18.md);
-  // it stays up after that (the player recasts within the 8 s, best case). The Tangles fire on their first tick with the Core (SS14 client).
-  if (!ctx.isLive("coreSummon") || ctx.prebuilt) {
+  // The Core needs a cast of the supported skill (R1: research/youga-recall-mechanics-2026-10-18.md), so it appears only after that first cast
+  // (skill-built buffs start at 0, user rule 2026-12-17, user answer 2026-12-18; it superseded the 2026-10-09 rule that had the Core up at
+  // engagement). It stays up after that (the player recasts within the 8 s, best case). The Tangles fire on their first tick with the Core (SS14
+  // client). Provisional: open question youga-core-first-cast. With the summon not live, the Core is held from engagement.
+  if (!ctx.isLive("coreSummon")) {
     ctx.initialBuffs.push({ buff: "coreActive", seconds: Infinity }, ...(nightFeather.length ? [{ buff: "nightFeather", seconds: Infinity }] : []));
-    if (ctx.isLive("coreSummon")) ctx.reported("coreSummon").events = "the Core is up at engagement (own buffs pre-built, user rule 2026-10-09); its Tangles start charged and fire on the first tick (SS14 client)";
     return;
   }
   ctx.actions.push({
@@ -110,9 +109,10 @@ function spearLayer(ctx) {
   if (!ctx.isLive("spears") || !recent) { target.addModifier(line, { buff: "selves", percent: line.value, steadyAmount: line.value }); return; }
   // Game recipe 12342453: min(l0 × P1, P2) × (1 + Measure effect) while buff 81614 is up; l0 = Projectiles generated in the last 4 s.
   target.addModifier(line, { collector: "spears", perStack: true, percent: recent.per, capPercent: recent.cap, ...(ctx.isLive("selves") ? { requires: ["selves"] } : {}), steadyAmount: line.value });
-  ctx.collectors.push({ key: "spears", windowSeconds: RECENT_SECONDS, ...(ctx.prebuilt ? { seed: seedWindow(target.hit.rate.usesPerSecond) } : {}) });
+  // A spear is a Tangle use (a skill use): the window starts empty at engagement (skill-built buffs start at 0, user rule 2026-12-17).
+  ctx.collectors.push({ key: "spears", windowSeconds: RECENT_SECONDS });
   target.onUse.push({ kind: "collect", collector: "spears" });
-  ctx.reported("spears").events = `one spear per Tangle use, read for 120 ticks; +${Math.round(recent.per * 100) / 100}% each, up to +${recent.cap}%${ctx.prebuilt ? "; full at engagement (prebuilt)" : ""}`;
+  ctx.reported("spears").events = `one spear per Tangle use, read for 120 ticks; +${Math.round(recent.per * 100) / 100}% each, up to +${recent.cap}%; from 0 at engagement`;
 }
 
 function nightFeatherLayer(ctx) {

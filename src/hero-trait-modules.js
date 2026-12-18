@@ -14,6 +14,7 @@ import { REHAN_HEROES, rehanModuleOf, rehanLineRead, rehanRevivedLine } from "./
 import { ROSA_HEROES, rosaModuleOf, rosaLineRead, rosaRevivedLine } from "./rosa-traits.js";
 import { BING_HEROES, bingModuleOf, bingLineRead, bingRevivedLine } from "./bing-traits.js";
 import { CRIMSON_SHADE_SWITCH, SELENA_B13_PATTERNS, cleanSelenaB13, selenaB13ClauseKey } from "./selena-leftover-traits.js";
+import { traitNameOfSource } from "./config-chips.js";
 // The Life-consumed readers (node 612 / gate 610 on data types 10000000 / 10000001; Hysteria's Rage): src/combat-states.js uses the same list.
 const LIFE_CONSUMED_READER = /Life (?:has been )?consumed recently|consumed more than [+\d.]+ ?% (?:of )?(?:Max )?Life recently|Rage for every [\d.]+% Max Life consumed/i;
 
@@ -307,8 +308,9 @@ function resolveFrostfire(traits, state) {
   // tags, so the general lines count with the Frostfire-scoped ones on [6400000].
   const cycle = frostfireCycle({ baseDurationSeconds: base ? num(base[1]) : 5, baseCooldownSeconds: base ? num(base[2]) : 10, durationPercent: sumOf(traits, PATTERNS.frostfireDuration) + (Number(state.skillEffectDurationPercent) || 0),
     cooldownRecoveryPercent: sumOf(traits, PATTERNS.frostfireCdr) + (Number(state.cooldownRecoverySpeedPercent) || 0), cooldownRecoveryAdditional: [...traits.filter((item) => PATTERNS.frostfireCdrAdditional.test(item.clean)).map((item) => num(item.clean.match(PATTERNS.frostfireCdrAdditional)[1])), ...(state.additionalCooldownRecoverySpeedPercent ? [Number(state.additionalCooldownRecoverySpeedPercent)] : [])], castsNeeded, castsPerSecond });
-  // Own buff: with own buffs pre-built (default) the first Rampage starts at t = 0, otherwise at the 5th cast.
-  const startSeconds = state.prebuiltSelfBuffs !== false ? 0 : castsPerSecond > 0 ? (castsNeeded - 1) / castsPerSecond : 0;
+  // Fusion Energy comes from your Fire and Cold uses (a skill use each), so the first Rampage starts at the 5th cast (skill-built buffs start at 0,
+  // user rule 2026-12-17; it read t = 0 with own buffs pre-built).
+  const startSeconds = castsPerSecond > 0 ? (castsNeeded - 1) / castsPerSecond : 0;
   return { cycle, casting: casting && cycle.uptime > 0, castsNeeded, castsPerSecond, startSeconds };
 }
 // Gemma – Frostbitten Heart (B3): the Cold Pulse cadence (src/gemma-traits.js coldPulseState).
@@ -453,7 +455,7 @@ function erikaLightningEntry(line, module, state, { entry, derive, neutral, time
     // The best-case switch, listed when it decides the dummy's Numbed: Feline Figure is the only Numbed source and your hits deal Lightning.
     if (active && !ff.otherNumbed && ff.storeKeeps) {
       const on = Boolean(ff.storeKept);
-      timedEffects.push({ id: NUMBED_STORE_CONDITION, label: "Numbed kept by your Lightning hits (Feline Figure)", source: line.source, target: "enemy", toggle: true, provisional: true, enabled: on, active: on,
+      timedEffects.push({ id: NUMBED_STORE_CONDITION, label: "Numbed kept by your Lightning hits (Feline Figure)", source: line.source, target: "enemy", config: { category: "assumed", source: { kind: "trait", name: traitNameOfSource(line.source) } }, toggle: true, provisional: true, enabled: on, active: on,
         summary: `Feline Figure's opening Numbed is kept up by your Lightning hits: on a Numbed enemy they fill your store and add a stack per θ of its Max Life + Energy Shield (client 0x141ef1180; the dummy's Max Life 199,999,999,999,999, template 103), so the dummy holds ${ff.totalStacks} stacks`,
         reason: on ? "your Lightning damage adds a store stack within a layer's life at the dummy's Max Life (src/numbed-stacks.js; provisional)" : `off: Feline Figure's opening ${ff.perTrigger} stack(s) for ${ff.durationSeconds} s, then no Numbed`, parts: [] });
     }
@@ -517,7 +519,7 @@ function erikaVendettaEntry(line, module, state, { entry, derive, timedEffects, 
     const value = Math.round(incisive.damagePercent * incisive.uptime * 10000) / 10000;
     // Hit-only by the Attack tag on the write: node 136 toTags 6001090 (buff 82169, game affix 127628400), as Flame Slash: Immediate Threat.
     const body = `+${value}% additional Attack Hit Damage`;
-    timedEffects.push({ id: INCISIVE_CLOSE_CONDITION, label: "Incisive: within 2 m of the dummy", source: line.source, target: "self", toggle: true, provisional: true, enabled: on, active: on, summary: `you stand at 2 m from the dummy, so Incisive gives its full +${INCISIVE.additionalAttackDamagePercent}% additional Attack Damage (× Incisive Effect)`, reason: on ? "best-case assumption" : "beyond 5 m: Incisive gives nothing", parts: [] });
+    timedEffects.push({ id: INCISIVE_CLOSE_CONDITION, label: "Incisive: within 2 m of the dummy", source: line.source, target: "self", config: { category: "choice", source: { kind: "trait", name: traitNameOfSource(line.source) } }, toggle: true, provisional: true, enabled: on, active: on, summary: `you stand at 2 m from the dummy, so Incisive gives its full +${INCISIVE.additionalAttackDamagePercent}% additional Attack Damage (× Incisive Effect)`, reason: on ? "best-case assumption" : "beyond 5 m: Incisive gives nothing", parts: [] });
     entry(line, module, on && value > 0, on ? `Incisive: +${INCISIVE.additionalAttackDamagePercent}% × (1 + ${incisive.effectPercent}% Incisive Effect) = +${incisive.damagePercent}% additional Attack Damage at 2 m (best-case switch), up ${pct(incisive.uptime)}% of the time (${incisive.durationSeconds} s after each Vendetta cast${pending}) = ${body} (provisional)` : "switched off: you stand beyond 5 m, so Incisive gives nothing", on && value > 0 ? [body] : []);
     if (on && value > 0) derive(body, line.source, `Incisive: ${pct(incisive.uptime)}% uptime`);
   } else if (P.areaShare.test(text)) neutral("No DPS effect", "Vendetta's area: the dummy is within its range");
@@ -636,7 +638,7 @@ export function resolveHeroModules(modifierTexts = [], state = {}) {
     // Core / trait-skill state (build-level before the hits, settled after them).
     // Moto / Iris (B6; src/moto-iris-traits.js b6LineStatus): each clause's status from state.motoIris (settled after the Minions).
     if (["overload", "chargeCalling", "irisGrowing", "irisVigilant"].includes(module.key)) {
-      if (!b6.switched) { b6.switched = true; for (const item of b6Switches(state.motoIris)) timedEffects.push({ ...item, source: module.label, target: "self", toggle: true, provisional: true, parts: [] }); }
+      if (!b6.switched) { b6.switched = true; for (const item of b6Switches(state.motoIris)) timedEffects.push({ ...item, source: module.label, config: { source: { kind: "hero", name: module.label }, ...(item.config || {}) }, target: "self", toggle: true, provisional: true, parts: [] }); }
       const read = b6LineStatus(heroId, line.clean, state.motoIris);
       if (!read) { entry(line, { ...module, status: "Not modeled" }, false, "this clause is not read"); continue; }
       entries.push({ source: line.source, origin: line.origin || "trait", text: line.clean, active: read.status === "In calc", conditionText: `${module.label}: ${read.reason}`, status: read.status, provisional: true, bodies: [], condition: "heroModule", group: null, module: module.key });
@@ -644,7 +646,7 @@ export function resolveHeroModules(modifierTexts = [], state = {}) {
     }
     // Thea (B7; src/thea-traits.js theaLineRead): each clause's status, its derived lines and its clocked parts.
     if (["theaWisdom", "theaIncarnation", "theaBlasphemer"].includes(module.key)) {
-      if (!thea.switched) { thea.switched = true; for (const item of theaSwitches(thea.state)) timedEffects.push({ ...item, source: module.label, target: "self", toggle: true, provisional: true, parts: [] }); }
+      if (!thea.switched) { thea.switched = true; for (const item of theaSwitches(thea.state)) timedEffects.push({ ...item, source: module.label, config: { source: { kind: "hero", name: module.label }, ...(item.config || {}) }, target: "self", toggle: true, provisional: true, parts: [] }); }
       const read = theaLineRead(heroId, line.clean, thea.state);
       if (!read) { entry(line, { ...module, status: "Not modeled" }, false, "this clause is not read"); continue; }
       const active = read.status === "In calc";
@@ -657,7 +659,7 @@ export function resolveHeroModules(modifierTexts = [], state = {}) {
     }
     // Sage (B8; src/sage-traits.js sageLineRead): each clause's status and its derived lines; the best-case switches once per call.
     if (module.key === "sageScent") {
-      if (!sage.switched) { sage.switched = true; for (const item of state.sage?.switches || []) timedEffects.push({ ...item, source: module.label, target: "self", toggle: true, provisional: true, parts: [] }); }
+      if (!sage.switched) { sage.switched = true; for (const item of state.sage?.switches || []) timedEffects.push({ ...item, source: module.label, config: { source: { kind: "hero", name: module.label }, ...(item.config || {}) }, target: "self", toggle: true, provisional: true, parts: [] }); }
       const read = sageLineRead(heroId, line.clean, state.sage || null, { revived: line.origin === "memory" });
       if (!read) { entry(line, { ...module, status: "Not modeled" }, false, "this clause is not read"); continue; }
       const active = read.status === "In calc";
@@ -672,8 +674,8 @@ export function resolveHeroModules(modifierTexts = [], state = {}) {
       if (!rosa.switched) {
         rosa.switched = true;
         const c = rosaState?.chariot;
-        if (c?.domainLines) timedEffects.push({ id: "traitSkillOnCooldown", label: "Holy Domain cast whenever 15 Murderous Intent are ready (Trait Skill)", source: module.label, target: "self", toggle: true, provisional: true, enabled: c.pressed, active: c.held, summary: "the Holy Domain held (a recast every 3.75 s; Q-H7: its duration assumed at least that long)", reason: c.held ? "best-case assumption" : c.why, parts: [] });
-        for (const item of rosaState?.switches || []) timedEffects.push({ ...item, source: module.label, target: "self", toggle: true, provisional: true, parts: [] });
+        if (c?.domainLines) timedEffects.push({ id: "traitSkillOnCooldown", label: "Holy Domain cast whenever 15 Murderous Intent are ready (Trait Skill)", source: module.label, target: "self", config: { category: "choice", source: { kind: "hero", name: module.label } }, toggle: true, provisional: true, enabled: c.pressed, active: c.held, summary: "the Holy Domain held (a recast every 3.75 s; Q-H7: its duration assumed at least that long)", reason: c.held ? "best-case assumption" : c.why, parts: [] });
+        for (const item of rosaState?.switches || []) timedEffects.push({ ...item, source: module.label, config: { source: { kind: "hero", name: module.label }, ...(item.config || {}) }, target: "self", toggle: true, provisional: true, parts: [] });
       }
       const read = rosaLineRead(heroId, line.clean, rosaState, { revived: line.origin === "memory" });
       if (!read) { entry(line, { ...module, status: "Not modeled" }, false, "this Rosa clause is not read"); continue; }
@@ -692,11 +694,11 @@ export function resolveHeroModules(modifierTexts = [], state = {}) {
     // Carino (B9; src/carino-traits.js carinoLineRead): each clause's status and its derived lines; the best-case switches once per call.
     if (["ammo", "specialAmmo", "heatUp", "deflection", "ouroboros"].includes(module.key)) {
       const carinoState = state.carino || null;
-      if (!carino.switched) { carino.switched = true; for (const item of carinoState?.switches || []) timedEffects.push({ ...item, source: module.label, target: "self", toggle: true, provisional: true, parts: [] }); }
+      if (!carino.switched) { carino.switched = true; for (const item of carinoState?.switches || []) timedEffects.push({ ...item, source: module.label, config: { source: { kind: "hero", name: module.label }, ...(item.config || {}) }, target: "self", toggle: true, provisional: true, parts: [] }); }
       if (module.key === "ouroboros" && carinoState?.returning && !carino.returning) {
         carino.returning = true;
         const hitting = (carinoState.returning.setups || []).filter((item) => item.active);
-        timedEffects.push({ id: RETURNING_SWITCH, label: "Evil Ouroboros: returning projectiles hit the dummy", source: module.label, target: "self", toggle: true, provisional: true, enabled: carinoState.returning.on, active: carinoState.returning.on && (hitting.length > 0 || !(carinoState.returning.setups || []).length), summary: hitting.length ? `${hitting.map((item) => item.name).join(", ")}: each projectile hits the dummy again on its way back` : "each penetrating projectile hits the dummy again on its way back", reason: carinoState.returning.on ? "best-case assumption (the dummy stands on the return path)" : "switched off", parts: [] });
+        timedEffects.push({ id: RETURNING_SWITCH, label: "Evil Ouroboros: returning projectiles hit the dummy", source: module.label, target: "self", config: { category: "assumed", source: { kind: "hero", name: module.label } }, toggle: true, provisional: true, enabled: carinoState.returning.on, active: carinoState.returning.on && (hitting.length > 0 || !(carinoState.returning.setups || []).length), summary: hitting.length ? `${hitting.map((item) => item.name).join(", ")}: each projectile hits the dummy again on its way back` : "each penetrating projectile hits the dummy again on its way back", reason: carinoState.returning.on ? "best-case assumption (the dummy stands on the return path)" : "switched off", parts: [] });
       }
       const read = carinoLineRead(heroId, line.clean, carinoState, { revived: line.origin === "memory" });
       if (!read) { entry(line, { ...module, status: "Not modeled" }, false, "this Carino clause is not read"); continue; }
@@ -708,7 +710,7 @@ export function resolveHeroModules(modifierTexts = [], state = {}) {
     // Rehan (B10; src/rehan-traits.js rehanLineRead): each clause's status and its derived lines; the best-case switches once per call.
     if (["rage", "burst", "spirit"].includes(module.key)) {
       const rehanState = state.rehan || null;
-      if (!rehan.switched) { rehan.switched = true; for (const item of rehanState?.switches || []) timedEffects.push({ ...item, source: module.label, target: "self", toggle: true, provisional: true, parts: [] }); }
+      if (!rehan.switched) { rehan.switched = true; for (const item of rehanState?.switches || []) timedEffects.push({ ...item, source: module.label, config: { source: { kind: "hero", name: module.label }, ...(item.config || {}) }, target: "self", toggle: true, provisional: true, parts: [] }); }
       let read = rehanLineRead(heroId, line.clean, rehanState, { revived: line.origin === "memory" });
       if (!read) { entry(line, { ...module, status: "Not modeled" }, false, "this Rehan clause is not read"); continue; }
       // Ancestral Hate's Life cost is also Life consumed for the build's Life-consumed lines (record 11461973 row 6, the consume pair of
@@ -725,7 +727,7 @@ export function resolveHeroModules(modifierTexts = [], state = {}) {
     // Bing (B12; src/bing-traits.js bingLineRead): each clause's status and its derived lines; the best-case switches once per call.
     if (module.key === "bombs" || module.key === "whimsy") {
       const bingState = state.bing || null;
-      if (!bing.switched) { bing.switched = true; for (const item of bingState?.switches || []) timedEffects.push({ ...item, source: module.label, target: "self", toggle: true, provisional: true, parts: item.parts || [] }); }
+      if (!bing.switched) { bing.switched = true; for (const item of bingState?.switches || []) timedEffects.push({ ...item, source: module.label, config: { source: { kind: "hero", name: module.label }, ...(item.config || {}) }, target: "self", toggle: true, provisional: true, parts: item.parts || [] }); }
       const read = bingLineRead(heroId, line.clean, bingState, { revived: line.origin === "memory" });
       if (!read) { entry(line, { ...module, status: "Not modeled" }, false, "this Bing clause is not read"); continue; }
       const active = read.status === "In calc";
@@ -868,7 +870,7 @@ export function resolveHeroModules(modifierTexts = [], state = {}) {
         // Banquet of Bliss's penalty (B3): best case you stand beyond its range (switch gemmaBanquetBeyondRange, on by default).
         const on = state.requestedConditions?.gemmaBanquetBeyondRange !== false;
         const body = `-${num(match[1])}% additional damage taken`;
-        timedEffects.push({ id: "gemmaBanquetBeyondRange", label: `Banquet of Bliss: stand beyond ${match[2]} m`, source: line.source, target: "enemy", toggle: true, provisional: true, enabled: on, active: on, summary: `you stand more than ${match[2]} m from the dummy (still within 10 m), so its -${num(match[1])}% additional damage taken does not apply`, reason: on ? "best-case assumption" : `the dummy within ${match[2]} m: -${num(match[1])}% additional damage taken applies`, parts: [] });
+        timedEffects.push({ id: "gemmaBanquetBeyondRange", label: `Banquet of Bliss: stand beyond ${match[2]} m`, source: line.source, target: "enemy", config: { category: "choice", source: { kind: "trait", name: traitNameOfSource(line.source) } }, toggle: true, provisional: true, enabled: on, active: on, summary: `you stand more than ${match[2]} m from the dummy (still within 10 m), so its -${num(match[1])}% additional damage taken does not apply`, reason: on ? "best-case assumption" : `the dummy within ${match[2]} m: -${num(match[1])}% additional damage taken applies`, parts: [] });
         entries.push({ source: line.source, origin: "trait", text: line.clean, active: !on, conditionText: `${module.label}: ${on ? `best case: you stand beyond ${match[2]} m (switch "Banquet of Bliss: stand beyond ${match[2]} m" in the best-case assumptions), so it does not apply` : `switched off: the dummy within ${match[2]} m takes -${num(match[1])}% additional damage`}`, status: on ? "Inactive" : "In calc", provisional: true, bodies: on ? [] : [{ body, derivedText: body, readers: ["hero"] }], condition: "heroModule", group: null, module: module.key, listedAs: "condition:gemmaBanquetBeyondRange" });
         if (!on) derive(body, line.source, `Banquet of Bliss: within ${match[2]} m`);
       } else if ((match = line.clean.match(PATTERNS.dressConversion))) {
@@ -970,7 +972,7 @@ export function resolveHeroModules(modifierTexts = [], state = {}) {
       const shade = state.crimsonShade || null;
       if (shade && !selena.shadeSwitched && shade.why !== "no Crimson Shade summon line") {
         selena.shadeSwitched = true;
-        timedEffects.push({ id: CRIMSON_SHADE_SWITCH, label: "Crimson Shades' Terras hit the dummy (Lonely Ensemble)", source: module.label, target: "self", toggle: true, provisional: true, parts: [], enabled: shade.enabled, active: Boolean(shade.active),
+        timedEffects.push({ id: CRIMSON_SHADE_SWITCH, label: "Crimson Shades' Terras hit the dummy (Lonely Ensemble)", source: module.label, target: "self", config: { category: "assumed", source: { kind: "hero", name: module.label } }, toggle: true, provisional: true, parts: [], enabled: shade.enabled, active: Boolean(shade.active),
           summary: shade.summary, reason: shade.active ? "best case: each Shade stands inside your Main Terra, which follows you with the dummy inside (provisional)" : shade.why || "no Shade" });
       }
       const active = Boolean(shade?.active);

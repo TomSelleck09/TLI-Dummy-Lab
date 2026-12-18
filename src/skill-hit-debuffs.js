@@ -134,7 +134,7 @@ export function resolveSkillHitDebuffs({ setups = [], activeNames = new Set(), d
         const reachText = `${type ? `${type} ` : ""}${hitOnly ? "Hit " : ""}Damage taken`;
         const text = `+${sustained}% ${write.mod === 4 ? "additional " : ""}${reachText}`;
         const source = `${label} (buff ${record.buff}: +${write.value}% × ${round(effect.factor)} Effect = +${value}%${uptime < 1 ? ` × uptime ${round(uptime)}` : ""}; enemy debuff, record ${recordId})`;
-        entries.push({ setupKey: setup.setupKey, skill: setup.name, record: recordId, buff: record.buff, affix: write.affix, base: write.value, factor: round(effect.factor), increasedPercent: effect.increasedPercent, additionalFactor: effect.additionalFactor, sources: effect.sources, value, uptime: round(uptime), durationSeconds: round(duration), firstHitSeconds: round(first), type, hitOnly, active: sustained > 0,
+        entries.push({ setupKey: setup.setupKey, skill: setup.name, record: recordId, buff: record.buff, affix: write.affix, base: write.value, factor: round(effect.factor), increasedPercent: effect.increasedPercent, additionalFactor: effect.additionalFactor, sources: effect.sources, ...(effect.perCast ? { wellFought: { perCast: effect.perCast, perCastAdditional: effect.perCastAdditional, factor: effect.factor } } : {}), value, uptime: round(uptime), durationSeconds: round(duration), firstHitSeconds: round(first), type, hitOnly, active: sustained > 0,
           text: `${label}: +${write.value}% ${write.mod === 4 ? "additional " : ""}${reachText} × Effect ×${round(effect.factor)} = (1 + ${effect.increasedPercent}%) × ${effect.additionalFactor} (${effect.sources.map((item) => `${item.source.replace(/^Support: /, "")} ${item.value}%`).join(", ") || "no Effect line"}; GetEffectScale reads the caster's attr 3401 with the buff's tags and the skill's own id) = +${value}%; ${hits ? `lasts ${round(duration)} s against a use every ${uses ? round(1 / uses) : "?"} s (uptime ${round(uptime)}), from the skill's first hit in the windows` : "the skill has no modeled hit"} (provisional: open question skill-hit-debuff-effect-scale).` });
         if (!(sustained > 0)) continue;
         lines.push({ text, source, origin: "derived", multiplier: 1, skillHitDebuff: true });
@@ -172,13 +172,26 @@ export function skillHitDebuffClauseStatus(clause, records = [], { hits = true }
   return null;
 }
 
-/** Each debuff's windows start at its skill's first hit (the pass's own hit: its rate.firstUseSeconds); the entries record it. */
+/**
+ * Each debuff's windows start at its skill's first hit (the pass's own hit: its rate.firstUseSeconds); the entries record it. With Well-Fought Battle
+ * on an Empower-tagged debuff (src/empower-effects.js perCast) each cast adds a stack (a skill use), so the debuff the k-th cast puts on the dummy
+ * reads min(k, cap) stacks' Effect ÷ the cap's, which the sustained figure holds (skill-built buffs start at 0, user rule 2026-12-17; the stacks kept
+ * from cast to cast, provisional: open question empower-well-fought-opening).
+ */
 export function settleSkillHitDebuffStarts(resolved, skillHits = []) {
   for (const entry of resolved?.entries || []) {
     const hit = skillHits.find((item) => item?.setupKey === entry.setupKey && item.modeled);
     const first = Number.isFinite(hit?.rate?.firstUseSeconds) ? hit.rate.firstUseSeconds : 0;
     entry.firstHitSeconds = round(first);
-    for (const effect of resolved.timedEffects) if (effect.id.startsWith(`skillHitDebuff:${entry.setupKey}:${entry.record}:`)) for (const part of effect.parts) part.schedule = { ...part.schedule, points: [[0, 0], [first, 1]] };
+    const points = [[0, 0], [first, 1]];
+    const fought = entry.wellFought, uses = Number(hit?.rate?.usesPerSecond) || 0;
+    if (fought && uses > 0 && fought.factor > 0) {
+      const relative = (k) => 1 - (fought.perCastAdditional ?? 1) * fought.perCast.reduce((sum, item) => sum + item.value * Math.max(0, item.cap - Math.min(k, item.cap)), 0) / 100 / fought.factor;
+      const cap = Math.max(...fought.perCast.map((item) => item.cap));
+      points.length = 1;
+      for (let k = 1; k <= cap; k += 1) points.push([first + (k - 1) / uses, relative(k)]);
+    }
+    for (const effect of resolved.timedEffects) if (effect.id.startsWith(`skillHitDebuff:${entry.setupKey}:${entry.record}:`)) for (const part of effect.parts) part.schedule = { ...part.schedule, points };
   }
 }
 

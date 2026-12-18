@@ -392,7 +392,11 @@ export function empowerBuffEntry({ name, level, levels = null, clauses = [], eff
   if (lucky) lucky.active = uptime >= 1 - 1e-9;
   const derived = lines.filter((line) => ["damage", "speed", "minion", "growth", "mark", "command"].includes(line.kind) && line.average !== 0).map((line) => ({ text: line.text, source: sourceOf(line), origin: "buff", multiplier: 1, empower: true, empowerBuff: name, kind: line.kind, derivedFrom: sourceOf(line), lineEffect: { conditional: true, key: "empowerBuff", conditionText: `${name} up ${uptime} of the time (time-averaged; provisional)`, provisional: true } }));
   const bank = storedChargeSchedule({ charges, timing, item, clauses });
-  const timed = lines.filter((line) => line.kind === "damage" && line.full !== 0 && timing).map((line) => ({ percent: line.full, reach: line.reach, sourcePrefix: label(line), ...(onEvents ? { eventCast: eventCast.buff } : {}), schedule: onEvents ? castsSchedule(onEvents.castRuns[0], eventCast.durationSeconds, { sustained: line.average / line.full }) : bank?.schedule || { kind: "periodic", durationSeconds: timing.durationSeconds, periodSeconds: timing.periodSeconds, startSeconds: timing.firstUseSeconds } }));
+  const baseSchedule = timing ? bank?.schedule || { kind: "periodic", durationSeconds: timing.durationSeconds, periodSeconds: timing.periodSeconds, startSeconds: timing.firstUseSeconds } : null;
+  // Well-Fought Battle's stacks build cast by cast in the windows (skill-built buffs start at 0, user rule 2026-12-17): the Empower-scaled lines.
+  // The skill tooltip's uptime windows keep reading the buff's own on / off schedule (`uptimeSchedule`, src/skill-uptime.js).
+  const wellFought = !onEvents && empowerScaled && timing ? wellFoughtSteps(effect, baseSchedule, bank ? bank.times(PER_CAST_HORIZON_SECONDS) : periodicCastTimes(timing), timing.durationSeconds) : null;
+  const timed = lines.filter((line) => line.kind === "damage" && line.full !== 0 && timing).map((line) => ({ percent: line.full, reach: line.reach, sourcePrefix: label(line), ...(onEvents ? { eventCast: eventCast.buff } : {}), schedule: onEvents ? castsSchedule(onEvents.castRuns[0], eventCast.durationSeconds, { sustained: line.average / line.full }) : line.empower !== false && wellFought ? wellFought : baseSchedule, ...(!onEvents && line.empower !== false && wellFought ? { uptimeSchedule: baseSchedule } : {}) }));
   const unmodeled = read.unmodeled || [];
   const modeled = lines.filter((line) => MODELED_KINDS.has(line.kind) && (line.kind !== "lucky" || line.active));
   const active = !read.inactive && modeled.length > 0 && uptime > 0;
@@ -563,6 +567,33 @@ export function warcryBuffEntry({ name, level, levels = null, setupKey = null, c
   return { setupKey, skill: name, kind: "warcry", ...(eventCast ? { eventCast } : {}), ...levelFields(levels), ...((bank || onEvents) && charges?.total > 1 ? { maxCharges: { base: charges.base, extra: charges.extra, total: charges.total, ...(bank ? { storedCasts: bank.casts } : {}) } } : {}), item: item ? { source: item.source, intervalSeconds: item.intervalSeconds, text: item.text } : null, level, base: lines[0]?.value ?? 0, factor: round(effect.factor), value: lines[0]?.average ?? 0, full: lines[0]?.full ?? 0, uptime: timing.uptime, active: lines.length > 0 && timing.uptime > 0, status: unmodeled.length ? "Partly modeled" : "In calc", empowerScaled: false, sources: effect.sources, euphoria: timing, lines, derived, timed, unmodeled, ...(perCast?.hastyHowl ? { hastyHowl: perCast.hastyHowl } : {}), ...(perCast?.ownStacks ? { ownStacks: perCast.ownStacks } : {}), text };
 }
 
+// Well-Fought Battle (src/empower-effects.js `perCast`: "The supported skill X% Effect every time it is cast, stacking up to N time(s)"): a stack per
+// cast (a skill use), so the k-th cast (from 1) reads min(k, N) stacks and its buff's Empower-scaled lines its Effect ÷ the cap's, which the sustained
+// figure holds (skill-built buffs start at 0, user rule 2026-12-17). The stacks are kept from cast to cast (their duration is not published;
+// provisional, open question empower-well-fought-opening). Only for a buff cast on a finite period or a stored-charge bank: a buff cast once is
+// left at the cap. The steps' long-run level is the schedule's own, so the sustained figure does not move. Returns a steps schedule or null.
+function wellFoughtSteps(effect, schedule, castTimes, durationSeconds) {
+  const per = effect?.perCast;
+  if (!per?.length || !(effect.factor > 0) || !schedule || !castTimes || castTimes.length < 2) return null;
+  const relative = (k) => 1 - (effect.perCastAdditional ?? 1) * per.reduce((sum, item) => sum + item.value * Math.max(0, item.cap - Math.min(k, item.cap)), 0) / 100 / effect.factor;
+  if (relative(1) >= 1 - 1e-12) return null;
+  const times = castTimes.filter((time) => time < PER_CAST_HORIZON_SECONDS), duration = Number(durationSeconds) || 0;
+  const points = [[0, 0]];
+  times.forEach((at, index) => {
+    const next = times[index + 1] ?? Infinity;
+    points.push([at, relative(index + 1)]);
+    if (at + duration < next - 1e-9) points.push([at + duration, 0]);
+  });
+  return { kind: "steps", points, sustained: schedule.kind === "periodic" ? sustainedPeriodic(schedule) : Number(schedule.sustained) || 0 };
+}
+// A periodic buff's casts: its first use, then one per period (up to the steps' horizon), or null without a finite period.
+const periodicCastTimes = (timing) => {
+  const first = Number(timing?.firstUseSeconds) || 0, period = Number(timing?.periodSeconds);
+  if (!(period > 0) || !Number.isFinite(period)) return null;
+  const times = [];
+  for (let at = first; at < PER_CAST_HORIZON_SECONDS; at += period) times.push(at);
+  return times;
+};
 // The long-run level of a periodic schedule (src/timed-effects.js sustainedLevel's periodic case).
 const sustainedPeriodic = (schedule) => schedule.durationSeconds > 0 ? (schedule.periodSeconds > 0 ? Math.min(1, schedule.durationSeconds / schedule.periodSeconds) : 1) : 0;
 // The long run a per-cast value is averaged over (the follower's ring timeline, src/follower-model.js STEADY_FROM / STEADY_TO), and the steps' horizon.

@@ -154,7 +154,7 @@ export const defaultPlannerState = {
   },
   combat: {
     conditionMode: "auto",
-    conditions: { prebuiltSelfBuffs: true, blurRecentlyEnded: false, nearbyElite: true, targetLife: true, blockedRecently: true, blur: true, tideContact: true, onTheTide: true, waveAria: true, idyll: true, fireInfiltration: true, entangledPain: true, scorch: true, affliction: true, aim: true },
+    conditions: { blurRecentlyEnded: false, nearbyElite: true, targetLife: true, blockedRecently: true, blur: true, tideContact: true, onTheTide: true, waveAria: true, idyll: true, fireInfiltration: true, entangledPain: true, scorch: true, affliction: true, aim: true },
     afflictionAverage: 50,
     afflictionPeak: 100,
     targetFireResistancePercent: 30,

@@ -45,7 +45,7 @@ import { qolHelpButton, qolHelpTooltipHtml, touchHelpTooltipHtml } from "./qol-h
 import { HOLD_MOVE_PX, HOLD_MS, contextMenuDecision, createHoldGesture, namesMouse, withoutMouseHints } from "./touch-gestures.js";
 import { createTouchSheet, rememberTouchHint, tapInfoTarget, touchActionFor, touchHintMarkup, touchHintSeen } from "./touch-sheet.js";
 import { followerPanelMarkup, tooltipHeadIcon, followerPickerMarkup, followerSkillTooltipHtml, followerTooltipHtml, followerTooltipRarity, followerSkillSelectorView, followerSelectorEntries, followerSelectorInitialIndex, pickFollower, setFollowerSkill, followerSkillDraft, applyFollowerSkillDraft, followerDraftWithTier, followerDraftWithAffix, readHeroPanelTab, writeHeroPanelTab, followerOverviewMarkup } from "./follower-panel.js";
-import { followerById, followerRarityById } from "./follower-model.js";
+import { followerById, followerRarityById, followerSelection, tartarusSkillByName } from "./follower-model.js";
 import { maxActiveDivinityKey, resolveTalentCandidate } from "./candidate-sources.js";
 import { withProphecyReplacements } from "./prophecy-of-revelation.js";
 import { calculateSelenaTownBaseline, calculateTalentSlateCandidate, calculatePactCandidate, calculateEquipmentCandidate, compareObservedDamageStates, calculateAuraLedger, calculateAvailableEnergy, allocateSkillEnergy, applyCapturedEnergyCosts, energyCostForSupportSlots, energyCostForSupportPositions, collectNormalizedGearModifiers, aggregateNormalizedModifiers } from "./engine.js";
@@ -304,8 +304,8 @@ let suppressGearClick = false;
 let selenaDanceDrag = null; // trait-tree drag (every tree hero: src/hero-trait-tree.js)
 let suppressSelenaDanceClick = false;
 // Config tab "Best-case assumptions" section: collapsed by default, kept open across re-renders once the user opens it.
-let bestCaseAssumptionsOpen = false;
-let configSectionOpen = { scenario: true, choices: true, manual: false, advanced: false };
+let bestCaseAssumptionsOpen = true;
+let configSectionOpen = { scenario: true, time: true, choices: true, derived: true, manual: false, advanced: false };
 // The "Skill use" control to focus after the next Config render (src/configuration-panel.js; a switch to Every moves focus to the seconds input).
 let skillUseFocus = null;
 // Condition ids an exclusive choice can pin (src/planner.js exclusiveConditionGroups).
@@ -990,7 +990,7 @@ function emptyPlannerState(){
   empty.equippedSlateIds=[]; empty.slates={geometryVersion:5,placements:{},affixOverrides:{}};
   empty.talentRanks={}; empty.talents={useCapturedRanks:false,selectedTrees:["","","",""],coreSelections:{},prismInventory:[],installedPrisms:{},installedPrismNodes:{}};
   empty.pacts={ activeSpirits:Object.fromEntries(selenaScorchingBeamPactsSs13.pactspirits.map((spirit)=>[spirit.name,false])), selectedSpirits:["","",""], spiritLevels:{}, nativeNodeQuantities:{}, kismetSlots:{}, fateUnlocks:{}, kismetSlotMode:true, volcanoEnabled:[false,false,false,false], reapingDurationQuantity:0, spellBlockEnabled:[false], attackBlockEnabled:[false,false] };
-  empty.combat={...empty.combat,conditions:{...Object.fromEntries(Object.keys(empty.combat.conditions).map((key)=>[key,false])),targetLife:true,prebuiltSelfBuffs:true}};
+  empty.combat={...empty.combat,conditions:{...Object.fromEntries(Object.keys(empty.combat.conditions).map((key)=>[key,false])),targetLife:true}};
   return empty;
 }
 
@@ -5055,6 +5055,25 @@ function renderSkillSelector() {
   applyPanelSearch($("#skill-selector-detail [data-support-panel]"));
 }
 
+// The picture of a Config tab switch's source (src/config-chips.js source kinds; redesign 2026-12-17): the planner's own art, or "" (the
+// panel then shows a neutral round placeholder).
+function configSourceIcon(source) {
+  const name = source?.name || "", frame = (src) => src ? artwork(src, "", "skill-glyph config-projectile-icon") : "";
+  const hero = heroById(plannerState.hero?.selectedHeroId);
+  switch (source?.kind) {
+    case "skill": case "aura": return frame(tliArt.skills[name]);
+    case "followerSkill": return frame(tartarusSkillByName(name)?.icon) || frame(followerByDisplayName(source.follower)?.portrait);
+    case "follower": return frame(followerByDisplayName(source.follower || name)?.portrait);
+    case "trait": return frame((allHeroTraitsSs13[hero?.id]?.traits || []).find((trait) => trait.name === name)?.icon) || frame(hero?.image);
+    case "hero": return frame((allHeroTraitsSs13[hero?.id]?.traits || []).find((trait) => trait.name === name)?.icon || tliArt.skills[name]) || frame(hero?.image);
+    case "kismet": return frame(kismetCatalogSs13.find((item) => item.name === name)?.icon);
+    case "pact": return frame(pactspiritCatalogSs13.find((item) => item.name === name)?.icon);
+    case "core": return frame(tliArt.coreTalents?.[name]);
+    default: return "";
+  }
+}
+const followerByDisplayName = (name) => { const follower = followerSelection(plannerState)?.follower; return follower && (!name || follower.displayName === name) ? follower : null; };
+
 function renderConfiguration() {
   const activation = currentSkillActivation();
   const planner = currentPlanner();
@@ -5065,7 +5084,7 @@ function renderConfiguration() {
   // Keyboard focus on a "Skill use" control survives the re-render (and a switch to Every moves it to the new seconds input).
   const focused = document.activeElement?.closest?.("#combat-conditions") ? document.activeElement : null;
   const focusSelector = (document.activeElement === document.body || focused) && skillUseFocus ? skillUseFocus : (focused?.dataset?.skillUseSeconds ? `[data-skill-use-seconds="${CSS.escape(focused.dataset.skillUseSeconds)}"]` : focused?.dataset?.skillUseMode ? `[data-skill-use-mode="${focused.dataset.skillUseMode}"][data-skill-use-key="${CSS.escape(focused.dataset.skillUseKey)}"]` : null);
-  $("#combat-conditions").innerHTML = configurationPanelMarkup({ planner, combat: plannerState.combat, probe, activeNames: activation.activeNames, open: { ...configSectionOpen, assumptions: bestCaseAssumptionsOpen }, format, icon: (name) => artwork(tliArt.skills[name], "", "skill-glyph config-projectile-icon") });
+  $("#combat-conditions").innerHTML = configurationPanelMarkup({ planner, combat: plannerState.combat, probe, activeNames: activation.activeNames, open: { ...configSectionOpen, assumptions: bestCaseAssumptionsOpen }, format, icon: (name) => artwork(tliArt.skills[name], "", "skill-glyph config-projectile-icon"), iconFor: configSourceIcon });
   if (focusSelector) document.querySelector(`#combat-conditions ${focusSelector}`)?.focus();
 }
 
@@ -7733,7 +7752,7 @@ document.addEventListener("change", (event) => {
   // Best-case assumption switches (src/planner.js bestCaseAssumptions): stored per build in combat.bestCaseOverrides.
   if (event.target.matches("[data-best-case]")) { plannerState.combat.bestCaseOverrides = { ...(plannerState.combat.bestCaseOverrides || {}), [event.target.dataset.bestCase]: event.target.checked }; bestCaseAssumptionsOpen = true; persistPlannerState(); renderConfiguration(); }
   if (event.target.matches("[data-combat-condition]")) {
-    if (event.target.dataset.combatCondition === "prebuiltSelfBuffs") plannerState.combat.bestCaseOverrides = { ...(plannerState.combat.bestCaseOverrides || {}), prebuiltSelfBuffs: event.target.checked }; else plannerState.combat.conditions[event.target.dataset.combatCondition] = event.target.checked; // Own buffs built before the fight: stored in combat.bestCaseOverrides (src/combat-condition-mode.js; 2026-10-14)
+    plannerState.combat.conditions[event.target.dataset.combatCondition] = event.target.checked;
     persistPlannerState(); renderConfiguration();
   }
   // "Skill use": the seconds between uses, clamped to the input's 0.1–600 s; an empty or non-numeric entry writes nothing.

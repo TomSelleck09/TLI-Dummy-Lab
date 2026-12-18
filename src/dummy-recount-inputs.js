@@ -244,13 +244,12 @@ function multiReapDuration(source, reaping) {
  * @param {number} [p.igniteAfflictionPerPoint] theoretical.combat.afflictionPerPoint (damage taken per rating point)
  * @param {object[]} [p.ailments] modeled non-Ignite ailments (damage-path builds only)
  * @param {object|null} p.multiReaping damagePaths.twentySeconds.reaping (damage-path builds)
- * @param {object|null} p.channel mechanics.channel; ramps only when prebuiltSelfBuffs is false
+ * @param {object|null} p.channel mechanics.channel; ramps from the minimum (skill-built buffs start at 0, user rule 2026-12-17)
  * @param {number} p.castsPerSecond main-skill uses (application attempts) per second
  * @param {number} p.afflictionPerSecond the build's passive Affliction per second
  * @param {object|null} [p.initialAffliction] Magmaskull's first infliction { value, source } (src/initial-affliction.js), or null
  * @param {object[]} [p.afflictionClears] the follower's Affliction clears (src/affliction-rating.js afflictionClearCycle), left out when empty
  * @param {number} p.critChancePercent beam critical strike chance (ailment crit mixture)
- * @param {boolean} p.prebuiltSelfBuffs own buffs built before engaging
  * @param {object} [p.options] recount options (dummy-recount.js DEFAULT_RECOUNT_OPTIONS)
  * @param {number} [p.seconds] timeline length the retained tables are sized for
  * @param {object|null} [p.timedEffects] timed and stacking effects (Ice Cage ramp, periodic pact debuffs and buffs): { parts,
@@ -260,7 +259,7 @@ function multiReapDuration(source, reaping) {
 export function collectDummyRecountInputs({
   delivery = null, nativeCycle = null, ignite = null, igniteReaping = null, igniteFullAfflictionScale = 1, igniteAfflictionRating = 0, igniteAfflictionPerPoint,
   ailments = [], multiReaping = null, channel = null, castsPerSecond = 0, afflictionPerSecond = 0, critChancePercent = 0,
-  prebuiltSelfBuffs = true, options = {}, seconds = 60, timedDotLayers = [], skillHits = [], scheduledHits = [], firstUseSeconds = null, timedEffects = null,
+  options = {}, seconds = 60, timedDotLayers = [], skillHits = [], scheduledHits = [], firstUseSeconds = null, timedEffects = null,
   initialAffliction = null, afflictionClears = [], afflictionLate = []
 } = {}) {
   const rate = Number(castsPerSecond) || 0;
@@ -361,10 +360,11 @@ export function collectDummyRecountInputs({
     if (igniteReaping.sources.length) assumptions.push({ id: "reapTickFloor", value: "multi-source only", text: "The 1/30 s Reap floor applies to multi-source Reaping only (parity with today's Ignite Reaping)." });
   }
 
-  const ramp = channel && prebuiltSelfBuffs === false && channel.perStackSupercharge > 0;
+  // Channeled stacks need a skill use, so they ramp from the minimum (skill-built buffs start at 0, user rule 2026-12-17).
+  const ramp = channel && channel.perStackSupercharge > 0;
   assumptions.push(ramp
-    ? { id: "channel", value: "ramp", text: `Channeled stacks ramp from ${channel.minStacks} at one stack per use (prebuilt self-buffs off).` }
-    : { id: "channel", value: "full", text: "Channeled stacks (Supercharge) are full from engagement." });
+    ? { id: "channel", value: "ramp", text: `Channeled stacks ramp from ${channel.minStacks} at one stack per use (skill-built buffs start at 0).` }
+    : { id: "channel", value: "none", text: "No Supercharge per channeled stack: the channel's stacks (built from the minimum) move no figure." });
 
   // Time-limited DoT multipliers (e.g. Windwalk: ×1.6 on damage over time for 4 s once Affliction is full).
   const timed = (timedDotLayers || []).filter((layer) => Number.isFinite(layer.startSeconds) && layer.durationSeconds > 0 && layer.factor > 0);

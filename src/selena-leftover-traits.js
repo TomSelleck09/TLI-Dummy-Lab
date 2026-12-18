@@ -75,9 +75,9 @@ export function bardSongState({ selected = false, seaFoam = false, channel = {},
   const minStacks = lineMin * minFactor;
   const stacksPerBubble = Math.max(1, maxStacks - minStacks);
   const detail = `${round(stacksPerBubble)} stack(s) per bubble (Max ${round(maxStacks)} = ${BARD_SONG.maxStacks} + ${round(lineMax)}, Min ${round(lineMin)}${seaFoam ? " × 2 Sea Foam Nocturne" : ""}${minStacks >= maxStacks ? "; at least one stack" : ""}) × ${BARD_SONG.intervalSeconds} s ÷ the skill's speed factor`;
-  // Own buffs pre-built before engaging (prebuiltSelfBuffs, CLAUDE.md): the song stands one stack short of max when the fight starts
-  // (best case), so the first bubble lands one channel interval in; a cold start channels the whole bubble first.
-  const prebuilt = requestedConditions.prebuiltSelfBuffs !== false;
+  // The song's stacks are channel steps (a skill use), so they start at 0 at engagement (skill-built buffs start at 0, user rule 2026-12-17):
+  // the first bubble lands a whole bubble in (it read one channel interval in with own buffs pre-built before).
+  const prebuilt = false;
   const heroEffects = selected && enabled ? { intervalSeconds: BARD_SONG.intervalSeconds, stacksPerBubble, detail, seaFoam, prebuilt } : null;
   return { selected, enabled, applied: Boolean(heroEffects), maxStacks, minStacks, lineMin, minFactor, seaFoam, stacksPerBubble, detail, heroEffects, source: BARD_SONG.source };
 }

@@ -16,7 +16,7 @@
 //   casts of it are their own action.
 // Demolisher Charge runs live on a cast skill and on a single-trigger static stream (an Activation Medium's Groundshaker): the charge restores
 // only while none is held, from the cast that spent the last one, and is held to the next hit, which reads the skill's bonus in full and spends it.
-// The ledger's average line is taken out, as a Youga layer does. The opening charge follows prebuiltSelfBuffs (provisional).
+// The ledger's average line is taken out, as a Youga layer does. The opening charge is banked (it restores over time; provisional).
 //
 // Skill DoTs with one strongest application go on the loop too, through the ailment program (src/tick-ailments.js): the recount's own values,
 // Affliction live. A DoT's Reap is a series of its own there.
@@ -223,7 +223,9 @@ function demolisherLayer(planner, hit, path, reading, event = null) {
     const percent = timed.reduce((total, line) => total + line.fullPercent * (line.buff && world.eventCastBuffs?.has(line.buff) ? buffStacks(world, line.buff) : line.schedule ? scheduleLevelAt(line.schedule, world.frame / TICKS_PER_SECOND) : line.uptime), restoration.staticPercent);
     return Math.max(0, 1 + percent / 100) / (TICKS_PER_SECOND * restoration.baseSeconds);
   };
-  const opening = reading ?? (planner.conditions?.prebuiltSelfBuffs !== false ? "banked" : "empty");
+  // A Demolisher Charge restores over time while none is held (no skill use), so it is banked at engagement (skill-built buffs start at 0 only for a
+  // skill-use gain, user rule 2026-12-17; video-supported, open question tick-demolisher-opening).
+  const opening = reading ?? "banked";
   return {
     path: { ...path, parts, modifiers: [...(path.modifiers || []), ...modifiers] },
     buff,

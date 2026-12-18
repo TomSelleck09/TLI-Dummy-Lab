@@ -155,8 +155,9 @@ function gainCondition(line, context, ownUse = null) {
   // row 1: trigger 1000303, raised when a Spell Burst component consumes its charge, gate 290 on resource 11 (the Spell Burst Charge), node
   // 301 buff 380 for its default duration): one gain per Spell Burst activation as a whole, Ingenuity Overload's activation included, never
   // one per automatic cast inside it (user-confirmed 2026-11-10). The planner's hit pass measures the activations
-  // (`spellBurstConsumptionsPerSecond`, src/planner.js); before it (null) the gain is held pending the measurement. A gain that needs no
-  // target: the Blessing stays pre-built at engagement (prebuiltSelfBuffs) and the loop renews it on each activation (src/tick-layers.js).
+  // (`spellBurstConsumptionsPerSecond`, src/planner.js); before it (null) the gain is held pending the measurement. A gain on a skill use
+  // (a Spell Burst consumption): the loop builds the Blessing from 0 on the activations unless another gain of it needs no skill use (skill-built
+  // buffs start at 0, user rule 2026-12-17; src/tick-layers.js).
   if (/when consuming Spell Burst/i.test(line)) {
     const rate = context.spellBurstConsumptionsPerSecond;
     if (rate === null || rate === undefined) return [true, "Spell Burst activations pending the hit pass (held until measured)"];

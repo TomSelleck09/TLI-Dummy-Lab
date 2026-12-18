@@ -495,24 +495,35 @@ function combineBuffs(active, skillType, skill = null) {
 // Bond from 0 (user decision 2026-11-30): the windows and the 60 s recount read the cycle whose Bond stacks build from 0 while a Minion is
 // out; the sustained figure keeps the max stacks, read from the cycle that holds them from the start (a deterministic 60 s steady sample is
 // phase-sensitive to the opening's slower uses, so its steady figures come from the full-stack run).
+// Skill-built buffs start at 0 (user rule 2026-12-17; the note's §6.5): the Synthetic Troops come out one summon cast at a time, Iris's Full
+// Bloom is entered at its first real entry and a Merged Magus's Breeze builds from 5 on merging, in the windows and the recount (the cold
+// opening, `opening` "cold", the default). The sustained figure is the warm opening's (all out at the first summon, Full Bloom entered at it,
+// Breeze at its max), whose steady sample does not depend on the opening's phase.
 export function calculateMinion(input = {}) {
   const result = calculateMinionOnce(input);
-  if (!result?.cycle?.bond || result.cycle.bond.prebuilt) return result;
   // Deaths take the Bond again and again (src/minion-lives.js): the sustained figure is the ramping cycle's own, never the full stacks'.
-  if (result.cycle.lives || input.bondDeaths?.deaths?.length) return result;
-  const full = calculateMinionOnce({ ...input, bondFull: true });
+  const bondRamps = Boolean(result?.cycle?.bond && !result.cycle.bond.prebuilt && !(result.cycle.lives || input.bondDeaths?.deaths?.length));
+  const openingCold = Boolean(result?.cycle?.coldOpening);
+  if (!bondRamps && !openingCold) return result;
+  const full = calculateMinionOnce({ ...input, ...(bondRamps ? { bondFull: true } : {}), opening: "warm" });
   if (!full) return result;
   const fullSkill = new Map((full.skills || []).map((item) => [item.name, item]));
+  // The figures read both runs, so the lowest Nourishment loss roll is the lower of the two (the badge rule in src/line-coverage.js).
+  const rolls = [result.magus?.nourishment?.lossRoll, full.magus?.nourishment?.lossRoll].filter(Boolean);
+  const lossRoll = rolls.length ? rolls.reduce((low, roll) => roll.chancePercent < low.chancePercent ? roll : low) : null;
   return {
     ...result,
     skills: (result.skills || []).map((item) => fullSkill.has(item.name) ? { ...item, steadyDps: fullSkill.get(item.name).steadyDps, steadyUsesPerSecond: fullSkill.get(item.name).steadyUsesPerSecond, buffedShare: fullSkill.get(item.name).buffedShare } : item),
     combat: { ...result.combat, dps: full.combat.dps, perMinionDps: full.combat.perMinionDps },
-    ...(result.magus?.nourishment && full.magus?.nourishment ? { magus: { ...result.magus, nourishment: { ...result.magus.nourishment, steadyAverageStacks: full.magus.nourishment.steadyAverageStacks, steadyFactor: full.magus.nourishment.steadyFactor } } } : {}),
+    ...(result.magus?.nourishment && full.magus?.nourishment ? { magus: { ...result.magus, nourishment: { ...result.magus.nourishment, steadyAverageStacks: full.magus.nourishment.steadyAverageStacks, steadyFactor: full.magus.nourishment.steadyFactor, lossRoll } } } : {}),
     modeled: full.modeled
   };
 }
 
-function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLines = [], target = {}, timelineSeconds = 60, setups = [], windows = [5, 20], extraTaken = [], traitSkill = "cooldown", extraCritOnly = [], handledTexts = null, extraLines = [], bond = null, summonCastSpeed = null, heroTraits = null, prebuilt = true, troopMaxMinions = true, moduleMaxMinions = true, targetLife = true, batch6 = null, extraMinions = null, frostbite = null, lifeLines = [], statPool = null, statReader = null, bondFull = false, summonCasts = [], bondDeaths = null, countLevel = null } = {}) {
+function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLines = [], target = {}, timelineSeconds = 60, setups = [], windows = [5, 20], extraTaken = [], traitSkill = "cooldown", extraCritOnly = [], handledTexts = null, extraLines = [], bond = null, summonCastSpeed = null, heroTraits = null, opening = "cold", troopMaxMinions = true, moduleMaxMinions = true, targetLife = true, batch6 = null, extraMinions = null, frostbite = null, lifeLines = [], statPool = null, statReader = null, bondFull = false, summonCasts = [], bondDeaths = null, countLevel = null } = {}) {
+  // The opening (calculateMinion above): "cold" builds the skill-built Minion buffs from 0 in the windows; "warm" holds them for the sustained figure.
+  const warm = opening === "warm";
+  let coldOpening = false;
   const resolved = typeof profile === "string" ? MINION_PROFILES[profile] : profile;
   if (!resolved) return null;
   const capped = Math.max(1, Math.min(MINION_BASE_DAMAGE_FROZEN_LEVEL, Math.floor(level || 20)));
@@ -735,7 +746,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   const count = troopCount ? troopCount.max : (resolved.count?.at(effectiveLevel) ?? 1) + rallyExtra + heroExtraCount + supportExtraCount;
   if (supportExtraCount) assumptions.push({ id: `magusSummonable:${resolved.key}`, value: count, text: `${resolved.summon}: ${count} × ${resolved.minion} out (+${supportExtraCount} from ${(extraMinions.sources || []).join(", ") || "Max Summonable Minions"}: "+N to Max Summonable Minions for the supported skill", record 200000390, within the map cap of one per Magus skill + the "Max Spirit Magi In Map" lines; provisional).` });
   if (heroExtraCount) { heroTraitState.extraCount = heroExtraCount; assumptions.push({ id: `magusCount:${resolved.key}`, value: count, text: `${resolved.summon}: ${count} Spirit Magi (${heroTraits.extraCountSource || "Socialite"}: +${heroExtraCount} Max Summonable Spirit Magi within the map cap; provisional).` }); }
-  if (troopCount) assumptions.push({ id: `minionCount:${resolved.key}`, value: count, text: `${resolved.summon}: ${count} ${resolved.minion}${count === 1 ? "" : "s"} out${troopCount.off ? ` (combat condition "troopMaxMinions" off: one per summon${rallyExtra ? ` + ${rallyExtra} (Rally)` : ""})` : ` (base ${troopCount.base}: ${resolved.count?.source}${troopCount.raise.length ? `; + ${sum(troopCount.raise)} from ${troopCount.raise.map((line) => line.source).join(", ")}` : ""}${troopCount.caps.length ? `; capped at ${Math.min(...troopCount.caps.map((line) => line.value))} by ${troopCount.caps.map((line) => line.source).join(", ")}` : ""}${troopCount.halvedBy ? `; halved from ${troopCount.beforeHalving} (rounding up) by ${troopCount.halvedBy}: "Halve the max number of Synthetic Troop Minions that can be summoned by you" (game affix 101070083)` : ""}; ${troopCount.perCast} per ${resolved.autoSummonSeconds ? `automatic summon (every ${resolved.autoSummonSeconds} s)` : "cast"}${rallyExtra ? " with Rally" : ""}; best case: all out before engaging${prebuilt ? "" : ", ramping here (own buffs not pre-built)"}; flip with the combat condition "troopMaxMinions")`}.` });
+  if (troopCount) assumptions.push({ id: `minionCount:${resolved.key}`, value: count, text: `${resolved.summon}: ${count} ${resolved.minion}${count === 1 ? "" : "s"} out${troopCount.off ? ` (combat condition "troopMaxMinions" off: one per summon${rallyExtra ? ` + ${rallyExtra} (Rally)` : ""})` : ` (base ${troopCount.base}: ${resolved.count?.source}${troopCount.raise.length ? `; + ${sum(troopCount.raise)} from ${troopCount.raise.map((line) => line.source).join(", ")}` : ""}${troopCount.caps.length ? `; capped at ${Math.min(...troopCount.caps.map((line) => line.value))} by ${troopCount.caps.map((line) => line.source).join(", ")}` : ""}${troopCount.halvedBy ? `; halved from ${troopCount.beforeHalving} (rounding up) by ${troopCount.halvedBy}: "Halve the max number of Synthetic Troop Minions that can be summoned by you" (game affix 101070083)` : ""}; ${troopCount.perCast} per ${resolved.autoSummonSeconds ? `automatic summon (every ${resolved.autoSummonSeconds} s)` : "cast"}${rallyExtra ? " with Rally" : ""}; ${warm ? "all out from the first summon (the sustained figure)" : "the windows ramp one summon cast at a time (a summon is a skill use: skill-built buffs start at 0), the sustained figure holds them all"}; flip with the combat condition "troopMaxMinions")`}.` });
   else if (resolved.count?.assumed) assumptions.push({ id: `minionCount:${resolved.key}`, value: count, text: `${resolved.summon}: ${resolved.count.source}.` });
   // Contained Mind (legendary audit batch 8): "The Max Minion Quantity for each Synthetic Troop Skill is 1, but +50% additional
   // Synthetic Troop Minion Damage for each Synthetic Troop Minion (multiplies)": the cap above, and (1 + X%)^(troops out) on the
@@ -1185,12 +1196,13 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
     const auto = resolved.autoSummonSeconds ? [{ firstSeconds: summonCast, periodSeconds: resolved.autoSummonSeconds }] : [];
     const casts = [...refills, ...auto];
     const hand = casts.length ? null : { castSeconds: handCast, cooldownSeconds: summonCooldownSeconds(resolved, { modifierTexts, clauses: setups.flatMap((setup) => setup.supportEffects?.clauses || []) }) };
-    const run = (horizonSeconds) => minionLives({ lifeSeconds, count, perCast: troopCount.perCast, firstSeconds: summonCast, allAtFirst: prebuilt || Boolean(batch6Plan.troop.replenish), casts, hand, horizonSeconds });
+    const run = (horizonSeconds) => minionLives({ lifeSeconds, count, perCast: troopCount.perCast, firstSeconds: summonCast, allAtFirst: warm || Boolean(batch6Plan.troop.replenish), casts, hand, horizonSeconds });
     const period = run(400).periodSeconds;
     // Whole lives where the births settle on one period (at least 60 s of them), else a long sample.
     const sampleSeconds = period ? Math.ceil(60 / period - 1e-9) * period : 240;
     return { ...run(20 + sampleSeconds), lifeSeconds, sampleSeconds, refills, hand, auto: auto.length > 0 };
   })() : null;
+  if (lifePlan && !warm && !batch6Plan.troop.replenish) coldOpening = true;
   const bondRamp = bondActive && !bond.prebuilt && !bondFull;
   const bondFalls = bondRamp && (lifePlan || bondDeaths?.deaths?.length) ? bondWithDeaths({ maxStacks: bond.maxStacks, intervalSeconds: bond.intervalSeconds, deaths: [...(lifePlan?.lives || []).map((life) => life.until), ...(bondDeaths?.deaths || [])], out: [...(lifePlan ? lifePlan.lives : [{ from: summonCast, until: Infinity }]), ...(bondDeaths?.out || [])] }) : null;
   const bondStacksAt = (at) => bondFalls ? bondFalls(at) : bond.stacksAt(at, summonCast);
@@ -1337,7 +1349,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   // roll is certain without it (B1 2026-11-30: Socialite's +8% under Gentle Zephyr, whose Ultimate rolls at 8+ stacks). src/line-coverage.js.
   let lossRoll = null;
   const fullBloomEntries = [];
-  if (bloomHeld && heroTraits?.prebuilt !== false && traitMode !== "none") fullBloomEntries.push({ at: summonCast, until: summonCast + nourish.fullBloom.durationSeconds, prebuilt: true });
+  if (bloomHeld && traitMode !== "none") { if (warm) fullBloomEntries.push({ at: summonCast, until: summonCast + nourish.fullBloom.durationSeconds, prebuilt: true }); else coldOpening = true; }
   const inFullBloom = (at) => fullBloomEntries.some((entry) => entry.at <= at + 1e-9 && at < entry.until - 1e-9);
   const nourishExpire = (at) => { if (nourishDist && at - nourishLastGain >= (nourish.durationSeconds ?? 15) - 1e-9 && nourishDist[0] < 1) nourishDist = Object.assign(new Array(nourishCap + 1).fill(0), { 0: 1 }); };
   const nourishGrants = (at) => {
@@ -1423,7 +1435,8 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   // 20 s). Ramps when own buffs are not pre-built (B6): a Merged Magus's Breeze from 5 on merging (t = 0), +1 per second and the Ultimate's gains.
   const overloadCycle = heroTraits?.overloadCycle || null;
   const overloadAverage = overloadCycle ? overloadCycle.uptime + (1 - overloadCycle.uptime) * overloadCycle.offRatio : 1;
-  const breezeRamp = breeze && heroTraits?.prebuilt === false ? breeze : null;
+  const breezeRamp = breeze && !warm ? breeze : null;
+  if (breezeRamp) coldOpening = true;
   let ultimateCasts = 0;
   const rampRatio = (at) => {
     let ratio = 1;
@@ -1673,7 +1686,8 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   // Census batch 6: Activation Medium: Minion replenishes the Minions to their max when the fight starts (no ramp); Summon Grim Phantom:
   // Flicker divides the automatic summon interval by the summoner's Cooldown Recovery Speed (src/minion-sentry-batch6.js).
   const flickerFactor = batch6Plan.autoSummonCdr && batch6?.summoner?.cooldownRecovery ? Math.max(0.01, 1 + batch6.summoner.cooldownRecovery.increasedPercent / 100) * batch6.summoner.cooldownRecovery.additionalFactor : 1;
-  if (troopCount && !prebuilt && !lifePlan && !sdPlan?.chosen && count > troopCount.perCast && !batch6Plan.troop.replenish) {
+  if (troopCount && !warm && !lifePlan && !sdPlan?.chosen && count > troopCount.perCast && !batch6Plan.troop.replenish) {
+    coldOpening = true;
     const interval = resolved.autoSummonSeconds ? resolved.autoSummonSeconds / flickerFactor : Math.max(summonCast, resolved.family === "module" ? resolved.summonCooldownSeconds || 0 : skillTimingSs13[resolved.summon]?.cooldown || 0);
     const outAt = (at) => Math.min(count, troopCount.perCast * (1 + Math.floor(Math.max(0, at - summonCast - spawnSeconds) / interval + 1e-9)));
     for (const event of events) { event.minionsOut = outAt(event.time); event.damage *= event.minionsOut / count; }
@@ -1741,7 +1755,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
     // The troop's lives (src/minion-lives.js); the tick engine then plays the planner's own events (src/tick-minions.js).
     ...(lifePlan ? { lives: { lifeSeconds, periodSeconds: lifePlan.periodSeconds, sampleSeconds: lifePlan.sampleSeconds, refilledBy: lifePlan.refills.length ? "medium" : lifePlan.auto ? "auto" : "hand", setupKeys: lifePlan.refills.map((cast) => cast.setupKey), all: lifePlan.lives } } : {}),
     rule: sdPlan?.chosen ? `Charge Calling held: ${round(sdPlan.rate)} Self-Destruct Protocol explosions/s (${sdPlan.fuel ? `Fuel War with War triggers the summon every ${round(sdPlan.castInterval)} s` : `the summon recast every ${round(sdPlan.castInterval)} s`}, ${sdPlan.perCast} troops per cast, at most ${sdPlan.maxAlive} alive, so a cast summons ${sdPlan.fillPerCast} when the earlier ones have exploded and nothing at the cap; each collides with the dummy and explodes ${round(sdPlan.life)} s after its summon (its charge, 0.4 s at the troop's Attack Speed, at most the keyword's 1 s; summoned at the dummy: best case)${sdPlan.capped ? ": the alive cap binds" : ""}); the first explosion ${round(sdPlan.life)} s after ${sdPlan.fuel ? "Fuel War's first trigger at 0 s" : `the ${summonCast} s summon cast`}` : `${specials.length ? `${specials.map((item) => `${item.name} (${round(item.effectiveUseTimeSeconds)} s use, ${item.cooldownSeconds} s cooldown)`).join(", ")} whenever ready, otherwise ` : ""}${slotLabel}; hits land at the end of each use; the first use starts ${firstMedium ? `when ${firstMedium.medium} casts the summon at ${round(summonCast)} s` : `after the ${summonCast} s summon cast`}`,
-    firstHitSeconds: events[0]?.time ?? null, enhancedShare,
+    firstHitSeconds: events[0]?.time ?? null, enhancedShare, ...(coldOpening ? { coldOpening: true } : {}),
     // The tick engine's actors (src/tick-minions.js); null where the events are not uses (Charge Calling's explosion rate).
     uses: sdPlan?.chosen ? null : useLog.filter((use) => use.start < timelineSeconds)
   };

@@ -16,8 +16,11 @@ export const level85DummyDefenses = Object.freeze({
 // damage type's armour-efficiency field (Physical 100%; non-Physical 60%: reference data Armor page, the dummy's 50% / 30%), capped
 // (80%), then the penetration is subtracted in percentage points, and the factor is 1 − remainder / 100. The same layer runs
 // for Physical, Fire / Cold / Lightning and Erosion hits; the DoT branch has no armour layer, so penetration does nothing there.
-// Provisional: no clamp after the subtraction was seen in the trace, so penetration above the mitigation is not floored at
-// 0 here (the same reading as resistance penetration, user-confirmed 2026-10-13 for resistances; open for armour).
+// No floor: penetration above the mitigation is not floored at 0 (the same reading as resistance penetration, user-confirmed
+// 2026-10-13 for resistances). Proven on SS14 for the Physical part (6 T claim audit R1, 2026-12-21, static REA of 0x141fc1950:
+// armour reduction × field 0x1e9ce2, min(…, cap 0x1e9ce1), minus penetration field 0x1e9ce7 as a plain double subtract
+// (0x14291d600), × 0.01, 1 − x; the only clamp is max(0, ·) on the final product after the taken attributes 0x138b / 0x1658). The
+// elemental helper 0x141f85d70 was not read, so the Fire / Cold / Lightning / Erosion parts keep the same reading unproven.
 export function armourMitigationPercent({ physical = false, armourPercent = level85DummyDefenses.armourPercent, nonPhysicalArmourPercent = level85DummyDefenses.nonPhysicalArmourPercent, penetrationPercent = 0 } = {}) {
   const before = Math.max(0, Math.min(80, Number(physical ? armourPercent : nonPhysicalArmourPercent) || 0));
   const after = before - (Number(penetrationPercent) || 0);

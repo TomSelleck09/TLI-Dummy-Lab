@@ -10,10 +10,14 @@
 //   Arbiter's Defense) move to the regular base of that name (src/legacy-rare-base-migration.js).
 // - Item names (user request 2026-10-26: items cannot be named): every item stores its game name, the rare base's, the
 //   legendary's or the Vorax base's; custom names and " Copy" suffixes go (src/item-base-name.js).
+// - Duplicate craft families (user decision 2026-12-21; src/craft-affix-catalog.js CRAFT_FAMILY_DUPLICATES): a crafted item's
+//   duplicate family id (INT Boots' suffix-1405210, …) becomes its twin's (suffix-1405211); its tier and line stay, so nothing reads
+//   differently.
 import { towerSequencesSs13 } from "./data/gear/tower-sequences-ss13.generated.js";
 import { legendaryRenames, towerSequenceSs13Texts } from "./data/changed-item-ids.js";
 import { migrateLegacyRareBase } from "./legacy-rare-base-migration.js";
 import { withItemBaseName } from "./item-base-name.js";
+import { canonicalCraftFamilyId } from "./craft-affix-catalog.js";
 
 function migrateTowerSequence(item) {
   const old = towerSequenceSs13Texts[item.towerSequenceId];
@@ -35,10 +39,16 @@ function migrateLegendaryRename(item) {
   return { ...item, name: `${to.name}${priceless}`, ...(item.icon === from.icon ? { icon: to.icon } : {}), ...(item.source === from.source ? { source: to.source } : {}) };
 }
 
+function migrateDuplicateCraftFamilies(item) {
+  if (!Array.isArray(item.craftAffixFamilyIds)) return item;
+  const ids = item.craftAffixFamilyIds.map((id) => (typeof id === "string" && id ? canonicalCraftFamilyId(item.base, id) : id));
+  return ids.some((id, index) => id !== item.craftAffixFamilyIds[index]) ? { ...item, craftAffixFamilyIds: ids } : item;
+}
+
 /** One saved equipment item with the SS14 migrations applied (the same object when nothing changes). */
 export function migrateChangedItem(item) {
   if (!item || typeof item !== "object" || Array.isArray(item)) return item;
-  return withItemBaseName(migrateLegacyRareBase(migrateLegendaryRename(migrateTowerSequence(item))));
+  return migrateDuplicateCraftFamilies(withItemBaseName(migrateLegacyRareBase(migrateLegendaryRename(migrateTowerSequence(item)))));
 }
 
 /** equipmentOverrides ({ slot: item }) and equipmentInventory ([item]) migrated (same containers when unchanged). */

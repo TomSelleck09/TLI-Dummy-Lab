@@ -4353,6 +4353,7 @@ body .loadout-tab .loadout-tab-rename:focus{border-bottom-color:#e8b660}
 .config-row-icon{display:grid;flex:none;place-items:center;width:32px;height:32px}
 .config-row-icon .config-projectile-icon{width:32px;height:32px}
 .config-icon-fallback{box-sizing:border-box;border:1px solid #695039;border-radius:50%;background:radial-gradient(circle at 50% 40%,#2b3340,#121a23)}
+.config-icon-fallback svg{width:18px;height:18px;color:rgba(249,202,101,.85)}
 .config-row-meta{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .5rem;margin-top:.25rem}
 .config-chip{display:inline-block;padding:.08rem .45rem;border:1px solid;border-radius:999px;font-size:.64rem;font-weight:700;line-height:1.4;white-space:nowrap}
 .config-chip-effect{border-color:#3f7a48;color:#9fec65;background:#13261a}
@@ -4370,6 +4371,16 @@ body .loadout-tab .loadout-tab-rename:focus{border-bottom-color:#e8b660}
 .config-sub-switch{display:inline-flex;align-items:center;gap:.35rem;padding:.18rem .55rem .18rem .35rem;border:1px solid #3b4a59;border-radius:999px;color:#dcebf5;background:#18232e;font-size:.68rem;cursor:pointer}
 .config-sub-switch.is-off{color:#7f909d}
 .config-sub-switch input{margin:0}
+/* "Skills on the board" (src/configuration-panel.js boardSkillsSectionBody; 2026-12-20): two groups, each a muted subheading with "All on" /
+   "All off" at its right and switch rows in the Config's switch-row look; a skill switched off dims. */
+.config-board-group+.config-board-group{margin-top:.55rem}
+.config-board-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.35rem .8rem;padding:.25rem 0 .2rem;border-bottom:1px solid #ffffff12}
+.config-board-head .config-segmented button{padding:.2rem .55rem;font-size:.66rem}
+.config-board-row.is-off .config-row-text strong{opacity:.55}
+.config-board-row.is-off .config-row-icon{opacity:.45;filter:grayscale(.7)}
+#configuration-view .config-banner .config-board-note{display:block;padding:.3rem 0 .15rem;color:#8ea0ad;font-size:.66rem;line-height:1.35}
+.config-board-switch-label{flex:none;color:#8ea0ad;font-size:.64rem;white-space:nowrap}
+#configuration-view .config-banner .config-board-row>input{margin-left:0}
 
 /* Section "?" help: hidden quality-of-life controls per section (src/qol-help.js). */
 button.qol-help{display:inline-grid;place-items:center;flex:none;box-sizing:border-box;width:18px;height:18px;min-width:0;min-height:0;margin:0 0 0 .5rem;padding:0;vertical-align:middle;border:1px solid #786044;border-radius:50%;background:rgba(16,20,27,.65);color:var(--gold);-webkit-text-fill-color:currentColor;font:700 .68rem/1 Georgia,serif;font-style:normal;letter-spacing:0;text-transform:none;text-indent:0;text-shadow:none;cursor:help;box-shadow:none}

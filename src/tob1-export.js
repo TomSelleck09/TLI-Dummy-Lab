@@ -40,7 +40,7 @@ import { corrodedLinesFor } from "./legendary-corroded-lines.js";
 import { placeholderOptionForText, placeholderPool } from "./legendary-placeholder-pools.js";
 import { corrosionPoolForItem, matchCorrosionEntry } from "./corrosion-implicit-options.js";
 import { baseAffixTiersSs13 } from "./data/gear/base-affixes-ss13.generated.js";
-import { craftAffixCatalog, dropTierRowFamilies } from "./craft-affix-catalog.js";
+import { canonicalCraftFamilyId, craftAffixCatalog, dropTierRowFamilies, duplicateCraftRows } from "./craft-affix-catalog.js";
 import { ss14CraftRowFamilies } from "./data/gear/gear-affix-game-ids-ss14.generated.js";
 import { towerSequencesSs13 } from "./data/gear/tower-sequences-ss13.generated.js";
 import { beltBlendsSs13 } from "./data/gear/belt-blends-ss13.generated.js";
@@ -319,8 +319,8 @@ const valuesFor = (template, text) => {
 };
 // The format's craft affix id: family × 100 + tier, T0+ as 80 (share-code notes), read back by the importer's craftFamilyTier. A
 // planner family named by the game's row table (ss14CraftRowFamilies) takes its row's family and number.
-function formatFamily(familyId, tier) {
-  const row = [...Object.entries(ss14CraftRowFamilies), ...Object.entries(dropTierRowFamilies)].find(([, [family, rowTier]]) => family === familyId && String(rowTier) === String(tier));
+export function formatFamily(familyId, tier) {
+  const row = [...Object.entries(ss14CraftRowFamilies), ...Object.entries(dropTierRowFamilies), ...Object.entries(duplicateCraftRows)].find(([, [family, rowTier]]) => family === familyId && String(rowTier) === String(tier));
   if (row) return { family: Number(row[0].slice(0, 7)), tier: String(Number(row[0].slice(7))) };
   const match = String(familyId).match(/^(?:prefix|suffix)-(\d{7})$/);
   return match ? { family: Number(match[1]), tier: tier === "0+" ? "80" : String(tier) } : null;
@@ -348,7 +348,8 @@ function craftedCraft(item, label, skipped) {
   });
   const prefixes = [], suffixes = [];
   let prefixAt = 0, suffixAt = 0;
-  (item.craftAffixFamilyIds || []).forEach((familyId, index) => {
+  (item.craftAffixFamilyIds || []).forEach((stored, index) => {
+    const familyId = canonicalCraftFamilyId(item.base, stored);
     const group = String(familyId).startsWith("suffix-") ? "suffix" : "prefix";
     const text = group === "prefix" ? item.prefixModifiers?.[prefixAt++] : item.suffixModifiers?.[suffixAt++];
     const tier = String(item.craftAffixTierIds?.[index] ?? "");

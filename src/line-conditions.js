@@ -8,6 +8,7 @@ import { regainsIn } from "./regain-model.js";
 import { numbedShareAtLeast } from "./numbed-stacks.js";
 import { WORLD_WITHIN_LINE, worldWithinChances } from "./world-within.js";
 import { consumedStacks, consumedRecently, RESOURCE_RECENT_SECONDS } from "./resource-consumption.js";
+import { activeSelfDamage, selfDamageText } from "./self-damage.js";
 import { memoText } from "./text-memo.js";
 // The consume copies behind a "Life consumed recently" reading (src/resource-consumption.js): the Attack copies (record 200000005),
 // Ancestral Hate's Seething Spirit copy (11461973 row 6) and the skill-use copies (539780864); each a share of the same current Life.
@@ -450,17 +451,28 @@ const LINE_RULES = [
   // per stack +7% additional damage on crits only (tag 5001010) and -25% increased Critical Strike Rating (no tag).
   [new RegExp(`^When triggering a Critical Strike, gains the following buff for the next (\\d+(?:\\.\\d+)?) ?s: \\+${N}% additional damage and -${N}% Critical Strike Rating on Critical Strike\\. Interval: (\\d+(?:\\.\\d+)?) ?s$`), (m) => ({ bodies: [`+${m[2]}% additional damage on Critical Strike`, `-${m[3]}% Critical Strike Rating`], key: "keepItUp", params: { seconds: num(m[1]), every: num(m[4]), cap: 9 } })],
   [new RegExp(`^When triggering a Critical Strike, gains the following buff for the next (\\d+(?:\\.\\d+)?) ?s: \\+${N}% additional damage and (.+)$`), (m) => ({ body: `+${m[2]}% additional damage`, key: "critRecently", params: { seconds: num(m[1]), unread: m[3] } })],
-  [/^(.+?) if you have (?:lost Life|taken damage) recently$/, (m) => ({ body: m[1], key: "hitByEnemy" })],
+  // "… if you have lost Life recently" (Warrior (4,4), record 638752384, the only record with this gate: node 610 on data type 10000000,
+  // 4 s, more than 0): data type 10000000 is what node 122 type 1 (consume Life) posts, so the line holds whenever Life was consumed in
+  // the last 4 s, whatever the "Hit or blocked recently" switch says (6 T claim audit F1a, user-approved 2026-12-21; proven at the data
+  // level). With nothing consumed it reads its own best-case switch, "Lost Life recently" (lostLifeRecently, user decision 2026-12-21: hits
+  // take Energy Shield first, so being hit reaches Life on some builds and not others); with that switch never set, the "Hit or blocked
+  // recently" switch's value (whether damage taken also posts 10000000 is not traced).
+  [/^(.+?) if you have lost Life recently$/, (m) => ({ body: m[1], key: "hitByEnemy", params: { own: "lifeConsumed" } })],
+  // "… if you have taken damage recently" (records 823572544 / 855220224 / 517869 / 673635: gate node 611 on trigger 1000040, taking
+  // damage): held by damage the build deals to itself (src/self-damage.js: a damaging ailment reflected back onto you, a fixed self-damage
+  // tick), whatever the switch says (6 T claim audit F1b, user-approved 2026-12-21; inferred at one link, open question
+  // self-damage-taken-recently); without one it keeps the switch's reading.
+  [/^(.+?) if you have taken damage recently$/, (m) => ({ body: m[1], key: "hitByEnemy", params: { own: "selfDamage" } })],
   // "If you haven't been hit recently" (Preserver of Eternity's "+40% Movement Speed …", records 611469 / 633564; Adaptive Defense's
   // Injury Buffer, 10711997: gate node 611 Not on data type 1000037, being hit, over 4 s): the other side of "Hit or blocked recently"
   // (the "Hit recently" exclusive group in src/planner.js, user request 2026-11-19). Deflection's own "Gains max stacks of Deflection if
   // you haven't been hit recently" stays with its reader (src/combat-states.js, src/carino-traits.js).
   [/^(?!Gains max stacks of Deflection)(.+?) if you haven['’]t been hit recently$/, (m) => ({ body: m[1], key: "notHitRecently" })],
   [/^If you haven['’]t been hit recently, (.+?)(?:\. This effect lasts for another \d+(?:\.\d+)? ?s when you are hit)?$/, (m) => ({ body: m[1], key: "notHitRecently" })],
-  [/^(\+\d+ to Max \w+ Blessing Stacks) if you have taken damage in the last \d+(?:\.\d+)? ?s$/, (m) => ({ body: m[1], key: "hitByEnemy" })],
+  [/^(\+\d+ to Max \w+ Blessing Stacks) if you have taken damage in the last \d+(?:\.\d+)? ?s$/, (m) => ({ body: m[1], key: "hitByEnemy", params: { own: "selfDamage" } })],
   // "Damaged in the last N s" (Vigilant Guard: "+100% Vigilance effect if you have taken damage within the last 8 seconds";
   // user decision 2026-10-15): the same "Hit or blocked recently" best case.
-  [/^(.+?) if you have (?:taken damage|been damaged) (?:in|within) the last \d+(?:\.\d+)? ?(?:s|seconds?)$/, (m) => ({ body: m[1], key: "hitByEnemy" })],
+  [/^(.+?) if you have (?:taken damage|been damaged) (?:in|within) the last \d+(?:\.\d+)? ?(?:s|seconds?)$/, (m) => ({ body: m[1], key: "hitByEnemy", params: { own: "selfDamage" } })],
   [/^(\+\d+ to Max \w+ Blessing Stacks) if you have used a Mobility Skill in the last \d+(?:\.\d+)? ?s$/, (m) => ({ body: m[1], key: "mobility" })],
   // "… if you have used a Mobility Skill recently" (Blade-dancer's Steps' "+47% Movement Speed"; record 931424: trigger 1000074 on the
   // Mobility tag, a 4 s buff, attr 41 mod 3): the Mobility best case (user rule 2026-10-14), its 4 s a Mobility window ("recently").
@@ -1169,7 +1181,25 @@ function resolveKey(condition, state) {
       return on(`evading while being hit: best-case assumption (user decision 2026-10-12, condition 'Hit or blocked recently'; the dummy itself never attacks): ${params.stacks} stacks held (Evade chance ${round(chance * 100)}%; ${params.every} Evasion per stack, ${params.seconds} s each), one additional term (provisional)`, { factor: params.stacks, provisional: true });
     }
     case "notHitRecently": return state.hitRecently === false ? on("not hit recently ('Hit recently' choice: Not hit recently; the training dummy itself never attacks)") : off("hit recently (best case, 'Hit recently' choice); Not hit recently is compared automatically and can be picked in the condition settings");
-    case "hitByEnemy": return state.hitRecently !== false ? on("hit by an enemy recently: best-case assumption (user decision 2026-10-12; the training dummy itself never attacks; condition 'Hit or blocked recently')", { provisional: true }) : off("hit recently is off (condition 'Hit or blocked recently')");
+    case "hitByEnemy": {
+      // A gate the build keeps by its own events (params.own) holds whatever the switch says; `ownHeld` tells the Config row's readers
+      // (src/best-case-readers.js hitRecentlyReaders) the line no longer follows "Hit or blocked recently".
+      if (params.own === "lifeConsumed") {
+        const consumed = consumedRecently(state, "Life");
+        if (consumed > 0) return on(`Life consumed in the last ${RESOURCE_RECENT_SECONDS} s: ${round(consumed)} (${round(state.resourceConsumption.lifePerSecond)} Life/s${lifeConsumeSourcesText(state.resourceConsumption)}); record 638752384 gates on data type 10000000 (Life consumed, node 122 type 1) over 4 s, more than 0, so the build's own consumes hold it whatever 'Lost Life recently' says (provisional: resource-consumption-rate)`, { provisional: true, ownHeld: "lifeConsumed" });
+        // Its own switch (user decision 2026-12-21); never set, it follows 'Hit or blocked recently'.
+        const set = typeof state.lostLifeRecently === "boolean";
+        const lost = set ? state.lostLifeRecently : state.hitRecently !== false;
+        const which = set ? "condition 'Lost Life recently'" : "condition 'Lost Life recently', never set: it follows 'Hit or blocked recently'";
+        return lost ? on(`lost Life recently from being hit: best-case assumption (user decision 2026-10-12; the training dummy itself never attacks; hits take Energy Shield first, so it is its own switch, user decision 2026-12-21; ${which})`, { provisional: true }) : off(`lost Life recently is off (${which}); the build consumes no Life of its own`);
+      }
+      if (params.own === "selfDamage") {
+        const own = new Set(buffs ? ["Trauma", "Wilt", "Ignite"].filter((name) => buffs.holds(name, { by: BY_YOU })) : state.ownAilments || []);
+        const active = activeSelfDamage(state.selfDamage || [], [...own]);
+        if (active.length) return on(`taking damage from yourself: ${selfDamageText(active)}; gate 611 on trigger 1000040, which every settled damage event raises on its target, self-damage included, so the line holds whatever 'Hit or blocked recently' says (provisional: open question self-damage-taken-recently)`, { provisional: true, ownHeld: "selfDamage" });
+      }
+      return state.hitRecently !== false ? on("hit by an enemy recently: best-case assumption (user decision 2026-10-12; the training dummy itself never attacks; condition 'Hit or blocked recently')", { provisional: true }) : off("hit recently is off (condition 'Hit or blocked recently')");
+    }
     // Recently moved (user rule 2026-10-14): you reposition between attacks, so it holds even when the Movement group chose
     // standing still; a best-case assumption switched by the movedRecently condition (src/planner.js bestCaseAssumptions).
     case "movedRecently": return state.movedRecently !== false ? on(`${params.who ? `${params.who} moved` : "moved"} recently${params.meters ? ` (more than ${params.meters} m)` : ""}: best case, you reposition between attacks (user rule 2026-10-14); held even while standing still`) : off("moved recently is off (condition 'Moved recently')");

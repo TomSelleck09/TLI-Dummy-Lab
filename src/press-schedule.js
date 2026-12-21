@@ -55,10 +55,12 @@ const enabledSupports = (setup) => (setup?.supports || []).filter((support) => s
 const hasTag = (setup, tag) => (setup?.tags || []).includes(tag);
 
 // Activation Mediums that act on your own uses of the supported skill and trigger nothing: Lock On ("Locks On enemies within N m when you use the
-// supported skill") and Resonance Activation ("Activates Resonance when you use the supported skill"). src/activation-medium-events.js counts the
-// player's uses of these skills as the Lock On / Resonance events, so they are still pressed (badge movement probe 2026-11-15: Bull's Rage with
-// Activation Medium: Lock On was read as triggered and freed its press time).
-const USE_SOURCE_MEDIUMS = new Set(["Activation Medium: Lock On", "Activation Medium: Resonance Activation"]);
+// supported skill"), Resonance Activation ("Activates Resonance when you use the supported skill"), Critical Strike ("sends N Instructions" on
+// the supported skill's crits) and Channel (an Instruction per K channeled stacks). src/activation-medium-events.js counts the player's uses (and
+// their crits, their channel steps) of these skills as the Lock On / Resonance / Instruction events, so they are still pressed (badge movement
+// probe 2026-11-15: Bull's Rage with Activation Medium: Lock On was read as triggered and freed its press time; 8 T Ghost Blade audit G7,
+// 2026-12-21: Corrosive Throw with Activation Medium: Critical Strike took none of your time while its hit kept 5.19 presses a second).
+const USE_SOURCE_MEDIUMS = new Set(["Activation Medium: Lock On", "Activation Medium: Resonance Activation", "Activation Medium: Critical Strike", "Activation Medium: Channel"]);
 
 // The support or source that triggers the setup, or null.
 function triggerOf(setup, hit, tangleKeys) {
@@ -242,6 +244,46 @@ export function resolveSkillUse(saved, setups = [], { mainKey = null, tangleKeys
     }
   }
   return { byKey, never, every, heldOff, hold, mainNever, mainKey, any: byKey.size > 0 };
+}
+// "Not used by you" (Config → Skills on the board, user decision 2026-12-21: "I want it to mean not using"): a Never saved on an active-slot
+// buff, curse or summon skill (Aim, Curse, Empower, Warcry, Elixir, Defensive, a Summon or other Minion skill), which takes no Skill use row
+// (skillUseSetupEligible) because its own model sets its uptime. What still casts it is its trigger (`castBy`):
+// - a support that casts it (an Activation Medium, Preparation, Clockwork Core: setupTrigger) or a Tangle;
+// - Sage's Pungent Stimulant Salt (src/sage-traits.js saltPreparedTags: it prepares an installed Empower or Curse Skill of Active slots 1–5);
+// - for the Main Skill, a line that triggers it ("Triggers the Main Skill / Main Active Skill / Main Summon Skill …": Fuel War with War, the
+//   item and kismet Main Skill triggers; a Main Summon Skill line only a Summon).
+// With none it is not cast at all (castBy null): the planner takes it off the active skills its models read (activeNames, as Tyrant's "Unable
+// to use Empower Skills" does): no buff, curse, Minions or press time from it. It stays equipped (Energy, its slot, the "for each … equipped"
+// lines). With a trigger the whole skill stays (its models cast it on their own schedule; Aim alone reads its prepared casts apart:
+// src/aim-model.js castByYou). Item-cast copies ("Triggers Lv. N …") are their own setups and are untouched. Returns setupKey → { name, castBy }.
+const NOT_CAST_TYPES = ["Summon", "Spirit Magus", "Synthetic Troop", "Minion", "Curse", "Elixir", "Empower", "Warcry", "Defensive"];
+const MAIN_TRIGGER_LINE = /^Triggers the Main (?:(Active|Summon) )?Skill\b/i;
+/** The lines that trigger the Main Skill (`kind`: Active, Summon or any), as { kind, source }. */
+export function mainSkillTriggerLines(modifierTexts = []) {
+  return modifierTexts.flatMap((line) => {
+    if (!line || line.origin === "derived") return [];
+    const match = String(line.text ?? "").trim().match(MAIN_TRIGGER_LINE);
+    return match ? [{ kind: match[1] ? match[1][0].toUpperCase() + match[1].slice(1).toLowerCase() : "Any", source: line.source || "a line" }] : [];
+  });
+}
+// Hold (2026-12-21, the Hold rule: holding a key takes all your time): every other such skill on the board is not used by you either, by the
+// same rule (`heldOff` the held skill's name), the Main Skill included; saved Nevers come first, in their saved order.
+export function notCastByYouKeys(saved, setups = [], { tangleKeys = new Set(), mainKey = null, mainTriggers = [], saltTags = [] } = {}) {
+  const out = new Map();
+  if (!saved || typeof saved !== "object") return out;
+  const hold = resolveSkillUse(saved, setups, { mainKey, tangleKeys }).hold;
+  const candidates = [...Object.entries(saved).filter(([, raw]) => skillUseChoice(raw)?.mode === "never").map(([key]) => [key, null]),
+    ...(hold ? setups.filter((setup) => setup?.setupKey && setup.setupKey !== hold.key && skillUseChoice(saved[setup.setupKey])?.mode !== "never").map((setup) => [setup.setupKey, hold.name]) : [])];
+  for (const [key, heldOff] of candidates) {
+    const setup = setups.find((item) => item?.setupKey === key);
+    if (!setup || setup.enabled === false || setup.role === "support" || setupBoardTab(setup) !== "skills") continue;
+    if (String(key).startsWith("trait:") || String(key).startsWith("item-trigger") || setup.itemGranted || setup.traitGranted) continue;
+    if (setup.name !== "Aim" && !NOT_CAST_TYPES.some((tag) => hasTag(setup, tag))) continue;
+    const salt = saltTags.find((tag) => hasTag(setup, tag)) ? "Pungent Stimulant Salt (prepared casts)" : null;
+    const main = key === mainKey ? mainTriggers.find((item) => item.kind !== "Summon" || hasTag(setup, "Summon")) : null;
+    out.set(key, { name: setup.name, castBy: triggerOf(setup, null, tangleKeys) || salt || (main ? main.source : null), ...(heldOff ? { heldOff } : {}) });
+  }
+  return out;
 }
 /** Text for one choice, for the recount assumptions and the reasons. */
 export function skillUseText(name, choice) {
@@ -461,8 +503,9 @@ export function collectPressInputs(inputs = {}) {
       const notPressed = (why) => skills.push({ key, name, kind: "notNeeded", notPressed: true, reason: `a Mobility skill not pressed: ${why} (user decision 2026-11-23: Mobility skills are used only as often as keeps the damage buffs and lines they feed), so it takes none of your time and its own hits and damage over time deal nothing${droppedText}`, ...(split.dropped.length ? { droppedWindows: windowList(split.dropped) } : {}) });
       const empower = empowerEntries.find((entry) => entry.setupKey === key && !entry.item && entry.euphoria);
       if (empower) {
-        // A Mobility Empower (Speed Phantom): its own buff is one more window when it moves damage (idleBuff: the skill badge's rule).
-        const idle = empower.active === false ? (empower.reason || empower.text || empower.status || "inactive") : idleBuff(name);
+        // A Mobility Empower (Speed Phantom): its own buff is one more window when it moves damage other than the skill's own hits (idleBuff:
+        // the skill badge's rule with the skill's own damage left out; 8 T Ghost Blade audit G8, 2026-12-21).
+        const idle = empower.active === false ? (empower.reason || empower.text || empower.status || "inactive") : idleBuff(name, { otherDamageOnly: true });
         const timing = withHitCooldown(empower.euphoria);
         const idleText = idle ? `its buff does nothing here (${String(idle).replace(/^[^:]*: /, "").replace(/\.$/, "")})` : null;
         const own = !idle && timing.durationSeconds > 0 && timing.durationSeconds < 3600 ? { kind: "buff", source: name, seconds: timing.durationSeconds, label: `its buff (${round(timing.durationSeconds)} s)` } : null;
@@ -475,6 +518,9 @@ export function collectPressInputs(inputs = {}) {
         const cadence = mobilityPressInterval(own ? [own, ...damage] : damage, timing.cooldownSeconds || 0);
         if (own && !(cadence.intervalSeconds + 1e-9 < Math.max(timing.cooldownSeconds || 0, timing.durationSeconds || 0))) { pressed(Math.max(timing.cooldownSeconds || 0, timing.durationSeconds || 0), `when its buff lapses (${round(timing.durationSeconds || 0)} s, cooldown ${round(timing.cooldownSeconds || 0)} s)${droppedText}`); continue; }
         pressed(cadence.intervalSeconds, `for its buffs${idleText ? ` (${idleText})` : ""}, ${cadence.text}${droppedText}`);
+        // An idle buff leaves only the windows any Mobility press renews: another skill pressed for its own reasons may already keep them
+        // (the post-pass below).
+        if (idle && skills.at(-1)?.key === key) Object.assign(skills.at(-1), { idleEmpower: idleText, windows: windowList(damage) });
         continue;
       }
       if (!damage.length) { notPressed(split.dropped.length ? "nothing it keeps up moves the dummy's damage" : "no line or buff on the dummy needs a Mobility Skill used"); continue; }
@@ -603,14 +649,14 @@ export function collectPressInputs(inputs = {}) {
       skills[index] = { key: entry.key, name: entry.name, kind: "pressed", ...(hit ? { cadence: true } : {}), intervalSeconds, pressSeconds, useNote, userSet: "every", userSeconds: choice.seconds, reason: `${skillUseText(entry.name, choice)}${limit}` };
     }
   }
-  // Hold: the other skills you would press that have no row (a Curse, Aim, an Empower, Elixir or Warcry pressed when its buff lapses) are not
-  // pressed either: their press time and hits are off (`notPressed`); their own buff models keep the uptime they compute (they do not read the
-  // press cadence; listed in the reason).
+  // Hold: the other skills you would press that have no row are not pressed either: their press time and hits are off (`notPressed`). A buff,
+  // curse or summon skill with nothing else casting it is not cast at all (notCastByYouKeys: off the active skills, so not here); one a trigger
+  // casts keeps its model; a Trait Skill keeps its own model's uptime.
   if (held) {
     for (let index = 0; index < skills.length; index += 1) {
       const entry = skills[index];
       if (entry.key === held.key || entry.key === skillUse?.mainKey || entry.userSet || entry.heldOff || !(entry.kind === "pressed" || entry.kind === "split")) continue;
-      skills[index] = { key: entry.key, name: entry.name, kind: "notNeeded", notPressed: true, heldOff: held.name, reason: `${entry.name}: not pressed: you hold ${held.name} (Config tab, Skill use): its press time and own hits are off; a buff it gives keeps its own model's uptime (that model does not read the presses)` };
+      skills[index] = { key: entry.key, name: entry.name, kind: "notNeeded", notPressed: true, heldOff: held.name, reason: `${entry.name}: not pressed: you hold ${held.name} (Config tab, Skill use): its press time and own hits are off` };
     }
   }
   // The Main Skill when it has a press entry here (it is not the press filler: a cooldown-bound Main Skill): Never, or a Hold on another
@@ -624,6 +670,21 @@ export function collectPressInputs(inputs = {}) {
       mainOff = held ? `you hold ${held.name}` : "set to Never on the Config tab (Skill use)";
       skills[index] = { key: entry.key, name: entry.name, kind: "notNeeded", manualOff: true, ...(held ? { heldOff: held.name } : { userSet: "never" }), reason: `${entry.name} (Main Skill): not pressed by hand: ${mainOff}; its triggered uses stay` };
     }
+  }
+  // A Mobility Empower whose own buff boosts nothing but its own hits (`idleEmpower`) is pressed only for windows any Mobility press renews
+  // (an "after using Mobility Skills" line, a Mobility-gained Blessing, an item's Mobility trigger, Pure Heart). When another Mobility skill that
+  // is not such an Empower is pressed at least as often as each of those windows lasts and feeds the same window, it already keeps them, so this
+  // one is not pressed (8 T Ghost Blade audit G8, user-approved 2026-12-21: Speed Phantom pressed every 5 s for Sky Piercer's 5 s window, which
+  // Thunder Spike's 3 s presses for Periodic Burst renew). Judged on the final entries, after the user's Skill use choices: a skill set to Never
+  // keeps nothing, and one set to "every N s" (its entry carries no windows) is not counted as a keeper.
+  for (let index = 0; index < skills.length; index += 1) {
+    const entry = skills[index];
+    if (!entry.idleEmpower || entry.kind !== "pressed" || !(entry.windows || []).length) continue;
+    const keepers = skills.filter((other) => other !== entry && other.kind === "pressed" && !other.idleEmpower && !other.userSet && (other.windows || []).length);
+    const keeperOf = (window) => keepers.find((other) => other.intervalSeconds <= window.seconds + 1e-9 && (other.windows || []).some((item) => item.kind === window.kind && item.source === window.source));
+    if (entry.windows.some((window) => window.kind === "periodic" || !keeperOf(window))) continue;
+    const by = [...new Set(entry.windows.map((window) => keeperOf(window).name))].join(", ");
+    skills[index] = { key: entry.key, name: entry.name, kind: "notNeeded", notPressed: true, reason: `a Mobility skill not pressed: ${entry.idleEmpower}, and the windows it would renew (${entry.windows.map((window) => `${window.source}: ${round(window.seconds)} s`).join("; ")}) are already kept by ${by}'s presses (user decision 2026-11-23: Mobility skills are used only as often as keeps the damage buffs and lines they feed), so it takes none of your time and its own hits and damage over time deal nothing` };
   }
   return { skills, ...(held ? { held } : {}), ...(skillUse?.mainNever ? { mainNever: { key: skillUse.mainNever.key, name: skillUse.mainNever.name } } : {}), ...((skillUse?.mainNever || held) && mainSkillKey ? { mainSkillKey } : {}) };
 }

@@ -397,6 +397,9 @@ html[data-pointer="touch"] :is(.catalogue-skill-row .skill-primary-socket,.catal
   body.layout-tabs #configuration-view .config-time-lines{font-size:12px}
   body.layout-tabs #configuration-view .config-sub-switches{margin-left:0}
   body.layout-tabs #configuration-view .config-sub-switch{min-height:36px;font-size:13px}
+  body.layout-tabs #configuration-view .config-board-head .config-segmented{width:auto}
+  body.layout-tabs #configuration-view .config-board-head .config-segmented button{flex:none;min-height:36px;padding:.2rem .8rem;font-size:13px;white-space:nowrap}
+  body.layout-tabs #configuration-view .config-board-switch-label{font-size:12px}
 
   /* Builds: the four library buttons two to a row, a build's own buttons under its name. */
   body.layout-tabs .builds-page{padding:4px 0 0}

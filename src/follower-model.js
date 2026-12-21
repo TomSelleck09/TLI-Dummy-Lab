@@ -1956,6 +1956,20 @@ function armourShredReading(match, ctx) {
   return { armour: [{ label, percent, uptime }], origin: "derived", text: null, summary: `-${percent}% Armor on the dummy for ${seconds} s after ${when}, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime; the dummy's Armor × ${round(1 - percent / 100)} while it holds: Physical Armor mitigation ${DUMMY_ARMOUR_DR * 100}% → ${round(armourDr(1 - percent / 100) * 100)}%, non-Physical ${DUMMY_ARMOUR_DR * 60}% → ${round(armourDr(1 - percent / 100) * 60)}% (reference data Armor formula, as for Juggernaut; time-averaged)` };
 }
 
+/**
+ * A follower Armor shred on a dummy whose Armor your own reductions already hold at 0 (Juggernaut at its cap: armourScale 0): the dummy's
+ * Armor × (1 − X%) stays 0, so the line reads No DPS effect (6 T claim audit B4, 2026-12-21; badge only). `juggernaut` the reading before
+ * the follower's shreds join it.
+ */
+export function settleFollowerArmourShredBadges(lines = [], juggernaut = null) {
+  if (!juggernaut?.active || !(Number(juggernaut.armourScale) <= 0)) return;
+  for (const line of lines) {
+    if (line.status !== "In calc" || !ARMOUR_SHRED.test(clean(line.text))) continue;
+    line.status = "No DPS effect";
+    line.reason = `the dummy's Armor is already 0 (${juggernaut.source || "Juggernaut"}: ×${juggernaut.armourScale}${juggernaut.stacks ? `, ${juggernaut.stacks} stacks` : ""}), so a shred of it changes nothing; ${line.reason || ""}`;
+  }
+}
+
 /** Every Armor shred the follower holds on the dummy: [{ label, percent, uptime }] (followerArmourShreds on a selection). */
 function selectionArmourShreds(selection, cadence, state) {
   return (selection?.skills || []).flatMap((entry) => (entry.affixes || []).flatMap((item) => item.lines.map(clean).map((text) => text.match(ARMOUR_SHRED)).filter(Boolean).map((match) => armourShredReading(match, { selection, cadence, state, skill: entry.skill, entry, affix: item.affix }).armour || []).flat()));

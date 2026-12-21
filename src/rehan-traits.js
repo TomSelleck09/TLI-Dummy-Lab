@@ -60,7 +60,9 @@
 //   the Berserk-phase lines, Ritual's +40% and Fury's offset (game record). Disarmed (Ritual): the player's Attack Skills pause while
 //   Berserk (Rage Infusion: for its first 5 s).
 // - Hysteria's Rage: damage taken from Ritual of Offering's self-damage (1% of current Life every 0.2 s in Berserk) and Life consumed by
-//   Ancestral Hate (30% of current Life per Spirit skill), current Life read as Max Life (an upper bound); the dummy never attacks.
+//   Ancestral Hate (30% of current Life per Spirit skill), current Life read as Max Life (an upper bound); the dummy never attacks. Since
+//   2026-12-21 the damage the build deals itself too (record 737968's collector on data type 10000021, linear; src/self-damage.js
+//   selfDamageTaken: a reflected ailment of yours on you, a fixed self-damage tick), in both phases; open question rehan-hysteria-self-damage.
 // - Rage Infusion: stacks = min(max, Rage gained per second × 4 s ÷ 25) in each phase (game buff 80204: 4 s, own timers read).
 
 import { normalizePercentageText } from "./percentage-text.js";
@@ -178,6 +180,17 @@ export function rehanRevivedLine(heroId, text) {
   const key = rehanClauseKey(text, { revived: true });
   return Boolean(key) && REVIVED_HERO[key] === heroId;
 }
+
+/**
+ * Whether the build's Rage reads the damage you take: a Rehan loadout with Hysteria's "Generates N points of Rage when taking damage …"
+ * trait line (record 737968). The planner measures the build's self-damage for it (src/self-damage.js selfDamageTaken) only then.
+ */
+export function rehanReadsDamageTaken(heroId, modifierTexts = []) {
+  return REHAN_HEROES.has(heroId) && modifierTexts.some((line) => line && line.origin === "trait" && !line.lineEffect && REHAN_PATTERNS.hysteriaTaken.test(cleanRehan(line.text)));
+}
+// "No longer gains Rage when taking damage" (affix 274728: node 107 sets label 3050023 on you, "狂人-受伤不获得怒气"), the label record 737968's
+// Rage row is gated off by (gate 213 Not): no catalog line carries it, read here by its text should one appear.
+const TAKEN_RAGE_BLOCK = /^No longer gains Rage when taking damage$/i;
 
 const linesOf = (modifierTexts, heroId) => modifierTexts.filter((line) => line && line.origin !== "derived" && !line.lineEffect && (line.origin === "trait" || (line.origin === "memory" && rehanRevivedLine(heroId, line.text)))).map((line) => ({ ...line, clean: cleanRehan(line.text) }));
 const all = (lines, key) => lines.flatMap((line) => { const match = line.clean.match(REHAN_PATTERNS[key]); return match && (REHAN_REVIVED_KEYS.has(key) ? line.origin === "memory" : line.origin === "trait") ? [{ line, match }] : []; });
@@ -335,7 +348,19 @@ export function rehanState({ heroId = "", modifierTexts = [], requestedCondition
   const growingRate = growing ? G * Number(growing.match[1]) * (1 + spiritDoubleChance) * growingUses : 0;
   const selfDamage = one("ritualSelfDamage"), hysteriaTaken = one("hysteriaTaken");
   const lifeShare = maxLife > 0 ? maxLife / (maxLife + maxEnergyShield) : 0;
-  const takenRate = selfDamage && hysteriaTaken ? G * Number(hysteriaTaken.match[1]) * (Number(selfDamage.match[1]) / Number(selfDamage.match[2])) / Number(hysteriaTaken.match[2]) * lifeShare : 0;
+  // Record 737968 row 2 is gated off by label 3050023 ("No longer gains Rage when taking damage", affix 274728).
+  const takenBlocked = Boolean(hysteriaTaken) && modifierTexts.some((line) => line && line.origin !== "derived" && TAKEN_RAGE_BLOCK.test(cleanRehan(line.text)));
+  const takenRate = selfDamage && hysteriaTaken && !takenBlocked ? G * Number(hysteriaTaken.match[1]) * (Number(selfDamage.match[1]) / Number(selfDamage.match[2])) / Number(hysteriaTaken.match[2]) * lifeShare : 0;
+  // The build's own self-damage (src/self-damage.js selfDamageTaken; the planner measures it on the hit pass): a reflected ailment of yours on
+  // you, a fixed self-damage tick. Record 737968: node 612 collects data type 10000021 (the damage you take in % of Max Life + Max Energy
+  // Shield) and runs row 2 once per P1% (activeAffixType 2: floor(total ÷ P1) runs, the remainder carried, maxActiveAffixTimes not read), and
+  // row 2's node 2100 gains P2 × the runs (operation 0, so × (1 + Rage gained)): linear in the damage. It lands in both phases, outside Berserk
+  // too (read as constant over the cycle: the reflections follow your landed ailments' average rate, inferred).
+  const selfTaken = inputs.selfDamageTaken || null;
+  const pools = maxLife + maxEnergyShield;
+  const selfTakenPercent = selfTaken && pools > 0 ? 100 * Math.max(0, Number(selfTaken.perSecond) || 0) / pools : 0;
+  const selfTakenRate = hysteriaTaken && !takenBlocked && selfTakenPercent > 0 ? G * Number(hysteriaTaken.match[1]) * selfTakenPercent / Number(hysteriaTaken.match[2]) : 0;
+  const takenIn = takenRate + selfTakenRate;
   const consumed = one("hysteriaConsumed"), hate = one("hateConsume");
   // Hysteria's "Generate 1 Rage for every 3% Max Life consumed" (record 698202: node 612 on 10000001, activeAffixType 2; node 2100 op 0, so
   // × (1 + Rage gained)) reads every Life consumed (2026-11-08 build audit gap 5): Ancestral Hate's Spirit casts (current Life read as Max
@@ -361,14 +386,15 @@ export function rehanState({ heroId = "", modifierTexts = [], requestedCondition
   const spiritCostRate = starfall ? 0 : castCostPerUse * spiritStepsIn;
   const spiritRangedRate = starfall ? G * perRanged * spiritStepsIn : 0;
   outParts.consumed = playerConsumedOut;
-  const outGain = outGainBase + playerConsumedOut;
+  if (selfTakenRate > 0) outParts.taken = selfTakenRate;
+  const outGain = outGainBase + playerConsumedOut + selfTakenRate;
   // Outside Berserk the Rage fills linearly from 0 (its bonuses read Max ÷ 2); with no Rage gained it stays at 0.
   const outBonusLevel = outGain > EPS || !measured ? maxRage / 2 : 0;
   // The Rage cycle for a set of rates (the build's, or one clause left out: the badges' leave-one-out reading). Phase A: until
   // `split` (the Disarm's end, Rage Infusion's 5 s; all of Berserk with Ritual alone), phase B after it (the gains × `late`).
   const infusion = one("infusion");
   const stacksFor = (gainRate) => infusion ? Math.min(Number(infusion.match[3]), gainRate * INFUSION_RECENT_SECONDS / Number(infusion.match[2])) : 0;
-  const cycleFor = ({ out = outGain, nat = natural, cost = furyCostRate, frenzyGain = frenzyRate, grow = growingRate, taken = takenRate, consumedGain = consumedRate, playerConsumed = playerConsumedIn, cast = castCostRate, ranged = rangedRateIn, spiritCost = spiritCostRate, spiritRanged = spiritRangedRate, disarmFor = disarmSeconds, late = lateFactor } = {}) => {
+  const cycleFor = ({ out = outGain, nat = natural, cost = furyCostRate, frenzyGain = frenzyRate, grow = growingRate, taken = takenIn, consumedGain = consumedRate, playerConsumed = playerConsumedIn, cast = castCostRate, ranged = rangedRateIn, spiritCost = spiritCostRate, spiritRanged = spiritRangedRate, disarmFor = disarmSeconds, late = lateFactor } = {}) => {
     const attacksInA = !(disarmFor > 0);
     const shared = Math.max(0, nat) + frenzyGain + grow + taken + consumedGain + spiritRanged;
     const loss = Math.max(0, -nat) + cost + spiritCost;
@@ -398,10 +424,10 @@ export function rehanState({ heroId = "", modifierTexts = [], requestedCondition
   // Whether leaving a rate out changes the cycle (the uptime, the Disarm share or the Rage Infusion stacks).
   const changes = (patch) => { const other = cycleFor(patch); return Math.abs(other.uptime - uptime) > EPS || Math.abs(other.disarm - disarmShare) > EPS || Math.abs(other.stacks.out - infusionStacks.out) > EPS || Math.abs(other.stacks.in - infusionStacks.in) > EPS; };
   // The Rage-gained multiplier left out (Split Form's or Rage Infusion's share): every gain scales by k.
-  const scaled = (percent) => { const k = Math.max(0, 1 + (gainedPercent - percent) / 100) / Math.max(EPS, G); return { out: outGain * k, nat: furyGen ? natural * k : natural, frenzyGain: frenzyRate * k, grow: growingRate * k, taken: takenRate * k, consumedGain: consumedRate * k, playerConsumed: playerConsumedIn * k, ranged: rangedRateIn * k, spiritRanged: spiritRangedRate * k }; };
+  const scaled = (percent) => { const k = Math.max(0, 1 + (gainedPercent - percent) / 100) / Math.max(EPS, G); return { out: outGain * k, nat: furyGen ? natural * k : natural, frenzyGain: frenzyRate * k, grow: growingRate * k, taken: takenIn * k, consumedGain: consumedRate * k, playerConsumed: playerConsumedIn * k, ranged: rangedRateIn * k, spiritRanged: spiritRangedRate * k }; };
   const matters = {
     melee: changes({ out: outGain - outParts.melee }), channel: changes({ out: outGain - outParts.channel }), ranged: changes({ out: outGain - outParts.ranged, ranged: 0, spiritRanged: 0 }),
-    furyCost: changes({ cost: 0 }), frenzy: changes({ frenzyGain: 0 }), cast: changes({ cast: 0, spiritCost: 0 }), growing: changes({ grow: 0 }), taken: changes({ taken: 0 }), consumed: changes({ consumedGain: 0, playerConsumed: 0, out: outGain - playerConsumedOut }),
+    furyCost: changes({ cost: 0 }), frenzy: changes({ frenzyGain: 0 }), cast: changes({ cast: 0, spiritCost: 0 }), growing: changes({ grow: 0 }), taken: changes({ taken: 0, out: outGain - selfTakenRate }), consumed: changes({ consumedGain: 0, playerConsumed: 0, out: outGain - playerConsumedOut }),
     split: splitPercent > 0 && changes(scaled(splitPercent)), infusionGained: infusionGained > 0 && changes({ late: 1 }),
     // Hero's Resourcefulness: Rage from every skill use instead of the Melee Attack uses only; Rage Infusion's end of the Disarm.
     resource: resource && changes({ out: outGain - G * perMelee * Math.max(0, out.skill - out.melee) }), disarmEnd: disarmLine && Boolean(infusionDisarm) && changes({ disarmFor: Infinity })
@@ -412,9 +438,13 @@ export function rehanState({ heroId = "", modifierTexts = [], requestedCondition
 
   const weights = { average: { out: 1 - uptime, in: uptime }, berserk: { out: 0, in: 1 }, player: playerShare > EPS ? { out: playerOut / playerShare, in: playerIn / playerShare } : { out: 1 - uptime, in: uptime } };
   const rage = { maxRage, enters, doubled, berserkLevel, outLevel: outBonusLevel, gainedPercent, splitPercent, infusionGained, infusionAfterSeconds, lateFactor: round(lateFactor), plainGained, G: round(G), resource,
-    outParts: { melee: round(outParts.melee), channel: round(outParts.channel), ranged: round(outParts.ranged), consumed: round(outParts.consumed) }, outGain: round(outGain), fillSeconds: Number.isFinite(fillSeconds) ? round(fillSeconds) : Infinity,
+    outParts: { melee: round(outParts.melee), channel: round(outParts.channel), ranged: round(outParts.ranged), consumed: round(outParts.consumed), ...(selfTakenRate > 0 ? { taken: round(selfTakenRate) } : {}) }, outGain: round(outGain), fillSeconds: Number.isFinite(fillSeconds) ? round(fillSeconds) : Infinity,
     natural: round(natural), furyGen: Boolean(furyGen), noNaturalDrain: Boolean(onslaughtRage), furyCostRate: round(furyCostRate), frenzyRate: round(frenzyRate), growingRate: round(growingRate), takenRate: round(takenRate), consumedRate: round(consumedRate), playerConsumedRate: round(playerConsumedIn), playerConsumedOutRate: round(playerConsumedOut),
     castCostRate: round(castCostRate), channelCostRate: round(channelCostRate), spiritCostRate: round(spiritCostRate), rangedRateIn: round(rangedRateIn), spiritRangedRate: round(spiritRangedRate), netA: round(netA), netB: round(netB), disarmSeconds, berserkSeconds: Number.isFinite(berserkSeconds) ? round(berserkSeconds) : Infinity,
+    // The build's self-damage (src/self-damage.js; 6 T claim audit P2) and, once measured, the damage a second it deals you and its Rage a
+    // second (Hysteria's "Rage when taking damage"; both phases).
+    ...(inputs.selfDamage ? { selfDamage: inputs.selfDamage } : {}), ...(takenBlocked ? { takenBlocked } : {}),
+    ...(selfTaken ? { selfDamageTaken: { perSecond: round(Number(selfTaken.perSecond) || 0), percentPerSecond: round(selfTakenPercent), parts: selfTaken.parts || [] }, selfTakenRate: round(selfTakenRate) } : {}),
     uptime: round(uptime), disarmShare: round(disarmShare), playerShare: round(playerShare), infusionStacks: { out: round(infusionStacks.out), in: round(infusionStacks.in) }, measured, prebuilt,
     // Leave-one-out readings for the badges: does leaving the clause's rate out change the cycle?
     matters };
@@ -673,9 +703,22 @@ function lineRead(key, text, state) {
       if (!(rage.splitPercent > 0)) return L("Inactive", "Max Life below 40");
       if (!measured) return L("In calc", `+${round(rage.splitPercent)}% Rage gained${pending}`);
       return rage.matters.split ? L("In calc", `+${round(rage.splitPercent)}% Rage gained (Max Life ${Math.round(state.inputs.maxLife)}; ${cycle})`) : L("No DPS effect", "the extra Rage changes nothing here (Berserk never ends, Rage full at engagement)");
-    case "hysteriaTaken":
-      if (!(rage.takenRate > EPS)) return L("Inactive", "the dummy never attacks, and no self-damage source (Ritual of Offering) is in the build");
-      return rage.matters.taken ? L("In calc", `${fmt(rage.takenRate)} Rage/s in Berserk from Ritual of Offering's self-damage (current Life read as Max Life: an upper bound, provisional)`) : L("No DPS effect", "Berserk never ends without it");
+    case "hysteriaTaken": {
+      if (rage.takenBlocked) return L("Inactive", "\"No longer gains Rage when taking damage\" (affix 274728: label 3050023, which gates off record 737968's Rage row)");
+      const self = rage.selfDamageTaken, selfRate = Number(rage.selfTakenRate) || 0;
+      if (!(rage.takenRate + selfRate > EPS)) {
+        // A self-damage source whose amount the hit pass has not measured yet (or that deals nothing measurable).
+        if (rage.selfDamage) return measured ? L("Inactive", `the build damages itself (${rage.selfDamage}), but no damage a second is read from it (no modeled ailment of that kind, or your mitigation takes it all)`) : L("In calc", `the build damages itself (${rage.selfDamage})${pending}`);
+        return L("Inactive", "the dummy never attacks, and no self-damage source (Ritual of Offering) is in the build");
+      }
+      // Ritual of Offering's self-damage alone: its reading as before.
+      if (!(selfRate > EPS)) return rage.matters.taken ? L("In calc", `${fmt(rage.takenRate)} Rage/s in Berserk from Ritual of Offering's self-damage (current Life read as Max Life: an upper bound, provisional)`) : L("No DPS effect", "Berserk never ends without it");
+      const parts = [
+        rage.takenRate > EPS ? `${fmt(rage.takenRate)} Rage/s in Berserk from Ritual of Offering's self-damage (current Life read as Max Life: an upper bound)` : "",
+        selfRate > EPS ? `${fmt(selfRate)} Rage/s in both phases from the build damaging itself: ${fmt(self.perSecond)} damage/s, ${fmt(self.percentPerSecond)}% of Max Life + Max Energy Shield a second (${(self.parts || []).map((part) => part.kind === "tick" ? `${part.text}: ${part.note}` : `your ${part.ailment} reflected (record ${part.id}): ${part.note}`).join("; ")}; open question self-damage-taken-recently)` : ""
+      ].filter(Boolean).join("; ");
+      return rage.matters.taken ? L("In calc", `${parts} (${cycle}; provisional)`) : L("No DPS effect", `the build damages itself${rage.selfDamage ? ` (${rage.selfDamage})` : ""}, but its Rage changes nothing: Berserk never ends without it (${parts})`);
+    }
     case "hysteriaConsumed":
       if (!(rage.consumedRate + rage.playerConsumedRate + rage.playerConsumedOutRate > EPS)) return L("Inactive", "no Life is consumed (Ancestral Hate with an active Seething Spirit, a Life consume line on your Attack uses, or a skill cost paid in Life)");
       return rage.matters.consumed ? L("In calc", `${fmt(rage.consumedRate + rage.playerConsumedRate)} Rage/s in Berserk (${fmt(rage.playerConsumedOutRate)} outside) from the Life consumed: Ancestral Hate's Spirit (current Life read as Max Life: an upper bound), the Attack Life consume copies on your and the Spirit's Attack uses, Life costs (record 698202; provisional)`) : L("No DPS effect", "Berserk never ends without it");

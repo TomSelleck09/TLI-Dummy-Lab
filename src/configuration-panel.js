@@ -9,6 +9,7 @@ import { displayGameText, t } from "./i18n.js";
 import { aimUptimeControl } from "./aim-controls.js";
 import { PRESS_SWITCH, PRESS_SWITCH_LABEL, PRESS_SWITCH_HELP, SKILL_USE_MIN_SECONDS, SKILL_USE_MAX_SECONDS, skillUseChoice, skillUseEntryEligible } from "./press-schedule.js";
 import { mobilityTriggeredDamage, holdHintApplies } from "./skill-use-hints.js";
+import { boardSkillToggleRows } from "./config-board-skills.js";
 
 // Manual mode lists only the conditions this build has a source for (read from the automatic-mode probe planner).
 const manualConditionLabels = [
@@ -205,16 +206,91 @@ export function clampCombatValue(key, raw, { min = null, max = null } = {}) {
 
 const pct = (share) => `${Math.round(share * 1000) / 10}%`;
 const seconds = (value) => `${Math.round(value * 100) / 100}`;
-const PLACEHOLDER = '<span class="config-row-icon config-icon-fallback" aria-hidden="true"></span>';
-
 // Small pictures for the exclusive groups' options, keyed by the condition each option writes (its `overrides`), not by its label.
-const svg = (body) => `<svg class="config-choice-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+const glyph = (className) => (body) => `<svg class="${className}" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+const svg = glyph("config-choice-icon");
+const RUNNING = '<circle cx="14" cy="4.5" r="2"/><path d="M9 21l2.5-6 2.5 2.5V21"/><path d="M7 12l3-4.5 4 1.5 2.5 3.5 3 .5"/><path d="M11.5 15L10 8.5"/><path d="M3 9h3M2 13h3"/>';
 const CHOICE_ICONS = {
-  "moving:true": svg('<circle cx="14" cy="4.5" r="2"/><path d="M9 21l2.5-6 2.5 2.5V21"/><path d="M7 12l3-4.5 4 1.5 2.5 3.5 3 .5"/><path d="M11.5 15L10 8.5"/><path d="M3 9h3M2 13h3"/>'),
+  "moving:true": svg(RUNNING),
   "moving:false": svg('<circle cx="12" cy="4.5" r="2"/><path d="M12 7.5v7.5M12 15l-2.5 6M12 15l2.5 6M8 11h8"/>'),
   "nearTarget:true": svg('<circle cx="7" cy="12" r="2.2"/><circle cx="15" cy="12" r="4.5"/><circle cx="15" cy="12" r="1.2"/>'),
   "nearTarget:false": svg('<circle cx="3.5" cy="12" r="1.8"/><path d="M7 12h6" stroke-dasharray="1.5 2"/><circle cx="18.5" cy="12" r="4"/><circle cx="18.5" cy="12" r="1"/>')
 };
+
+// Pictures for the switch rows whose source has no picture of its own (user request 2026-12-21), drawn inside the round placeholder in the
+// choice icons' line style. Keyed by the row's condition key (its data-best-case toggle), never by its label; a key not listed takes its
+// family's motif (followers, stacks), else the training dummy, so no row stays empty. Board rows with no skill art take the skill spark.
+const rowSvg = glyph("config-row-glyph");
+const HEART = "M12 20s-7.5-4.6-7.5-10.2A4.2 4.2 0 0 1 12 7.2a4.2 4.2 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20z";
+const SHIELD = "M12 3l7 2.8V11c0 4.6-3 8-7 10-4-2-7-5.4-7-10V5.8z";
+const ROW_GLYPHS = {
+  dummy: rowSvg('<circle cx="12" cy="5" r="2.4"/><path d="M12 7.4V20M6.5 11h11M8 20.5h8"/><circle cx="12" cy="13.5" r="1.4"/>'),
+  heartCrack: rowSvg(`<path d="${HEART}"/><path d="M12.6 7.6l-1.8 3.2 2.4 1.6-1.6 3.2"/>`),
+  heartPlus: rowSvg(`<path d="${HEART}"/><path d="M12 10.5v5M9.5 13h5"/>`),
+  heartLevel: rowSvg(`<path d="${HEART}"/><path d="M6 12.5c2 1.2 4-1.2 6 0s4 1.2 6 0"/>`),
+  shieldHit: rowSvg('<path d="M14 3.5l6 2.4V11c0 4-2.6 7-6 8.8-3.4-1.8-6-4.8-6-8.8V5.9z"/><path d="M1.5 6l3 2M1 11h3.5M1.5 16l3-2"/>'),
+  shieldFlame: rowSvg(`<path d="${SHIELD}"/><path d="M12 8.5c1.8 2.2 2.4 4 0 6.5-2.4-2.5-1.8-4.3 0-6.5z"/>`),
+  shieldBounce: rowSvg(`<path d="${SHIELD}"/><path d="M2 3.5l4.5 4.5M6.5 8H3.8M6.5 8v-2.7"/>`),
+  running: rowSvg(RUNNING),
+  dash: rowSvg('<path d="M9 12h11M16 7.5l4.5 4.5-4.5 4.5"/><path d="M3 8h4M2 12h4M3 16h4"/>'),
+  crosshair: rowSvg('<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>'),
+  rings: rowSvg('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>'),
+  stacks: rowSvg('<path d="M6 18l6-3.8 6 3.8M6 13l6-3.8 6 3.8M6 8l6-3.8 6 3.8"/>'),
+  companion: rowSvg('<circle cx="8.5" cy="6.5" r="2.6"/><path d="M3.5 20.5v-2.8a5 5 0 0 1 10 0v2.8"/><circle cx="17.5" cy="11" r="2"/><path d="M14.5 20.5v-1.8a3 3 0 0 1 6 0v1.8"/>'),
+  returnArrow: rowSvg('<path d="M4 7h11a4.5 4.5 0 0 1 0 9H7"/><path d="M10 13l-3 3 3 3"/>'),
+  snowflake: rowSvg('<path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/><path d="M9.8 4.5L12 6.5l2.2-2M9.8 19.5L12 17.5l2.2 2"/>'),
+  minions: rowSvg('<rect x="3" y="12" width="5" height="6" rx="1.2"/><rect x="9.5" y="8" width="5" height="10" rx="1.2"/><rect x="16" y="12" width="5" height="6" rx="1.2"/><path d="M12 5.5v2.5M3 21h18"/>'),
+  tangle: rowSvg('<path d="M12 12c-1.8-3.2-7-3.2-7 0s5.2 3.2 7 0 7-3.2 7 0-5.2 3.2-7 0z"/>'),
+  gear: rowSvg('<circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/><circle cx="12" cy="12" r="6.5"/>'),
+  clock: rowSvg('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
+  noEntry: rowSvg('<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>'),
+  field: rowSvg('<circle cx="12" cy="12" r="8.5" stroke-dasharray="2 2.4"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3.5v3M12 17.5v3"/>'),
+  eye: rowSvg('<path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/>'),
+  flask: rowSvg('<path d="M9 3h6M10 3v6.2l-5.2 8.6A2 2 0 0 0 6.5 21h11a2 2 0 0 0 1.7-3.2L14 9.2V3"/><path d="M7.4 15h9.2"/>'),
+  note: rowSvg('<path d="M9 18V5.5l10-2.2v12.4"/><circle cx="6.8" cy="18" r="2.2"/><circle cx="16.8" cy="15.7" r="2.2"/>'),
+  flag: rowSvg('<path d="M5.5 21V3.5M5.5 4h12l-3 4.2 3 4.3h-12"/>'),
+  skull: rowSvg('<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5h-2.5V20h-7v-3.5z"/><circle cx="9.5" cy="11.5" r="1.4"/><circle cx="14.5" cy="11.5" r="1.4"/>'),
+  boss: rowSvg('<path d="M4 18h16M5 18l-1-9 4.5 3.5L12 6l3.5 6.5L20 9l-1 9"/><path d="M8 21h8"/>'),
+  spark: rowSvg('<path d="M12 3l2.1 6.4 6.4 2.6-6.4 2.6L12 21l-2.1-6.4L3.5 12l6.4-2.6z"/>')
+};
+const ROW_ICONS = {
+  aegisOfFire: ROW_GLYPHS.shieldFlame,
+  bardSongChannel: ROW_GLYPHS.note,
+  bingFirepowerNoMain: ROW_GLYPHS.noEntry,
+  bingWhimsyField: ROW_GLYPHS.field,
+  blockedRecently: ROW_GLYPHS.shieldHit,
+  carinoDeflection: ROW_GLYPHS.shieldBounce,
+  carinoReturningHits: ROW_GLYPHS.returnArrow,
+  centralizeNotHit: ROW_GLYPHS.shieldHit,
+  clockworkTangles: ROW_GLYPHS.gear,
+  crueltyStacks: ROW_GLYPHS.stacks,
+  erikaIncisiveClose: ROW_GLYPHS.rings,
+  felineStimulant: ROW_GLYPHS.stacks,
+  fullCommand: ROW_GLYPHS.flag,
+  icePrison: ROW_GLYPHS.snowflake,
+  illOmen: ROW_GLYPHS.skull,
+  irisVigilant: ROW_GLYPHS.eye,
+  lifeBalance: ROW_GLYPHS.heartLevel,
+  lostLifeRecently: ROW_GLYPHS.heartCrack,
+  mobilitySkillUsed: ROW_GLYPHS.dash,
+  motoOverload: ROW_GLYPHS.clock,
+  movedRecently: ROW_GLYPHS.running,
+  regainEvents: ROW_GLYPHS.heartPlus,
+  rehanTunnelVision: ROW_GLYPHS.noEntry,
+  rosaBossEnemyCount: ROW_GLYPHS.boss,
+  sagePreparedHeld: ROW_GLYPHS.flask,
+  squidnova: ROW_GLYPHS.stacks,
+  tangleTriggers: ROW_GLYPHS.tangle,
+  targetMarked: ROW_GLYPHS.crosshair,
+  traitSkillOnCooldown: ROW_GLYPHS.clock,
+  troopMaxMinions: ROW_GLYPHS.minions,
+  valkyrieHymn: ROW_GLYPHS.note,
+  warcriesOnCooldown: ROW_GLYPHS.clock,
+  yougaRecall: ROW_GLYPHS.returnArrow
+};
+export const rowGlyph = (key) => ROW_ICONS[key]
+  || (/^follower/.test(key || "") ? ROW_GLYPHS.companion : /stacks?$|Stacks/i.test(key || "") ? ROW_GLYPHS.stacks : /Return|Recall/.test(key || "") ? ROW_GLYPHS.returnArrow : ROW_GLYPHS.dummy);
+const placeholder = (key, glyphHtml = rowGlyph(key)) => `<span class="config-row-icon config-icon-fallback" aria-hidden="true"${key ? ` data-row-icon="${escapeHtml(key)}"` : ""}>${glyphHtml}</span>`;
 const choiceIcon = (option) => {
   const entries = Object.entries(option?.overrides || {});
   return entries.length === 1 ? CHOICE_ICONS[`${entries[0][0]}:${entries[0][1]}`] || "" : "";
@@ -284,19 +360,50 @@ function switchRowHtml(item, picture) {
     item.notOnDummy ? `<span class="config-chip config-chip-warn">${t("not on the dummy")}</span>` : "",
     off ? "" : uptimeHtml(item.uptime)
   ].join("");
-  return `<label class="toggle-row config-switch-row${off ? " is-off" : ""}" title="${escapeHtml(item.text)}">${picture(item.source) || PLACEHOLDER}<span class="config-row-text"><strong>${escapeHtml(rowLabel(item))}</strong>${sub ? `<small>${escapeHtml(sub)}</small>` : ""}${chips ? `<span class="config-row-meta">${chips}</span>` : ""}</span>${switchInput(item)}</label>`;
+  return `<label class="toggle-row config-switch-row${off ? " is-off" : ""}" title="${escapeHtml(item.text)}">${picture(item.source) || placeholder(item.toggle)}<span class="config-row-text"><strong>${escapeHtml(rowLabel(item))}</strong>${sub ? `<small>${escapeHtml(sub)}</small>` : ""}${chips ? `<span class="config-row-meta">${chips}</span>` : ""}</span>${switchInput(item)}</label>`;
 }
 
 const subSwitchesHtml = (items) => items.length ? `<div class="config-sub-switches"><span class="config-sub-label">${t("Keeps:")}</span>${items.map((item) => `<label class="config-sub-switch${item.on === false ? " is-off" : ""}" title="${escapeHtml(item.text)}">${switchInput(item)}<span>${escapeHtml(rowLabel(item))}</span></label>`).join("")}</div>` : "";
+
+// "Skills on the board" (user request 2026-12-20; user decision 2026-12-21; src/config-board-skills.js): the active-slot skills (the Main Skill
+// first and tagged), each with a "Used by you" switch (the Skill use Never choice: off, you don't press it, it stays on the skill bar and
+// whatever triggers it still does), and the Aura-slot skills with an "Active" switch (skills.setupEnabled). "All on" / "All off" per group;
+// "All off" leaves the Main Skill on. `level(setup)` gives the row's level text (markup; src/app.js passes skillLevelLabel).
+const defaultLevel = (setup) => {
+  const added = Number(setup?.addedLevels) || 0;
+  return Number.isFinite(setup?.baseLevel) ? escapeHtml(`Lv.${setup.baseLevel}${added ? ` ${added > 0 ? "+" : ""}${added}` : ""}`) : "";
+};
+function boardSkillRowHtml(row, icon, level) {
+  const name = displayGameText("skill", row.name);
+  const sub = row.kind === "equip" ? escapeHtml(t("Not equipped: switched off here before"))
+    : row.kind === "use" && row.heldOff ? escapeHtml(`${t("Not used by you: you hold {skill}", { skill: displayGameText("skill", row.heldOff) })}${row.castBy ? ` · ${t("cast by {trigger}", { trigger: row.castBy })}` : ""}`)
+    : row.kind === "use" && !row.on ? escapeHtml(row.castBy ? t("Not used by you · cast by {trigger}", { trigger: row.castBy }) : t("Not used by you"))
+    : level(row.setup) || "";
+  const caption = t(row.kind === "active" ? "Active" : row.kind === "equip" ? "Equip" : "Used by you");
+  const attr = row.kind === "use" ? "data-config-board-use" : "data-config-board-equip";
+  return `<label class="toggle-row config-switch-row config-board-row${row.on ? "" : " is-off"}"${row.main ? " data-board-main=\"true\"" : ""}>${((picture) => picture ? `<span class="config-row-icon">${picture}</span>` : placeholder(null, ROW_GLYPHS.spark))(icon(row.name))}<span class="config-row-text"><strong>${escapeHtml(name)}${row.main ? ` · ${escapeHtml(t("Main Skill"))}` : ""}</strong>${sub ? `<small>${sub}</small>` : ""}</span><span class="config-board-switch-label" aria-hidden="true">${escapeHtml(caption)}</span><input type="checkbox" ${attr}="${escapeHtml(row.setupKey)}"${row.main ? " data-board-main=\"true\"" : ""} aria-label="${escapeHtml(`${name}: ${caption}`)}"${row.on ? " checked" : ""}></label>`;
+}
+function boardSkillGroupHtml(tab, title, rows, icon, level, note = "") {
+  if (!rows.length) return "";
+  const button = (on, text) => `<button type="button" data-config-board-all="${on ? "on" : "off"}" data-board-tab="${tab}">${t(text)}</button>`;
+  return `<div class="config-board-group" data-board-group="${tab}"><div class="config-board-head"><span class="config-sub-label">${escapeHtml(t(title))}</span><span class="config-segmented" role="group" aria-label="${escapeHtml(t(title))}">${button(true, "All on")}${button(false, "All off")}</span></div>${note ? `<small class="config-board-note">${escapeHtml(t(note))}</small>` : ""}${rows.map((row) => boardSkillRowHtml(row, icon, level)).join("")}</div>`;
+}
+export function boardSkillsSectionBody(planner, skills, { combat = {}, icon = () => "", level = defaultLevel } = {}) {
+  const rows = boardSkillToggleRows(planner, skills, combat);
+  const ordered = [...rows.skills.filter((row) => row.main), ...rows.skills.filter((row) => !row.main)];
+  const body = `${boardSkillGroupHtml("skills", "Active skills", ordered, icon, level, "Off: you don't press it. It stays on your skill bar, so anything that triggers it still does.")}${boardSkillGroupHtml("auras", "Auras", rows.auras, icon, level)}`;
+  return { body, count: ordered.length + rows.auras.length, on: ordered.filter((row) => row.on).length + rows.auras.filter((row) => row.on).length };
+}
 
 /**
  * Markup for the Config tab card.
  * `planner`: the current planner; `combat`: plannerState.combat; `probe`: the same build's planner in automatic mode (only
  * needed in manual mode); `activeNames`: the active skill names; `open`: { scenario, manual, choices, derived, assumptions, advanced };
  * `format`: the number formatter; `icon(name)`: a skill picture; `iconFor(source)`: the picture of a switch's source
- * ({ kind, name }; "" when there is none: a neutral placeholder shows).
+ * ({ kind, name }; "" when there is none: a neutral placeholder shows). `skills`: plannerState.skills (the board's switches; without it the
+ * section is left out); `level(setup)`: a board row's level markup.
  */
-export function configurationPanelMarkup({ planner, combat, probe = null, activeNames = new Set(), open = {}, format = String, icon = () => "", iconFor = null }) {
+export function configurationPanelMarkup({ planner, combat, probe = null, activeNames = new Set(), open = {}, format = String, icon = () => "", iconFor = null, skills = null, level = defaultLevel }) {
   const automatic = combat.conditionMode !== "manual";
   const scenario = [
     toggleRow({ label: "Best case", note: "Conditions this build can create are on. Off: only what you switch on below.", attrs: "data-auto-combat-conditions", checked: automatic }),
@@ -331,9 +438,11 @@ export function configurationPanelMarkup({ planner, combat, probe = null, active
   const bar = timeBarSegments(planner);
   const advanced = advancedHtml(planner, combat, probe);
   const projectileRows = projectileLandingRows(planner);
+  const board = skills ? boardSkillsSectionBody(planner, skills, { combat, icon, level }) : null;
   const sections = [
     section({ key: "scenario", title: "The fight", open: open.scenario !== false, body: scenario }),
     bar ? section({ key: "time", title: "Your time in the fight", open: open.time !== false, body: timeBarHtml(bar, icon), extraClass: "config-time-section" }) : "",
+    board?.count ? section({ key: "board", title: "Skills on the board", count: board.count, open: open.board !== false, body: board.body, extraClass: "config-board-section config-switch-section" }) : "",
     choiceCount ? section({ key: "choices", title: "Your choices", count: choiceCount, open: open.choices !== false, body: choicesBody, extraClass: "config-projectiles config-skill-use config-choices" }) : "",
     derived.length ? section({ key: "derived", title: "Worked out from the build", count: derived.length, open: open.derived !== false, body: derived.map((item) => switchRowHtml(item, picture)).join(""), extraClass: "config-switch-section" }) : "",
     assumed.length ? section({ key: "assumptions", title: "Assumed · turn off if it doesn't happen", count: assumed.length, open: open.assumptions !== false, body: assumed.map((item) => switchRowHtml(item, picture)).join(""), extraClass: "best-case-assumptions config-switch-section" }) : "",

@@ -138,6 +138,7 @@ function enemyStateHolds(state, context) {
 // ailment on the dummy, so a follower's or a Minion's Ignite (on the dummy whoever inflicted it) changed nothing.
 const ENEMY_GROUP_QUALIFIER = /\ban? enem(?:y|ies) (?:with|affected by) (Elemental )?Ailments?\b/i;
 const ELEMENTAL_AILMENT_STATES = ["Ignite", "Frostbite", "Freeze", "Frozen", "Numbed"], ANY_AILMENT_STATES = [...ELEMENTAL_AILMENT_STATES, "Trauma", "Wilt"];
+export const REGAIN_GAIN = /\b(?:when|upon) Regaining\b/i;
 export const HIT_GAIN = /after (?:taking|being) a hit|when (?:hit\b|taking damage|being hit|you are hit)|upon taking damage|on taking damage|after being hit/i;
 function gainCondition(line, context, ownUse = null) {
   const { barrierSources, hasReaping, block, canCrit, canHit, moving, hitRecently = true, mobilityUsed = false, tangleCasts = false } = context;
@@ -179,6 +180,19 @@ function gainCondition(line, context, ownUse = null) {
   // A gain on your own use of a skill with the row's tags (trigger 1000074: "when using a Non-Main Skill", record 425305952): a skill of yours must
   // raise it, never a triggered cast (src/planner.js ownUseOf).
   if (ownUse) return [ownUse.available, ownUse.text];
+  // A gain on your Regains (Kismet: Stone Bear "Gains N stack(s) of Tenacity Blessing when Regaining", record 298440512; "Gains 1 stack of
+  // Agility Blessing upon Regaining", record 5994797, a Prophecy of Revelation replacement): both records hold one row on Life Regain (1001200)
+  // and one on Energy Shield Regain (1001210), node 301 adding the Blessing (buff 340 / 320) to you with no gate, so any pool the build Regains
+  // with gains it (the Regain model, src/regain-model.js: a pool with a Regain amount, missing Life or Energy Shield from a self-drain or the
+  // "Hit or blocked recently" best case, and a hit of yours; switched by the regainEvents condition). An event gain: no rate here (the max held,
+  // as for hits); the trigger bus renews it on the loop's Regains and builds it from 0 when every gain of it needs the dummy. It read "Unverified
+  // gain condition" until 2026-12-20 (user report: Stone Bear inactive).
+  if (REGAIN_GAIN.test(line)) {
+    const regain = context.regain;
+    if (!regain) return [false, "Regain events not resolved"];
+    const pools = Object.values(regain.pools || {}).filter((pool) => pool.active);
+    return pools.length ? [true, `Gained on each Regain (records 298440512 / 5994797: rows on Life and Energy Shield Regain, no gate): ${regain.reason}`] : [false, `No Regain: ${regain.reason}`];
+  }
   // Gear affix batches A / D (2026-10-22): Minion damage and Elixir casts as gain events.
   if (/when Minions deal damage/i.test(line)) return context.minionsDealDamage ? [true, "A modeled Minion hits the dummy far more often than a Blessing lasts (provisional)"] : [false, "No modeled Minion"];
   if (/when casting an Elixir Skill/i.test(line)) return context.elixirCasts ? [true, context.elixirCastsPerSecond > 0 ? `${Math.round(context.elixirCastsPerSecond * 10000) / 10000} Elixir casts per second (src/elixir-model.js), every cast instance (trigger 1000069)${/random Blessing/i.test(line) ? ": one of the three Blessings each cast, with equal odds (record 11275053, Probability bAverage)" : ""}; provisional` : "An Elixir Skill on the skill board is cast during the fight (src/elixir-model.js; provisional)"] : [false, "No Elixir Skill on the skill board"];
@@ -212,10 +226,10 @@ const statusKeys = (text) => {
   return [...new Set([clean, clean.replace(/^\[[^\]]+\]\s*/, ""), colon > 0 ? clean.slice(colon + 2) : clean])];
 };
 
-export function calculateBlessings({ ownUseOf = null, spellBurstConsumptionsPerSecond = null, elixirCastsPerSecond = null, dealsDot = false, mobilityUsed = false, tangleCasts = false, nightFeatherMax = false, minionsDealDamage = false, elixirCasts = false, pactState = {}, equipment, talents = [], slates = [], talentState = {}, barrierSources = [], hasReaping = false, block, canHit = false, canCrit = false, moving = false, enemyAilments = [], enemyBuffs = null, igniteOnTarget = false, spellHitActive = true, extraLines = [], hitRecently = true, stackUsers = new Set(), stackUserTexts = [], stackOverrides = {} , fillShare = 0, fillSource = null, capRules = null, consumptionCycle = null, durationSeconds = {} } = {}) {
+export function calculateBlessings({ regain = null, ownUseOf = null, spellBurstConsumptionsPerSecond = null, elixirCastsPerSecond = null, dealsDot = false, mobilityUsed = false, tangleCasts = false, nightFeatherMax = false, minionsDealDamage = false, elixirCasts = false, pactState = {}, equipment, talents = [], slates = [], talentState = {}, barrierSources = [], hasReaping = false, block, canHit = false, canCrit = false, moving = false, enemyAilments = [], enemyBuffs = null, igniteOnTarget = false, spellHitActive = true, extraLines = [], hitRecently = true, stackUsers = new Set(), stackUserTexts = [], stackOverrides = {} , fillShare = 0, fillSource = null, capRules = null, consumptionCycle = null, durationSeconds = {} } = {}) {
   const result = Object.fromEntries(blessingNames.map(name => [name, { name, baseMax: 4, maxStacks: 4, stacks: 0, ownStacks: 0, ownSources: [], capSources: [], gainSources: [], effectSources: [], unsupported: [] }]));
   const replacements = [], eachMaxSources = [], perStackLines = [], capShares = [];
-  const context = { spellBurstConsumptionsPerSecond, elixirCastsPerSecond, dealsDot, barrierSources, hasReaping, block, canCrit, canHit, moving, enemyAilments, enemyBuffs, igniteOnTarget, hitRecently, mobilityUsed, tangleCasts, nightFeatherMax, minionsDealDamage, elixirCasts };
+  const context = { regain, spellBurstConsumptionsPerSecond, elixirCastsPerSecond, dealsDot, barrierSources, hasReaping, block, canCrit, canHit, moving, enemyAilments, enemyBuffs, igniteOnTarget, hitRecently, mobilityUsed, tangleCasts, nightFeatherMax, minionsDealDamage, elixirCasts };
   const add = (text, source, multiplier = 1, phaseSeconds = undefined) => {
     if (multiplier <= 0) return;
     // Arminius Guillotine's catalog row joins its two lines ("… +8% additional damage Own 1 additional stacks of Tenacity Blessing").

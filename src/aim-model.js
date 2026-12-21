@@ -70,7 +70,7 @@ const supportText = (support) => {
 
 // `statReader` (unification step 2, slice 2.16c): the pass's stat pool under TLI_POOL_STATS=oracle or pool (aimEffectAt below); `statPool` the same
 // pool under oracle only (Aim's Effect observes the record view).
-export function calculateAim(setup, { enabled = true, uptimePercent, charges, battleStacks = 3, modifierTexts = [], itemTrigger = null, preparedTrigger = null, conditions = null, statReader = null, statPool = null } = {}) {
+export function calculateAim(setup, { enabled = true, uptimePercent, charges, battleStacks = 3, modifierTexts = [], itemTrigger = null, preparedTrigger = null, conditions = null, statReader = null, statPool = null, castByYou = true } = {}) {
   if (!setup || setup.enabled === false || !enabled) return inactive();
   const level = Number(setup.effectiveLevel || setup.baseLevel || 20);
   // Aim's buff (config_char_buff 10320, game mode; research §17): "+X% additional damage for Projectile and Beam Skills" (200000303) and
@@ -207,12 +207,15 @@ export function calculateAim(setup, { enabled = true, uptimePercent, charges, ba
     const recast = every * Math.max(1, Math.ceil(cooldownSeconds / every - 1e-9));
     const factor = Math.max(0, 1 + (Number(preparedTrigger.bonusPercent) || 0) / 100);
     const preparedAverage = damagePercent * factor * Math.min(1, durationSeconds / recast), manualAverage = damagePercent * Math.min(1, durationSeconds / cooldownSeconds);
-    prepared = { everySeconds: preparedTrigger.everySeconds, picks: Math.max(1, preparedTrigger.picks || 1), activeShare: preparedTrigger.activeShare, effectiveEverySeconds: every, recastSeconds: recast, bonusPercent: Number(preparedTrigger.bonusPercent) || 0, factor, source: preparedTrigger.source, chosen: preparedAverage >= manualAverage, manualAverage, preparedAverage };
+    prepared = { everySeconds: preparedTrigger.everySeconds, picks: Math.max(1, preparedTrigger.picks || 1), activeShare: preparedTrigger.activeShare, effectiveEverySeconds: every, recastSeconds: recast, bonusPercent: Number(preparedTrigger.bonusPercent) || 0, factor, source: preparedTrigger.source, chosen: !castByYou || preparedAverage >= manualAverage, manualAverage, preparedAverage };
     if (prepared.chosen) {
       damagePercent *= factor;
       trigger = { source: preparedTrigger.source, everySeconds: every, grid: true, text: `${preparedTrigger.source}: prepared every ${round(preparedTrigger.everySeconds)} s${prepared.picks > 1 ? ` (one of ${prepared.picks} installed Empower / Curse Skills)` : ""}, cast when off cooldown, +${round(prepared.bonusPercent)}% additional Empower Effect on the cast` };
     }
   }
+  // Not used by you (Config → Skills on the board, `castByYou` false; src/press-schedule.js notCastByYouKeys): no manual recast. With no trigger
+  // Aim is not cast (the planner leaves such an Aim out before this); with Sage's prepares only their casts count.
+  if (!castByYou && !trigger) return inactive();
   // A trigger fires at most once per cooldown; one slower than the cooldown sets the cadence.
   // Without a trigger, the best case is a manual recast the moment the cooldown ends.
   // Extra charges do not change the sustained rate: they recharge one per cooldown.

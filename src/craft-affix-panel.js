@@ -10,10 +10,11 @@
 // - Caps (src/data/gear/crafting-ss14.js LIMITS.perLibrary, user-confirmed 2026-12-03): at most 2 Advanced and 2 Ultimate affixes on
 //   the item, prefixes and suffixes together; the target slot's own affix does not count (replacing an Advanced with an Advanced at
 //   the cap is allowed).
-// - "(The same type of affix already exists)" (LIMITS.familyOnceOnItem): a family on the item is that family's own checked row; the
-//   catalog also lists one game family as two entries in a few places (reference data split a T0+ row off, e.g. Ultimate "+#% chance to avoid
-//   Elemental Ailments" 1406014 / 1406114, Basic "+#% Life Regain and Energy Shield Regain" 1409036 / 1409039), so the type is the
-//   line without its library tag: an entry whose type is on the item in another slot is greyed.
+// - "(The same type of affix already exists)" (LIMITS.familyOnceOnItem): a family on the item is that family's own checked row; an
+//   entry whose type (the line without its library tag) is on the item in another slot is greyed. The catalog's duplicate entries of
+//   one affix (reference data's T0+ split of Ultimate "+#% chance to avoid Elemental Ailments" 1406014 / 1406114, the weight-0 copies of
+//   "+#% Life Regain and Energy Shield Regain" 1409039 beside 1409036 and of the Boots' Attack and Cast Speed) are merged into one
+//   family since 2026-12-21 (src/craft-affix-catalog.js CRAFT_FAMILY_DUPLICATES).
 // - The row's tier chip and range: the tiers craftable at the item level (eligible by src/affix-tier-eligibility.js, T1 and below, with
 //   a craft weight; T0+ / T0 come from Affix Upgrade), the range from the lowest such tier's minimum to the highest's maximum, as
 //   the game's list shows "+(37-180) Max Mana" on an item level 86-99 Scepter (T6 37-47 … T1 127-180). A family with only weight-0

@@ -12,7 +12,7 @@ import { defaultFollowerState } from "./follower-model.js";
 import { equipmentSlots } from "./data/gear/crafting-catalog-ss13.js";
 import { rareBaseByGameId, rareBaseByName } from "./rare-base-lookup.js";
 import { baseAffixTiersSs13 } from "./data/gear/base-affixes-ss13.generated.js";
-import { craftAffixCatalog, dropTierRowFamilies } from "./craft-affix-catalog.js";
+import { canonicalCraftFamilyId, craftAffixCatalog, dropTierRowFamilies, duplicateCraftRows } from "./craft-affix-catalog.js";
 import { ss14BaseAffixTemplatesById, ss14CraftFamilyAliases, ss14CraftRowFamilies } from "./data/gear/gear-affix-game-ids-ss14.generated.js";
 import { legendaryGearSs13 } from "./data/gear/legendary-gear-ss13.generated.js";
 import { corrodedLinesFor } from "./legendary-corroded-lines.js";
@@ -619,8 +619,9 @@ const ss14BaseAffixEntry = (id) => (ss14BaseAffixTemplatesById[id] ? ["base", ss
  */
 export function craftFamilyTier(baseType, group, id, args) {
   // Rows outside their family's id block (Energy Shield Regain beside Life Regain) are named by the game table.
-  const [rowFamily, rowTier] = ss14CraftRowFamilies[id] || dropTierRowFamilies[id] || [];
-  const familyId = rowFamily || `${group}-${String(id).slice(0, 7)}`, number = Number(String(id).slice(7)), tier = rowTier || (number === 80 ? "0+" : String(number));
+  // A duplicate family's row (src/craft-affix-catalog.js CRAFT_FAMILY_DUPLICATES: 140521080 on INT Boots) reads as its twin, same tier.
+  const [rowFamily, rowTier] = ss14CraftRowFamilies[id] || dropTierRowFamilies[id] || duplicateCraftRows[id] || [];
+  const familyId = canonicalCraftFamilyId(baseType, rowFamily || `${group}-${String(id).slice(0, 7)}`), number = Number(String(id).slice(7)), tier = rowTier || (number === 80 ? "0+" : String(number));
   const pool = craftAffixCatalog[baseType]?.[group] || [];
   const alias = ss14CraftFamilyAliases[baseType]?.[familyId];
   const family = pool.find((entry) => entry.id === familyId) || (alias ? pool.find((entry) => entry.id === alias) : null);

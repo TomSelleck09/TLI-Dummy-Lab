@@ -125,7 +125,10 @@ export function moduleAffixReading(record, context = {}) {
   const player = (text, buff) => reading.player.push({ text, buff });
   const tagged = (tag, text) => tags.has(tag) ? [part(text, "In calc", `the module's Minion skills carry the ${tag} tag`)] : [part(text, "Inactive", `no ${tag} skill among the module's Minion skills`)];
   // An ally buff's Minion stat that a module on the board turns into damage (`context.minionStatReaders`).
-  const minionStat = (text, stat, label) => context.minionStatReaders?.has(stat) ? part(text, "In calc", `game buff ${record.buffs[0]?.buff} on you and allies, the Minions among them: a module on the board reads its Minions' ${label} (src/minion-sentry-batch6.js; provisional: every ally in range)`, { provisional: true }) : part(text, "No DPS effect", label);
+  // Or a skill of yours that reads the same stat (`context.playerStatReaders`: Rampage / Ignition Point read your Skill Area; 6 T claim audit
+  // B2, 2026-12-21): the buff is on you too.
+  const minionStat = (text, stat, label) => context.minionStatReaders?.has(stat) ? part(text, "In calc", `game buff ${record.buffs[0]?.buff} on you and allies, the Minions among them: a module on the board reads its Minions' ${label} (src/minion-sentry-batch6.js; provisional: every ally in range)`, { provisional: true })
+    : context.playerStatReaders?.has(stat) ? part(text, "In calc", `game buff ${record.buffs[0]?.buff} on you and allies: a skill of yours reads your ${label} (a Skill Area support: Rampage, Ignition Point)`) : part(text, "No DPS effect", label);
   switch (record.link) {
     case 2001: case 2002: case 2003: case 2004: case 2005: {
       const type = record.name.split(": ")[1];
@@ -175,7 +178,8 @@ export function moduleAffixReading(record, context = {}) {
       const stat = { 2016: [101010520, (value) => `+${value}% additional Max Life`], 2017: [101010379, (value) => `+${value}% additional Max Energy Shield`], 2025: [101010171, (value) => `Regenerates ${value}% Life per second`] }[record.link];
       const value = stat ? buffValue(record, stat[0]) : undefined;
       if (value !== undefined) player(stat[1](value), record.buffs[0].buff);
-      reading.parts.push(...record.text.map((text) => part(text, "No DPS effect", record.link === 2023 ? "block and taunt: the dummy never attacks" : "defence / recovery (stat lines counted)")));
+      // Life Protocol's Max Life on you moves damage where Max Life feeds the Life consumes (settleModuleMaxLifeParts, after the line resolver).
+      reading.parts.push(...record.text.map((text) => part(text, "No DPS effect", record.link === 2023 ? "block and taunt: the dummy never attacks" : "defence / recovery (stat lines counted)", record.link === 2016 ? { playerStat: "maxLife" } : {})));
       break;
     }
     case 2018: {
@@ -344,7 +348,7 @@ export function moduleElementalProtocol(setups = []) {
  * parts, provisional }] }], playerLines (modifier lines, once per buff), infiltrationLines }. `setups` carry `moduleAffixes` (the
  * planner sets them); `isActive(setup)` says whether the module's Minion is out; `profileOf(setup)` its Minion profile.
  */
-export function resolveModuleProtocols({ setups = [], isActive = () => true, profileOf = () => null, boardAuras = [] } = {}) {
+export function resolveModuleProtocols({ setups = [], isActive = () => true, profileOf = () => null, boardAuras = [], playerStatReaders = new Set() } = {}) {
   const modules = [], playerLines = [], infiltrationLines = [], buffsSeen = new Set(), infiltrationSeen = new Set();
   const readers = minionStatReaders(setups.filter((setup) => setup.enabled !== false && isActive(setup)).map((setup) => setup.name));
   for (const setup of setups) {
@@ -352,7 +356,7 @@ export function resolveModuleProtocols({ setups = [], isActive = () => true, pro
     if (!records.length) continue;
     const active = setup.enabled !== false && isActive(setup);
     const base = moduleMinionContext(profileOf(setup));
-    const context = { ...base, boardAuras, minionStatReaders: readers, inflictsFrostbite: records.some((record) => record.link === ELEMENTAL_PROTOCOL_LINK) && (base.baseTypes.includes("Physical") || base.types.includes("Physical")) };
+    const context = { ...base, boardAuras, minionStatReaders: readers, playerStatReaders, inflictsFrostbite: records.some((record) => record.link === ELEMENTAL_PROTOCOL_LINK) && (base.baseTypes.includes("Physical") || base.types.includes("Physical")) };
     const affixes = records.map((record) => {
       const reading = moduleAffixReading(record, context);
       const parts = active ? reading.parts : reading.parts.map((entry) => ({ ...entry, status: "Inactive", reason: "the module is not on the skill board, switched off or its Minion is not modeled" }));
@@ -374,6 +378,24 @@ export function resolveModuleProtocols({ setups = [], isActive = () => true, pro
     modules.push({ setupKey: setup.setupKey, name: setup.name, active, affixes });
   }
   return { modules, playerLines, infiltrationLines };
+}
+
+/**
+ * Life Protocol's "+X% additional Max Life to you and allies" on an active module: In calc where Max Life feeds the build's Life consumes
+ * (src/line-coverage.js maxLifeFeedsConsumeReader; 6 T claim audit B2, 2026-12-21). Rewrites the part, the affix's status and reason in place.
+ */
+export function settleModuleMaxLifeParts(modules = [], { maxLifeFeeds = false, reason = "" } = {}) {
+  if (!maxLifeFeeds) return modules;
+  for (const module of modules) {
+    if (!module.active) continue;
+    for (const affix of module.affixes || []) {
+      if (!affix.parts?.some((entry) => entry.playerStat === "maxLife")) continue;
+      affix.parts = affix.parts.map((entry) => entry.playerStat === "maxLife" ? { ...entry, status: "In calc", reason: `Max Life on you feeds the Life consumes: ${reason}` } : entry);
+      affix.status = moduleAffixStatus(affix.parts);
+      affix.reason = affix.parts.map((entry) => `${entry.status}: ${entry.reason}`).join(" · ");
+    }
+  }
+  return modules;
 }
 
 /**

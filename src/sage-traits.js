@@ -149,6 +149,12 @@ export const sageOwnedLine = (heroId, line) => heroId === SAGE && ((line?.origin
 const linesOf = (modifierTexts) => modifierTexts.filter((line) => line && line.origin !== "derived" && !line.lineEffect && (line.origin === "trait" || (line.origin === "memory" && sageRevivedLine(SAGE, line.text)))).map((line) => ({ ...line, clean: cleanSage(line.text) }));
 const first = (lines, key) => { for (const line of lines) { const match = line.clean.match(SAGE_PATTERNS[key]); if (match && (SAGE_REVIVED_KEYS.has(key) ? line.origin === "memory" : line.origin === "trait")) return { line, match }; } return null; };
 const all = (lines, key) => lines.flatMap((line) => { const match = line.clean.match(SAGE_PATTERNS[key]); return match && (SAGE_REVIVED_KEYS.has(key) ? line.origin === "memory" : line.origin === "trait") ? [{ line, match }] : []; });
+/**
+ * Pungent Stimulant Salt (10568261: node 2320 every P s while the Basic bottle's Elixir is up) casts an installed Empower or Curse Skill of
+ * Active slots 1–5: a trigger, not your cast (Config → Skills on the board, src/press-schedule.js notCastByYouKeys). The Skill tags it can
+ * prepare, or none without the trait line.
+ */
+export const saltPreparedTags = (modifierTexts = []) => first(linesOf(modifierTexts), "prepare") ? ["Empower", "Curse"] : [];
 const elixirLines = (modifierTexts) => modifierTexts.filter((line) => line && line.origin !== "derived" && !line.lineEffect).map((line) => ({ ...line, clean: normalizePercentageText(String(line.text ?? "")).replace(/\s+/g, " ").trim() }));
 
 /**

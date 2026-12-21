@@ -384,8 +384,29 @@ export function engineLineStatus(text, planner = context) {
   // Armor and Defense on every other origin (kismets, pacts, memories, prisms): In calc with a per-Armor reader, as on gear, talents and slates.
   if ((found === null || found === "No DPS effect") && [whole, ...rest].some(armorLine)) return armorLineStatus([whole, ...rest].find(armorLine), planner);
   if ((found === null || found === "No DPS effect" || found === "Counted in stats") && [whole, ...rest].some((clause) => energyShieldLineStatus(clause, planner))) return "In calc";
+  if ((found === null || found === "No DPS effect" || found === "Counted in stats") && [whole, ...rest].some((clause) => maxLifeLineStatus(clause, planner))) return "In calc";
   if ((found === null || found === "No DPS effect") && isCharacterStatLine(text)) return "Counted in stats";
   return found;
+}
+
+/**
+ * Whether Max Life sizes the build's damage through its Life consumed (6 T claim audit B1, 2026-12-21): a "% of current Life" consume (the
+ * Attack / skill-use / Seething Spirit copies, the drains, a supported skill's share of current Life) on a measured consumption model feeds
+ * an absolute "for every N Life consumed recently" reader in force (a "% of Max Life consumed" reader is a ratio Max Life leaves unchanged),
+ * and Max Life is not fixed ("Your Max Life is set to N").
+ */
+export function maxLifeFeedsConsumeReader(planner = context) {
+  const model = planner?.lineEffects?.state?.resourceConsumption;
+  if (!model?.measured) return false;
+  const current = [model.attackConsume, model.skillConsume, model.spiritConsume, model.drainConsume].some((item) => Number(item?.lifePerSecond) > 0)
+    || (model.skills || []).some((skill) => Number(skill.currentLifePercent) > 0 && Number(skill.castsPerSecond) > 0);
+  if (!current || (planner.modifierTexts || []).some((item) => /^Your Max Life is set to [\d.]+$/i.test(String(item.text || "").trim()))) return false;
+  return (planner.lineEffects?.lines || []).some((line) => line.active && line.status === "In calc" && line.condition === "resourceConsumed" && /^life$/i.test(String(line.params?.resource || "")) && !line.params?.percentOfMax);
+}
+// A line that writes Max Life ("+N / +X% (additional) Max Life", "+X% Max Life and Max Energy Shield / Max Mana") where Max Life feeds the
+// consumes: "In calc", else null.
+export function maxLifeLineStatus(clause, planner = context) {
+  return parseCharacterStatClause(clause).some((item) => item.stat === "maxLife") && maxLifeFeedsConsumeReader(planner) ? "In calc" : null;
 }
 
 /**
@@ -523,7 +544,8 @@ export function mainStatLineStatus(text, planner = context) {
   // Legendary audit 2026-10-22: two- and three-attribute lines ("+15 Dexterity and Intelligence", "+25 Strength and Dexterity") and
   // "+N to All Stats" take the same checks (they moved builds while they read Counted in stats). A lone Intelligence line keeps
   // its own reader (intelligenceLineStatus via the caller).
-  const match = String(text).match(/^[+-][\d.]+%? ((?:Strength|Dexterity|Intelligence)(?:(?:,? and |, )(?:Strength|Dexterity|Intelligence))*)$|^[+-][\d.]+ to All Stats$/i);
+  // "+X% All Stats" (Ninth Apostle's Magic Shield; 8 T Ghost Blade audit B2: it moved ×0.948 through Dexterity while it read Counted in stats) too.
+  const match = String(text).match(/^[+-][\d.]+%? ((?:Strength|Dexterity|Intelligence)(?:(?:,? and |, )(?:Strength|Dexterity|Intelligence))*)$|^[+-][\d.]+%? (?:to )?All Stats$/i);
   const named = match?.[1] ? match[1].split(/,? and |, /).map((word) => word[0].toUpperCase() + word.slice(1).toLowerCase()) : null;
   if (!match || (named && named.length === 1 && named[0] === "Intelligence")) return null;
   // Without a build (no coverage context) Strength / Dexterity keep their stat-sheet reading.
@@ -1002,6 +1024,19 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
     }) || (planner.theoretical?.totals?.baseIgniteDamage?.max > 0 && (planner.mainSkill?.tags || []).some((item) => String(item).toLowerCase() === tag));
     return inflicts ? "In calc" : "Inactive";
   }
+  // Build-wide "Cannot inflict X" (src/ailment-blocks.js; before the mechanics notes, which recognize it whatever it removes): In calc where the build inflicts X (it removes it), No DPS effect
+  // where it does not (nothing to remove). A carried line is judged against the planner's state before the block.
+  const blocked = blockedAilmentsOf(text);
+  if (blocked.length && planner?.activation) {
+    const carried = (planner.modifierTexts || []).some((line) => normalizePercentageText(String(line.text ?? "")).trim() === text);
+    const engines = plannerEngines(planner);
+    const present = (name) => (planner.lineEffects?.state?.enemyAilments || []).includes(name) || (name === "Ignite" && (engines?.ignite || engines?.igniteChance)) || (name !== "Ignite" && planner.ailments?.[name.toLowerCase()]?.base?.max > 0);
+    // A carried Ignite block is judged on the state before it (6 T claim audit B4, 2026-12-21): the appliers keep their chance, the base lines are
+    // the build's; with no Ignite base on the build (nor an applier's own) it removes nothing.
+    const igniteBase = Boolean(engines?.baseIgnite) || (planner.igniteAppliers || []).some((applier) => Number(applier.baseExtra?.max ?? applier.baseExtra) > 0);
+    if (carried && blocked.every((name) => name === "Ignite")) return engines?.igniteChance && igniteBase ? "In calc" : "No DPS effect";
+    return carried || blocked.some(present) ? "In calc" : "No DPS effect";
+  }
   const note = planner?.mechanics?.recognized?.get?.(text);
   if (note && !recognizedOnIdleLedger(note, planner, text)) {
     if (note === "Curse limit reached" || note.startsWith("Inactive")) return "Inactive";
@@ -1088,15 +1123,6 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
     const beamTags = new Set([...(beam?.tags || []), "Channeled"]);
     const beamTakes = Boolean(beam) && doubleDamage.tags.every((tag) => beamTags.has(tag));
     return statOk && (beamTakes || (planner.skillHits || []).some((hit) => hit.modeled && doubleDamage.tags.every((tag) => tagsOf(hit.setupKey).has(tag)))) ? "In calc" : "Inactive";
-  }
-  // Build-wide "Cannot inflict X" (src/ailment-blocks.js): In calc where the build inflicts X (it removes it), No DPS effect
-  // where it does not (nothing to remove). A carried line is judged against the planner's state before the block.
-  const blocked = blockedAilmentsOf(text);
-  if (blocked.length && planner?.activation) {
-    const carried = (planner.modifierTexts || []).some((line) => normalizePercentageText(String(line.text ?? "")).trim() === text);
-    const engines = plannerEngines(planner);
-    const present = (name) => (planner.lineEffects?.state?.enemyAilments || []).includes(name) || (name === "Ignite" && (engines?.ignite || engines?.igniteChance)) || (name !== "Ignite" && planner.ailments?.[name.toLowerCase()]?.base?.max > 0);
-    return carried || blocked.some(present) ? "In calc" : "No DPS effect";
   }
   // A plain "+N Max Charges" (record 139226: field 2006020, no tag; G5, user decision 2026-11-30): In calc where Mass Effect's per-charge
   // Effect reads it below its cap, on Aim (src/aim-model.js chargeSources `untagged`, cap 3 charges) or on an Empower skill
@@ -1199,6 +1225,18 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
     const speedHits = (planner.skillHits || []).filter((hit) => hit.modeled && hit.projectileSpeed?.lines?.length);
     if (/^\d+(?:\.\d+)?% of the Projectile Speed bonus is also applied to (?:the additional bonus for )?Projectile Damage$/i.test(text)) return speedHits.length ? "In calc" : "Inactive";
     if (/^[+-]?\d+(?:\.\d+)?% Projectile Speed$/i.test(text) && speedHits.some((hit) => hit.projectileSpeed.sources.some((line) => clean(line.text) === text))) return "In calc";
+    // A tag-scoped "+X% <Tag …> Projectile Speed" (Artisan's "+9% Sentry Projectile Speed", Storm's "… for Attack Horizontal Projectiles"):
+    // a Gale-type converter reads the increased Projectile Speed with the hit's own query (node 114: the reader's tags), so the line joins
+    // the converted pool on a hit whose skill carries every named tag (8 T Ghost Blade audit B1: Gale read 389.43% for 362.43% on Ghost Blade,
+    // ×0.951 without the line, while it read No DPS effect).
+    const scoped = text.match(/^\+\d+(?:\.\d+)?% ((?:[A-Z][a-z]+ )+)Projectile Speed$/);
+    if (scoped && speedHits.length) {
+      const words = scoped[1].trim().split(/\s+/);
+      const tagsOf = (hit) => new Set((planner.activation.setups || []).find((setup) => setup.setupKey === hit.setupKey)?.tags || []);
+      // Only a traced converter (its node 114 record read at the hit, src/attribute-pool-build.js) takes the scoped write; a share the hit model
+      // reads from its own list (Rain of Arrows' 25%) does not.
+      if (speedHits.some((hit) => { const tags = tagsOf(hit); return (hit.projectileSpeed.lines || []).some((line) => line.traced) && words.every((word) => tags.has(word)); })) return "In calc";
+    }
     // "Inflicts <Ailment> when dealing Hit <Type> Damage" (Prophet; src/enemy-ailments.js reads it): the dummy carries the ailment
     // when a skill dealing that hit type is active.
     const inflicts = text.match(/^Inflicts (Frostbite|Numbed|Freeze|Ignite|Trauma|Wilt) when dealing Hit (?:Physical|Fire|Cold|Lightning|Erosion) Damage$/i);

@@ -406,6 +406,78 @@ const dotScopeApplies = (scope, type) => scope === "All" || scope === type || (s
 const scopeApplies = (scope, type) => scope === "All" || scope === "Hit" || scope === type || (scope === "Elemental" && ELEMENTAL.includes(type));
 const kindApplies = (scope, spell) => (scope === "Spell" && spell) || (scope === "Attack" && !spell);
 
+/** Divine Grace's or the Tenacity Blessing's damage-taken layer (all damage) at the Blessing model's held stacks, or null. */
+export function blessingTakenLayer(modifierTexts = [], blessings = null) {
+  const divineGrace = modifierTexts.find((line) => /Changes the base effect of all Blessings to: \+[\d.]+% additional damage and -[\d.]+% additional damage taken/i.test(line.text));
+  if (divineGrace && blessings) {
+    const percent = Number(divineGrace.text.match(/-([\d.]+)% additional damage taken/i)[1]);
+    const stacks = (blessings.entries || []).reduce((sum, blessing) => sum + (blessing.stacks || 0), 0);
+    return { source: divineGrace.source, text: divineGrace.text, percent: round((Math.pow(1 - percent / 100, stacks) - 1) * 100, 2), scope: "All", condition: `${stacks} Blessing stacks`, active: stacks > 0, assumption: `${stacks} Blessing stacks (best case, −${percent}% each)`, unmodeled: false };
+  }
+  if (blessings?.tenacityMitigationPercent) {
+    const tenacity = (blessings.entries || []).find((blessing) => blessing.name === "Tenacity");
+    return { source: "Tenacity Blessing", text: `${tenacity?.stacks || 0} stacks · −4% additional damage taken each`, percent: -round(blessings.tenacityMitigationPercent, 2), scope: "All", condition: "", active: true, assumption: `${tenacity?.stacks || 0} Tenacity stacks (best case)`, unmodeled: false };
+  }
+  return null;
+}
+
+/**
+ * Damage over time on you, per damage type: the share of each converted type × its resistance × its general damage-taken layers (the All /
+ * type-scoped lines and the "additional Damage Over Time taken" lines, one −90% limit per attribute), and for a damaging ailment's type its own
+ * Ignite / Trauma / Wilt damage-taken lines and immunity. Shared by effectiveHpModel and ownDotTakenFactor (one reading).
+ * `resistanceFactorOf(type)` 1 − the effective resistance, `conversionOf(type)` the taken conversion's shares (damageTakenShares).
+ */
+export function dotMitigationByType({ takenLayers = [], dotLayers = [], resistanceFactorOf, conversionOf, checklistRows = [] }) {
+  const dotOnly = dotLayers.filter((layer) => layer.active && layer.scope === "DoT");
+  // "additional Damage Over Time taken" lines write attr 5720 (DoT tag), so they share the All-scope attribute and its −90% limit.
+  const dotOnlyAsAll = dotOnly.map((layer) => ({ ...layer, scope: "All" }));
+  const dotTarget = Object.fromEntries(DAMAGE_TYPES.map((type) => {
+    const generalLayers = takenLayers.filter((layer) => layer.active && dotScopeApplies(layer.scope, type));
+    const general = limitedTakenFactor([...generalLayers, ...dotOnlyAsAll]);
+    return [type, { generalLayers, general, factor: resistanceFactorOf(type) * general }];
+  }));
+  const byType = Object.fromEntries(DAMAGE_TYPES.map((type) => {
+    const conversion = conversionOf(type);
+    const mitigation = conversion.reduce((sum, part) => sum + part.share * dotTarget[part.type].factor, 0);
+    const generalLayers = [...new Set(conversion.flatMap((part) => dotTarget[part.type].generalLayers))];
+    const ailmentName = DOT_AILMENT_BY_TYPE[type];
+    let ailment = null;
+    if (ailmentName) {
+      const own = dotLayers.filter((layer) => layer.active && layer.scope === ailmentName);
+      const additional = own.filter((layer) => layer.additional).reduce((product, layer) => product * (1 + layer.percent / 100), 1);
+      // Non-additional lines (game mod 3) and the kismet group are each summed; a sum at or below −100% means no damage.
+      const increasedPercent = own.filter((layer) => !layer.additional && !layer.kismetGroup).reduce((sum, layer) => sum + layer.percent, 0);
+      const kismetPercent = own.filter((layer) => layer.kismetGroup).reduce((sum, layer) => sum + layer.percent, 0);
+      const factor = mitigation * additional * Math.max(0, 1 + increasedPercent / 100) * Math.max(0, 1 + kismetPercent / 100);
+      // User rule (2026-10-13): a summed reduction of 100% or more is immunity (the checklist row says Immune).
+      const immune = checklistRows.find((row) => row.key === ailmentName)?.status === "immune";
+      ailment = { name: ailmentName, layers: own, additional, increasedPercent, kismetPercent, factor, immune };
+    }
+    return [type, { conversion, mitigation, generalLayers, general: dotTarget[type].general, ailment }];
+  }));
+  return { dotOnly, byType };
+}
+
+/**
+ * Your own mitigation of a damage-over-time record of one type that lands on you, in a planner pass (the build damaging itself: a reflected
+ * ailment, src/self-damage.js): the Effective HP view's readers (dotMitigationByType over the line layers, the Auras' damage-taken buffs, the
+ * Divine Grace / Tenacity layer, resistance, taken conversion, the ailment's own taken lines and immunity). Not read here, as the pass holds
+ * them elsewhere: the follower's Charging Armor and the Defensive Skill buffs (effectiveHpModel's extra layers). Returns { factor, immune }.
+ */
+export function ownDotTakenFactor(type, { modifierTexts = [], context = {}, auraEntries = [], blessings = null, resistanceEntries = [], pools = {} } = {}) {
+  const aura = auraDefense({ aura: { entries: auraEntries } });
+  const takenLayers = [...collectDamageTakenLayers(modifierTexts, context), ...aura.taken];
+  const blessingLayer = blessingTakenLayer(modifierTexts, blessings);
+  if (blessingLayer) takenLayers.push(blessingLayer);
+  const conversions = collectDamageTakenConversions(modifierTexts, context);
+  const resistanceFactorOf = (element) => element === "Physical" ? 1 : 1 - clamp(resistanceEntries.find((entry) => entry.element === element)?.effective || 0, -1000, 100) / 100;
+  const table = dotMitigationByType({ takenLayers, dotLayers: collectDotTakenLayers(modifierTexts, context, pools), resistanceFactorOf, conversionOf: (element) => damageTakenShares(conversions, element), checklistRows: immunityChecklist([...modifierTexts, ...aura.checklistLines]) });
+  const entry = table.byType[type];
+  if (!entry) return { factor: 1, immune: false };
+  if (entry.ailment) return { factor: entry.ailment.immune ? 0 : Math.max(0, entry.ailment.factor), immune: Boolean(entry.ailment.immune) };
+  return { factor: Math.max(0, entry.mitigation), immune: false };
+}
+
 /** The ailment and crowd-control rows of the checklist. */
 export const AILMENT_ROWS = Object.freeze([
   { key: "Ignite", label: "Ignite", group: "Ailment", note: "Fire damage over time" },
@@ -713,16 +785,8 @@ export function effectiveHpModel(planner, options = {}) {
   if (defensive.layers.length || defensive.injury.length) provisional.push("Defensive Skill buffs: each damage-taken write at its time average (1 + uptime × value), read at the skill's level with GetEffectScale 1 (Defensive Skill Effect lines not read)");
   if (defensive.notRead.length) provisional.push(`Defensive Skill buff lines not read here: ${defensive.notRead.join("; ")}`);
   for (const item of defensive.injury) assumptions.push(`${item.source}: ${item.text} → +${item.value}% Injury Buffer time-averaged`);
-  const blessings = planner.blessings;
-  const divineGrace = modifierTexts.find((line) => /Changes the base effect of all Blessings to: \+[\d.]+% additional damage and -[\d.]+% additional damage taken/i.test(line.text));
-  if (divineGrace && blessings) {
-    const percent = Number(divineGrace.text.match(/-([\d.]+)% additional damage taken/i)[1]);
-    const stacks = (blessings.entries || []).reduce((sum, blessing) => sum + (blessing.stacks || 0), 0);
-    takenLayers.push({ source: divineGrace.source, text: divineGrace.text, percent: round((Math.pow(1 - percent / 100, stacks) - 1) * 100, 2), scope: "All", condition: `${stacks} Blessing stacks`, active: stacks > 0, assumption: `${stacks} Blessing stacks (best case, −${percent}% each)`, unmodeled: false });
-  } else if (blessings?.tenacityMitigationPercent) {
-    const tenacity = (blessings.entries || []).find((blessing) => blessing.name === "Tenacity");
-    takenLayers.push({ source: "Tenacity Blessing", text: `${tenacity?.stacks || 0} stacks · −4% additional damage taken each`, percent: -round(blessings.tenacityMitigationPercent, 2), scope: "All", condition: "", active: true, assumption: `${tenacity?.stacks || 0} Tenacity stacks (best case)`, unmodeled: false });
-  }
+  const blessingLayer = blessingTakenLayer(modifierTexts, planner.blessings);
+  if (blessingLayer) takenLayers.push(blessingLayer);
   for (const layer of takenLayers) if (layer.active && layer.assumption) assumptions.push(`${layer.source}: ${layer.assumption}`);
   const conversions = collectDamageTakenConversions(modifierTexts, context);
   for (const line of conversions) if (line.active && line.assumption) assumptions.push(`${line.source}: ${line.text} (${line.assumption})`);
@@ -782,32 +846,12 @@ export function effectiveHpModel(planner, options = {}) {
   if (avoidPercent) provisional.push("Damage over time: chance to avoid damage is not applied (no source says whether it covers damage over time)");
   if (dotLayers.some((layer) => !layer.additional && layer.active)) provisional.push("Ailment damage taken (non-additional, game mod 3): lines of one ailment are summed and floored at 0% taken; no cap is sourced");
   const checklistRows = immunityChecklist([...modifierTexts, ...aura.checklistLines]);
-  const dotOnly = dotLayers.filter((layer) => layer.active && layer.scope === "DoT");
-  // "additional Damage Over Time taken" lines write attr 5720 (DoT tag), so they share the All-scope attribute and its −90% limit.
-  const dotOnlyAsAll = dotOnly.map((layer) => ({ ...layer, scope: "All" }));
-  const dotTarget = Object.fromEntries(DAMAGE_TYPES.map((type) => {
-    const generalLayers = takenLayers.filter((layer) => layer.active && dotScopeApplies(layer.scope, type));
-    const general = limitedTakenFactor([...generalLayers, ...dotOnlyAsAll]);
-    return [type, { generalLayers, general, factor: hitTarget[type].resistanceFactor * general }];
-  }));
+  const dotTable = dotMitigationByType({ takenLayers, dotLayers, resistanceFactorOf: (type) => hitTarget[type].resistanceFactor, conversionOf: (type) => types.find((item) => item.type === type).conversion, checklistRows });
+  const dotOnly = dotTable.dotOnly;
   for (const item of types) {
-    const conversion = item.conversion;
-    const mitigation = conversion.reduce((sum, part) => sum + part.share * dotTarget[part.type].factor, 0);
-    const generalLayers = [...new Set(conversion.flatMap((part) => dotTarget[part.type].generalLayers))];
-    const ailmentName = DOT_AILMENT_BY_TYPE[item.type];
-    let ailment = null;
-    if (ailmentName) {
-      const own = dotLayers.filter((layer) => layer.active && layer.scope === ailmentName);
-      const additional = own.filter((layer) => layer.additional).reduce((product, layer) => product * (1 + layer.percent / 100), 1);
-      // Non-additional lines (game mod 3) and the kismet group are each summed; a sum at or below −100% means no damage.
-      const increasedPercent = own.filter((layer) => !layer.additional && !layer.kismetGroup).reduce((sum, layer) => sum + layer.percent, 0);
-      const kismetPercent = own.filter((layer) => layer.kismetGroup).reduce((sum, layer) => sum + layer.percent, 0);
-      const factor = mitigation * additional * Math.max(0, 1 + increasedPercent / 100) * Math.max(0, 1 + kismetPercent / 100);
-      // User rule (2026-10-13): a summed reduction of 100% or more is immunity (the checklist row says Immune).
-      const immune = checklistRows.find((row) => row.key === ailmentName)?.status === "immune";
-      ailment = { name: ailmentName, layers: own, additionalFactor: round(additional, 4), increasedPercent: round(increasedPercent, 2), kismetPercent: round(kismetPercent, 2), mitigation: round(factor, 4), immune, guaranteed: immune || factor <= 0 ? Infinity : round(dotPool / factor, 0) };
-    }
-    item.dot = { layers: [...generalLayers, ...dotOnly], additionalFactor: round(dotTarget[item.type].general, 4), mitigation: round(mitigation, 4), guaranteed: mitigation > 0 ? round(dotPool / mitigation, 0) : Infinity, ailment };
+    const entry = dotTable.byType[item.type], own = entry.ailment;
+    const ailment = own ? { name: own.name, layers: own.layers, additionalFactor: round(own.additional, 4), increasedPercent: round(own.increasedPercent, 2), kismetPercent: round(own.kismetPercent, 2), mitigation: round(own.factor, 4), immune: own.immune, guaranteed: own.immune || own.factor <= 0 ? Infinity : round(dotPool / own.factor, 0) } : null;
+    item.dot = { layers: [...entry.generalLayers, ...dotOnly], additionalFactor: round(entry.general, 4), mitigation: round(entry.mitigation, 4), guaranteed: entry.mitigation > 0 ? round(dotPool / entry.mitigation, 0) : Infinity, ailment };
   }
   const weakestDot = types.reduce((low, item) => item.dot.guaranteed < low.dot.guaranteed ? item : low, types[0]);
   const weakest = types.reduce((low, item) => item.guaranteed < low.guaranteed ? item : low, types[0]);

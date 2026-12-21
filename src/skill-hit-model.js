@@ -732,7 +732,7 @@ export function movementFocusProfile(profile, moveSpeed) {
   return { ...profile, focus: { ...profile.focus, pointsPerSecond }, useModel: { ...profile.useModel, usesPerSecond, firstUseSeconds: pointsPerSecond > 0 ? perUse / pointsPerSecond : Infinity, note } };
 }
 
-export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = null, luckyDamageRolls = 1, luckyState = null, deterioration = null, setup, profile, modifierTexts = [], castSpeed = { factor: 1, sources: [] }, attackSpeed = null, weapon = null, crit = {}, auraEntries = [], aim = null, intelligenceAdditionalPercent = 0, intelligenceSource = null, mainStatPoints = null, target = {}, targetCursed = false, targetCurseCount = 0, enemyAilments = null, extraTaken = [], windows = [5, 20], nearTarget = true, multistrikeEffects = null, extraCritOnly = [], movedRecently = true, multistrikeEventsPerSecond = null, heroEffects = null, triggeredSkillAdditional = [], tangleSkill = false, extraTriggeredUses = null, takenConversion = null, frameSnap = false, damageToLife = null, burstChargeTrigger = null, recipeState = null, boardSkillNames = null, movementSpeedPercent = 0, moveSpeed = null, projectileQuantityFixed = false, tagSpeedLines = [], attributePool = null, measuredDealtTypes = null, spellTagOnAttack = false, rotation = null, projectileHits = null, isMainSkill = null, spellBurstUseStreams = null, deteriorationShared = null, attackSpeedToChargePool = null, steepStrikeTrigger = null, steepTriggerOtherCasts = null, comboShared = null, demolisherChargeGains = null, demolisherEvents = null, demolisherWalk = false, standingStill = null, lineIntake = null, statPool = null, statReader = null, speedPool = null, blurHeldShare = null } = {}) {
+export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = null, luckyDamageRolls = 1, luckyState = null, deterioration = null, setup, profile, modifierTexts = [], castSpeed = { factor: 1, sources: [] }, attackSpeed = null, weapon = null, crit = {}, auraEntries = [], aim = null, intelligenceAdditionalPercent = 0, intelligenceSource = null, mainStatPoints = null, target = {}, targetCursed = false, targetCurseCount = 0, enemyAilments = null, extraTaken = [], windows = [5, 20], nearTarget = true, multistrikeEffects = null, extraCritOnly = [], movedRecently = true, multistrikeEventsPerSecond = null, heroEffects = null, triggeredSkillAdditional = [], tangleSkill = false, extraTriggeredUses = null, takenConversion = null, frameSnap = false, damageToLife = null, burstChargeTrigger = null, recipeState = null, boardSkillNames = null, movementSpeedPercent = 0, moveSpeed = null, projectileQuantityFixed = false, tagSpeedLines = [], attributePool = null, measuredDealtTypes = null, spellTagOnAttack = false, rotation = null, projectileHits = null, isMainSkill = null, otherSentryOwnUses = 0, spellBurstUseStreams = null, deteriorationShared = null, attackSpeedToChargePool = null, steepStrikeTrigger = null, steepTriggerOtherCasts = null, comboShared = null, demolisherChargeGains = null, demolisherEvents = null, demolisherWalk = false, standingStill = null, lineIntake = null, statPool = null, statReader = null, speedPool = null, blurHeldShare = null } = {}) {
   // A Focus skill that gains its Focus Pts per metre moved (Thunder Focus) at the player's movement speed (user decision 2026-11-10).
   profile = movementFocusProfile(profile, moveSpeed);
   // The Main Skill is the planner's Main Skill (isMainSkill, from src/planner.js resolvedMain; 2026-11-15): every active-slot skill of a
@@ -1908,17 +1908,22 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
   // held deployed stand together at the dummy, so each counts (summed into one additional term; provisional).
   const sentryNearbyLines = sentry ? modifierTexts.flatMap((line) => { const match = normalizePercentageText(String(line.text ?? "")).replace(/\s+/g, " ").trim().match(/^\+(\d+(?:\.\d+)?)% additional Sentry Damage for every nearby Sentry within \d+ ?m$/i); return match ? [{ source: line.source, text: `${line.text} (${sentryQuantity} Sentr${sentryQuantity === 1 ? "y" : "ies"} nearby; provisional)`, value: Number(match[1]) * (line.multiplier ?? 1) * sentryQuantity, category: "Additional damage", origin: "gear" }] : []; }) : [];
   // Sentry timing (census item #13, 2026-10-27). "+X% additional Sentry Damage if Sentry Skill is not used in the last N s" (game
-  // recipe 327769: 5719 additional on the Sentry tag, gate 611 "no skill-use event 1000074 on a Sentry skill within N s"): the Sentry is
-  // recast once per use interval (held continuously, recast on expiry), so its hits fall outside the N s after a cast for
-  // max(0, 1 − N × uses per second) of the time; the line is that share of its value (only this skill's casts are counted;
-  // provisional, open question sentry-timing).
+  // recipe 327769: 5719 additional on the Sentry tag, gate 611 "no skill-use event 1000074 with `mine` [Sentry 6000360] within N s"): the
+  // gate hears your own uses only (1000074: a press, a Spell Burst automatic cast, a Multistrike repeat of your own use; proven,
+  // research/trigger-events-rea-2026-11-04.md), never a triggered use (1000060: an Activation Medium's, an item's). So the line holds for
+  // max(0, 1 − N × your own Sentry uses per second) of the time: this skill's own uses plus every other Sentry skill's own uses (the hit
+  // pass's, `otherSentryOwnUses`); a Sentry skill only triggers cast holds it in full (8 T Ghost Blade audit G6, user-approved 2026-12-21;
+  // inferred: the Sentry's own attack casts raise no 1000074 on you, open question sentry-timing).
+  const ownSentryUses = usesBySource.manual + usesBySource.spellBurstAuto + (playerUsesPerSecond > 0 ? usesBySource.multistrikeRepeat : 0);
+  const idleUses = ownSentryUses + Math.max(0, Number(otherSentryOwnUses) || 0);
   const sentryIdleLines = sentry ? modifierTexts.flatMap((line) => String(line.text ?? "").split(SENTRY_LINE_SPLIT).flatMap((part) => {
     const match = normalizePercentageText(part).replace(/\s+/g, " ").trim().match(SENTRY_IDLE_LINE);
     if (!match) return [];
     const seconds = Number(match[2]);
-    const share = usesPerSecond > 0 ? Math.max(0, 1 - seconds * usesPerSecond) : 1;
+    const share = idleUses > 0 ? Math.max(0, 1 - seconds * idleUses) : 1;
     const value = Number(match[1]) * (line.multiplier ?? 1);
-    return [{ source: line.source, text: `${part.trim()} — ${profile.name} is used every ${usesPerSecond > 0 ? round(1 / usesPerSecond) : "∞"} s, so ${round(share * 100)}% of the time is outside the ${seconds} s after a use (game recipe 327769; provisional)`, value: value * share, category: "Additional damage", origin: "derived", sentryIdle: { share, full: value } }];
+    const why = idleUses > 0 ? `your own Sentry uses come every ${round(1 / idleUses)} s, so ${round(share * 100)}% of the time is outside the ${seconds} s after one` : `no Sentry skill is used by you (${profile.name}'s uses are triggered, which the gate does not hear), so it holds in full`;
+    return [{ source: line.source, text: `${part.trim()} — ${why} (game recipe 327769; provisional)`, value: value * share, category: "Additional damage", origin: "derived", sentryIdle: { share, full: value, ownUsesPerSecond: idleUses } }];
   })) : [];
   sentryNearbyLines.push(...sentryIdleLines);
   // "−X% additional Sentry Start Time" (game recipe 857570: attr 6320 "Time required for activating Sentry Skills", mod 4; Heat Up,

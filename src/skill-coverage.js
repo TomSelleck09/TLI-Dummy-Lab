@@ -327,11 +327,16 @@ function buffReachesSomething(planner, entry) {
 
 // Why a buff skill's buff (Empower Euphoria, Warcry buff) does nothing on the dummy, or null when it reaches something (the badge's rule
 // below: Inactive / Not modeled, or no ledger reads it). Read by the press rotation (src/press-schedule.js): such a skill is not pressed.
-export function idleBuffReason(planner, skillName) {
+// `otherDamageOnly`: the skill's own hits and damage over time are left out, so a buff that only boosts the skill's own hits reads idle. The
+// press rotation asks this for a Mobility skill under the damage-window rule (user decision 2026-11-23: a Mobility skill is pressed for the
+// damage it keeps up, not for its own hits; 8 T Ghost Blade audit G8, 2026-12-21: Speed Phantom's Spell-only Euphoria reached only its own
+// Remnant explosion and kept it pressed every 2.1 s, 47.7% of your time).
+export function idleBuffReason(planner, skillName, { otherDamageOnly = false } = {}) {
   const entry = (planner?.empowerEffects?.entries || []).find((item) => (item.kind === "euphoria" || item.kind === "warcry") && item.skill === skillName && item.lines && !item.item) || null;
   if (!entry) return null;
   if (entry.status === "Inactive" || entry.status === "Not modeled" || !entry.active) return entry.text || entry.status || "inactive";
-  return buffReachesSomething(planner, entry) || matchingContributions(planner, skillName).length > 0 ? null : `nothing in this build reads it`;
+  const view = otherDamageOnly ? { ...planner, skillHits: (planner?.skillHits || []).filter((hit) => hit?.name !== skillName), skillDots: (planner?.skillDots || []).filter((dot) => dot?.name !== skillName) } : planner;
+  return buffReachesSomething(view, entry) || matchingContributions(view, skillName).length > 0 ? null : otherDamageOnly ? `it boosts nothing but ${skillName}'s own hits` : `nothing in this build reads it`;
 }
 
 // The skill-hit result of a modeled hit source that never fires on the dummy (its inactive reason, or 0 uses and 0 DPS), or null.
@@ -526,8 +531,20 @@ function pressFreedBy(planner, supportName, setup, clause) {
   if (input?.kind !== "triggered" || input.untriggeredKind !== "pressed") return null;
   const tangle = /tangle/i.test(supportName) && /triggered by a Tangle/.test(input.reason || "");
   if (!tangle && !String(input.reason || "").includes(`triggered by ${supportName}:`) && !String(input.reason || "").includes(`used automatically by ${supportName} `)) return null;
+  // A buff, curse, Elixir or Defensive skill (6 T claim audit B3, 2026-12-21): its own model reads the trigger's casts (src/empower-buffs.js,
+  // src/terrain-curse.js, src/elixir-model.js, src/defensive-buffs.js), so the freed press time is the whole reading: In calc. A hero-trait
+  // granted skill keeps its trait model's reading. Only the triggers those models rate count (an "always attempts" Elite / Boss / interval medium,
+  // Preparation's "Prepares the supported skill every N s"); an event medium (Spell Burst, Demolisher, Multistrike, …), a trigger with no rate on
+  // the dummy (a player state, a movement event) or a Tangle keeps Provisional: the buff keeps its older reading there. A Terrain of Malice curse
+  // up only part of the time keeps its area reading (terrainCurseCoverage).
+  const terrain = terrainCurseCoverage(planner, supportName, setup, clause);
+  if (terrain) return terrain;
+  if (!tangle && !setup.traitGranted && ratedTrigger(clause) && (setup.tags || []).some((tag) => BUFF_SKILL_TAGS.has(tag))) return result("In calc", `makes ${setup.name} triggered-only, so the Main Skill keeps the time its press took (src/press-schedule.js); its own buff, curse or Defensive model reads the trigger's casts`);
   return result("Provisional", `makes ${setup.name} triggered-only, so the Main Skill keeps the time its press took (src/press-schedule.js); the trigger's own condition and casts are not modeled`);
 }
+const BUFF_SKILL_TAGS = new Set(["Curse", "Empower", "Warcry", "Elixir", "Defensive"]);
+const RATED_TRIGGER_KINDS = new Set(["target", "interval"]);
+const ratedTrigger = (clause) => RATED_TRIGGER_KINDS.has(clause.kind) || /^Prepares the supported skill every [\d.]+ ?s\b/i.test(String(clause.text || ""));
 
 function classifySupport(planner, supportName, skillName, setup) {
   const role = setup?.role;
@@ -778,12 +795,21 @@ function refineSupportClause(planner, setup, supportName, clause, base) {
   const keep = result(clause.status, clause.reason || "");
   const noEngine = NO_ENGINE_REASON.test(clause.reason || "");
   const skillName = setup?.name;
+  // A trigger that keeps a press off your time moves damage on any skill, a non-damage one included (6 T claim audit B3).
+  const freedFirst = keep.status === "Not modeled" ? pressFreedBy(planner, supportName, setup, clause) : null;
+  if (freedFirst && NON_DAMAGE_SKILLS[skillName]) return freedFirst;
   if (NON_DAMAGE_SKILLS[skillName]) return result("No DPS effect", `supports ${skillName} (${NON_DAMAGE_SKILLS[skillName]})`);
   if (skillName === AEGIS_OF_FIRE) return aegisClauseStatus(planner, supportName, clause);
   const recallBadge = yougaRecallClauseStatus(planner, setup, clause, keep);
   if (recallBadge) return recallBadge;
   const cadence = useCadenceClauseStatus(planner, setup, clause, keep);
   if (cadence) return cadence;
+  // A Mobility Empower the press rotation does not press because its buff boosts nothing but its own hits (src/press-schedule.js `idleEmpower`,
+  // 8 T Ghost Blade audit G8 / B4): it takes none of your time, its own hits deal nothing and its buff reaches no other damage, so a clause that
+  // claims to change its uses, its charges or its buff's Effect moves nothing (Speed Phantom's Quick Mobility, Mass Effect, Magic Dash: ×1).
+  const idlePress = setup?.setupKey && ["In calc", "Provisional"].includes(keep.status) && planner?.pressRotation?.bySetup?.[setup.setupKey]?.notPressed
+    ? (planner?.hitRateFacts?.pressInputs?.skills || []).find((item) => item.key === setup.setupKey && item.notPressed && /its buff does nothing here/.test(item.reason || "")) : null;
+  if (idlePress) return result("No DPS effect", `${skillName} is not pressed: ${String(idlePress.reason).replace(/^a Mobility skill not pressed: /, "").replace(/ \(user decision 2026-11-23.*$/, "")}`);
   // "+N Max Charges for the supported skill" (record 200000372: field 2006020 on this skill; Magic Dash) on a Mobility skill the planner does
   // not press (src/press-schedule.js: it keeps no damage window, so it takes none of your time and deals nothing): nothing reads its charges
   // (only Aim's charges and an Empower per-charge Effect do), so No DPS effect (build-12t review B2, 2026-11-30). A pressed or otherwise
@@ -881,7 +907,17 @@ function refineSupportClause(planner, setup, supportName, clause, base) {
   { const elixir = clause.family === "duration" && Number.isFinite(clause.value) && (setup?.tags || []).includes("Elixir") ? (planner?.lineEffects?.combat?.elixir?.setups || []).find((item) => item.name === skillName) : null; if (elixir && elixir.uptime > 0 && (elixir.effectLines || []).some((line) => line.derivedText && line.damage)) return elixir.castsPerSecond * elixir.durationSeconds / (1 + clause.value / 100) < 1 ? result("In calc", `${signed(clause.value)}% ${clause.additional ? "additional " : ""}Duration of ${skillName}'s Elixir Effect: ${elixir.durationSeconds} s × ${elixir.castsPerSecond} casts/s, uptime ${round(elixir.uptime * 100)}% (src/elixir-model.js; provisional)`) : result("No DPS effect", `${skillName}'s Elixir Effect is up all the time without it (${elixir.castsPerSecond} casts/s × ${elixir.durationSeconds} s)`); }
   const hit = (planner?.skillHits || []).find((item) => item.name === skillName && item.modeled);
   if (hit && /no Sentries are within/i.test(clause.text)) return result("No DPS effect", `the model keeps ${skillName}'s Sentry deployed for the whole window anyway (recast on expiry; best case), so the automatic re-deploy changes no figure`);
-  if (hit && /Sentries that can be deployed/i.test(clause.text)) return result("Not modeled", `one Sentry is modeled (${skillName}'s max base Sentry quantity 1, recast on expiry); a second Sentry's hits are not added`, true);
+  // "+N Max Sentries that can be deployed at the same time by the supported skill" (Multifaceted Guard, record 501846: attr 6322 on this skill):
+  // the hit model's Sentry quantity reads it (src/skill-hit-model.js rate.sentryQuantity, supportMaxSentryQuantity; the Ghost Blade ES audit's
+  // G3); In calc where this support's clause is among its sources and raises the count held, else Not modeled (8 T Ghost Blade audit B5: the old
+  // "one Sentry is modeled" reason was stale).
+  if (hit && /Sentries that can be deployed/i.test(clause.text)) {
+    const quantity = hit.rate?.sentryQuantity;
+    const own = (quantity?.sources || []).find((line) => line.source === `Support: ${supportName}` && line.value > 0);
+    if (own && quantity.count > (quantity.base ?? 1)) return result("In calc", `${skillName} holds ${quantity.count} Sentries deployed (max base ${quantity.base ?? 1} + ${quantity.sources.map((line) => `${line.text} (${line.source})`).join(", ")}${Number.isFinite(quantity.deployCap) && quantity.deployCap !== null ? `, capped at ${quantity.deployCap}` : ""}); each hits the dummy`);
+    if (own) return result("No DPS effect", `${skillName}'s Sentry count is capped at ${quantity.count} (${quantity.deployCap !== null ? `"can only deploy ${quantity.deployCap}"` : "base"})`);
+    return result("Not modeled", `${skillName}'s hit model does not read this clause (no Sentry quantity on its hit)`, true);
+  }
   if (hit && clause.family === "empower" && /Max Charges/i.test(clause.text) && clause.status === "Not modeled") return result("Not modeled", `support Max Charges are not read by ${skillName}'s hit model (one use per cooldown); the sustained rate is the same, only the opening window's banked use is missing`, true);
   if (/Barrage wave bonus/i.test(clause.text) && !(planner?.modifierTexts || []).some((line) => /Barrage/i.test(String(line.text || "")))) return result("No DPS effect", "the build has no Barrage wave bonus to fix; the model counts the skill's own waves");
   // Guard: "Every N time(s) the supported skill is used, gains a Barrier" (user-confirmed 2026-10-11: Guard keeps Barrier up;

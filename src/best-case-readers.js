@@ -3,7 +3,7 @@
 // and returning projectiles. Read only from facts the switch itself does not change (the lines and supports, the Block and Evade chance, the
 // Regain amounts), so a row stays listed when it is switched off (bug report 2026-12-12: "Hit or blocked recently" was read from the block
 // model's applied lines, which the switch empties).
-import { HIT_GAIN } from "./blessing-model.js";
+import { HIT_GAIN, REGAIN_GAIN } from "./blessing-model.js";
 import { DEFLECTION_SOURCES } from "./carino-traits.js";
 import { LUCKY_DAMAGE_PATTERNS } from "./lucky-damage.js";
 import { PARALYSIS_ON_BLOCK_LINE } from "./combat-states.js";
@@ -24,6 +24,9 @@ const DEFLECTION_ON_HIT = new Set(["hitRecently", "notHitRecently"]);
 function regainReaderLines(planner) {
   const lines = named((planner.lineEffects?.lines || []).filter((line) => line.condition === "regained" || /^When Regaining\b/i.test(line.text || "")));
   if (planner.hitRateFacts?.consumption?.regainPools) lines.push(...named(ownClauses(planner).filter(({ text }) => /\bRegaining\b/i.test(text))));
+  // A Blessing gained on each Regain (Kismet: Stone Bear's Tenacity, record 298440512; 5994797's Agility): listed whether the switch is on or not
+  // (the Blessing model keeps the gain source either way, src/blessing-model.js REGAIN_GAIN).
+  for (const blessing of planner.blessings?.entries || []) for (const source of blessing.gainSources || []) if (REGAIN_GAIN.test(String(source.text || ""))) lines.push(`${source.source}: ${source.text} (${blessing.name} Blessing)`);
   return unique(lines);
 }
 
@@ -88,7 +91,8 @@ export function hitRecentlyReaders(planner) {
   if (canBlock) uses.push(...named(clauses.filter(({ text }) => PARALYSIS_ON_BLOCK_LINE.test(text))));
   // The line resolver's conditions (src/line-conditions.js). A "not hit recently" line has the "Hit recently" choice in automatic mode.
   const manual = planner.state?.combat?.conditionMode === "manual";
-  uses.push(...named((planner.lineEffects?.lines || []).filter(({ condition }) => condition === "hitByEnemy" || (condition === "notHitRecently" && manual) || (condition === "blockedRecently" && canBlock) || (condition === "evadedRecently" && Number(state.evadeChance) > 0))));
+  // "… if you have lost Life recently" has its own switch, "Lost Life recently" (lostLifeReaders below; user decision 2026-12-21).
+  uses.push(...named((planner.lineEffects?.lines || []).filter(({ condition, ownHeld, params }) => (condition === "hitByEnemy" && !ownHeld && params?.own !== "lifeConsumed") || (condition === "notHitRecently" && manual) || (condition === "blockedRecently" && canBlock) || (condition === "evadedRecently" && Number(state.evadeChance) > 0))));
   // Vigilant Guard's Vigilance Effect after taking damage (src/support-chunk8.js), with a Shield held.
   if (state.weapon?.shield) uses.push(...namedClauses(supportClauses(planner).filter((clause) => clause.condition === "vigilanceEffect")));
   // Blessings gained when hit, and when Blocking.
@@ -107,3 +111,6 @@ export function hitRecentlyReaders(planner) {
   if (state.rosa?.chariot?.repent?.on) uses.push(...named(clauses.filter(({ text }) => /^Gains Repent to the Light\b/i.test(text))));
   return unique(uses);
 }
+
+/** "Lost Life recently" (user decision 2026-12-21): the "… if you have lost Life recently" lines (record 638752384) the build's own Life consumes do not hold. */
+export const lostLifeReaders = (planner) => unique(named((planner.lineEffects?.lines || []).filter(({ condition, ownHeld, params }) => condition === "hitByEnemy" && params?.own === "lifeConsumed" && !ownHeld)));

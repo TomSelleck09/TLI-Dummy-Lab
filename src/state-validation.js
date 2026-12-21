@@ -30,11 +30,20 @@ const plainSkillUseChoice = (value, path) => {
   if (value.mode !== "every" || Object.keys(value).some((key) => key !== "mode" && key !== "seconds")) fail(`${path}.mode`);
   number(0.1, 600)(value.seconds, `${path}.seconds`);
 };
+const holdSkillUseChoice = (value, path) => {
+  if (Object.keys(value).some((key) => key !== "mode" && key !== "previous")) fail(path);
+  if ("previous" in value) plainSkillUseChoice(value.previous, `${path}.previous`);
+};
+// Never with `previous` (Config → Skills on the board, 2026-12-21: switched off there, the choice it had (every or hold) comes back on).
 const skillUseChoice = (value, path) => {
   object(value, path);
-  if (value.mode === "hold") {
+  if (value.mode === "hold") { holdSkillUseChoice(value, path); return; }
+  if (value.mode === "never" && "previous" in value) {
     if (Object.keys(value).some((key) => key !== "mode" && key !== "previous")) fail(path);
-    if ("previous" in value) plainSkillUseChoice(value.previous, `${path}.previous`);
+    object(value.previous, `${path}.previous`);
+    if (value.previous.mode === "hold") holdSkillUseChoice(value.previous, `${path}.previous`);
+    else if (value.previous.mode === "every") plainSkillUseChoice(value.previous, `${path}.previous`);
+    else fail(`${path}.previous.mode`);
     return;
   }
   plainSkillUseChoice(value, path);

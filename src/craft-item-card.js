@@ -75,11 +75,18 @@ export const CARD_VALUE_RANKS = Object.freeze({ base: 1, prefix: 2, suffix: 3, c
  * line's numbers, fixed ones counted: templateSlots; Tab and the focus after a redraw go by it) and data-card-tab (the rank above). The
  * range is
  * data-min / data-max, not min / max: a typed value outside the current tier is legal (it moves the tier), so the page's validity
- * check (a reportValidity bubble on change) must not see it.
+ * check (a reportValidity bubble on change) must not see it. A spec with `follows` (a range index: its line reads one game parameter for
+ * both numbers, src/linked-rolls.js) draws a box that is no Tab stop (data-roll-follows, tabindex -1); typing in it still sets both.
  */
 export function cardValueInputsMarkup(key, specs = [], { rank = 9, label = "" } = {}) {
-  return specs.map((spec, index) => `${index ? `<span class="craft-card-value-separator" aria-hidden="true">/</span>` : ""}<input type="number" class="craft-card-value-input" inputmode="decimal" data-card-value="${escapeHtml(key)}" data-card-value-index="${index}" data-card-value-slot="${escapeHtml(spec.slot ?? index)}" data-card-tab="${rank}" value="${escapeHtml(spec.value)}" step="any" data-min="${escapeHtml(spec.min)}" data-max="${escapeHtml(spec.max)}" data-committed="${escapeHtml(spec.value)}" aria-label="${escapeHtml(specs.length > 1 ? `${label} (${index + 1})` : label)}">`).join("");
+  return specs.map((spec, index) => `${index ? `<span class="craft-card-value-separator" aria-hidden="true">/</span>` : ""}<input type="number" class="craft-card-value-input" inputmode="decimal" data-card-value="${escapeHtml(key)}" data-card-value-index="${index}" data-card-value-slot="${escapeHtml(spec.slot ?? index)}" data-card-tab="${rank}" value="${escapeHtml(spec.value)}" step="any" data-min="${escapeHtml(spec.min)}" data-max="${escapeHtml(spec.max)}" data-committed="${escapeHtml(spec.value)}"${followsAttributes(spec)} aria-label="${escapeHtml(specs.length > 1 ? `${label} (${index + 1})` : label)}">`).join("");
 }
+
+const followsAttributes = (spec) => (spec?.follows == null || spec.follows === "" ? "" : ` data-roll-follows="${escapeHtml(spec.follows)}" tabindex="-1"`);
+const setFollows = (input, follows) => {
+  if (follows == null || follows === "") { delete input.dataset.rollFollows; input.removeAttribute?.("tabindex"); }
+  else { input.dataset.rollFollows = String(follows); input.setAttribute?.("tabindex", "-1"); }
+};
 
 /**
  * Brings a row's value inputs to `specs` in place: the same number of inputs keeps the elements (a focused one keeps what is typed in
@@ -94,6 +101,7 @@ export function syncCardValueInputs(container, key, specs = [], options = {}, ac
     input.dataset.min = String(spec.min);
     input.dataset.max = String(spec.max);
     input.dataset.cardValueSlot = String(spec.slot ?? index);
+    setFollows(input, spec.follows);
     if (input === activeElement) return;
     input.value = String(spec.value);
     input.dataset.committed = String(spec.value);
@@ -206,7 +214,8 @@ export function cardTabNeighbour(card, from, backward = false) {
  */
 export function cardTabChain(card) {
   if (!card?.querySelectorAll) return [];
-  const visible = (element) => !element.closest?.("[hidden]") && !element.disabled;
+  // A linked roll's follower (data-roll-follows) is no Tab stop: its leader sets it.
+  const visible = (element) => !element.closest?.("[hidden]") && !element.disabled && element.dataset?.rollFollows === undefined;
   const values = [...card.querySelectorAll("[data-card-value]")].filter(visible).map((element, index) => ({ element, rank: Number(element.dataset.cardTab) || 9, index })).filter((entry) => entry.rank < CARD_VALUE_RANKS.line);
   values.sort((a, b) => (a.rank - b.rank) || (a.index - b.index));
   const inline = [...card.querySelectorAll(`.legendary-mod-control [data-affix-roll-number], [data-card-value][data-card-tab="${CARD_VALUE_RANKS.line}"]`)].filter(visible);
@@ -259,10 +268,10 @@ export function setOpenCardPicker(root, key) {
 // Level and Energy, then an open picker's or the panel's boxes, then the card's in card order (cardTabChain). app.js commits the field
 // being left first (its own handlers), then focuses the chain's entry by position.
 
-/** The visible, enabled number inputs under `root` in DOM order (a hidden ancestor, `disabled` or no box leaves one out). */
+/** The visible, enabled number inputs under `root` in DOM order (a hidden ancestor, `disabled`, no box or a linked roll's follower leaves one out). */
 export function numberTabChain(root) {
   if (!root?.querySelectorAll) return [];
-  return [...root.querySelectorAll('input[type="number"]')].filter((element) => !element.disabled && !element.closest?.("[hidden]")
+  return [...root.querySelectorAll('input[type="number"]')].filter((element) => !element.disabled && !element.closest?.("[hidden]") && element.dataset?.rollFollows === undefined
     && (typeof element.getClientRects !== "function" || element.getClientRects().length > 0));
 }
 

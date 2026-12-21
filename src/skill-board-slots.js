@@ -47,8 +47,17 @@ function userBoardRows(setups, savedSlots, tab, count) {
   return rows;
 }
 
+// The slot keys a board write starts from: each shown row's key, and on a row the board leaves empty the saved key there when no shown row
+// holds it, so a setup switched off (setupEnabled false: an Aura off in Config → Skills on the board) keeps its slot through another
+// slot's edit (2026-12-21). A removal blanks its own slot (key ""), so a removed setup does not linger.
+function slotKeys(savedSlots, tab, rows) {
+  const saved = Array.isArray(savedSlots?.[tab]) ? savedSlots[tab] : [];
+  const shown = new Set(rows.filter(Boolean).map(keyFor));
+  return rows.map((setup, index) => (setup ? keyFor(setup) : saved[index] && !shown.has(saved[index]) ? saved[index] : ""));
+}
+
 export function assignSkillBoardSlot(savedSlots, tab, rows, row, key) {
-  const slots = rows.map(keyFor);
+  const slots = slotKeys(savedSlots, tab, rows);
   for (let index=0;index<slots.length;index+=1) if (slots[index]===key) slots[index]="";
   slots[row]=key;
   return {...(savedSlots||{}),[tab]:slots};
@@ -56,7 +65,7 @@ export function assignSkillBoardSlot(savedSlots, tab, rows, row, key) {
 
 export function moveSkillBoardSlot(savedSlots, tab, rows, from, to) {
   if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < 0 || from >= rows.length || to >= rows.length || !rows[from]) return savedSlots;
-  const slots = rows.map(keyFor);
+  const slots = slotKeys(savedSlots, tab, rows);
   [slots[from], slots[to]] = [slots[to], slots[from]];
   return { ...(savedSlots || {}), [tab]: slots };
 }

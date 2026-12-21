@@ -676,15 +676,27 @@ function joinedLineStatus(statuses) {
  */
 export function gearJoinedLineParts(item, text, active, block, lowResources, blurEffects) {
   const raw = String(text || "");
+  const part = (row) => {
+    const status = gearLineCoverage(item, row, active, block, lowResources, blurEffects);
+    const reason = active && (status === "Inactive" || status === "No DPS effect") ? gearLineCoverageReason(item, row) : "";
+    return { text: row, status, reason };
+  };
+  // A stored value with several rows: one part per row, as gearLineCoverage judges it, unless the value is judged whole first (a duplicate
+  // core copy, a curse-limit line, Isomorphic Arms' copy of the main-hand weapon on the Minions).
+  if (/\n/.test(raw)) {
+    const rows = gearValueRows(raw);
+    if (rows.length < 2 || (active && duplicateGearCoreCopy(item, raw)) || curseLimitLineReason(raw)) return null;
+    if (active && isomorphicArmsCopy(item, raw) && !isomorphicArmsCopy(item, raw).unread) return null;
+    return rows.map(part);
+  }
   const split = splitJoinedLegendaryLines(raw);
-  if (!raw || split === raw || /\n/.test(raw)) return null;
+  if (!raw || split === raw) return null;
   if (active && duplicateGearCoreCopy(item, raw)) return null;
   if (curseLimitLineReason(raw) || splitStatSentences(raw.trim()).length > 1 || namedGearAffixLines(raw).length) return null;
-  return split.split("\n").map((part) => {
-    const status = gearLineCoverage(item, part, active, block, lowResources, blurEffects);
-    const reason = active && (status === "Inactive" || status === "No DPS effect") ? gearLineCoverageReason(item, part) : "";
-    return { text: part, status, reason };
-  });
+  return split.split("\n").map(part);
+}
+function gearValueRows(text) {
+  return String(text || "").split(/\r?\n/).map((row) => row.trim()).filter(Boolean);
 }
 
 // Isomorphic Arms (God of Machines core; game affix 103580002: node 358 copies the main-hand item, equip slot 2, to the Minions;
@@ -757,10 +769,13 @@ export function gearLineCoverage(item, text, active, block, lowResources, blurEf
   // Slash audit G1): judged by the core's clauses, as the engine reads it; a duplicate copy reads Inactive (cores never stack).
   const granted = /\n/.test(String(text || "")) ? null : talentGrantLines(String(text || "").trim());
   if (granted) return active && duplicateGearCoreCopy(item, granted.join("\n")) ? "Inactive" : gearLineCoverage(item, granted.join("\n"), active, block, lowResources, blurEffects);
-  // An affix that grants a support beside another line ("Main Skill is supported by Lv. 10 Hunting Tempo" / "… Projectile Penetration" on a bow):
-  // separate rows, so one that is Inactive in this build (Hunting Tempo while standing still) is a row not in force, as in a joined legendary line.
-  const rows = String(text || "").split(/\r?\n/).map((row) => row.trim()).filter(Boolean);
-  if (rows.length > 1 && rows.some(isSupportGrantLine)) return joinedLineStatus(rows.map((row) => gearLineCoverage(item, row, active, block, lowResources, blurEffects)));
+  // A stored value with several rows (an affix that grants a support beside another line, "Main Skill is supported by Lv. 10 Hunting Tempo" /
+  // "… Projectile Penetration" on a bow; Ralph's Dreadcrest's "-98% additional Elemental and Erosion Damage" / "+18% additional Physical Damage"):
+  // the engine reads each row on its own, so each row is judged apart and one that is Inactive in this build (Hunting Tempo while standing still,
+  // the Elemental penalty on a build dealing none) is a row not in force, as in a joined legendary line (2026-12-21: before, only the support
+  // grants were split, and the rest fell through to the joined text's refine, Partly modeled).
+  const rows = gearValueRows(text);
+  if (rows.length > 1) return joinedLineStatus(rows.map((row) => gearLineCoverage(item, row, active, block, lowResources, blurEffects)));
   // A legendary affix reference data prints joined (src/legendary-joined-lines.js): judged per line, as the engine reads it.
   const split = splitJoinedLegendaryLines(String(text || ""));
   if (split !== String(text || "")) return joinedLineStatus(split.split("\n").map((part) => gearLineCoverage(item, part, active, block, lowResources, blurEffects)));

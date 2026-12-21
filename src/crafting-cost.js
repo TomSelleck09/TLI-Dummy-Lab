@@ -37,7 +37,8 @@
 // keeps the T1; Q8).
 
 import { CRAFTING_SS14 } from "./data/gear/crafting-ss14.js";
-import { craftAffixesSs13 } from "./data/gear/craft-affixes-ss13.generated.js";
+// The craft tables with the duplicate families merged into their twins and no drop tiers (src/craft-affix-catalog.js, 2026-12-21).
+import { canonicalCraftFamilyId, craftAffixCatalogCraftable as craftAffixesSs13 } from "./craft-affix-catalog.js";
 import { craftTierEligibility, isCorrodedTier, isGraftTier } from "./affix-tier-eligibility.js";
 import { solveCraftPlan } from "./crafting-blocking.js";
 
@@ -338,8 +339,10 @@ export function readCraftTargets(item, catalog = craftAffixesSs13) {
   const tiers = item?.craftAffixTierIds || [];
   const targets = [];
   const notCraftable = [];
-  ids.forEach((id, index) => {
-    if (!id) return;
+  ids.forEach((stored, index) => {
+    if (!stored) return;
+    // A duplicate family id (an item saved before the merge) reads as its twin.
+    const id = canonicalCraftFamilyId(item?.base, stored);
     const side = SIDES.find((name) => String(id).startsWith(`${name}-`)) || (index < 3 ? "prefix" : "suffix");
     const family = (catalog?.[item.base]?.[side] || []).find((entry) => entry.id === id);
     const storedTier = String(tiers[index] ?? "");

@@ -22,6 +22,7 @@ import { automaticCombatConditionIds, bestCaseCombat, withRemovedCombatDefaults 
 import { classifySkillCoverage, supportClauseCoverage, supportLineCoverage } from "./skill-coverage.js";
 import { curseSlotSummary } from "./curse-limit.js";
 import { configurationPanelMarkup, clampCombatValue } from "./configuration-panel.js";
+import { setBoardSkillsEnabled, setSkillsUsed } from "./config-board-skills.js";
 import { SKILL_USE_MIN_SECONDS, SKILL_USE_MAX_SECONDS } from "./press-schedule.js";
 import { sageScentSlotStatus } from "./sage-traits.js";
 import { coverageBadge, gearCopyReason, gearJoinedLineParts, gearLineCoverage, gearLineCoverageReason, talentEffectCoverage, talentLineCoverage, slateLineCoverage, slateLineCoverageReason, prismAffixCoverage, prismAffixCoverageReason, hazeClauseReason, heroTraitCoverage, heroTraitCoverageReason } from "./calculation-coverage.js";
@@ -84,7 +85,7 @@ import { slateBaseName } from "./slate-base-name.js";
 import { baseAffixesSs13, baseAffixTiersSs13 } from "./data/gear/base-affixes-ss13.generated.js";
 import { voraxBaseAffixSlotPool } from "./vorax-base-affixes.js";
 import { voraxLegendaryAffixPool } from "./vorax-legendary-pool.js";
-import { craftAffixCatalog, craftableTiersOnly } from "./craft-affix-catalog.js";
+import { craftAffixCatalog, craftableTiersOnly, isRetiredCraftFamily } from "./craft-affix-catalog.js";
 import { legendaryGearSs13 } from "./data/gear/legendary-gear-ss13.generated.js";
 import { corrodedLinesById, corrodedLinesFor } from "./legendary-corroded-lines.js";
 import { corrosionImplicitsForBase, defaultBaseForItem } from "./data/gear/corrosion-implicits-ss13.js";
@@ -96,6 +97,7 @@ import { keptMemoryRow, memoryCardRows, memoryFamilyRow, memoryPanelToggle } fro
 import { keptSlateRow, slatePanelToggle } from "./slate-craft-panel.js";
 import { lunarPhaseHero, lunarPhaseConflict, mismatchedLunarSlots } from "./hero-exclusive-revivals.js";
 import { rolledNumberIndexes, rolledPieceMarker } from "./rolled-numbers.js";
+import { linkedRollLeaders, typedLinkedValues } from "./linked-rolls.js";
 import { isCorrodedLine, markCorrodedChips, slotCorroded } from "./corroded-line.js";
 import { carriedRolls, graftFormChips, storedGraftTier, typedTierChoices, voraxTierChips } from "./vorax-corrosion-view.js";
 import { craftPickerStep, craftTypeGroups, craftTypeIcon, craftTypeTint, searchCraftBases, searchTypeGroups } from "./craft-item-picker.js";
@@ -306,7 +308,7 @@ let selenaDanceDrag = null; // trait-tree drag (every tree hero: src/hero-trait-
 let suppressSelenaDanceClick = false;
 // Config tab "Best-case assumptions" section: collapsed by default, kept open across re-renders once the user opens it.
 let bestCaseAssumptionsOpen = true;
-let configSectionOpen = { scenario: true, time: true, choices: true, derived: true, manual: false, advanced: false };
+let configSectionOpen = { scenario: true, time: true, board: true, choices: true, derived: true, manual: false, advanced: false };
 // The "Skill use" control to focus after the next Config render (src/configuration-panel.js; a switch to Every moves focus to the seconds input).
 let skillUseFocus = null;
 // Condition ids an exclusive choice can pin (src/planner.js exclusiveConditionGroups).
@@ -3349,7 +3351,11 @@ function legendaryModifierTemplate(item,index,corroded=selectedLegendaryCorroded
 function configuredLegendaryModifiers(){ const selected=legendaryGearSs13[selectedLegendaryIndex]; if(!selected) return []; return selected.modifiers.map((_,index)=>{ const template=legendaryModifierTemplate(selected,index), sliders=[...document.querySelectorAll(`[data-legendary-roll="${index}"]`)]; return sliders.length?resolveModifierRolls(template,sliders.map((slider)=>slider.value)):normalizePercentageText(template); }); }
 function configuredLegendaryModifiersWithSpecials(){ const blend=beltBlendById(selectedLegendaryBeltBlendId), sequence=towerSequenceById(selectedLegendaryTowerSequenceId); return [...configuredLegendaryModifiers(),...(blend?[blend.modifier]:[]),...(sequence?[sequence.modifier]:[])]; }
 function maxRolledLegendaryModifiers(item){ return item.modifiers.map((_,index)=>{ const template=legendaryModifierTemplate(item,index), ranges=modifierRollRanges(template); return ranges.length?resolveModifierRolls(template,ranges.map(preferredModifierRoll)):template; }); }
-function affixRollInputs(range,attributes,current){ const value=Number.isFinite(current)?current:preferredModifierRoll(range), negativeOnly=range.max<=0, fill=negativeRollFill(range,value); return `<span class="affix-roll-inputs${negativeOnly?" negative-roll":""}"><input type="range" class="${negativeOnly?"negative-roll-range":""}" min="${range.min}" max="${range.max}" step="${modifierRollStep(range)}" value="${value}" style="${negativeOnly?`--roll-fill:${fill}%`:""}" ${attributes}><input class="affix-roll-number" type="number" min="${range.min}" max="${range.max}" step="${modifierRollStep(range)}" value="${value}" data-affix-roll-number></span><em>${value}</em>`; }
+// `follows`: the range index this roll follows (src/linked-rolls.js: lines that read one game parameter roll as one), null for its own
+// roll. A follower moves with its leader (syncLinkedRolls) and is no Tab stop; typing in it sets both.
+function affixRollInputs(range,attributes,current,follows=null){ const value=Number.isFinite(current)?current:preferredModifierRoll(range), negativeOnly=range.max<=0, fill=negativeRollFill(range,value), linked=follows==null?"":` data-roll-follows="${follows}"`; return `<span class="affix-roll-inputs${negativeOnly?" negative-roll":""}"><input type="range" class="${negativeOnly?"negative-roll-range":""}" min="${range.min}" max="${range.max}" step="${modifierRollStep(range)}" value="${value}" style="${negativeOnly?`--roll-fill:${fill}%`:""}" ${attributes}${linked}><input class="affix-roll-number" type="number" min="${range.min}" max="${range.max}" step="${modifierRollStep(range)}" value="${value}" data-affix-roll-number${linked}${follows==null?"":` tabindex="-1"`}></span><em>${value}</em>`; }
+// The range a roll follows (null: its own), from linkedRollLeaders.
+const rollFollows=(leaders,rangeIndex)=>leaders[rangeIndex]!=null&&leaders[rangeIndex]!==rangeIndex?leaders[rangeIndex]:null;
 // A joined legendary line's parts (src/calculation-coverage.js gearJoinedLineParts: Magmaskull, Iron Nest, Stray Bird's return line, …), one row each with its own badge (and its reason as the title), in the keyword lines' row markup, instead of one combined row badge.
 function gearJoinedPartsMarkup(parts){ return parts.map((part)=>`<span class="keyword-roll-line"><span>${gameLineHtml("affix",String(part.text??"").replace(/(\d)\s+%/g,"$1%"))}</span><b class="${part.status==="In calc"?"calculated":neutralStatuses.has(part.status)?"neutral":"pending"}"${part.reason?` title="${escapeHtml(`${part.status}: ${part.reason}`)}"`:""}>${escapeHtml(t(part.status))}</b></span>`).join(""); }
 // A modifier line as HTML (the one helper for every tooltip line: gear, belt blends, slates, memories, kismets, pact nodes, prisms,
@@ -3363,7 +3369,7 @@ function modifierTextMarkup(text,lineStatus=null,rolled=null){ const clean=Strin
 // roll range. Empty for every other line, and while the line is corroded (the corroded form has its own range).
 function legendaryTierControl(sourceId,index,chosen,corroded,attribute){ const tiers=legendaryLineTiers(sourceId,index); if(!tiers||corroded)return ""; const current=tiers.some((entry)=>entry.tier===Number(chosen))?Number(chosen):tiers[0].tier; return `<label class="legendary-ring-choice">${t("Tier")}<select ${attribute}="${index}">${tiers.map((entry)=>`<option value="${entry.tier}" ${entry.tier===current?"selected":""}>T${entry.tier} · ${gameLineHtml("affix",entry.text.replace(/(\d|\))\s+%/g,"$1%"))}</option>`).join("")}</select></label>`; }
 function placeholderChoiceControl(sourceId,index,chosen,attribute){ const pool=placeholderPool(sourceId,index); if(!pool)return ""; return `<label class="legendary-ring-choice">${t("Random roll")}<select ${attribute}="${index}"><option value="">Not chosen · ${escapeHtml(pool.placeholder)}</option>${pool.options.map((option)=>`<option value="${escapeHtml(option.id)}" ${option.id===chosen?"selected":""}>${gameLineHtml("affix",option.label)}</option>`).join("")}</select></label>`; }
-function legendaryModifierControl(item,index,kept){ const corroded=selectedLegendaryCorrodedModifiers.has(index), template=legendaryModifierTemplate(item,index,corroded), ranges=modifierRollRanges(template), values=kept&&kept.length===ranges.length?kept.map(Number):ranges.map(preferredModifierRoll), resolved=ranges.length?resolveModifierRolls(template,values):normalizePercentageText(template); const ringChoice=item.id==="Folklore_of_Locking_Fingers"&&index===2?`<label class="legendary-ring-choice">${t("Ring effect")}<select data-legendary-ring-option><option value="left" ${selectedFolkloreRingOption==="left"?"selected":""}>${t("Left Ring · regain Blur")}</option><option value="right" ${selectedFolkloreRingOption==="right"?"selected":""}>${t("Right Ring · gain Blur Rating")}</option></select></label>`:""; return `<div class="legendary-mod-control ${corroded?"corrosion-affix":""}"><span><button type="button" data-toggle-legendary-corrosion="${index}" ${corrodedLinesFor(item)[index]?"":"disabled"}>${t(corroded?"Corroded":"Normal")}</button><span data-legendary-mod="${index}">${modifierTextMarkup(resolved,null,rolledNumberIndexes(template))}</span></span>${ringChoice}${placeholderChoiceControl(item.id,index,selectedLegendaryPlaceholderChoices.get(index),"data-legendary-placeholder")}${legendaryTierControl(item.id,index,selectedLegendaryTierChoices.get(index),corroded,"data-legendary-tier")}${ranges.map((range,rangeIndex)=>`<label>${affixRollInputs(range,`data-legendary-roll="${index}" data-range-index="${rangeIndex}"`,values[rangeIndex])}</label>`).join("")}</div>`; }
+function legendaryModifierControl(item,index,kept){ const corroded=selectedLegendaryCorrodedModifiers.has(index), template=legendaryModifierTemplate(item,index,corroded), ranges=modifierRollRanges(template), values=kept&&kept.length===ranges.length?kept.map(Number):ranges.map(preferredModifierRoll), resolved=ranges.length?resolveModifierRolls(template,values):normalizePercentageText(template); const ringChoice=item.id==="Folklore_of_Locking_Fingers"&&index===2?`<label class="legendary-ring-choice">${t("Ring effect")}<select data-legendary-ring-option><option value="left" ${selectedFolkloreRingOption==="left"?"selected":""}>${t("Left Ring · regain Blur")}</option><option value="right" ${selectedFolkloreRingOption==="right"?"selected":""}>${t("Right Ring · gain Blur Rating")}</option></select></label>`:""; return `<div class="legendary-mod-control ${corroded?"corrosion-affix":""}"><span><button type="button" data-toggle-legendary-corrosion="${index}" ${corrodedLinesFor(item)[index]?"":"disabled"}>${t(corroded?"Corroded":"Normal")}</button><span data-legendary-mod="${index}">${modifierTextMarkup(resolved,null,rolledNumberIndexes(template))}</span></span>${ringChoice}${placeholderChoiceControl(item.id,index,selectedLegendaryPlaceholderChoices.get(index),"data-legendary-placeholder")}${legendaryTierControl(item.id,index,selectedLegendaryTierChoices.get(index),corroded,"data-legendary-tier")}${(()=>{ const leaders=linkedRollLeaders(template); return ranges.map((range,rangeIndex)=>`<label>${affixRollInputs(range,`data-legendary-roll="${index}" data-range-index="${rangeIndex}"`,values[rangeIndex],rollFollows(leaders,rangeIndex))}</label>`).join(""); })()}</div>`; }
 function interpolateCorrosionRoll(entry,percent=100){ if(entry.min===entry.max)return entry.min; const lows=[...entry.min.matchAll(/-?\d+(?:\.\d+)?/g)].map(m=>Number(m[0])), highs=[...entry.max.matchAll(/-?\d+(?:\.\d+)?/g)].map(m=>Number(m[0])); let i=0; return entry.min.replace(/-?\d+(?:\.\d+)?/g,(raw)=>{const lo=Number(raw),hi=highs[i]??lo;i+=1;const value=lo+(hi-lo)*(Number(percent)/100);return Number.isInteger(lo)&&Number.isInteger(hi)?String(Math.round(value)):String(Math.round(value*10)/10);}); }
 function configuredCorrosionModifier(){ const entry=corrosionImplicitsForBase(selectedLegendaryBase)[selectedCorrosionIndex]; if(!entry)return ""; return interpolateCorrosionRoll(entry,$("[data-corrosion-roll]")?.value??100); }
 // Rare / Vorax crafter: the item type's corrosion base pool (src/corrosion-implicit-options.js; Vorax gear has none), as in the
@@ -3443,7 +3449,7 @@ function craftAemberTransform(targetId){
   showToast(craftAemberTargetId?`Transformed into ${toastText(entry.name)}`:"Reverted to First Aember");
 }
 function selectEditCorrosion(item,value){ const saved=corrosionEditorChoice(corrosionPoolForItem(item),item?.corrosionModifiers), savedLines=(item?.corrosionModifiers||[]).filter(Boolean), entry=value.startsWith("pool:")?corrosionPoolForItem(item)[Number(value.slice(5))]:null; editingCorrosionImplicit=value&&value===saved.value?{value,percent:saved.percent,lines:savedLines}:entry?{value,percent:100,lines:[interpolateCorrosionRoll(entry,100)]}:{value:"",percent:100,lines:[]}; const editor=$("#inventory-item-body .gear-mod-editor"); if(!editor)return; editor.querySelectorAll("[data-edit-corrosion-row]").forEach((row)=>row.remove()); editor.insertAdjacentHTML("beforeend",editCorrosionRows(item)); }
-function modifierEditorControl(item,modifier,index){ const source=legendaryEditorSource(item)||legendaryEntryForItem(item); if(legendaryEditorSource(item)){ const corroded=editingCorrodedModifierIndices.has(index), template=editingLegendaryModifierTemplate(source,index), ranges=modifierRollRanges(template), resolved=editingLegendaryLineText(source,index), values=rollValuesFromText(template,resolved)||ranges.map(preferredModifierRoll), ringChoice=source.id==="Folklore_of_Locking_Fingers"&&index===2?`<label class="legendary-ring-choice">${t("Ring effect")}<select data-edit-legendary-ring-option><option value="left" ${editingFolkloreRingOption==="left"?"selected":""}>${t("Left Ring · regain Blur")}</option><option value="right" ${editingFolkloreRingOption==="right"?"selected":""}>${t("Right Ring · gain Blur Rating")}</option></select></label>`:""; return `<div class="legendary-mod-control ${corroded?"corrosion-affix":""}"><span><button type="button" data-toggle-edit-corrosion="${index}" ${corrodedLinesFor(source)[index]?"":"disabled"}>${corroded?"Corroded":"Normal"}</button><span data-edit-modifier-text="${index}">${modifierTextMarkup(resolved)}</span><input type="hidden" data-edit-modifier="${index}" value="${escapeHtml(resolved)}"></span>${ringChoice}${placeholderChoiceControl(source.id,index,editingPlaceholderChoices.get(index),"data-edit-legendary-placeholder")}${legendaryTierControl(source.id,index,editingTierChoices.get(index),corroded,"data-edit-legendary-tier")}${ranges.map((range,rangeIndex)=>`<label>${affixRollInputs(range,`data-edit-legendary-roll="${index}" data-range-index="${rangeIndex}"`,values[rangeIndex])}</label>`).join("")}</div>`; } const range=modifierRollRange(source?.modifiers?.[index]||modifier); if(!range)return `<div class="fixed-mod"><b>${t("Normal")}</b><input data-edit-modifier="${index}" value="${escapeHtml(modifier)}"></div>`; const value=Math.min(range.max,Math.max(range.min,Number(modifier.match(/-?\d+(?:\.\d+)?/)?.[0])||range.max)); return `<label><span><b>${t("Normal")}</b><input data-edit-modifier="${index}" value="${escapeHtml(modifier)}"></span><span class="affix-roll-inputs"><input type="range" min="${range.min}" max="${range.max}" step="${modifierRollStep(range)}" value="${value}" data-modifier-roll><input class="affix-roll-number" type="number" min="${range.min}" max="${range.max}" step="${modifierRollStep(range)}" value="${value}" data-affix-roll-number></span><em>${range.min}–${range.max}</em></label>`; }
+function modifierEditorControl(item,modifier,index){ const source=legendaryEditorSource(item)||legendaryEntryForItem(item); if(legendaryEditorSource(item)){ const corroded=editingCorrodedModifierIndices.has(index), template=editingLegendaryModifierTemplate(source,index), ranges=modifierRollRanges(template), resolved=editingLegendaryLineText(source,index), values=rollValuesFromText(template,resolved)||ranges.map(preferredModifierRoll), ringChoice=source.id==="Folklore_of_Locking_Fingers"&&index===2?`<label class="legendary-ring-choice">${t("Ring effect")}<select data-edit-legendary-ring-option><option value="left" ${editingFolkloreRingOption==="left"?"selected":""}>${t("Left Ring · regain Blur")}</option><option value="right" ${editingFolkloreRingOption==="right"?"selected":""}>${t("Right Ring · gain Blur Rating")}</option></select></label>`:""; return `<div class="legendary-mod-control ${corroded?"corrosion-affix":""}"><span><button type="button" data-toggle-edit-corrosion="${index}" ${corrodedLinesFor(source)[index]?"":"disabled"}>${corroded?"Corroded":"Normal"}</button><span data-edit-modifier-text="${index}">${modifierTextMarkup(resolved)}</span><input type="hidden" data-edit-modifier="${index}" value="${escapeHtml(resolved)}"></span>${ringChoice}${placeholderChoiceControl(source.id,index,editingPlaceholderChoices.get(index),"data-edit-legendary-placeholder")}${legendaryTierControl(source.id,index,editingTierChoices.get(index),corroded,"data-edit-legendary-tier")}${(()=>{ const leaders=linkedRollLeaders(template); return ranges.map((range,rangeIndex)=>`<label>${affixRollInputs(range,`data-edit-legendary-roll="${index}" data-range-index="${rangeIndex}"`,values[rangeIndex],rollFollows(leaders,rangeIndex))}</label>`).join(""); })()}</div>`; } const range=modifierRollRange(source?.modifiers?.[index]||modifier); if(!range)return `<div class="fixed-mod"><b>${t("Normal")}</b><input data-edit-modifier="${index}" value="${escapeHtml(modifier)}"></div>`; const value=Math.min(range.max,Math.max(range.min,Number(modifier.match(/-?\d+(?:\.\d+)?/)?.[0])||range.max)); return `<label><span><b>${t("Normal")}</b><input data-edit-modifier="${index}" value="${escapeHtml(modifier)}"></span><span class="affix-roll-inputs"><input type="range" min="${range.min}" max="${range.max}" step="${modifierRollStep(range)}" value="${value}" data-modifier-roll><input class="affix-roll-number" type="number" min="${range.min}" max="${range.max}" step="${modifierRollStep(range)}" value="${value}" data-affix-roll-number></span><em>${range.min}–${range.max}</em></label>`; }
 function itemModifierSections(item){
   const modifiers=item.modifiers||[], used=new Set(), entries=(values,tone="",badges=[])=>(values||[]).map((text,position)=>{ const index=modifiers.findIndex((value,i)=>value===text&&!used.has(i)); if(index>=0)used.add(index); return {text,index,tone,badge:badges[position]||""}; });
   const base=rareBaseForItem(item,[item.base]);
@@ -3498,13 +3504,15 @@ function isVoraxLegendaryAffix(body,index){ return body?.querySelector(`[data-to
 function craftAffixPool(type,index,body=$("#equipment-crafter-body")){ if(equipmentCraftMode==="vorax"&&isVoraxLegendaryAffix(body,index))return voraxLegendaryAffixPool(type); return (equipmentCraftMode==="vorax"?voraxCraftingSs13.affixes[type]:craftAffixCatalog[type])?.[index<3?"prefix":"suffix"]||[]; }
 // A craft family's label "[Basic Affix] +# Max Life": the library tag and the line translate apart (the tag blocks the line's lookup).
 function craftFamilyLabelText(label){ const match=/^\[([^\]]+)\]\s*([\s\S]*)$/.exec(String(label??"")); return match?`[${t(match[1])}] ${displayGameTemplate("affix",match[2])}`:displayGameTemplate("affix",label); }
-function craftAffixFamilyOptions(type,index){ return `<option value="">${t("None")}</option>${craftAffixPool(type,index).map((family)=>`<option value="${escapeHtml(family.id)}">${escapeHtml(craftFamilyLabelText(family.label))}</option>`).join("")}`; }
+// A retired family (src/craft-affix-catalog.js RETIRED_CRAFT_FAMILIES) keeps a hidden, disabled option: a saved item that holds it still
+// loads into the slot, but no picker offers it (the search popover and the side panel leave it out).
+function craftAffixFamilyOptions(type,index){ return `<option value="">${t("None")}</option>${craftAffixPool(type,index).map((family)=>`<option value="${escapeHtml(family.id)}"${equipmentCraftMode!=="vorax"&&isRetiredCraftFamily(type,family.id)?" hidden disabled":""}>${escapeHtml(craftFamilyLabelText(family.label))}</option>`).join("")}`; }
 function craftAffixControl(label,index,type){ return `<div class="craft-affix-control"><span>${equipmentCraftMode==="vorax"?`<button type="button" class="vorax-legendary-toggle" data-toggle-vorax-legendary="${index}" data-legendary-active="false" aria-pressed="false" title="${t("Use a Legendary item affix in this slot")}"><span class="vorax-legendary-gem" aria-hidden="true"></span>${t("Legendary")}</button>`:""}<span>${label}</span></span><select data-craft-affix-family="${index}">${craftAffixFamilyOptions(type,index)}</select><div class="craft-affix-config" data-craft-affix-config="${index}"></div></div>`; }
 function craftAffixFamily(body,index){ const type=body.querySelector("[data-craft-type]")?.value, id=body.querySelector(`[data-craft-affix-family="${index}"]`)?.value; return craftAffixPool(type,index).find((family)=>family.id===id); }
 // Tier choices at the entered item level (src/affix-tier-eligibility.js): the allowed tiers plus a stored tier above the level,
 // kept and flagged "needs item level N" (affix tier audit 2026-10-26), so a lower item level never drops or changes a saved affix.
 function eligibleCraftAffixTiers(body,family,keepTier=""){ return craftTierChoices(family,body.querySelector("[data-craft-level]")?.value,{mode:equipmentCraftMode,keepTier}); }
-function craftAffixRollControls(index,tier){ return modifierRollRanges(tier?.template||"").map((range,rangeIndex)=>`<label>${affixRollInputs(range,`data-craft-affix-roll="${index}" data-range-index="${rangeIndex}"`)}</label>`).join(""); }
+function craftAffixRollControls(index,tier){ const leaders=linkedRollLeaders(tier?.template||""); return modifierRollRanges(tier?.template||"").map((range,rangeIndex)=>`<label>${affixRollInputs(range,`data-craft-affix-roll="${index}" data-range-index="${rangeIndex}"`,undefined,rollFollows(leaders,rangeIndex))}</label>`).join(""); }
 const craftTierRank=(tier)=>(String(tier)==="0+"?-0.5:Number(tier));
 function updateCraftAffixConfig(index,preferredTier=""){
   const body=$("#equipment-crafter-body"), family=craftAffixFamily(body,index), config=body?.querySelector(`[data-craft-affix-config="${index}"]`); if(!config)return;
@@ -3536,7 +3544,7 @@ function voraxBaseAffixOptions(type,slot){
 }
 function baseAffixRollControls(index,template){
   const ranges=modifierRollRanges(template);
-  return ranges.map((range,rangeIndex)=>`<label class="base-affix-roll">${affixRollInputs(range,`data-base-affix-roll="${index}" data-range-index="${rangeIndex}"`)}</label>`).join("");
+  const leaders=linkedRollLeaders(template); return ranges.map((range,rangeIndex)=>`<label class="base-affix-roll">${affixRollInputs(range,`data-base-affix-roll="${index}" data-range-index="${rangeIndex}"`,undefined,rollFollows(leaders,rangeIndex))}</label>`).join("");
 }
 function configuredBaseAffixes(body){
   return [0,1].map((index)=>body.querySelector(`[data-craft-base-affix="${index}"]`)).filter(Boolean).map((select)=>{ const index=Number(select.dataset.craftBaseAffix);
@@ -3631,7 +3639,7 @@ function rollValues(root,selector){ return [...root.querySelectorAll(selector)].
 // The typed values of a row (round 3, user request 2026-12-03): one per rolled number, read from the picker's own sliders; a row with
 // nothing rolled has none. A focused input keeps what is being typed (syncCardValueInputs).
 // slot: the number's place in the line (`template`, fixed numbers counted; rangeSlotIndexes), so Tab keeps its place when a tier fixes one.
-function sliderSpecs(root,selector,template=""){ const slots=rangeSlotIndexes(template); return [...root.querySelectorAll(selector)].map((slider,index)=>({value:slider.value,min:slider.min,max:slider.max,slot:slots[Number(slider.dataset.rangeIndex??index)]??index})); }
+function sliderSpecs(root,selector,template=""){ const slots=rangeSlotIndexes(template); return [...root.querySelectorAll(selector)].map((slider,index)=>({value:slider.value,min:slider.min,max:slider.max,slot:slots[Number(slider.dataset.rangeIndex??index)]??index,follows:slider.dataset.rollFollows??null})); }
 function setCardValues(card,key,specs,rank){ syncCardValueInputs(card.querySelector(`[data-card-values="${key}"]`),key,specs,{rank,label:t("Roll value")},document.activeElement); }
 // A corrosion implicit's numbers move together with its percent slider (interpolateCorrosionRoll); each number that rolls is a typed
 // value with its own low and high (numberIndex: its place in the line).
@@ -3705,7 +3713,7 @@ function graftRollRepeatFlag(body,index){ if(!isVoraxLegendaryAffix(body,index))
 // appears as three separate rows"; src/data/gear/panel-family-groups-ss14.generated.js): the slot's pool grouped, and a slot holding any
 // member is that group's entry. A Vorax Legendary graft pool is not grouped.
 function panelGroupMap(body,index){ if(isVoraxLegendaryAffix(body,index))return null; const type=body.querySelector("[data-craft-type]")?.value; return (equipmentCraftMode==="vorax"?panelFamilyGroupsSs14.vorax:equipmentCraftMode==="rare"?panelFamilyGroupsSs14.craft:null)?.[type]||null; }
-function panelPool(body,index){ const type=body.querySelector("[data-craft-type]")?.value; return groupPanelFamilies(craftAffixPool(type,index,body).map((family)=>panelFamily(body,index,family)),panelGroupMap(body,index)); }
+function panelPool(body,index){ const type=body.querySelector("[data-craft-type]")?.value, held=equipmentCraftMode==="vorax"?null:body.querySelector(`[data-craft-affix-family="${index}"]`)?.value; return groupPanelFamilies(craftAffixPool(type,index,body).filter((family)=>equipmentCraftMode==="vorax"||!isRetiredCraftFamily(type,family.id)||family.id===held).map((family)=>panelFamily(body,index,family)),panelGroupMap(body,index)); }
 function affixPanelSlotEntries(body){ return [0,1,2,3,4,5].map((index)=>{ const family=panelFamily(body,index,craftAffixFamily(body,index)); return affixSlotEntry(family&&panelGroupMap(body,index)?.[family.id]?panelGroupFamily(family,panelPool(body,index)):family); }); }
 // Each panel row's picker in its row, the open one (a Rare affix or base slot) in the panel; moves only what is out of place.
 function dockAffixPickers(body,key){ const panel=body?.querySelector("[data-craft-affix-panel]"), host=panel?.querySelector("[data-affix-panel-host]"); if(!host)return;
@@ -5088,7 +5096,7 @@ function renderConfiguration() {
   // Keyboard focus on a "Skill use" control survives the re-render (and a switch to Every moves it to the new seconds input).
   const focused = document.activeElement?.closest?.("#combat-conditions") ? document.activeElement : null;
   const focusSelector = (document.activeElement === document.body || focused) && skillUseFocus ? skillUseFocus : (focused?.dataset?.skillUseSeconds ? `[data-skill-use-seconds="${CSS.escape(focused.dataset.skillUseSeconds)}"]` : focused?.dataset?.skillUseMode ? `[data-skill-use-mode="${focused.dataset.skillUseMode}"][data-skill-use-key="${CSS.escape(focused.dataset.skillUseKey)}"]` : null);
-  $("#combat-conditions").innerHTML = configurationPanelMarkup({ planner, combat: plannerState.combat, probe, activeNames: activation.activeNames, open: { ...configSectionOpen, assumptions: bestCaseAssumptionsOpen }, format, icon: (name) => artwork(tliArt.skills[name], "", "skill-glyph config-projectile-icon"), iconFor: configSourceIcon });
+  $("#combat-conditions").innerHTML = configurationPanelMarkup({ planner, combat: plannerState.combat, probe, activeNames: activation.activeNames, open: { ...configSectionOpen, assumptions: bestCaseAssumptionsOpen }, format, icon: (name) => artwork(tliArt.skills[name], "", "skill-glyph config-projectile-icon"), iconFor: configSourceIcon, skills: plannerState.skills, level: skillLevelLabel });
   if (focusSelector) document.querySelector(`#combat-conditions ${focusSelector}`)?.focus();
 }
 
@@ -6230,6 +6238,7 @@ document.addEventListener("input", (event) => {
   if(event.target.matches('[data-legendary-roll],[data-edit-legendary-roll],[data-modifier-roll],[data-base-affix-roll],[data-craft-affix-roll]')){
     updateNegativeRollVisual(event.target);
     const number=event.target.closest(".affix-roll-inputs")?.querySelector("[data-affix-roll-number]"); if(number)number.value=event.target.value;
+    syncLinkedRolls(event.target);
   }
   if (event.target.matches("[data-legendary-search]")) {
     const before=legendaryListView(equipmentSearch,legendaryListType); equipmentSearch=event.target.value;
@@ -7013,6 +7022,9 @@ document.addEventListener("click", (event) => {
     const customIndex = plannerState.skills.customSetups.findIndex((setup) => setup.name === name);
     if (customIndex >= 0) plannerState.skills.customSetups.splice(customIndex, 1); else plannerState.skills.setupEnabled[name] = false;
     delete plannerState.skills.customSupports[name]; delete plannerState.skills.supportOrder[name]; delete plannerState.skills.skillLevels[name];
+    // A removal blanks its slot, as the board's right-click removal does (a slot key kept for a switched-off setup is not a removed one).
+    const slots = plannerState.skills.boardSlots || {};
+    plannerState.skills.boardSlots = Object.fromEntries(Object.entries(slots).map(([tab, keys]) => [tab, Array.isArray(keys) ? keys.map((key) => (key === name ? "" : key)) : keys]));
     selectedSkillIndex = 0; persistPlannerState(); renderCandidateViews(); showToast(t("{name} removed", { name: toastText(name) }));
   }
   if (event.target.closest("[data-reset-skills]")) {
@@ -7593,6 +7605,44 @@ document.addEventListener("click", (event) => {
   const seconds = kept ?? clampCombatValue("skillUseSeconds", button.closest("[data-skill-use-default]")?.dataset.skillUseDefault ?? 4, { min: SKILL_USE_MIN_SECONDS, max: SKILL_USE_MAX_SECONDS }) ?? 4;
   skillUseFocus = `[data-skill-use-seconds="${CSS.escape(key)}"]`;
   writeSkillUse(key, { mode: "every", seconds });
+});
+// "Skills on the board" (src/configuration-panel.js, src/config-board-skills.js; user request 2026-12-20, user decision 2026-12-21): an
+// active skill's "Used by you" switch writes the Skill use Never choice (combat.skillUse; the previous choice kept and restored), the same
+// state as Your choices; an Aura's "Active" switch (and an active skill's "Equip" switch, left by the first version) writes
+// skills.setupEnabled after pinning the board into skills.boardSlots (class c: the pin reads the planner's setups). "All off" leaves the
+// Main Skill on.
+const writeSkillsUsed = (keys, on) => {
+  const next = setSkillsUsed(plannerState.combat.skillUse, keys, on);
+  if (next) plannerState.combat.skillUse = next; else delete plannerState.combat.skillUse;
+  persistPlannerState(); renderCandidateViews();
+};
+const writeBoardSkills = (keys, on) => {
+  const apply = () => {
+    const next = setBoardSkillsEnabled(currentPlanner().activation.setups, plannerState.skills, keys, on);
+    plannerState.skills.boardSlots = next.boardSlots; plannerState.skills.setupEnabled = next.setupEnabled;
+    persistPlannerState(); renderCandidateViews();
+  };
+  deferWhileCalculating(apply) || apply();
+};
+document.addEventListener("change", (event) => {
+  const use = event.target.closest?.("[data-config-board-use]");
+  if (use) { writeSkillsUsed([use.dataset.configBoardUse], use.checked); return; }
+  const equip = event.target.closest?.("[data-config-board-equip]");
+  if (equip) writeBoardSkills([equip.dataset.configBoardEquip], equip.checked);
+});
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-config-board-all]");
+  if (!button) return;
+  const on = button.dataset.configBoardAll === "on";
+  const group = button.closest("[data-board-group]");
+  const keysOf = (attr) => [...(group?.querySelectorAll(`[${attr}]`) || [])].filter((input) => on || !input.dataset.boardMain).map((input) => input.getAttribute(attr));
+  const used = keysOf("data-config-board-use"), equip = on || group?.dataset.boardGroup === "auras" ? keysOf("data-config-board-equip") : [];
+  if (used.length) {
+    const next = setSkillsUsed(plannerState.combat.skillUse, used, on);
+    if (next) plannerState.combat.skillUse = next; else delete plannerState.combat.skillUse;
+    if (!equip.length) { persistPlannerState(); renderCandidateViews(); }
+  }
+  if (equip.length) writeBoardSkills(equip, on);
 });
 // "Projectiles hitting the dummy" (src/configuration-panel.js; 2026-11-12): Auto clears the setup's count (the automatic best case).
 document.addEventListener("click", (event) => {
@@ -8403,20 +8453,28 @@ function refocusRollInput(selector){ const next=document.querySelector(selector)
 // (chooseSlottedTier: a tier that fixes a number holds it when it equals it), and apply gets the picked tier's rolls with them.
 function chooseCardRoll(state){ return chooseSlottedTier({tiers:state.tiers,currentKey:state.currentKey,value:state.value,rangeIndex:state.rangeIndex,values:state.values}); }
 function groupRollValues(root){ return [...(root?.querySelectorAll('.affix-roll-inputs input[type="range"]')||[])].map((slider)=>Number(slider.value)); }
+// Linked rolls (src/linked-rolls.js): a roll slider that moved sets every roll of its group on the same line (its leader and the other
+// followers) to its value, slider, number box and shown value, before the line's own handlers read the sliders. No event is sent.
+function syncLinkedRolls(slider){
+  const line=slider.closest("[data-craft-affix-rolls],[data-base-affix-rolls],.legendary-mod-control"); if(!line)return;
+  const group=(element)=>element.dataset.rollFollows??element.dataset.rangeIndex, own=group(slider); if(own==null)return;
+  for(const other of line.querySelectorAll('.affix-roll-inputs input[type="range"]')){ if(other===slider||group(other)!==own||other.value===slider.value)continue;
+    other.value=slider.value; updateNegativeRollVisual(other); const number=other.closest(".affix-roll-inputs")?.querySelector("[data-affix-roll-number]"); if(number&&number!==document.activeElement)number.value=other.value; other.closest("label")?.querySelector("em")?.replaceChildren(other.value); }
+}
 const ROLL_TIER_EDITORS=[
   { // Craft gear and Vorax: a base affix's roll; the same affix's other tiers are other options of its select (a Vorax base affix pool
     // lists each tier), a rare base affix has one, so a typed value outside it clamps.
     selector:"#equipment-crafter-body [data-base-affix-rolls] [data-affix-roll-number]",
     read(input){ const body=$("#equipment-crafter-body"), container=input.closest("[data-base-affix-rolls]"), index=Number(container.dataset.baseAffixRolls), select=body?.querySelector(`[data-craft-base-affix="${index}"]`); if(!select?.value)return null;
       const signature=modifierSignature(select.value), options=[...select.options].filter((option)=>option.value&&modifierSignature(option.value)===signature), rangeIndex=rollRangeIndexOf(input);
-      return { currentKey:select.value, rangeIndex, choose:chooseCardRoll, values:groupRollValues(container), tiers:options.map((option,position)=>({key:option.value,rank:Number(option.dataset.tier)||position,ranges:modifierRollRanges(option.value),template:option.value,eligible:true})),
+      return { currentKey:select.value, rangeIndex, choose:chooseCardRoll, values:typedLinkedValues(select.value,groupRollValues(container),rangeIndex), tiers:options.map((option,position)=>({key:option.value,rank:Number(option.dataset.tier)||position,ranges:modifierRollRanges(option.value),template:option.value,eligible:true})),
         apply(key,value,picked){ if(select.value!==key){ select.value=key; select.dispatchEvent(new Event("input",{bubbles:true})); } const ranges=modifierRollRanges(key), target=picked&&"rangeIndex" in picked?picked.rangeIndex:rangeIndex, rolls=$(`#equipment-crafter-body [data-base-affix-rolls="${index}"]`); if(select.value===key&&rolls)retargetAffixRollInputs(rolls,ranges,target,value,input.isConnected?input:null,picked?.rangeValues); updateCraftPreview(); } }; } },
   { // Craft gear and Vorax: prefixes and suffixes (the Tier select of craftAffixControl)
     selector:"#equipment-crafter-body [data-craft-affix-rolls] [data-affix-roll-number]",
     read(input){ const body=$("#equipment-crafter-body"), container=input.closest("[data-craft-affix-rolls]"), index=Number(container.dataset.craftAffixRolls), select=body?.querySelector(`[data-craft-affix-tier="${index}"]`), family=select&&craftAffixFamily(body,index); if(!family)return null;
       // Typing never corrodes a Vorax slot (user report 2026-12-14): only its chip does.
       const eligible=eligibleCraftAffixTiers(body,family,select.value), choices=equipmentCraftMode==="vorax"?typedTierChoices(eligible,select.value):eligible, rangeIndex=rollRangeIndexOf(input);
-      return { currentKey:select.value, rangeIndex, choose:chooseCardRoll, values:groupRollValues(container), tiers:choices.map((choice)=>({key:choice.tier.tier,ranges:modifierRollRanges(choice.tier.template||""),template:choice.tier.template||"",eligible:choice.allowed})),
+      return { currentKey:select.value, rangeIndex, choose:chooseCardRoll, values:typedLinkedValues(family.tiers.find((tier)=>tier.tier===select.value)?.template||"",groupRollValues(container),rangeIndex), tiers:choices.map((choice)=>({key:choice.tier.tier,ranges:modifierRollRanges(choice.tier.template||""),template:choice.tier.template||"",eligible:choice.allowed})),
         apply(key,value,picked){ const choice=choices.find((entry)=>entry.tier.tier===key); if(!choice)return; select.value=key; const config=body.querySelector(`[data-craft-affix-config="${index}"]`); if(config)config.dataset.tier=key; config?.querySelector("[data-craft-affix-flag]")?.remove(); if(!choice.allowed)container.insertAdjacentHTML("beforebegin",`<small class="affix-level-warning" data-craft-affix-flag="${index}">Kept as saved: ${escapeHtml(choice.flag)}</small>`);
           const ranges=modifierRollRanges(choice.tier.template||""), target=picked&&"rangeIndex" in picked?picked.rangeIndex:rangeIndex, others=picked?.rangeValues; if(!retargetAffixRollInputs(container,ranges,target,value,input,others)){ container.innerHTML=craftAffixRollControls(index,choice.tier); retargetAffixRollInputs(container,ranges,target==null?null:Math.min(target,ranges.length-1),value,null,others); if(!document.activeElement||document.activeElement===document.body)refocusRollInput(`[data-craft-affix-rolls="${index}"] [data-affix-roll-number]`); }
           updateCraftPreview(); } }; } },
@@ -8425,7 +8483,7 @@ const ROLL_TIER_EDITORS=[
     read(input){ const row=input.closest(".legendary-mod-control"), craft=Boolean(input.closest("#equipment-crafter-body")), select=row?.querySelector(craft?"[data-legendary-tier]":"[data-edit-legendary-tier]"); if(!select)return null;
       const index=Number(craft?select.dataset.legendaryTier:select.dataset.editLegendaryTier), editItem=craft?null:inventoryItems().find((entry)=>entry.id===selectedInventoryItemId), source=craft?legendaryGearSs13[selectedLegendaryIndex]:legendaryEditorSource(editItem), tiers=source?legendaryLineTiers(source.id,index):null; if(!tiers)return null;
       const rangeIndex=rollRangeIndexOf(input);
-      return { currentKey:select.value, rangeIndex, ...(craft?{choose:chooseCardRoll,values:groupRollValues(row)}:{}), tiers:tiers.map((entry)=>({key:String(entry.tier),ranges:modifierRollRanges(entry.text),template:entry.text,eligible:true})),
+      return { currentKey:select.value, rangeIndex, ...(craft?{choose:chooseCardRoll,values:typedLinkedValues(legendaryModifierTemplate(source,index),groupRollValues(row),rangeIndex)}:{}), tiers:tiers.map((entry)=>({key:String(entry.tier),ranges:modifierRollRanges(entry.text),template:entry.text,eligible:true})),
         apply(key,value,picked){ select.value=key; if(craft)selectedLegendaryTierChoices.set(index,Number(key)); else { editingTierChoices.set(index,Number(key)); editingLegendaryTexts.delete(index); }
           const template=craft?legendaryModifierTemplate(source,index):editingLegendaryModifierTemplate(source,index), ranges=modifierRollRanges(template), target=picked&&"rangeIndex" in picked?picked.rangeIndex:rangeIndex, others=picked?.rangeValues;
           if(!retargetAffixRollInputs(row,ranges,target,value,input,others)){ if(craft)refreshLegendaryModRow(index); else refreshInventoryModRow(index); const scope=craft?`#equipment-crafter-body [data-toggle-legendary-corrosion="${index}"]`:`#inventory-item-body [data-toggle-edit-corrosion="${index}"]`, next=$(scope)?.closest(".legendary-mod-control"); if(next&&retargetAffixRollInputs(next,ranges,target==null?null:Math.min(target,ranges.length-1),value,null,others))(craft?next.querySelectorAll("[data-affix-roll-number]")[Math.min(Math.max(0,target??0),ranges.length-1)]:next.querySelector("[data-affix-roll-number]"))?.focus({preventScroll:true}); } } }; } },
@@ -8668,7 +8726,7 @@ function numberBoxTab(event,dialog=event.currentTarget){
   if(dialog.id==="inventory-item-dialog"&&!event.target.closest?.("#inventory-item-body"))return;
   const craft=dialog.id==="equipment-crafter", body=$("#equipment-crafter-body"), active=document.activeElement;
   const beside=craft&&active instanceof HTMLInputElement&&active.type==="number"&&Boolean(active.closest("#equipment-crafter-body .craft-card-strip, #equipment-crafter-body [data-craft-affix-panel]"));
-  const chain=craft?cardValueChain(body):numberTabList(dialog), target=craft?cardTabTarget({chain,active,backward:event.shiftKey,anchor:beside?selectedRowAnchor(body):null,follows:followsInDocument,contains:containsElement}):numberTabTarget({chain,active,backward:event.shiftKey,follows:followsInDocument}); if(!target)return;
+  const chain=craft?cardValueChain(body):numberTabList(dialog), target=craft?cardTabTarget({chain,active,backward:event.shiftKey,anchor:beside?selectedRowAnchor(body):active?.dataset?.rollFollows!==undefined?active:null,follows:followsInDocument,contains:containsElement}):numberTabTarget({chain,active,backward:event.shiftKey,follows:followsInDocument}); if(!target)return;
   event.preventDefault(); event.stopPropagation();
   const index=chain.indexOf(target);
   if(isCardValue(active))commitCardValue(active); else if(isInlineCardRoll(active))commitInlineRoll(active); else if(active instanceof HTMLInputElement&&active.type==="number"&&dialog.contains(active))active.blur();

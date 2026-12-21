@@ -731,10 +731,20 @@ function resolveRareItem(tob, idsItem, report, label) {
   }
   const baseAffixModifiers = [], baseAffixTierIds = [];
   for (const entry of craft.base_affixes || []) {
-    const values = finite(entry?.values);
-    const filled = fillTemplate(entry?.text || "", values);
+    let values = finite(entry?.values);
     const tiers = baseAffixTiersSs13[base.type] || {};
     const tierKey = Object.keys(tiers).find((template) => affixSignature(template) === affixSignature(entry?.text || ""));
+    // A two-line base affix ("Main Skill is supported by Lv. 10 Quick Return | Main Skill is supported by Lv. 10 Critical Strike
+    // Damage Increase"): Torch of Building's own codes join its lines with " | ", the planner's table with "\n". Read by the planner's
+    // template (the code's text with its joints as line breaks when the table has none), its rolls from the item's own lines against
+    // that template (the code's `values` order for two ranged lines is not known), so both forms give the same item.
+    const joined = /\s+\|\s+|\n/.test(String(entry?.text || ""));
+    const template = joined ? (tierKey || String(entry?.text || "").replace(/\s+\|\s+/g, "\n")) : entry?.text || "";
+    if (joined && RANGE_TEST.test(template)) {
+      const match = matchRun(lines, used, [template], { maxRun: template.split("\n").length });
+      if (match) values = match.values;
+    }
+    const filled = fillTemplate(template, values);
     if (!filled.ok || !take(filled.text)) { tally(report, "itemLines", "reported"); add(report, "gear", "unresolved", `${label}: base affix ${entry?.text}${values.length ? ` = ${values.join(", ")}` : ""}`, filled.ok ? "not among the item's lines" : filled.reason); continue; }
     baseAffixModifiers.push(filled.text); baseAffixTierIds.push(tierKey ? String(tiers[tierKey]) : ""); tally(report, "itemLines", "text");
   }

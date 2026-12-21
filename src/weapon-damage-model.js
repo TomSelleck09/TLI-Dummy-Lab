@@ -538,8 +538,11 @@ export function calculateWeaponAttack({ equipment, disabledSlots = [], modifierT
   // "+X% Main-Hand Weapon Attack Speed" (record 103210009) and "+X% Critical Strike Rating for the Main-Hand Weapon" (57101; Kismet: Double
   // Blade's main-hand rating, 970458112) are node 321 mod 3 writes on the slot-2 item: increased writes on that weapon's own attribute, so
   // they sum with its local "+X% gear Attack Speed" / "+X% Attack Critical Strike Rating for this gear" (5 T Berserking audit G3,
-  // 2026-11-30: the town panel's main-hand crit 117.94% = (500 × (1 + 59% + 25%) + 102) × 11.54). A weapon value fixed by another item keeps
-  // the old reading (the main-hand % on the fixed value; inferred, no fixture holds both).
+  // 2026-11-30: the town panel's main-hand crit 117.94% = (500 × (1 + 59% + 25%) + 102) × 11.54). A weapon speed fixed by another item keeps
+  // the old reading (the main-hand % on the fixed value; inferred, no fixture holds both). A weapon crit rating fixed by another item
+  // (Death's Touch, record 437971104: label 3000116, field 2006770) replaces the weapon item's whole own rating, weapon:4802,0 in the
+  // client's panel row 20600, and these item-targeted main-hand crit writes are part of it, so they are dropped (research/death-touch-crit-
+  // 2026-12-21.md §1.7 P2; inferred from row 20600, no fixture holds both).
   const withMainHandLocal = (value, fixed, localPercent, mainPercent) => {
     if (value == null) return null;
     if (fixed != null || !mainPercent) return value * (1 + mainPercent / 100);
@@ -547,7 +550,8 @@ export function calculateWeaponAttack({ equipment, disabledSlots = [], modifierT
     return local > 0 ? value * (local + mainPercent / 100) / local : value * (1 + mainPercent / 100);
   };
   const mainSpeed = withMainHandLocal(mainHand?.attackSpeed ?? null, mainHand?.fixedAttackSpeed, mainHand?.local?.attackSpeedPercent, mainHandSpeedPercent);
-  const mainCritRating = withMainHandLocal(mainHand?.critRating ?? null, mainHand?.fixedCritRating, mainHand?.local?.critRatingPercent, mainHandCritPercent);
+  const mainCritRating = mainHand?.fixedCritRating != null ? mainHand.critRating : withMainHandLocal(mainHand?.critRating ?? null, mainHand?.fixedCritRating, mainHand?.local?.critRatingPercent, mainHandCritPercent);
+  if (mainHand?.fixedCritRating != null && mainHandCritLines.length) notes.push(`Main-Hand Weapon crit rating is fixed at ${mainHand.fixedCritRating}: ${mainHandCritLines.map((line) => line.source).join(", ")} (item-targeted main-hand crit rating) not applied, as the fixed value replaces the weapon's own rating (panel row 20600; inferred).`);
   const offSpeed = offHand?.attackSpeed ?? null;
   const weaponAttacksPerSecond = mode === "alternate" && mainSpeed && offSpeed ? 2 / (1 / mainSpeed + 1 / offSpeed) : mode === "off-hand" ? offSpeed : mainSpeed;
   const noDualWieldSpeed = modifierTexts.filter((line) => NO_DUAL_WIELD_SPEED.test(clean(line.text)));

@@ -28,6 +28,10 @@ const SHOTGUN_NOTE = (count, factor, reach = "all") => shotgunProfileNote(count,
 export const THUNDER_FOCUS_POINTS_PER_METER = 5 / 2;
 export const thunderFocusUseNote = (metersPerSecond, speedText) => `Reference data: 5 Focus Pts per 2 m moved, 100 Pts per Thunderstrike when a non-Mobility Attack Skill is used; moving at ${speedText} gives ${Math.round(metersPerSecond * THUNDER_FOCUS_POINTS_PER_METER / 100 * 10000) / 10000} Thunderstrikes/s; standing still it never triggers`;
 
+// Record 10223701 on Hammer of Ash's stone 1110 (p0 = 215): trigger 1001300 (this skill consumes a Demolisher Charge), node 624 aFL 57191 with
+// bOnlyNextLoopAction / bOnceToSkill, write tag Hit 5000003: one additional write on the consuming cast instance, the shape of Broken Sun Ring's
+// 428480. So it reaches every hit of that instance, the Pummel and the Explosions (user-approved 2026-12-21;
+// the Explosions being in that next loop action is inferred as for 428480, open question hammer-of-ash-explosion-demolisher-bonus).
 const ASH_DEMOLISHER = { additionalPercent: 215, text: "+215% additional Hit Damage when the skill consumes Demolisher Charge (Hammer of Ash Lv16 run 2026-10-12: floating hit ~610 = 193.6 × 3.15)" };
 // Steep Strike (Slash-Strike skills) and the Whirlwind Lv16 reference run (research/attack-weapon-tests-2026-10-12.md).
 const STEEP_NOTE = "Reference data: \"This skill +20% Steep Strike chance\"; a Steep Strike replaces the Sweep Slash on 20% of attacks (observed: the Whirlwind Lv16 run 2026-10-12 sits between the no-Steep and replacing readings; the extra-hit reading overshoots by 22%). Since 2026-10-14 the share follows the summed chance: own + supports + build-wide lines (src/skill-hit-model.js steepStrikeState).";
@@ -136,9 +140,9 @@ const DEFINITIONS = [
       // set off an Explosion each on hit, row 11, bHitParent 1). Each consuming attack makes 3 (1 base + the skill's own 2 Ember Projectiles) +
       // 1 per extra Projectile Quantity (user-approved). Every Explosion's hit rule is in brother group 1 with table 30, and so is the enhanced
       // Pummel's rule, which hits first: by the client's repeat multiplier each Explosion keeps 30% on one dummy (the user's reading, the first
-      // Explosion at 100%, would need the Pummel outside that group; the records put it inside). The +215% stays on the Pummel
-      // (hammer-of-ash-explosion-demolisher-bonus).
-      { key: "explosion", label: "Explosion", groupId: 11, perUse: { consumingExplosions: { base: 3, keep: 0.3, perExtraProjectile: 1, afterPummel: true } }, demolisher: { gated: true }, basis: "game data (partial)", note: "Split 758458: a charge-consuming attack's Ember Projectiles each set off an Explosion (row 11, brother group 1, table 30, the enhanced Pummel's group too): 3 + 1 per extra Projectile Quantity, each keeping 30% after the Pummel's first hit (10 T Hammer of Ash audit G7; provisional). A plain attack makes none." }
+      // Explosion at 100%, would need the Pummel outside that group; the records put it inside). Since 2026-12-21 the +215% (record 10223701) reaches
+      // them too, in full: they land only on a consuming cast (hammer-of-ash-explosion-demolisher-bonus).
+      { key: "explosion", label: "Explosion", groupId: 11, perUse: { consumingExplosions: { base: 3, keep: 0.3, perExtraProjectile: 1, afterPummel: true } }, demolisher: { ...ASH_DEMOLISHER, gated: true }, basis: "game data (partial)", note: "Split 758458: a charge-consuming attack's Ember Projectiles each set off an Explosion (row 11, brother group 1, table 30, the enhanced Pummel's group too): 3 + 1 per extra Projectile Quantity, each keeping 30% after the Pummel's first hit (10 T Hammer of Ash audit G7; provisional). A plain attack makes none. Each takes the skill's own +215% in full (record 10223701, a write on the consuming cast instance; 2026-12-21)." }
     ],
     notes: [CONVERSION_NOTE("Hammer of Ash", "Fire"), "Hammer of Ash: the game description (group 11) reads 50% Physical→Fire; the reference data's 100% is used (the run's 194 per Pummel = 130 × 304% × 0.7 × 0.7 confirms Fire mitigation). The 3 Ember Projectiles fly outward from the slam and are not counted on a single dummy (observed)."] },
   { name: "Focused Slash", delivery: "attack-melee", fervorBonus: { every: 1, percent: 0.4 }, weaponScaling: { baseTypes: ["Physical"], restriction: restriction("Limited to swords, axes, and hammers") },

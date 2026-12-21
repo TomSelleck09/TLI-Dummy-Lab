@@ -763,7 +763,7 @@ function resolveVorax(item, baseName, label, idMap, report, unresolved) {
       // its donor family, whatever the id map's text says (pool rolls have none there).
       const grafted = voraxDonorLineById(baseName, affix);
       // A crafted row the id map has no text for (SS14 rows): its family and tier from the row number itself, family × 100 + tier (T0+ is
-      // tier 80), as the Torch of Building reader does (src/tob1-vorax.js).
+      // tier 80), as the share-code reader does (src/tob1-vorax.js).
       const byRow = grafted || text(affix) ? null : voraxPlannerFamily(baseName, Math.floor(Number(affix.Id) / 100), String(Number(affix.Id) % 100));
       const template = grafted?.tier.template ?? text(affix) ?? byRow?.entry.template;
       if (!template) { unresolved(group, affix, "no text for this id"); continue; }

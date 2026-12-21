@@ -11,6 +11,7 @@ import { HitPool, hitPoolMode, PROJECTILE_SPEED, ATTACK_SPEED, CAST_SPEED } from
 import { sumValues, productValues, POOL_TAG } from "./attribute-pool.js";
 import { tracedConversionLines, lineKeyOf } from "./attribute-pool-build.js";
 import { luckyRollFraction } from "./lucky-damage.js";
+import { critChanceOverTime, attackLuckyChance } from "./crit-time-states.js";
 import { wholePercentRoll } from "./whole-percent-roll.js";
 import { finisherAmplificationPercent, CONSUMED_COMBO_POINTS, comboPointState, comboExtraState, expectedConsumedWithCritPoints, finisherConsumedPoints, finisherChargeInstances, MAX_COMBO_POINTS_DEFAULT, comboCountFromPoints } from "./combo-points.js";
 import { doubleDamageForSkill } from "./double-damage.js";
@@ -732,7 +733,7 @@ export function movementFocusProfile(profile, moveSpeed) {
   return { ...profile, focus: { ...profile.focus, pointsPerSecond }, useModel: { ...profile.useModel, usesPerSecond, firstUseSeconds: pointsPerSecond > 0 ? perUse / pointsPerSecond : Infinity, note } };
 }
 
-export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = null, luckyDamageRolls = 1, luckyState = null, deterioration = null, setup, profile, modifierTexts = [], castSpeed = { factor: 1, sources: [] }, attackSpeed = null, weapon = null, crit = {}, auraEntries = [], aim = null, intelligenceAdditionalPercent = 0, intelligenceSource = null, mainStatPoints = null, target = {}, targetCursed = false, targetCurseCount = 0, enemyAilments = null, extraTaken = [], windows = [5, 20], nearTarget = true, multistrikeEffects = null, extraCritOnly = [], movedRecently = true, multistrikeEventsPerSecond = null, heroEffects = null, triggeredSkillAdditional = [], tangleSkill = false, extraTriggeredUses = null, takenConversion = null, frameSnap = false, damageToLife = null, burstChargeTrigger = null, recipeState = null, boardSkillNames = null, movementSpeedPercent = 0, moveSpeed = null, projectileQuantityFixed = false, tagSpeedLines = [], attributePool = null, measuredDealtTypes = null, spellTagOnAttack = false, rotation = null, projectileHits = null, isMainSkill = null, otherSentryOwnUses = 0, spellBurstUseStreams = null, deteriorationShared = null, attackSpeedToChargePool = null, steepStrikeTrigger = null, steepTriggerOtherCasts = null, comboShared = null, demolisherChargeGains = null, demolisherEvents = null, demolisherWalk = false, standingStill = null, lineIntake = null, statPool = null, statReader = null, speedPool = null, blurHeldShare = null } = {}) {
+export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = null, luckyDamageRolls = 1, luckyState = null, deterioration = null, setup, profile, modifierTexts = [], castSpeed = { factor: 1, sources: [] }, attackSpeed = null, weapon = null, crit = {}, auraEntries = [], aim = null, intelligenceAdditionalPercent = 0, intelligenceSource = null, mainStatPoints = null, target = {}, targetCursed = false, targetCurseCount = 0, enemyAilments = null, extraTaken = [], windows = [5, 20], nearTarget = true, multistrikeEffects = null, extraCritOnly = [], movedRecently = true, multistrikeEventsPerSecond = null, heroEffects = null, triggeredSkillAdditional = [], tangleSkill = false, extraTriggeredUses = null, takenConversion = null, frameSnap = false, damageToLife = null, burstChargeTrigger = null, recipeState = null, boardSkillNames = null, movementSpeedPercent = 0, moveSpeed = null, projectileQuantityFixed = false, tagSpeedLines = [], attributePool = null, measuredDealtTypes = null, spellTagOnAttack = false, rotation = null, projectileHits = null, isMainSkill = null, otherSentryOwnUses = 0, spellBurstUseStreams = null, deteriorationShared = null, attackSpeedToChargePool = null, steepStrikeTrigger = null, steepTriggerOtherCasts = null, comboShared = null, demolisherChargeGains = null, demolisherEvents = null, demolisherWalk = false, standingStill = null, lineIntake = null, statPool = null, statReader = null, speedPool = null, blurHeldShare = null, attackLuck: attackLuckInput = null } = {}) {
   // A Focus skill that gains its Focus Pts per metre moved (Thunder Focus) at the player's movement speed (user decision 2026-11-10).
   profile = movementFocusProfile(profile, moveSpeed);
   // The Main Skill is the planner's Main Skill (isMainSkill, from src/planner.js resolvedMain; 2026-11-15): every active-slot skill of a
@@ -851,7 +852,31 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
   // hand's weapon rating per hand; the supports' and Auras' crit lines; the tag-scoped lines) and today's reducer; with a handle
   // (TLI_POOL_SPEED=pool / oracle) each line's part through the pass pool by producer, read back, checked and reduced. Read at the hit
   // (supportCrit), each hand and the Combo cast crit chance (hitLevel:crit, hitLevel:crit:hand, hitLevel:crit:combo).
-  const attackCritRating = (site, base, weaponRating, tagged, part = null) => hitLevelReading(speedPool, "critRating", site, { inputs: { weaponRating, flatRating: base.flatRating, increasedRatingPercent: base.increasedRatingPercent, supportLines: supports.critRating, own: supportCritSums(), tagged, taggedParts: tagged === crit.taggedCrit ? taggedCritPartsOf(tagged) : null, layerOf: hitLevelLayerOf }, termsOf: hitCritTerms, reduce: reduceHitCritTerms, part }).rating;
+  const attackCritReading = (site, base, weaponRating, tagged, part = null) => hitLevelReading(speedPool, "critRating", site, { inputs: { weaponRating, flatRating: base.flatRating, increasedRatingPercent: base.increasedRatingPercent, supportLines: supports.critRating, own: supportCritSums(), tagged, taggedParts: tagged === crit.taggedCrit ? taggedCritPartsOf(tagged) : null, layerOf: hitLevelLayerOf }, termsOf: hitCritTerms, reduce: reduceHitCritTerms, part });
+  const attackCritRating = (...args) => attackCritReading(...args).rating;
+  // The chance an attack takes from that rating (2026-12-21; research/death-touch-crit-2026-12-21.md "Found, not fixed"): the same Lucky step the
+  // weapon chance without supports takes (src/planner.js attackCrit: the `attackLuck` parameter, the build's Lucky crit rolls and part-time Lucky share;
+  // a direct caller without it reads the spell crit's combat Lucky flag), after every rating source. Each state is capped at 100% before Lucky
+  // (src/crit-time-states.js): with no part-time weapon crit line one state, min(100, rating ÷ 100); with them the weapon's part-time lines are on
+  // / off states at their full value (as src/weapon-damage-model.js reads them), the permanent lines and the skill's own supports and
+  // tag-scoped lines in every state. The weapon's permanent additional rating factor stays out, as the rating above leaves it out.
+  const attackLuck = attackLuckInput ?? { rolls: crit.luckyCritCombat ? 2 : 1, partialShare: 0 };
+  const weaponCritTerms = (base) => (base?.sources || []).filter((line) => line.timeShare).map((line) => ({ share: line.timeShare, source: line.source, text: line.text, ...(line.layer === "flat" ? { flat: line.value / line.timeShare } : line.layer === "increased" ? { increased: line.value / line.timeShare } : { additionalFactor: Math.max(0, 1 + line.value / line.timeShare / 100) }) }));
+  // `base` the weapon model's crit (its `sources`), `states` the weapon's (or the hand's) time states when it has part-time lines.
+  // "+X% Sentry Skill Critical Strike Rating" (src/scorching-beam-critical.js lineCrit.sentryRating, a Sentry skill's own increased rating, as the
+  // planner's attack chance reads it without supports) joins the increased pool here too: it was dropped when the skill had its own crit lines.
+  const sentryRatingPercent = Number(crit.lineCrit?.sentryRating) || 0;
+  const attackCritChance = (reading, base, weaponRatingValue, states = null) => {
+    const terms = states ? weaponCritTerms(base) : [];
+    const permanentOf = (layer) => (base?.sources || []).filter((line) => !line.timeShare && line.layer === layer).reduce((total, line) => total + line.value, 0);
+    const increasedHeld = (base?.increasedRatingPercent ?? 0) + (reading.percent ?? 0);
+    const rating = sentryRatingPercent ? reading.rating * Math.max(0, 1 + (increasedHeld + sentryRatingPercent) / 100) / Math.max(1e-9, 1 + increasedHeld / 100) : reading.rating;
+    const plainStates = terms.length ? critChanceOverTime({ baseRating: weaponRatingValue, flat: permanentOf("flat") + (reading.flat ?? 0), increased: permanentOf("increased") + (reading.percent ?? 0) + sentryRatingPercent, additionalFactor: reading.additionalFactor ?? 1, terms }).states : [{ weight: 1, plainChancePercent: Math.min(100, rating / 100) }];
+    if ((attackLuck.rolls || 1) > 1 || attackLuck.partialShare) return attackLuckyChance(plainStates, { rolls: attackLuck.rolls || 1, partialShare: attackLuck.partialShare || 0 });
+    // Without Lucky, with no state at the cap and no part-time additional term (the rating above holds no weapon additional factor), the chance
+    // is linear in the rating: the averaged rating's chance (no rounding drift).
+    return terms.length && (plainStates.some((state) => state.plainChancePercent >= 100) || terms.some((term) => term.additionalFactor != null)) ? plainStates.reduce((total, state) => total + state.weight * state.plainChancePercent, 0) : Math.min(100, rating / 100);
+  };
   // Steep Strike chance (Slash-Strike skills; steepStrikeState above).
   const steepStrike = steepStrikeState({ profile, supportLines: supportsRaw.effects.steepStrike || [], passiveLines: passive.steepStrike || [], shotgunEffect: profile?.steepStrike ? shotgunEffectGrant({ setup, modifierTexts, tags: [...scopeTags] }) : null });
   if (steepStrike) notes.push(steepStrike.fromChance
@@ -2095,8 +2120,7 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     const base = attackProfile ? (crit.attackCrit || weapon?.crit || null) : null;
     const tagged = base ? crit.taggedCrit || { ratingPercent: 0, ratingFlat: 0 } : null;
     if (base && (supports.critRating.length || tagged.ratingPercent || tagged.ratingFlat)) {
-      const rating = attackCritRating("hitLevel:crit:combo", base, base.weaponRating, tagged);
-      return Math.min(100, rating / 100) / 100;
+      return attackCritChance(attackCritReading("hitLevel:crit:combo", base, base.weaponRating, tagged), base, base.weaponRating, base.states) / 100;
     }
     return Math.max(0, Math.min(100, crit.criticalChancePercent || 0)) / 100;
   })() : 0;
@@ -2256,8 +2280,10 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     // The component's own Demolisher bonus (Hammer of Ash's +215% on the Pummel, Savage Charge's +90%) rides the same consuming cast as the
     // item lines (records 175116 / 428480: trigger 1001300, node 624 bOnlyNextLoopAction / bOnceToSkill, one write on that cast instance;
     // 10 T Hammer of Ash audit G5, 2026-12-04, user-approved): with it, or with two item lines, all of them are one factor 1 + share × (Π(1 + X) − 1). The town panel
-    // keeps its own reading (no charge: the own bonus left out, `townValue`). Whether Hammer of Ash's +215% also reaches its Explosions is
-    // open (hammer-of-ash-explosion-demolisher-bonus): the Pummel only, as read.
+    // keeps its own reading (no charge: the own bonus left out, `townValue`). A part only a consuming use deals (`demolisher.gated`) holds the
+    // share in its hits, so it takes every line in full: the item lines below, and the skill's own bonus when the profile puts it there (Hammer of
+    // Ash's Explosions: record 10223701 is the same node 624 write on the consuming cast instance as 428480; 2026-12-21, open question
+    // hammer-of-ash-explosion-demolisher-bonus).
     const chargeFissure = fissureTag === "demolisher" && !component.demolisher?.gated ? fissureTagged(fissureTag) : [];
     const bonus = component.demolisher;
     const ownCharge = bonus && (bonus.additionalPercent || bonus.perStackAdditionalPercent) && demolisherShare > 0 ? (() => {
@@ -2290,7 +2316,9 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     // "+X% additional Damage for every +1 Projectile Quantity of this skill" (Hound's Fangs; reference data skill text).
     // A skill with its own on-hit Projectile Quantity (Frost Spike) reads the line with the Frostbite gate below.
     if (profile.additionalPerProjectileQuantityPercent && !profile.projectileQuantityOnFrostbite && projectileQuantity > 0) extraAdditional.push({ source: `${profile.name}: Projectile Quantity`, text: `+${profile.additionalPerProjectileQuantityPercent}% additional Damage for every +1 Projectile Quantity of this skill × ${projectileQuantity}`, value: profile.additionalPerProjectileQuantityPercent * projectileQuantity });
-    if (ownCharge && !jointCharge) extraAdditional.push({ ...ownCharge, text: `${ownCharge.text} × ${round(demolisherShare)} share of cycles`, value: ownCharge.value * demolisherShare, chargeFull: ownCharge.value });
+    if (ownCharge && !jointCharge) extraAdditional.push(component.demolisher?.gated
+      ? { ...ownCharge, text: `${ownCharge.text} (this part lands only on uses that consume a charge, so in full)`, value: ownCharge.value, chargeFull: ownCharge.value, townValue: 0 }
+      : { ...ownCharge, text: `${ownCharge.text} × ${round(demolisherShare)} share of cycles`, value: ownCharge.value * demolisherShare, chargeFull: ownCharge.value });
     // "+X% additional Hit Damage for every 1 Curse Effect on the enemy (multiplies)" (Shackles of Malice's Explosion): the
     // planner's count of curses on the dummy (skill curses + gear-triggered curses; all of them, past the curse limit too:
     // user decision 2026-10-21).
@@ -2512,7 +2540,9 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
   // falloff counted 3 Recalled hits per pass, now 2.2.
   const recall = heroEffects?.recall;
   if (recall?.hitsFactor > 0) {
-    const group = components.filter((component) => !component.addedOnly && (component.strikeKey ?? component.componentKey) === recall.strikeKey);
+    // `strikeKeys`: several recalling groups (Youga: the cast's first group and its projectile volleys, 15 T Hound's Fangs audit G2); else `strikeKey`.
+    const recallStrikes = new Set(recall.strikeKeys?.length ? recall.strikeKeys : [recall.strikeKey]);
+    const group = components.filter((component) => !component.addedOnly && recallStrikes.has(component.strikeKey ?? component.componentKey));
     for (const component of group) {
       const key = `${component.componentKey}:recall`;
       const projectiles = recalledProjectilesPerUse(component);
@@ -2859,18 +2889,42 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
   // supports in src/scorching-beam-critical.js (Critical Strike Rating Increase there keeps its Lv.21 cap, B6 open; the
   // attack path reads the reference data table at the support's level).
   const attackCritBase = attackProfile ? (crit.attackCrit || weapon?.crit || null) : null;
-  let supportCrit = null;
+  let supportCrit = null, supportCritChance = null;
   // Tag-scoped crit rating lines ("+30% Projectile Critical Strike Rating"; src/scorching-beam-critical.js taggedCrit, read for
   // this setup's tags) join the attack crit like the supports' lines (residual batch).
   const taggedRating = attackCritBase ? crit.taggedCrit || { ratingPercent: 0, ratingFlat: 0 } : { ratingPercent: 0, ratingFlat: 0 };
   if (attackCritBase && (supports.critRating.length || taggedRating.ratingPercent || taggedRating.ratingFlat)) {
-    const rating = attackCritRating("hitLevel:crit", attackCritBase, attackCritBase.weaponRating, taggedRating);
-    supportCrit = { rating, chancePercent: Math.min(100, rating / 100), sources: supports.critRating, base: { weaponRating: attackCritBase.weaponRating || 0, flatRating: attackCritBase.flatRating || 0, increasedRatingPercent: attackCritBase.increasedRatingPercent || 0 } };
+    const reading = attackCritReading("hitLevel:crit", attackCritBase, attackCritBase.weaponRating, taggedRating);
+    const rating = reading.rating;
+    // `flatRating` / `increasedRatingPercent` / `additionalFactor`: the supports' and tag-scoped lines' own part (beside `base`), so a
+    // reader can show the rating this hit uses term by term (the attribute panel mirror's rows 20600 / 20602 / 20502 / 20506).
+    // `chancePercent` stays the plain capped chance (the attribute panel takes its own Lucky step on it); supportCritChance is the chance the hit takes.
+    supportCritChance = attackCritChance(reading, attackCritBase, attackCritBase.weaponRating, attackCritBase.states);
+    supportCrit = { rating, chancePercent: Math.min(100, rating / 100), flatRating: reading.flat ?? 0, increasedRatingPercent: reading.percent ?? 0, additionalFactor: reading.additionalFactor ?? 1, sources: supports.critRating, base: { weaponRating: attackCritBase.weaponRating || 0, flatRating: attackCritBase.flatRating || 0, increasedRatingPercent: attackCritBase.increasedRatingPercent || 0 } };
   }
+  // An attack hit's crit summary fields (Death's Touch P4, research/death-touch-crit-2026-12-21.md §1.4): the crit object handed in is the
+  // spell crit model's (src/planner.js attackCrit spreads it), so its baseRating / flatRating / increasedRatingPercent were the Scorching
+  // Beam model's untagged figures, and its criticalChancePercent the weapon chance before the skill's own supports. On an attack they now
+  // show the rating the hit uses: the weapon model's rating plus the supports' and tag-scoped lines (supportCrit), criticalChancePercent
+  // the chance from that rating (chancePercent stays the chance the damage takes: hands, guaranteed and cannot-crit shares applied), and
+  // weaponCriticalChancePercent the old before-supports figure. Display and result fields only: no damage reader takes them.
+  const attackCritSummary = () => {
+    if (!attackCritBase) return {};
+    const own = supportCrit;
+    return {
+      baseRating: attackCritBase.weaponRating ?? 0,
+      flatRating: (attackCritBase.flatRating ?? 0) + (own?.flatRating ?? 0),
+      increasedRatingPercent: (attackCritBase.increasedRatingPercent ?? 0) + (own?.increasedRatingPercent ?? 0),
+      additionalRatingFactor: (attackCritBase.additionalRatingFactor ?? 1) * (own?.additionalFactor ?? 1),
+      rating: own ? own.rating : crit.rating ?? attackCritBase.rating,
+      ...(own ? { criticalChancePercent: supportCritChance } : {}),
+      weaponCriticalChancePercent: crit.criticalChancePercent ?? attackCritBase.chancePercent ?? null
+    };
+  };
   // "Guaranteed to land Critical Strikes" (src/scorching-beam-critical.js hasGuaranteedCrit): every hit crits, the attack and
   // dual-wield paths included (legendary audit batch 1; SS14 client 0x141fc07a0: the guaranteed branch reads no chance).
   // "Cannot inflict Critical Strike" (label 3001211) is checked before the guaranteed flag (SS14 client): its share never crits.
-  let critChance = crit.guaranteedCrit ? 1 - (crit.cannotCritShare || 0) : (crit.cannotCritShare || 0) >= 1 ? 0 : Math.max(0, Math.min(100, supportCrit ? supportCrit.chancePercent : crit.criticalChancePercent || 0)) / 100;
+  let critChance = crit.guaranteedCrit ? 1 - (crit.cannotCritShare || 0) : (crit.cannotCritShare || 0) >= 1 ? 0 : Math.max(0, Math.min(100, supportCrit ? supportCritChance : crit.criticalChancePercent || 0)) / 100;
   // Default crit damage: config_attributes 4803, 150% (2026-10-17 game attribute data).
   // "Critical Strikes cannot deal additional damage" (Silent Aria): record 861697408 fixes attr 4803 Critical Strike Damage at 100 and nothing else, so the crit-only additional
   // lines, which are damage writes on the crit tag, still apply (chunk 12; src/scorching-beam-critical.js critNoExtraDamage).
@@ -2901,8 +2955,7 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
   const handCrits = weaponHands ? weaponHands.map((hand, index) => {
     let chancePercent;
     if (supportCrit) {
-      const rating = attackCritRating("hitLevel:crit:hand", attackCritBase, hand.weaponRating, taggedRating, index);
-      chancePercent = Math.min(100, rating / 100);
+      chancePercent = attackCritChance(attackCritReading("hitLevel:crit:hand", attackCritBase, hand.weaponRating, taggedRating, index), attackCritBase, hand.weaponRating, hand.states);
     } else chancePercent = crit.hands?.[index]?.criticalChancePercent ?? hand.chancePercent;
     if (crit.guaranteedCrit) chancePercent = 100 * (1 - (crit.cannotCritShare || 0));
     const chance = Math.max(0, Math.min(100, chancePercent || 0)) / 100;
@@ -3550,7 +3603,7 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
       // skill's first use) and one triggered cast's damage against another use's.
       ...(steepRetrigger ? { steepRetrigger: { source: steepRetrigger.source, text: steepRetrigger.text, recipe: steepRetrigger.recipe, active: Boolean(steepRetrigger.active), reason: steepRetrigger.reason || null, steepChancePercent: steepStrike?.chancePercent ?? null, chancePercent: steepRetrigger.chancePercent, castsPerSecond: steepRetrigger.castsPerSecond, ...(steepRetrigger.otherCasts ? { ownSteepCastsPerSecond: steepRetrigger.ownSteepCastsPerSecond, otherSteepCastsPerSecond: steepRetrigger.otherSteepCastsPerSecond, otherCasts: steepRetrigger.otherCasts } : {}), usesPerSecond: steepRetrigger.usesPerSecond, waitSeconds: steepRetrigger.waitSeconds, firstUseSeconds: steepRetrigger.usesPerSecond > 0 && Number.isFinite(firstUseSeconds) && firstUseSeconds >= 0 ? firstUseSeconds + steepRetrigger.waitSeconds : null, additionalPercent: steepRetrigger.additionalPercent, skillAreaPercent: steepRetrigger.skillAreaPercent, share: steepRetrigger.share ?? 0, autoUsedFactor: steepRetrigger.autoUsedFactor ?? 1, relatives: steepRetrigger.relatives || [], perUse: steepRetrigger.perUse ?? null, otherPerUse: steepRetrigger.otherPerUse ?? null } } : {}), ...(handsFree ? { handsFree } : {}) },
     weapon: attackProfile ? { damageByType: weapon?.damageByType || {}, mainHand: weapon?.mainHand ? { name: weapon.mainHand.name, type: weapon.mainHand.type, hands: weapon.mainHand.hands } : null, dualWielding: Boolean(weapon?.dualWielding), dualWieldMode: weapon?.dualWieldMode || null, hands: weapon?.hands ? weapon.hands.map((hand) => ({ hand: hand.hand, name: hand.name, type: hand.type, share: hand.share, critRating: hand.critRating, attackSpeed: hand.attackSpeed })) : null, percents: base.weaponPercents } : null,
-    crit: { ...crit, chancePercent: critChance * 100, townDamagePercent: townCritDamage * 100, combatDamagePercent: critDamage * 100, critOnlyFactor, critOnlySources, supportRating: supportCrit, factor: critFactor, townFactor: townCritFactor, hands: handCrits ?? crit.hands ?? null },
+      crit: { ...crit, ...attackCritSummary(), chancePercent: critChance * 100, townDamagePercent: townCritDamage * 100, combatDamagePercent: critDamage * 100, critOnlyFactor, critOnlySources, supportRating: supportCrit, factor: critFactor, townFactor: townCritFactor, hands: handCrits ?? crit.hands ?? null },
     town: { perUse: townPerUse, dps: townPerUse * usesPerSecond, perUseNoCrit: townPerUseNoCrit, dpsNoCrit: townPerUseNoCrit * usesPerSecond, hitsPerUse: strikeHitsPerUse(perType, townHits), formula: attackProfile ? "one hit of the primary component after the dummy's armour / resistance × attack speed × crit, without the Demolisher expectation (observed on the Hammer of Ash / Whirlwind / Split Shot Lv16 panels 2026-10-12: 298 / 358 / 472)" : channel ? "average hit × one hit per channel use × channel uses per second (cast-speed scaled); town layers only (Ring of Blades panel runs 2026-10-11: matched with the crit expectation, 537 = 178.9 × 3.003)" : "average hit (with crit) × hits per use × uses per second; town layers only (hypothesis for the character panel's skill DPS)" },
     combat: { perUse, perUseBeforeTarget, dps, dpsBeforeTarget: perUseBeforeTarget * usesPerSecond, fiveSecondAverageDps: windowDps(windows[0] ?? 5), twentySecondAverageDps: windowDps(windows[1] ?? 20) },
     steps: primary ? { increasedFactor: primary.increasedFactor, additionalFactor: primary.additionalFactor, critFactor, takenFactor: primary.takenFactor, armourFactor: primary.armourFactor, armourPercent: primary.armourPercent, armourPenetrationPercent: primary.armourPenetrationPercent, resistanceFactor: primary.resistanceFactor, resistancePercent: primary.resistancePercent, penetrationPercent: primary.penetrationPercent, maxFactor: primary.maxFactor, minFactor: primary.minFactor } : null,

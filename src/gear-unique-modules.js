@@ -283,8 +283,7 @@ export function grantedPreciseAuras(modifierTexts = []) {
 // support level lines like every other item grant (user decision 2026-12-16, replacing the 2026-10-27 "for now" fixed level: the TOWER rows
 // are the same node 244 grants as the gear and legendary rows, e.g. "All Passive Skill slots are supported by Lv. N Precise: Restrain"
 // record 306192224 and the Headless Crown's 567461184, with no TOWER exemption in any readable table, research/granted-support-level-
-// 2026-10-27.md §7; the Ghost Blade ES build's Auras fit under the cap and its panel's Attack Speed Bonus 226 matches only so,
-// research/tob-aura-seal-compare-2026-12-16.md). Only the skills a TOWER line triggers keep the printed level (src/item-triggered-skills.js
+// 2026-10-27.md §7; the Ghost Blade ES build's Auras fit under the cap and its panel's Attack Speed Bonus 226 matches only so). Only the skills a TOWER line triggers keep the printed level (src/item-triggered-skills.js
 // isFixedLevelTriggerLine; open question tower-granted-support-level). A hero trait's support grant (Erika's Have Fun: "The Main Skill is
 // supported by Lv. 10 Multistrike") takes the build's support level lines like a gear grant (user decision 2026-11-20: the 6 T Corrosive
 // Throw panel's Multistrike Chance 399% needs Have Fun's Multistrike at Lv26, research/build-6t-corrosive-throw-audit-2026-11-20.md G4).

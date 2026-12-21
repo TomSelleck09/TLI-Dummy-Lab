@@ -81,3 +81,15 @@ export function critChanceOverTime({ baseRating = 0, flat = 0, increased = 0, ad
 export function luckyChanceOverStates(states = [], rolls = 1) {
   return states.reduce((total, state) => { const n = Math.max(rolls, state.rolls || 1); return total + state.weight * (n > 1 ? luckyCritChance(state.plainChancePercent, n) : state.plainChancePercent); }, 0);
 }
+
+/**
+ * An attack's crit chance under the build's Lucky Critical Strike (research/lucky-crit-mechanics-2026-10-27.md, verdict A): every state
+ * converted on its own (capped at 100% first), with `rolls` crit rolls (2 with Lucky Critical Strike, src/combat-states.js lucky.critRolls),
+ * and a part-time Lucky grant (`partialShare`, lucky.critPartialShare) holding 2 rolls its share of the time. The planner's attack chance
+ * (src/planner.js attackCrit) and the hit model's chance under the skill's own supports and tag-scoped lines (src/skill-hit-model.js) read it.
+ * @param {{ weight: number, plainChancePercent: number, rolls?: number }[]} states
+ * @param {{ rolls?: number, partialShare?: number }} luck
+ */
+export function attackLuckyChance(states = [], { rolls = 1, partialShare = 0 } = {}) {
+  return (1 - partialShare) * luckyChanceOverStates(states, rolls) + partialShare * luckyChanceOverStates(states, Math.max(2, rolls));
+}

@@ -245,7 +245,7 @@ export function adjacentSlateIds(slate, placements, slates) {
  * The Brand on each Nether King cell `copier` touches, in the touched cells' order (null for a slate that does not grow). A Nether King's
  * Divinity holds one Brand slot per cell: slot k sits on the cell of growth rank k (0 the Source, then each Offspring; the log's
  * talentSlotList effectDevilBlockIdx k + 1, proven), and its Fixed nodes sit on no cell. A copy slate reads the cell it touches as the slate
- * it copies from (user decision 2026-12-16, research/tob-aura-seal-compare-2026-12-16.md D2; the server computes the copies, so this is
+ * it copies from (user decision 2026-12-16, "apply D2"; the server computes the copies, so this is
  * inferred from the panels the open question nether-king-cell-copy lists). `brandSlots` gives the slot list ("" for an empty slot), or null for a
  * slate that stores none (an older slate with one affix list): such a slate keeps the whole-slate rule.
  */

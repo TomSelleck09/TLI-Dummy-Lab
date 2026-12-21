@@ -677,7 +677,7 @@ const LINE_RULES = [
   // Eternal Sea Fog "Blur gains an additional effect: +0.3% Movement Speed for every point of Blur Rating" (game record 336558: node 629
   // adds affix 384381 [0.3] to Blur's buff 220; 384381 is node 119 from Blur Rating (attr 46, fromValue 1) into Movement Speed (attr 41)
   // mod 3, "p0 scale *", no GetFloorInt, no cap): increased Movement Speed = 0.3 × Rating × (1 + Blur Effect), linear, only while Blur is
-  // held, so at Blur's held share (2026-12-06; found unread by the Torch of Building comparison). Combat only: the town panel holds no Blur.
+  // held, so at Blur's held share (2026-12-06; found unread by a figure comparison). Combat only: the town panel holds no Blur.
   [new RegExp(`^Blur gains an additional effect: \+?${N}% Movement Speed for every point of Blur Rating$`), (m) => ({ body: `+${num(m[1])}% Movement Speed`, key: "blurRatingPoints", params: { heldShare: true } })],
   // Abyssal King Soul "+10% Movement Speed if you have caused Reaping recently" (game record 118504: trigger 1000032, your Reaps; node 306
   // mode 2, one buff refreshed, 4 s; attr 41 mod 3 = p0): increased Movement Speed held min(1, your Reaps/s × 4 s) of the time (the

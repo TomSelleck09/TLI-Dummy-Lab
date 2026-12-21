@@ -1252,6 +1252,9 @@ export function collectSkillScopedAilmentLines(main) {
     if (support.enabled === false) continue;
     for (const text of [...(support.effects || []).flatMap(split), ...split(supportProgressionSs13[support.name]?.baseEffect)]) add(text, `Support: ${support.name}`, false);
   }
+  // A hero trait's lines on this skill's own ailments (the planner puts them on the setup: Youga's Alternate Spacetime on Hound's Fangs, record
+  // 3734469, src/youga-ultimate-one.js yougaTraitAilmentLines), already in the unscoped / scoped shape.
+  for (const line of main.traitAilmentLines || []) lines.push({ ...line });
   return lines;
 }
 

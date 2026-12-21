@@ -344,7 +344,9 @@ function craftedCraft(item, label, skipped) {
     const templates = Object.keys(tiers).filter((template) => !tierId || String(tiers[template]) === tierId);
     const hit = templates.map((template) => ({ template, values: valuesFor(template, text) })).find((fit) => fit.values);
     if (!hit) { skipped.push({ part: "gear", item: `${label}: base affix ${text}`, reason: "no base affix template of its tier holds it; written with its text" }); return { text, values: [] }; }
-    return { text: hit.template, values: hit.values };
+    // A two-line base affix joined with " | ", the form Torch of Building's own codes write ("Main Skill is supported by Lv. 10 Quick
+    // Return | Main Skill is supported by Lv. 10 Critical Strike Damage Increase"); the importer reads both forms.
+    return { text: hit.template.replace(/\n/g, " | "), values: hit.values };
   });
   const prefixes = [], suffixes = [];
   let prefixAt = 0, suffixAt = 0;

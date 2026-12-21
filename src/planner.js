@@ -7,6 +7,7 @@ import { SPELL_BURST_USE_GAIN } from "./spell-burst-refill.js";
 import { demolisherChargeGains, demolisherUseGainLines } from "./demolisher-charge-gains.js";
 import { prophecyOfRevelationInLines } from "./prophecy-of-revelation.js";
 import { calculateFiresAllure } from "./fires-allure.js";
+import { scorchLabelSources } from "./scorch-label.js";
 import { requestedCombatConditions, withRemovedCombatDefaults } from "./combat-condition-mode.js";
 import { calculateBlurEffects, blurLossRemoverLines, markPerRating } from "./blur-effects.js";
 import { areaLayerRecordShare } from "./area-dot-layers.js";
@@ -64,7 +65,7 @@ import { resolveSingWithTheTide } from "./selena-tide.js";
 import { auraGainedEffects, auraCastSpeedLines, auraGainedEffectLines, auraAttackSpeedLines } from "./aura-gained-effects.js";
 import { windStalkerState, resolveWindStalker, windStalkerMoonMark } from "./erika-wind-stalker.js";
 import { terraSupportEffects, TERRA_LIFE_SECONDS } from "./terra-supports.js";
-import { YOUGA_ULTIMATE_ONE, GOVERNANCE, blockNonMainTangles, yougaTangleQuantityLines, yougaUltimateOneState, yougaPreEffects, resolveYougaUltimateOne, yougaPlainState, projectileMechanics } from "./youga-ultimate-one.js";
+import { YOUGA_ULTIMATE_ONE, GOVERNANCE, blockNonMainTangles, yougaTangleQuantityLines, yougaUltimateOneState, yougaPreEffects, resolveYougaUltimateOne, yougaPlainState, projectileMechanics, yougaTraitAilmentLines } from "./youga-ultimate-one.js";
 import { resolveHeroModules, resolveIllusionState } from "./hero-trait-modules.js";
 import { settleIllusionStream } from "./youga-spacetime.js";
 import { passiveSupportLines } from "./passive-support-lines.js";
@@ -116,7 +117,7 @@ import { luckyCritChance, mirroredShadeTerraChargeLines, crowdControlChanceRates
 import { minionFrostbiteNeeded, resolveMinionFrostbite } from "./minion-frostbite.js";
 import { buildWideAilmentBlock } from "./ailment-blocks.js";
 import { minionAilmentRatesNeeded, resolveMinionAilmentTypes } from "./minion-ailment-types.js";
-import { luckyChanceOverStates } from "./crit-time-states.js";
+import { attackLuckyChance } from "./crit-time-states.js";
 import { CHANCE_TO_DAMAGE } from "./ailment-model.js";
 import { calculateWeaponAttack, classifyWeaponAttackLine, weaponLocalLineKind, twoHandedOffHandBlock } from "./weapon-damage-model.js";
 import { calculateVendettaTriggers, hitCritChances } from "./vendetta-model.js";
@@ -2963,6 +2964,16 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // A cursed dummy's own chance to be Ignited / Traumatized / Wilted (src/curse-model.js CURSE_AILMENT_CHANCE) makes a build with the base damage and no
   // chance inflict the ailment: the skill bar's curses, then the gear-triggered ones once the first collection has read them.
   let cursedAilments = [...new Set(curseLimit.active)].map((name) => CURSE_AILMENT_CHANCE[name]?.ailment).filter(Boolean);
+  // Youga – The Ultimate One: the Clockwork Core skill's own ailment lines from its Alternate Spacetime effect (Hound's Fangs' Bite Charge Trauma,
+  // record 3734469; 15 T Hound's Fangs audit G1, 2026-12-21; src/youga-ultimate-one.js yougaTraitAilmentLines), put on its setup for
+  // collectSkillScopedAilmentLines: first from the static state (Selves held), then the line-condition state's, then the solved Selves uptime.
+  const attachTraitAilmentLines = (yougaState, options = {}) => {
+    for (const setup of setups) if (setup.traitAilmentLines) delete setup.traitAilmentLines;
+    const read = yougaState ? yougaTraitAilmentLines(yougaState, options) : null;
+    const setup = read ? setups.find((item) => item.setupKey === read.setupKey) : null;
+    if (setup) setup.traitAilmentLines = read.lines;
+  };
+  if (yougaMainKey) attachTraitAilmentLines(yougaUltimateOneState({ heroId: state.hero.selectedHeroId, modifierTexts, setups, activeNames, mainSetupKey: yougaMainKey, conditions: requestedConditions }));
   let mechanics = collectMechanics();
   { const gear = (mechanics.curses.active || []).map((curse) => CURSE_AILMENT_CHANCE[curse?.name]?.ailment).filter((key) => key && !cursedAilments.includes(key)); if (gear.length) { cursedAilments = [...new Set([...cursedAilments, ...gear])]; mechanics = collectMechanics(); } }
   // Minion-inflicted ailments (src/minion-ailment-types.js, 2026-11-03; provisional): the Minions' hits per second from the hit pass.
@@ -3065,6 +3076,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // measuring pass's presses and use shares (hitRateFacts.standStill, set only in the standing-still alternative with such a press).
   const standStillBreakState = conditions.moving === false && hitRateFacts?.standStill ? standStillBreak({ presses: breakingPresses(hitRateFacts.pressInputs?.skills || [], setups, { isMobility: (setup) => skillTagsWithSupportChanges(setup.tags || [], setup).has("Mobility") }), handShare: hitRateFacts.standStill.handShare, handBySetup: hitRateFacts.standStill.handBySetup }) : null;
   const lineConditionState = buildLineConditionState({ state, requestedConditions, conditions, lowResources, aura, block, mechanics, curseLimit, modifierTexts, equipment, activeNames, setups, resolvedMain, skillHitSources, talentSlate, pact, heroMemories, earlyBlessings, damageSources, countLevelOf: copies.countLevel, debuffHitRates, yougaMainKey, yougaBlockedTangles, talentPanels: levelSources.talents, resistances, tangles, remainingEnergy: allocation.remaining, nonExclusiveSupports, dealtBySetup, lineIntake, statPool: statOracle, statReader: statPool, speedOracle, holderSetups, mobilityPresses, soldierArenaAuraEffectPercent: auraOptions.globalAuraEffectPercent, standStillBreak: standStillBreakState });
+  if (yougaMainKey) attachTraitAilmentLines(lineConditionState.yougaUltimateOne);
   // Oracle (§3.2, §3.15): the beam channel's build-line Max Channeled Stacks (src/build-mechanics.js channel: the plain and ring-slot lines;
   // the main skill's support stacks are its own) and the Curse Effect (mod 3 on the Curse tag 5100301) against the record view.
   if (statOracle) {
@@ -4130,7 +4142,11 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // 131), and record 6775109 writes -P1 Fire Resistance per Scorch stack (GetBuffStack(131)) on enemies within 10 m: any skill of yours that
   // inflicts Ignite applies it, not Scorching Beam alone (30 T Serpent Beam audit G8, 2026-12-18; it read canIgnite, the beam's Ignite only).
   // Your follower's and Minions' Ignite stay Ignite (the label is on you). The stacks keep the existing best case (the Ignite limit).
-  const firesAllure = calculateFiresAllure({ active: coreTalents.firesAllure, limit: igniteLimit,
+  // Label 3001435 by whatever grants it (src/scorch-label.js; P1 of the Death's Touch audit, user-approved 2026-12-21): a line granting it (Mask of
+  // Infernal Iron's corroded line 775109120, the Warlord talent 63061 at its Tenacity gate) turns your Ignite into Scorch as the core does: the
+  // Ignite stays (no block), the dummy is Ignited, Scorch's −20 holds; Fire's Allure's per-stack line and its stacks stay the core's own.
+  const scorchLabel = scorchLabelSources(modifierTexts, { core: coreTalents.firesAllure, tenacityStacks: earlyBlessings.entries.find((entry) => entry.name === "Tenacity")?.stacks ?? 0 });
+  const firesAllure = calculateFiresAllure({ active: coreTalents.firesAllure, label: scorchLabel, limit: igniteLimit,
     canApply: canIgnite || ownHitIgnite,
     nearby: conditions.firesAllureNearby !== false, stacks: state.combat.firesAllureScorchStacks,
     baseResistance: state.combat.targetFireResistancePercent, fixedResistance: fixedFireResistance ?? false });
@@ -5426,13 +5442,15 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       // Alternate dual wielding (user-confirmed 2026-10-14): each hand's chance by the same rule (sourceWeapon.crit.hands).
       // Lucky per crit determination (research/lucky-crit-mechanics-2026-10-27.md, verdict A): a weapon crit with part-time terms
       // converts each time state on its own (src/crit-time-states.js), and a part-time Lucky grant holds its share of the time.
-      const attackLucky = (states) => { const rolls = lineEffects.combat?.lucky?.critRolls || 1, luckyShare = lineEffects.combat?.lucky?.critPartialShare || 0; return (1 - luckyShare) * luckyChanceOverStates(states, rolls) + luckyShare * luckyChanceOverStates(states, Math.max(2, rolls)); };
+      // `attackLuck` goes to the hit model too: its chance under the skill's own supports and tag-scoped crit lines takes the same Lucky step.
+      const attackLuck = { rolls: lineEffects.combat?.lucky?.critRolls || 1, partialShare: lineEffects.combat?.lucky?.critPartialShare || 0 };
+      const attackLucky = (states) => attackLuckyChance(states, attackLuck);
       const attackChance = (spell, weaponCrit) => attackLucky(spell.lineCrit?.sentryRating ? [{ weight: 1, plainChancePercent: Math.min(100, weaponCrit.rating * (1 + (weaponCrit.increasedRatingPercent + spell.lineCrit.sentryRating) / 100) / Math.max(1e-9, 1 + weaponCrit.increasedRatingPercent / 100) / 100) }] : weaponCrit.states || [{ weight: 1, plainChancePercent: weaponCrit.chancePercent }]);
       // "per recent non-Critical Strike" stacks (2026-10-15) count the attack's own non-crit hits (its weapon crit chance).
       const attackCrit = (castsPerSecond) => { const spellFirst = critFor(castsPerSecond); const spell = spellFirst.conditionalSources.some((item) => item.nonCrit) ? critFor(castsPerSecond, attackChance(spellFirst, sourceWeapon.crit)) : spellFirst; const spellOnly = spell.spellOnlyCriticalDamagePercent || 0; return { ...spell, criticalDamagePercent: spellOnly ? Math.max(100, spell.criticalDamagePercent - spellOnly) : spell.criticalDamagePercent, combatCriticalDamagePercent: spellOnly ? spell.combatCriticalDamagePercent - spellOnly : spell.combatCriticalDamagePercent, criticalChancePercent: attackChance(spell, sourceWeapon.crit), hands: sourceWeapon.crit.hands ? sourceWeapon.crit.hands.map((hand) => ({ ...hand, criticalChancePercent: attackChance(spell, hand) })) : null, rating: sourceWeapon.crit.rating, attackCrit: sourceWeapon.crit }; };
-      const first = calculateSkillHit({ ...common, crit: attackCrit(0) });
+      const first = calculateSkillHit({ ...common, crit: attackCrit(0), attackLuck });
       // Recent-strike stacks count crit events: every landing hit event (SS14 client R-b, 2026-11-04; was the determinations, 2026-10-27).
-      return calculateSkillHit({ ...common, crit: attackCrit(first.rate.critEventsPerSecond ?? first.rate.hitsPerSecond) });
+      return calculateSkillHit({ ...common, crit: attackCrit(first.rate.critEventsPerSecond ?? first.rate.hitsPerSecond), attackLuck });
     }
     const first = calculateSkillHit({ ...common, crit: critFor(0) });
     // True Flame Immolation's stacks consumed follow the skill's Cooldown Recovery Speed (the hit model's cooldown factor).
@@ -5496,6 +5514,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     crowdControlCount: dummyBuffs ? dummyBuffs.crowdControlCount() : (lineEffects.combat?.crowdControl || []).reduce((total, type) => total + Number(lineEffects.combat?.crowdControlShares?.[type] ?? 1), 0), traumaStacks: hitRateFacts?.trauma?.steadyActiveStacks ?? 0, numbedStacks: (dummyBuffs ? dummyBuffs.level("Numbed") : lineEffects.combat?.debuffs?.numbedStacks) || 0, curseSlots: curseLimit?.maximum ?? 1,
     frostbite: { rating: (dummyBuffs ? dummyBuffs.level("Frostbite") : lineEffects.combat?.debuffs?.frostbiteRating) || 0, effectPercent: lineEffects.combat?.debuffs?.frostbiteEffectPercent || 0, effectFactor: lineEffects.combat?.debuffs?.frostbiteEffectFactor ?? 1 } };
   const yougaUltimateOne = lineConditionState.yougaUltimateOne ? resolveYougaUltimateOne({ state: lineConditionState.yougaUltimateOne, hits: skillHits, target: yougaTarget }) : null;
+  if (yougaUltimateOne) attachTraitAilmentLines(yougaUltimateOne);
   const yougaTimedParts = [];
   if (yougaUltimateOne) {
     skillHits = skillHits.map((hit, index) => { const effects = yougaUltimateOne.effectsFor(hit); return effects ? computeSkillHit(allHitSources[index], { heroEffects: effects }) : hit; });
@@ -5506,6 +5525,21 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       const dpsAt = (at) => { const key = JSON.stringify(at); if (!cache.has(key)) cache.set(key, computeSkillHit(allHitSources[mainIndex], { heroEffects: yougaUltimateOne.effectsAt(at) }, { record: false }).combat.dps); return cache.get(key); };
       const points = yougaUltimateOne.windowStates.map(({ time, at }) => [time, dpsAt(at) / sustainedDps - 1]);
       if (points.some(([, level]) => Math.abs(level) > 1e-12)) yougaTimedParts.push({ id: `youga:${yougaUltimateOne.mainHitKey}`, type: null, reach: "hit", keys: [yougaUltimateOne.mainHitKey], percent: 100, schedule: { kind: "steps", points, sustained: 0 } });
+    }
+    // An Alternate Spacetime line that reads the dummy's Trauma stacks (Hound's Fangs, record 14849901: +40% additional Physical Damage per stack on
+    // the target) builds from the clean dummy in the 5 s / 20 s windows and the 60 s recount (a stack gained only from the dummy, the 2026-11-02
+    // rule): the hit computed again at 0 … the steady stacks, each stack one Trauma stack interval (the Trauma model's stack rate) after the
+    // first, the first at the skill's first use (one shared Trauma timer every application refreshes, so the stacks stay; 15 T Hound's Fangs
+    // audit G1, 2026-12-21). A `type: null` part on the skill's key: its parts are converted under Extreme Coldness, which a typed part misses.
+    const traumaLine = (yougaUltimateOne.alternate?.lines || []).find((line) => line.traumaPerStack > 0);
+    const traumaHeld = Number(yougaTarget.traumaStacks) || 0, traumaRate = Number(hitRateFacts?.trauma?.stackRate) || 0;
+    if (traumaLine && traumaHeld > 0 && traumaRate > 0 && sustainedDps > 0 && (yougaUltimateOne.selves?.uptime || 0) > 0) {
+      const dpsWith = (stacks) => { const resolved = resolveYougaUltimateOne({ state: lineConditionState.yougaUltimateOne, hits: skillHits, target: { ...yougaTarget, traumaStacks: stacks } }); return computeSkillHit(allHitSources[mainIndex], { heroEffects: resolved.effectsFor(skillHits[mainIndex]) }, { record: false }).combat.dps; };
+      const first = Math.max(0, Number(skillHits[mainIndex].rate?.firstUseSeconds) || 0);
+      const points = [[0, dpsWith(0) / sustainedDps - 1]];
+      for (let k = 1; k < traumaHeld - 1e-9; k++) points.push([first + (k - 1) / traumaRate, dpsWith(k) / sustainedDps - 1]);
+      points.push([first + (Math.ceil(traumaHeld - 1e-9) - 1) / traumaRate, 0]);
+      yougaTimedParts.push({ id: `youga:traumaStacks:${yougaUltimateOne.mainHitKey}`, type: null, reach: "hit", keys: [yougaUltimateOne.mainHitKey], percent: 100, schedule: { kind: "steps", points, sustained: 0 } });
     }
     // The badges and the line-effect entries read the settled state (src/hero-trait-modules.js).
     lineConditionState.yougaUltimateOne = yougaPlainState(yougaUltimateOne);
@@ -6248,7 +6282,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // "+X% Fire Penetration against Ignited enemies" on the hits (src/build-mechanics.js addIgnitedBeamHitPenetration; records 101010706 / 391400:
   // the target Ignited) holds only once the beam's Ignite has landed: the clean dummy's opening resistance leaves it out (reach census gap 1).
   const ignitedHitPenetrationPercent = canIgnite ? (mechanics.penetration?.sources || []).filter((line) => line.condition === "target Ignited").reduce((sum, line) => sum + (Number(line.value) || 0), 0) : 0;
-  const beamScorch = (canIgnite && firesAllure.active && firesAllure.resistanceReductionPercent > 0) || ignitedHitChange ? {
+  const beamScorch = (canIgnite && (firesAllure.active || firesAllure.scorch?.fromLines) && firesAllure.resistanceReductionPercent > 0) || ignitedHitChange ? {
     active: true,
     baseResistancePercent: state.combat.targetFireResistancePercent - (hitPenetrationPercent - ignitedHitPenetrationPercent),
     activeResistancePercent: ignitedResistance.hitPercent - hitPenetrationPercent,

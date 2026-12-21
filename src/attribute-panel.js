@@ -166,8 +166,14 @@ export function panelInputs(planner) {
   set("L3000108", flagLine(planner, /^Unlucky Critical Strike$/i) ? 1 : 0, 'planner lines: "Unlucky Critical Strike"');
   set("L3001120", flagLine(planner, /always (?:deals? )?Critical Strikes?|Critical Strike Chance is 100%/i) ? 1 : 0, "planner lines: always Critical Strike");
   set("L3001430", 0, "planner lines: no 'ailment chance is 100%' line");
-  set("L3000116", 0, "no planner line identified (20600: replaces the weapon's local crit rating with F2006770)");
-  assumptions.push("Flags with no matching planner line are 0 (L3000116 included: its meaning is inferred from row 20600 only).");
+  // Death's Touch's "The Critical Strike Rating is fixed at N for the Weapon" (record 437971104: node 107 label 3000116, node 108 field
+  // 2006770 = N on the holder): row 20600 then reads F2006770 in place of weapon:4802,0. The weapon input below is already the fixed value
+  // (src/weapon-damage-model.js fixWeapon), so either branch of the row gives the same figure.
+  const fixedCritLine = (planner?.modifierTexts || []).find((line) => !line.lineEffect?.conditional && /^The Critical Strike Rating is fixed at (\d+(?:\.\d+)?) for the Weapon$/i.test(String(line.text || "").trim()));
+  const fixedCrit = fixedCritLine ? Math.min(...(planner.modifierTexts || []).map((line) => String(line.text || "").trim().match(/^The Critical Strike Rating is fixed at (\d+(?:\.\d+)?) for the Weapon$/i)).filter(Boolean).map((match) => Number(match[1]))) : null;
+  set("L3000116", fixedCrit != null ? 1 : 0, fixedCrit != null ? `planner line "${fixedCritLine.text}" (${fixedCritLine.source}): record 437971104, label 3000116` : 'planner lines: no "The Critical Strike Rating is fixed at N for the Weapon"');
+  set("F2006770", fixedCrit ?? 0, fixedCrit != null ? "the fixed weapon crit rating (record 437971104, field 2006770; the lowest when several)" : "no fixed weapon crit rating");
+  assumptions.push("Flags with no matching planner line are 0.");
   // Lucky / Unlucky damage rolls (rows 82000-82009 read L3000090 … L3000113): no planner line sets them.
   for (const id of [3000090, 3000102, 3000103, 3000104, 3000105, 3000106, 3000109, 3000110, 3000111, 3000112, 3000113]) set(`L${id}`, 0, "no Lucky / Unlucky damage line modeled");
 
@@ -189,11 +195,15 @@ export function panelInputs(planner) {
   if (crit) {
     if (context.attack && crit.attackCrit) {
       const tag = `#${TAGS.ATTACK}`;
-      set(`A4802B${tag}`, crit.attackCrit.flatRating ?? 0, `${context.critPath}.attackCrit.flatRating`);
+      // The panel skill's own supports and tag-scoped rating lines (crit.supportRating: Honed Edge, a granted Attack Focus) are in its
+      // crit rows: the 10 T Hammer of Ash capture's "Attack Critical Strike Rating Bonus" 1014 holds Attack Focus's 21% (observed;
+      // research/death-touch-crit-2026-12-21.md §1.4, §1.7 P3; other supports by analogy, inferred). So the inputs take them beside attackCrit.
+      const own = crit.supportRating || null;
+      set(`A4802B${tag}`, (crit.attackCrit.flatRating ?? 0) + (own?.flatRating ?? 0), own ? `${context.critPath}.attackCrit.flatRating + supportRating.flatRating` : `${context.critPath}.attackCrit.flatRating`);
       set(`weapon:4802,0${tag}`, crit.attackCrit.weaponRating ?? 0, `${context.critPath}.attackCrit.weaponRating (the main hand's local rating)`);
       set(`weapon:4802,1${tag}`, crit.attackCrit.weaponRating ?? 0, `${context.critPath}.attackCrit.weaponRating (the planner keeps one weapon rating)`);
-      set(`A4802X${tag}`, 1 + (crit.attackCrit.increasedRatingPercent ?? 0) / 100, `${context.critPath}.attackCrit.increasedRatingPercent`);
-      set(`A4802E${tag}`, 1, "the planner has no additional crit rating layer");
+      set(`A4802X${tag}`, 1 + ((crit.attackCrit.increasedRatingPercent ?? 0) + (own?.increasedRatingPercent ?? 0)) / 100, own ? `${context.critPath}.attackCrit.increasedRatingPercent + supportRating.increasedRatingPercent` : `${context.critPath}.attackCrit.increasedRatingPercent`);
+      set(`A4802E${tag}`, own?.additionalFactor ?? 1, own ? `${context.critPath}.supportRating.additionalFactor (the supports' additional rating)` : "the planner has no additional crit rating layer outside the skill's supports");
       set(`A4803${tag}`, attributeDefault(4803) + sum((crit.increasedCriticalDamageSources || []).filter((item) => !item.spellOnly).map((item) => item.value)), `config_attributes 4803 default ${attributeDefault(4803)} + Σ ${context.critPath}.increasedCriticalDamageSources (non-Spell)`);
     } else {
       const tag = `#${TAGS.SPELL}`;
@@ -420,14 +430,23 @@ export function plannerPanelValue(planner, id, context = mainSkillContext(planne
   // attack chance takes it (a Lucky build's 46.63% weapon chance is the panel's 71.51%; 2026-12-16, the Ghost Blade fixture).
   const attackLucky = (percent) => (crit?.luckyCrit && percent < 100 ? luckyCritChance(percent, 2) : percent);
   const attackLuckyPath = crit?.luckyCrit ? ", with the Lucky step (crit.luckyCrit)" : "";
+  const attackOwn = context.attack && crit?.attackCrit && crit.supportRating ? crit.supportRating : null;
+  const attackChance = attackOwn ? attackOwn.chancePercent : crit?.attackCrit?.chancePercent;
+  const attackChancePath = attackOwn ? `${context.critPath}.supportRating.chancePercent` : `${context.critPath}.attackCrit.chancePercent`;
   switch (id) {
+    // An attack's rows read the rating and chance the hit uses: with the skill's own supports and tag-scoped lines (crit.supportRating)
+    // when it has any, else the weapon model's (attackCrit).
     case 21300: case 20600: if (negativeRating) return val(negativeRating.raw, negativeRating.path);
+      if (context.attack && attackOwn) return val(attackOwn.rating, `${context.critPath}.supportRating.rating`);
       return context.attack && crit?.attackCrit ? val(crit.attackCrit.rating, `${context.critPath}.attackCrit.rating`) : val(crit?.rating, `${context.critPath}.rating`);
-    case 21301: case 20602: return context.attack && crit?.attackCrit ? val(crit.attackCrit.increasedRatingPercent, `${context.critPath}.attackCrit.increasedRatingPercent`) : val(crit?.increasedRatingPercent, `${context.critPath}.increasedRatingPercent`);
+    case 21301: case 20602: if (context.attack && crit?.attackCrit && attackOwn) return val((crit.attackCrit.increasedRatingPercent ?? 0) + (attackOwn.increasedRatingPercent ?? 0), `${context.critPath}.attackCrit.increasedRatingPercent + supportRating.increasedRatingPercent`);
+      return context.attack && crit?.attackCrit ? val(crit.attackCrit.increasedRatingPercent, `${context.critPath}.attackCrit.increasedRatingPercent`) : val(crit?.increasedRatingPercent, `${context.critPath}.increasedRatingPercent`);
     case 21210: case 20502: if (negativeRating) return val(negativeRating.raw / 100, `${negativeRating.path} ÷ 100`);
-      return context.attack && crit?.attackCrit ? val(attackLucky(crit.attackCrit.chancePercent), `${context.critPath}.attackCrit.chancePercent${attackLuckyPath}`) : val(crit?.criticalChancePercent, `${context.critPath}.criticalChancePercent`);
+      // Before the cap: the supports' rating ÷ 100 uncapped (supportRating.chancePercent is capped at 100).
+      if (context.attack && attackOwn) return val(attackLucky(attackOwn.rating / 100), `${context.critPath}.supportRating.rating ÷ 100${attackLuckyPath}`);
+      return context.attack && crit?.attackCrit ? val(attackLucky(attackChance), `${attackChancePath}${attackLuckyPath}`) : val(crit?.criticalChancePercent, `${context.critPath}.criticalChancePercent`);
     case 21212: case 20506: if (negativeRating) return val(negativeRating.raw / 100, `${negativeRating.path} ÷ 100`);
-      return context.attack && crit?.attackCrit ? val(Math.min(100, attackLucky(crit.attackCrit.chancePercent)), `min(100, ${context.critPath}.attackCrit.chancePercent${attackLuckyPath})`) : val(Math.min(100, crit?.criticalChancePercent), `min(100, ${context.critPath}.criticalChancePercent)`);
+      return context.attack && crit?.attackCrit ? val(Math.min(100, attackLucky(attackChance)), `min(100, ${attackChancePath}${attackLuckyPath})`) : val(Math.min(100, crit?.criticalChancePercent), `min(100, ${context.critPath}.criticalChancePercent)`);
     case 21400: case 20700: return val(crit?.townDamagePercent ?? crit?.criticalDamagePercent, `${context.critPath}.criticalDamagePercent`);
     case 21000: return context.beam ? val(planner.beamCastRate?.castsPerSecond, "beamCastRate.castsPerSecond") : val(rate?.usesPerSecond, `skillHits[${hit?.name}].rate.usesPerSecond`);
     case 21001: return context.beam ? val(planner.beamCastRate?.increasedPercent, "beamCastRate.increasedPercent") : val(sum((rate?.castSpeedSources || []).filter((line) => !line.additional).map((line) => line.value)), "Σ rate.castSpeedSources (increased)");

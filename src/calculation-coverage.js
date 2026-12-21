@@ -16,7 +16,7 @@ import { allHeroTraitsSs13 } from "./data/heroes/all-hero-traits-ss13.generated.
 import { baseTraitDescriptionForLevel, endsArtificialMoonSection } from "./hero-memory-rules.js";
 import { artificialMoonGate } from "./hero-memory-rules.js";
 import { heroTraitSlotLevel } from "./character-stats.js";
-import { armorLineStatus, rotatingGrantCoverage, heldStatLineStatus, refineCoverage, engineLineStatus, neutralStatuses, routeStatus, coverageContext, combineStatuses, inForceStatus, dazeStatus, heroModuleLineStatus, skillLevelLineStatus, intelligenceLineStatus, mainStatLineStatus, nameReadCoreStatus, weaponSpeedOnlyBombs, isSupportGrantLine, supportGrantNeutralReason, CURSE_LIMIT_LINE, CURSE_LIMIT_LINE_REASON } from "./line-coverage.js";
+import { armorLineStatus, blurLineStatus, rotatingGrantCoverage, heldStatLineStatus, refineCoverage, engineLineStatus, neutralStatuses, routeStatus, coverageContext, combineStatuses, inForceStatus, dazeStatus, heroModuleLineStatus, skillLevelLineStatus, intelligenceLineStatus, mainStatLineStatus, nameReadCoreStatus, weaponSpeedOnlyBombs, isSupportGrantLine, supportGrantNeutralReason, CURSE_LIMIT_LINE, CURSE_LIMIT_LINE_REASON } from "./line-coverage.js";
 import { isNameReadCoreClause, nameReadCoreGrant, slateCoreName, talentGrantLines } from "./granted-core-lines.js";
 import { matchTalentTextClause, talentKeyRoute } from "./talent-text-effects.js";
 import { prismMutationDownside, signedPrismEffect } from "./prism-crafting.js";
@@ -138,7 +138,7 @@ function combineClauseStatuses(statuses) {
 function baseTalentLineCoverage(text, active) {
   if (!active) return "Not allocated";
   const clauses = normalizePercentageText(text).split("|").map((line) => line.trim()).filter(Boolean);
-  return combineClauseStatuses(clauses.map((clause) => parsedClauseStatus(clause, "talent") ?? (parseBlockModifier(clause) ? "In calc" : null)));
+  return combineClauseStatuses(clauses.map((clause) => blurLineStatus(clause) ?? parsedClauseStatus(clause, "talent") ?? (parseBlockModifier(clause) ? "In calc" : null)));
 }
 
 export function talentEffectCoverage(key, value, rank) {
@@ -161,6 +161,8 @@ function baseSlateLineCoverage(text, active) {
   const clauses = text.split(/\s+\|\s+|\s+·\s+/);
   const statuses = clauses.map((clause) => {
     const separator = clause.lastIndexOf(": ");
+    const blurStatus = blurLineStatus(separator < 0 ? clause : clause.slice(separator + 2));
+    if (blurStatus) return blurStatus;
     const status = parsedClauseStatus(separator < 0 ? clause : clause.slice(separator + 2), "slate");
     // Slate-only keys (Dexterity, Attack Speed, Skill Cost, Max Blessing Stacks) keep the old reading: In calc. An untagged Attack / Cast
     // Speed line is your own (record 512314: no Minion tag), so on a build with no modeled hit of yours it is refined like the same line on a

@@ -27,6 +27,7 @@ import { classifyDoubleDamageLine } from "./double-damage.js";
 import { classifyCritOnlyLine, classifyTypedCritOnlyLine } from "./crit-only-lines.js";
 import { parseBlurSource } from "./blur-sources.js";
 import { blockedAilmentsOf } from "./ailment-blocks.js";
+import { isScorchLabelLine } from "./scorch-label.js";
 import { classifyTaggedCritLine } from "./scorching-beam-critical.js";
 import { classifyMinionLine, nourishmentLineKind } from "./minion-damage-model.js";
 import { classifySkillCoverage, idleBuffReason } from "./skill-coverage.js";
@@ -573,6 +574,15 @@ const DEFENCE_READERS = {
   maxEnergyShield: (planner) => (planner?.skillHits || []).some((hit) => hit.modeled && hit.itemMainSkill?.kind === "barrierBurst")
     || (planner?.lineEffects?.lines || []).some((line) => line.active && line.condition === "percentOfPool" && line.params?.pool === "maxEnergyShield")
 };
+// An Aura whose own buff is defence only (Precise: Energy Fortress's Energy Shield, Precise: Steadfast's Armor, an Evasion Aura): whether a damage
+// reader takes any of it (DEFENCE_READERS). null when the buff carries a stat that is not one of these defences (a damage Aura: the reading stands).
+// 15 T Hound's Fangs audit B5 (2026-12-21): the Aura Effect support clauses on such an Aura read Counted in stats where nothing reads it.
+const AURA_DEFENCE_STATS = Object.freeze({ maxEnergyShield: "maxEnergyShield", additionalMaxEnergyShieldPercent: "maxEnergyShield", maxEnergyShieldPercent: "maxEnergyShield", armor: "armor", additionalArmorPercent: "armor", armorPercent: "armor", evasion: "evasion", additionalEvasionPercent: "evasion", evasionPercent: "evasion" });
+export function defensiveAuraRead(entry, planner = context) {
+  const keys = Object.keys(entry?.effectiveEffects || {}).filter((key) => Number(entry.effectiveEffects[key]));
+  if (!keys.length || !keys.every((key) => AURA_DEFENCE_STATS[key])) return null;
+  return [...new Set(keys.map((key) => AURA_DEFENCE_STATS[key]))].some((stat) => DEFENCE_READERS[stat](planner));
+}
 // A plain Max Energy Shield line ("+N / +X% (additional) Max Energy Shield", "+N / +X% gear Energy Shield", "+X% Max Life and Max Energy Shield"):
 // In calc where a reader turns the Energy Shield into damage, else null (the stat sheet's Counted in stats). Ghost Blade ES audit G1, 2026-12-16.
 export const energyShieldLineStatus = (text, planner = context) => {
@@ -609,6 +619,17 @@ export const armorSourceLineStatus = (text, planner = context) => {
   return (planner?.lineEffects?.state?.combatArmor?.sources || []).some((item) => stacks.test(item.text)) ? "In calc" : "Inactive";
 };
 
+// Label 3001435 lines (src/scorch-label.js): see clauseStatus.
+export function scorchLabelLineStatus(text, planner = context) {
+  const clean = normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim();
+  if (!planner?.activation || !isScorchLabelLine(clean)) return null;
+  const own = (planner.firesAllure?.scorch?.sources || []).find((item) => !item.core && item.text === clean);
+  if (own) return own.held && planner.firesAllure.scorch.canApply ? "In calc" : "Inactive";
+  const engines = plannerEngines(planner);
+  const igniteBase = Boolean(engines?.baseIgnite) || (planner.igniteAppliers || []).some((applier) => Number(applier.baseExtra?.max ?? applier.baseExtra) > 0);
+  return engines?.igniteChance && igniteBase ? "In calc" : "Inactive";
+}
+
 /**
  * A plain stat line with a reader on some builds only (badge movement probe 2026-11-01: each moved Erika under a neutral badge): Movement
  * Speed (the Mobility attacks' 75% share, Wind Stalker's Interest and Cat Dive, Feline Figure), Armor and Defense (the build's per-Armor and
@@ -627,6 +648,54 @@ export function maxManaReaderInBuild(planner = context) {
 function heldMovementSpeedRead(text, planner, lineEffect = lineEffectFor(planner, text)) {
   return Boolean(lineEffect?.active) && lineEffect.status !== "Inactive" && Boolean(lineEffect.bodies?.length) && lineEffect.bodies.every((body) => /^[+-][\d.]+% Movement Speed$/i.test(normalizePercentageText(String(body.body || "")).trim()) && heldStatLineStatus(body.body, planner) === "In calc");
 }
+// A Block Chance or Block Ratio line the block model applies (src/block-model.js, its `sources`; 15 T Hound's Fangs audit B1–B3, 2026-12-21): a
+// Block Chance part is In calc where a line in force reads the block (Wield My Sword's "+1% additional damage … for every +4% Attack or Spell Block
+// Chance", record 720877696, and the other perBlockChance / blockChanceAbove lines, each on the kinds it reads: they read the uncapped chance, so
+// any copy moves them), a Block Ratio part where a Block Ratio reader is (Rosa's No Guard under Desperation); else Counted in stats. A line with
+// both parts (Dual Kismet: Iron Wall's "-30% Attack Block Chance and +30% Block Ratio while Dual Wielding") reads In calc when either part is read.
+// null when the block model does not apply the text (not a block line, or a condition it does not hold).
+export function blockLineStatus(text, planner = context) {
+  const sources = planner?.block?.sources;
+  if (!Array.isArray(sources) || !planner?.lineEffects) return null;
+  const clean = normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim().toLowerCase();
+  const stats = new Set(sources.filter((item) => normalizePercentageText(String(item.text || "")).replace(/\s+/g, " ").trim().toLowerCase() === clean).map((item) => item.stat));
+  if (!stats.size) return null;
+  const readers = (planner.lineEffects.lines || []).filter((line) => line.active && ["In calc", "Provisional"].includes(line.status) && ["perBlockChance", "blockChanceAbove", "blockedRecently"].includes(line.condition));
+  // Vigilant Guard's Vigilance (src/support-chunk8.js, condition "vigilance") reads the uncapped Attack + Spell Block Chance, and a "… if you have
+  // Blocked recently" line in force needs a Block chance (its best case holds on any): both are readers of every Block Chance copy, as the
+  // co-holders of one state each read In calc.
+  const vigilance = Object.values(planner.supportEffects || {}).some((effects) => (effects?.clauses || []).some((clause) => clause.condition === "vigilance" && clause.active));
+  const reads = (kind) => vigilance || readers.some((line) => line.condition === "blockChanceAbove" ? line.params?.kind === kind : line.condition === "perBlockChance" && line.params?.kind === "attack" ? kind === "attack" : true);
+  const chance = (stats.has("attackChance") && reads("attack")) || (stats.has("spellChance") && reads("spell")) || (stats.has("bothChance") && (reads("attack") || reads("spell")));
+  const ratio = [...stats].some((stat) => /^ratio/i.test(stat)) && Boolean(planner.lineEffects.state?.rosa?.chariot?.noGuard?.active);
+  return chance || ratio ? "In calc" : "Counted in stats";
+}
+
+// Blur Effect and Blur gain lines (15 T Hound's Fangs audit B4, 2026-12-21): No DPS effect where nothing on the build reads Blur, so neither its
+// effect nor its uptime moves a figure (no "while Blur is active" / "after Blur ends" / per-Blur-Rating damage line, Stealth Stab, Stab In The Back,
+// Daze or a Blur crowd control effect, and no Movement Speed reader for Blur's Movement Speed; Blur's own avoidance is defence). null otherwise
+// (the line's own reading stands), and null for a text that is neither.
+const BLUR_LINE = /^(?:\+?[\d.]+% Blur Effect|\+?[\d.]+% chance to (?:gain|regain) Blur\b.*|Gains Blur\b.*)$/i;
+export function blurLineStatus(text, planner = context) {
+  const clean = normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim();
+  const blur = planner?.blurEffects;
+  if (!BLUR_LINE.test(clean) || !blur || !planner?.activation || /\bdefeat/i.test(clean)) return null;
+  // A Blur gain this build cannot trigger keeps its Inactive / Not on dummy (refineCoverage's blur-source reading; "Not independently modeled"
+  // does not enter this rule there).
+  const own = refineCoverage("Not independently modeled", clean, planner);
+  if (own === "Inactive" || own === "Not on dummy") return own;
+  const lineReads = (planner.lineEffects?.lines || []).some((line) => line.active && ["In calc", "Provisional"].includes(line.status) && /blur/i.test(String(line.condition || "")));
+  const movementReads = (blur.movementSources || []).length > 0 && heldStatLineStatus("+1% Movement Speed", planner) === "In calc";
+  // Any other line of the build that names Blur reads it (a name-read core such as Subtle Impact's "+30% additional Damage Over Time while Blur is
+  // active", a "Blur gains an additional effect" line, a support clause per Blur Rating), unless its body is defence only (Evasion, Armor, Defense,
+  // Energy Shield) or Movement Speed with no Movement Speed reader. Conservative: an unknown reader keeps the line's own reading.
+  const defenceOnly = /^(?:\[[^\]]+\]\s*)?[+-]?[\d.]+%? (?:additional )?(?:Evasion|Armor|Defense|Max Energy Shield|Energy Shield)\b/i;
+  const otherLine = (raw) => String(raw ?? "").split(/\r?\n/).map((part) => normalizePercentageText(part).replace(/\s+/g, " ").trim()).some((part) => /Blur/i.test(part) && !BLUR_LINE.test(part) && !defenceOnly.test(part) && (!/Movement Speed/i.test(part) || heldStatLineStatus("+1% Movement Speed", planner) === "In calc"));
+  const textReads = (planner.modifierTexts || []).some((line) => otherLine(line.text)) || Object.values(planner.supportEffects || {}).some((effects) => (effects?.clauses || []).some((clause) => clause.active !== false && otherLine(clause.text)));
+  const reads = (blur.damageSources || []).length > 0 || blur.afterEnd || blur.afterEndHeld || blur.stealth || blur.stealthTaken || Number(blur.crowdControlEffectPercent) > 0 || lineReads || movementReads || textReads;
+  return reads ? null : "No DPS effect";
+}
+
 export function heldStatLineStatus(text, planner = context) {
   const clean = normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim();
   // A Focus skill that gains Focus Pts per metre moved (Thunder Focus, Precise: Thunder Focus: `profile.focus.pointsPerMeter`) reads the player's
@@ -653,6 +722,8 @@ export function heldStatLineStatus(text, planner = context) {
   if (energyShield) return energyShield;
   const itemDefence = itemDefenceLineStatus(clean, planner);
   if (itemDefence) return itemDefence;
+  const block = blockLineStatus(clean, planner);
+  if (block) return block;
   // "Your Evasion and Max Energy Shield are fixed at 0" (record 113804): In calc where a line of the build reads Evasion (the fix is what
   // leaves it at 0) or a modeled Barrier Burst the Energy Shield, else Counted in stats.
   if (/^Your Evasion and Max Energy Shield are fixed at [\d.]+$/i.test(clean)) return (planner?.lineEffects?.lines || []).some((line) => ["perEvasion", "evadedRecently"].includes(line.condition)) || DEFENCE_READERS.maxEnergyShield(planner) ? "In calc" : "Counted in stats";
@@ -1024,6 +1095,12 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
     }) || (planner.theoretical?.totals?.baseIgniteDamage?.max > 0 && (planner.mainSkill?.tags || []).some((item) => String(item).toLowerCase() === tag));
     return inflicts ? "In calc" : "Inactive";
   }
+  // Label 3001435 lines ("The Ignite inflicted is replaced with Scorch", "Inflicts Scorch instead of Ignite", the Tenacity-gated Warlord talent; src/scorch-label.js,
+  // P1 of the Death's Touch audit, 2026-12-21): Scorch is a special Ignite status, so your Ignite stays and Scorch's −20 on four resistances holds. In calc
+  // where the line is held and an Ignite of yours lands (src/fires-allure.js `scorch.fromLines`), Inactive where it is not held (the Tenacity gate) or
+  // the build inflicts no Ignite. A line not on the build (a probe) reads In calc where the build inflicts Ignite.
+  const scorchLabel = scorchLabelLineStatus(text, planner);
+  if (scorchLabel) return scorchLabel;
   // Build-wide "Cannot inflict X" (src/ailment-blocks.js; before the mechanics notes, which recognize it whatever it removes): In calc where the build inflicts X (it removes it), No DPS effect
   // where it does not (nothing to remove). A carried line is judged against the planner's state before the block.
   const blocked = blockedAilmentsOf(text);
@@ -2300,6 +2377,8 @@ export function refineCoverage(status, text, planner = context, baseForClause = 
   // calc, ×1 on leave-one-out): no modeled attack-speed use, Sentry, Spell Burst Attack Speed share, Vendetta or Rehan; it does not reach
   // Minions. Counted in stats.
   if (status === "In calc" && /^\+?[\d.]+% Attack Speed$/i.test(String(text || "").trim()) && planner?.activation && !plainAttackSpeedReader(planner)) return "Counted in stats";
+  if (["Counted in stats", "No DPS effect", "Not modeled", "Partly modeled"].includes(status)) { const block = blockLineStatus(text, planner); if (block) return block; }
+  if (["In calc", "Counted in stats", "No DPS effect", "Not modeled", "Partly modeled"].includes(status)) { const blur = blurLineStatus(text, planner); if (blur) return blur; }
   if (settled.includes(status)) return status;
   // A skill a line casts on your Reaps (src/reap-triggered-casts.js; the Contamination Brand's Scorching Pulse, record 96616504): the planner's entry
   // decides (Provisional where its cast Reaps a DoT of yours, Inactive with no Reap or DoT of yours, Not modeled where the cast is not read).

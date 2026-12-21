@@ -9,7 +9,7 @@ import { refdataSkillCatalogSs13, refdataSupportCatalogSs13 } from "./data/catal
 import { installedSupportRejected, supportRuleText } from "./support-compatibility.js";
 import { turnPlanner, turnText } from "./rotating-supports.js";
 import { isMinionOwnedSkill, minionOwnedSkill } from "./minion-skill-owners.js";
-import { engineLineStatus, plannerEngines, refineCoverage } from "./line-coverage.js";
+import { defensiveAuraRead, engineLineStatus, plannerEngines, refineCoverage } from "./line-coverage.js";
 import { CURSE_SECONDS } from "./press-schedule.js";
 
 // Coverage badges for skills, auras, curses and supports, derived from the
@@ -563,6 +563,7 @@ function classifySupport(planner, supportName, skillName, setup) {
     const source = entry?.supportEffectSources?.find((item) => item.source === supportName);
     if (source) {
       const parts = [source.increasedPercent ? `${signed(source.increasedPercent)}% Aura Effect` : "", source.additionalPercent - (source.receivedPercent || 0) ? `${signed(source.additionalPercent - (source.receivedPercent || 0))}% additional Aura Effect` : "", source.receivedPercent ? `${signed(source.receivedPercent)}% additional Aura Effect received (yours only: your Minions take the Aura's full effect)` : ""].filter(Boolean);
+      if (defensiveAuraRead(entry, planner) === false) return result("Counted in stats", `${parts.join(", ") || "Aura Effect"} on ${skillName}: its buff is defence only and no line of the build turns it into damage`);
       return result("In calc", `${parts.join(", ") || "Aura Effect"} on ${skillName}`);
     }
     if ((entry?.unsupportedSupportEffects || []).some((item) => (item?.source ?? item?.name ?? item) === supportName)) return result("Not modeled", `its Aura Effect on ${skillName} is not applied`);
@@ -682,6 +683,7 @@ function auraClauseStatus(planner, setup, supportName, clause) {
     const source = entry.supportEffectSources?.find((item) => item.source === supportName);
     if (source) {
       const parts = [source.increasedPercent ? `${signed(source.increasedPercent)}% Aura Effect` : "", source.additionalPercent - (source.receivedPercent || 0) ? `${signed(source.additionalPercent - (source.receivedPercent || 0))}% additional Aura Effect` : "", source.receivedPercent ? `${signed(source.receivedPercent)}% additional Aura Effect received (yours only: your Minions take the Aura's full effect)` : ""].filter(Boolean);
+      if (defensiveAuraRead(entry, planner) === false) return result("Counted in stats", `${parts.join(", ")} on ${setup.name}: its buff is defence only (${Object.keys(entry.effectiveEffects).join(", ")}) and no line of the build turns it into damage`);
       return result("In calc", `${parts.join(", ")} on ${setup.name} (its effects scale with Aura Effect)`);
     }
     if ((entry.unsupportedSupportEffects || []).some((item) => (item?.source ?? item) === supportName)) return result("Not modeled", `its Aura Effect on ${setup.name} is not applied`);
@@ -1054,10 +1056,36 @@ function yougaRecallClauseStatus(planner, setup, clause, keep) {
   // non-Boss enemies will be Frost-Sealed" (manual 1002020622), and the dummy is a Boss. Its secondary Icy Blades' Recall rule goes with it.
   if (/Frost-Sealed (?:enemies|Elites)|^Secondary Icy Blades cannot return or be Recalled$/i.test(text)) return result("Not on dummy", "the nova needs a Frost-Sealed enemy (Split 505568: buff 115); only Frozen non-Boss enemies are Frost-Sealed (manual 1002020622) and the dummy is a Boss");
   const y = planner?.yougaUltimateOne;
-  // B6: Stasis Vault's own Cooldown Recovery Speed clauses set its cooldown (src/youga-ultimate-one.js); a Vault held permanently (I Come to
-  // Claim My Due's extension) takes nothing from them.
-  if (setup?.name === "Stasis Vault" && /Cooldown Recovery Speed/i.test(text) && y?.vault) {
-    return y.vault.permanent || y.vault.uptime >= 1 ? result("No DPS effect", `Stasis Vault's cooldown (${round(y.vault.cooldown ?? y.vault.baseCooldown)} s) is read, but the Vault is up permanently, so it changes nothing`) : result("In calc", `Stasis Vault's cooldown, and so its uptime (${round(y.vault.uptime * 100)}%; src/youga-ultimate-one.js)`);
+  // B6 / B7 (and the 15 T Hound's Fangs audit's B6 / B7, 2026-12-21): Stasis Vault's and Selves of All Realms' own Duration and Cooldown Recovery
+  // Speed clauses set the trait skill's duration and cooldown, so its uptime (src/youga-ultimate-one.js). A clause whose skill stays up 100% without
+  // it (the uptime with the clause's own value taken out, the rest as solved) moves nothing: No DPS effect. Selves' own Cooldown Recovery Speed also
+  // feeds I Am the Measure of All Time's effect, so with that line it keeps its reading. A Vault held permanently (I Come to Claim My Due's
+  // extension) takes nothing from either.
+  const traitTiming = { "Stasis Vault": "vault", "Selves of All Realms": "selves" }[setup?.name];
+  const timingKind = /Cooldown Recovery Speed/i.test(text) ? "cooldown" : /\bDuration\b/i.test(text) ? "duration" : null;
+  const solved = traitTiming ? y?.[traitTiming] : null;
+  if (solved && timingKind && ["In calc", "Provisional", "Not modeled", "No DPS effect"].includes(keep.status) && !(traitTiming === "selves" && timingKind === "cooldown" && y.measure?.effect)) {
+    const timing = y.traitSkills?.[traitTiming]?.timing || {};
+    const value = Number(clause.appliedValue ?? clause.value) || 0;
+    const additional = /additional/i.test(text);
+    const permanent = traitTiming === "vault" && solved.permanent;
+    let uptimeWithout = solved.uptime;
+    if (!permanent && value) {
+      if (timingKind === "duration") {
+        const effectiveness = traitTiming === "selves" ? (y.measure?.durationEffectiveness ?? 1) : 1;
+        const pool = (y.skillEffectDurationPercent || 0) + (timing.duration || []).reduce((sum, line) => sum + (Number(line.value) || 0), 0);
+        const ratio = additional ? 1 / (1 + value / 100) : Math.max(0, 1 + effectiveness * (pool - value) / 100) / Math.max(1e-9, 1 + effectiveness * pool / 100);
+        uptimeWithout = solved.cooldown > 0 ? Math.min(1, solved.duration * ratio / solved.cooldown) : 1;
+      } else if (traitTiming === "selves" && y.measure?.extend) uptimeWithout = solved.uptime; // its cooldown grows with Cooldown Recovery Speed: taking one out only shortens it
+      else {
+        const pool = (y.cooldownRecovery?.increasedPercent || 0) + (timing.cooldown || []).reduce((sum, line) => sum + (Number(line.value) || 0), 0);
+        const ratio = additional ? 1 + value / 100 : Math.max(1e-4, 1 + pool / 100) / Math.max(1e-4, 1 + (pool - value) / 100);
+        uptimeWithout = solved.cooldown > 0 ? Math.min(1, solved.duration / (solved.cooldown * ratio)) : 1;
+      }
+    }
+    const name = setup.name;
+    if (permanent || (solved.uptime >= 1 - 1e-9 && uptimeWithout >= 1 - 1e-9)) return result("No DPS effect", permanent ? `${name}'s ${timingKind} is read, but the Vault is up permanently, so it changes nothing` : `${name}'s ${timingKind} is read (lasts ${round(solved.duration)} s, cooldown ${round(solved.cooldown)} s), but ${name} is up 100% with or without this clause, so it changes nothing`);
+    return result(keep.status === "Provisional" ? "Provisional" : "In calc", `${name}'s ${timingKind}, and so its uptime (${round(solved.uptime * 100)}%; ${round(uptimeWithout * 100)}% without this clause; src/youga-ultimate-one.js)`);
   }
   // B4: Frost Barb's conditional Penetration feeds no reader on one dummy but I Will Hunt You Down's per-Penetration Recalled bonus, which it
   // cannot raise past its cap.

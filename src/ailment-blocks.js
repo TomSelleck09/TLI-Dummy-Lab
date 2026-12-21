@@ -9,16 +9,14 @@ import { memoText } from "./text-memo.js";
 const BLOCK = /^(?:Cannot|Unable to) inflict ((?:(?:Ignite|Trauma|Wilt|Frostbite|Numbed|Freeze|Shock)(?:, | and |, and )?)+)$/i;
 
 // "The Ignite inflicted is replaced with Scorch" (Mask of Infernal Iron corroded) and "Inflicts Scorch instead of Ignite" (game records
-// 775109120, 15137181, both label 3001435): no Ignite reaches the dummy. The Scorch that takes its place is not read (chunk 12, open
-// question legendary-ignite-replaced-scorch).
-const IGNITE_REPLACED = /^(?:The Ignite inflicted is replaced with Scorch|Inflicts Scorch instead of Ignite)$/i;
+// 775109120, 15137181, both label 3001435) are no block: Scorch is a special Ignite status (buff 131, Ignited state 4000130), so your Ignite
+// stays and puts Scorch on the dummy (src/scorch-label.js; P1 of the Death's Touch audit, user-approved 2026-12-21; read as a block until then).
 
 /** The ailments a line blocks build-wide (capitalized names), or []. */
 export function blockedAilmentsOf(text) { return memoText(blockedAilmentsOfUncached, text); }
 // Memoised per text, result frozen (src/text-memo.js).
 function blockedAilmentsOfUncached(text) {
   const clean = normalizePercentageText(String(text ?? "")).replace(/\s+/g, " ").trim();
-  if (IGNITE_REPLACED.test(clean)) return ["Ignite"];
   const match = clean.match(BLOCK);
   if (!match) return [];
   return match[1].split(/,\s*(?:and\s+)?|\s+and\s+/i).map((name) => name.trim()).filter(Boolean).map((name) => name[0].toUpperCase() + name.slice(1).toLowerCase());

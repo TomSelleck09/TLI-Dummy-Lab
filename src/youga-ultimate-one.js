@@ -403,15 +403,18 @@ const ALTERNATE = {
     } }], note: "inflicting the same Curse on you: No DPS effect", reason: "no additional Curse slot" };
   } },
   // Hound's Fangs (recipe 14849901: on this skill's hit, attr 5002 Physical mod 4 = p0 × l0, l0 the Trauma stacks on the target, no
-  // cap): +40% additional Physical Damage per Trauma stack on the dummy (the Trauma model's steady stacks). Recipe 3734469 (Base Trauma
-  // and Trauma chance per Bite Charge, GetFightResource 24) changes the skill's own Trauma inputs: not modeled (the per-skill Trauma
-  // base reads no trait line; provisional).
+  // cap): +40% additional Physical Damage per Trauma stack on the dummy (the Trauma model's steady stacks). Recipe 3734469 (15 T Hound's
+  // Fangs audit G1, user-approved 2026-12-21): while Selves of All Realms is active (gate 184 on buff 81614), row 1 node 108 on field
+  // 2006510 (Trauma Chance) and row 2 node 101 on attr 5821 mod 2 (Base Trauma, min and max), each GetFightResource(24) (Bite Charge) × p
+  // × (1 + field 2501302, the Selves effect) on this skill: +10% Trauma Chance and 5 - 5 Base Trauma per Bite Charge. `biteChargeTrauma`
+  // carries the per-charge values; yougaTraitAilmentLines turns them into the skill's own scoped Trauma lines (src/build-mechanics.js
+  // collectSkillScopedAilmentLines), so the Trauma model holds Trauma on the dummy and this line reads its stacks.
   "Hound's Fangs": { read: (ctx, effect) => {
     const per = 40 * effect;
-    return { lines: [{ text: `+${round(per)}% additional Physical Damage`, settle: (env) => {
+    return { lines: [{ text: `+${round(per)}% additional Physical Damage`, traumaPerStack: per, settle: (env) => {
       const stacks = Number(env.target?.traumaStacks) || 0, value = per * stacks;
       return value > 0 ? { text: `+${round(value)}% additional Physical Damage`, working: `+${round(per)}% per Trauma stack on the dummy × ${round(stacks)} (the Trauma model's steady stacks; game recipe 14849901)` } : null;
-    } }], note: "Base Trauma and Trauma chance per Bite Charge (recipe 3734469): not modeled", reason: "no Trauma on the dummy" };
+    } }], biteChargeTrauma: { chancePerCharge: 10 * effect, basePerCharge: 5 * effect, record: 3734469 }, note: "Base Trauma and Trauma Chance per Bite Charge (recipe 3734469) on the skill's own Trauma (src/build-mechanics.js collectSkillScopedAilmentLines; provisional)", reason: "no Trauma on the dummy" };
   } },
   // Blazing Meteor (recipe 14794469: field 2600726, the Ash Explosion's additional damage = GetMaxMin(0, l0 ÷ p0 × p1, p2), l0 this
   // skill's Ignite chance): +2% additional Ash Explosion Damage per +1% Ignite chance, up to +80%, on the Ash component. l0 read as the
@@ -529,7 +532,7 @@ export function yougaUltimateOneState({ heroId, modifierTexts = [], setups = [],
     if (!alternateRule) return { skill: main.name, status: "Not modeled", reason: "no Alternate Spacetime Youga effect for this skill", lines: [] };
     if (!alternateRule.read) return { skill: main.name, status: alternateRule.status || "Not modeled", reason: alternateRule.reason, lines: [] };
     const read = alternateRule.read({ jumps: mech.jumps, stats, skillArea: skillAreaPercent(main, stats.skillArea), afflictionEffectPercent: stats.afflictionEffectPercent, modifierTexts, main }, 1 + selvesEffectPercent / 100);
-    return { skill: main.name, status: read.lines.length ? "In calc" : "Inactive", reason: read.reason, note: read.note || "", lines: read.lines };
+    return { skill: main.name, status: read.lines.length ? "In calc" : "Inactive", reason: read.reason, note: read.note || "", lines: read.lines, ...(read.biteChargeTrauma ? { biteChargeTrauma: read.biteChargeTrauma } : {}) };
   })() : null;
   return {
     active: true, heroId, lines,
@@ -565,6 +568,37 @@ export function yougaPreEffects(state, setupKey) {
   }
   if (state.lines.nonMain && setupKey && setupKey !== state.main?.setupKey) return { source: "Youga – The Ultimate One", spellBurstBlock: "I Am the Ultimate One: Non-Main Skills cannot trigger Spell Burst" };
   return null;
+}
+
+// Hound's Fangs' Bite Charge cycle (skill text, src/skill-hit-profiles.js: each cast gains 1 Bite Charge; at 10 a cast consumes 10 to
+// fire the Massive Fang, or the Volley's Small Fangs): a cast's hits read the charges left after its gain and that consumption, 1 … 9 then
+// 0 over the 10 casts of a cycle, 4.5 on average (inferred: the order of the gain, the consumption and the hits is not traced; the Volley's
+// fangs, fired on the consuming cast, read the same mean here).
+const BITE_CHARGE_CYCLE = 10;
+const BITE_CHARGE_MEAN = (BITE_CHARGE_CYCLE - 1) / 2;
+
+/**
+ * The Clockwork Core skill's own ailment lines from its Alternate Spacetime Youga effect (Hound's Fangs, record 3734469; 15 T Hound's Fangs
+ * audit G1, user-approved 2026-12-21): "+X% Trauma Chance" and "Adds X - X Base Trauma Damage" for that skill, per Bite Charge × (1 + the Selves
+ * effect), at the cycle's mean Bite Charge. Selves of All Realms holds it: the chance is × Selves' uptime (the share of the casts made while it is
+ * up; the base is each such cast's), 1 before the trait skills are solved. Scoped lines (`scopedText` "… for / to this skill"): the planner puts
+ * them on the setup (`traitAilmentLines`), which src/build-mechanics.js collectSkillScopedAilmentLines returns with the skill's own lines, so the
+ * applier's chance and base, the enemy-ailment model and the badges read them alike. null when Selves is not pressed, not active, or the Core
+ * supports another skill. `selvesLevel` overrides the uptime.
+ */
+export function yougaTraitAilmentLines(state, { selvesLevel = null } = {}) {
+  const rule = state?.active ? state.alternate?.biteChargeTrauma : null;
+  const ts = state?.traitSkills || {};
+  if (!rule || !state.core?.applied || !(ts.pressed && ts.selves?.active)) return null;
+  const level = Math.max(0, Math.min(1, selvesLevel ?? (state.selves ? state.selves.uptime : 1)));
+  if (!(level > 0)) return null;
+  const chance = round(rule.chancePerCharge * BITE_CHARGE_MEAN * level), base = round(rule.basePerCharge * BITE_CHARGE_MEAN);
+  const source = `Selves of All Realms: ${state.alternate.skill} (Alternate Spacetime Youga)`;
+  const working = `per Bite Charge (fight resource 24) × ${BITE_CHARGE_MEAN} mean Bite Charge over the ${BITE_CHARGE_CYCLE}-cast cycle${state.selvesEffectPercent ? ` × (1 + ${round(state.selvesEffectPercent)}% Selves effect)` : ""}${level < 1 ? `; chance × ${round(level * 100)}% Selves uptime` : ""} (game recipe ${rule.record}; provisional)`;
+  return { setupKey: state.core.setupKey, lines: [
+    { text: `Adds ${base} - ${base} Base Trauma Damage`, scopedText: `Adds ${base} - ${base} Base Trauma Damage to this skill`, source, origin: "derived", multiplier: 1, traitAilment: true, working: `+${round(rule.basePerCharge)} - ${round(rule.basePerCharge)} Base Trauma Damage ${working}` },
+    { text: `+${chance}% Trauma chance`, scopedText: `+${chance}% Trauma chance for this skill`, source, origin: "derived", multiplier: 1, traitAilment: true, working: `+${round(rule.chancePerCharge)}% Trauma Chance ${working}` }
+  ] };
 }
 
 // Every Clockwork Core bonus line carries `clockworkCore`: attr 5719 on tag 6300059 (casts released by the Core's Tangle), which the ailment
@@ -610,10 +644,20 @@ export function resolveYougaUltimateOne({ state, hits = [], target = {} } = {}) 
   const interval0 = mainHit?.rate?.intervalSeconds || 0;
   const hitsPerUse0 = mainHit?.rate?.hitsPerUse || 0;
   const recallKey = mainHit ? (mainHit.components.find((component) => !component.addedOnly)?.strikeKey ?? mainHit.components.find((component) => !component.addedOnly)?.key) : null;
-  // Projectiles of the recalling group that reach the dummy per use, each Recall one hit event (src/skill-hit-model.js
+  // The recalling hit groups: the first group (the cast's own projectiles) and every projectile volley the same Core-fired cast fires (a
+  // profile component whose falloff is marked `projectile: true`: Hound's Fangs: Volley's 10 Small Fangs). Split 679413's Volley fangs are
+  // shots of the same cast instance; the Recall allowance (field 2501063) is set on every projectile at set-up and the flight-end routine
+  // Recalls one that touched the Vault (research/youga-recall-mechanics-2026-10-18.md R3), so a Volley fang carried through the dummy by the
+  // Vault's always-Penetrate is Recalled as the plain fang is (15 T Hound's Fangs audit G2, user-approved 2026-12-21; inferred: that the
+  // Volley fangs carry the cast instance's Core tags and Recall allowance, open question youga-recall-volley). A non-projectile part (the
+  // Massive Fang's area) is not Recalled.
+  const volleyKeys = new Set((mainHit?.profile?.components || []).filter((component) => component?.perUse?.falloff?.projectile).map((component) => component.key));
+  const recallKeys = mainHit ? [...new Set([recallKey, ...mainHit.components.filter((component) => !component.addedOnly && !component.splitPart && volleyKeys.has(component.strikeKey ?? component.key)).map((component) => component.strikeKey ?? component.key)])].filter((key) => key != null) : [];
+  // Projectiles of the recalling groups that reach the dummy per use, each Recall one hit event (src/skill-hit-model.js
   // recalledProjectilesPerUse): crit events count landings. Their damage takes the pass's Shotgun falloff (SS14 client,
-  // research/oq-r3-r4-rea-2026-11-04.md; src/skill-hit-model.js weights the Recalled group).
-  const projectileHits = mainHit && state.projectile.canRecall ? Math.max(0, ...mainHit.components.filter((component) => !component.addedOnly && !component.splitPart && (component.strikeKey ?? component.key) === recallKey).map((component) => recalledProjectilesPerUse(component))) : 0;
+  // research/oq-r3-r4-rea-2026-11-04.md; src/skill-hit-model.js weights the Recalled group). Each group counts once (the largest of its typed
+  // parts, which share its projectiles); the groups add.
+  const projectileHits = mainHit && state.projectile.canRecall ? recallKeys.reduce((sum, key) => sum + Math.max(0, ...mainHit.components.filter((component) => !component.addedOnly && !component.splitPart && (component.strikeKey ?? component.key) === key).map((component) => recalledProjectilesPerUse(component))), 0) : 0;
   const critChance = (mainHit?.crit?.chancePercent || 0) / 100;
   const tangles = state.core.applied ? (state.tangles.reading ? state.tangles.max : 1) : 1;
   const castFactorVault = 1 + (state.vaultCastPercent || 0) / 100;
@@ -738,7 +782,7 @@ export function resolveYougaUltimateOne({ state, hits = [], target = {} } = {}) 
       // Centralization's "+0.5% Projectile Speed per stack" (keyword 80074): no damage of its own, but Gale-type conversions
       // read it (src/skill-hit-model.js projectileSpeedState; 2026-10-18).
       projectileSpeed: s.central * at.central > 0 ? [{ source: `${state.centralization.source} (Centralization)`, text: `+${round(s.central * at.central * CENTRALIZATION.projectileSpeedPerStackPercent)}% Projectile Speed (Centralization ${s.central} stacks × +${CENTRALIZATION.projectileSpeedPerStackPercent}%${at.central < 1 ? ` × ${round(at.central * 100)}% uptime` : ""}; provisional)`, value: s.central * at.central * CENTRALIZATION.projectileSpeedPerStackPercent }] : [],
-      recall: recallHitsPerUse > 0 ? { recallsPerProjectile, shareOfUses: shareIn, hitsFactor: shareIn * recallsPerProjectile, strikeKey: recallKey, additional: state.projectile.recalledLines, note: `Recall (Stasis Vault${at.vault < 1 ? `, ${round(at.vault * 100)}% uptime, ${round(shareIn * 100)}% of uses` : ""}): each projectile the Core fires inside the Vault that reaches the dummy goes through it, touches the vault and is Recalled ${recallsPerProjectile} time${recallsPerProjectile === 1 ? "" : "s"} (Max Recall Count ${BASE_MAX_RECALL_COUNT} base, once per trajectory, + ${state.projectile.recallBonus} from ${state.projectile.jumps.total} Jump${state.projectile.jumps.total === 1 ? "" : "s"}), each Recall pass one more Shotgun wave on the dummy with a fresh hit state (SS14 client: research/oq-r3-r4-rea-2026-11-04.md)${state.projectile.tracking ? " (Recalled projectiles track enemies in the Vault)" : " (best case: the return path crosses the dummy)"}${state.projectile.recalledLines.length ? `; Recalled hits also take ${state.projectile.recalledLines.map((line) => `+${round(line.value)}% (${line.source.replace(/^Hero trait: /, "")})`).join(" × ")}` : ""} (switch "Recalled projectiles hit the dummy")` } : null
+      recall: recallHitsPerUse > 0 ? { recallsPerProjectile, shareOfUses: shareIn, hitsFactor: shareIn * recallsPerProjectile, strikeKey: recallKey, strikeKeys: recallKeys, additional: state.projectile.recalledLines, note: `Recall (Stasis Vault${at.vault < 1 ? `, ${round(at.vault * 100)}% uptime, ${round(shareIn * 100)}% of uses` : ""}): each projectile the Core fires inside the Vault that reaches the dummy goes through it, touches the vault and is Recalled ${recallsPerProjectile} time${recallsPerProjectile === 1 ? "" : "s"} (Max Recall Count ${BASE_MAX_RECALL_COUNT} base, once per trajectory, + ${state.projectile.recallBonus} from ${state.projectile.jumps.total} Jump${state.projectile.jumps.total === 1 ? "" : "s"}), each Recall pass one more Shotgun wave on the dummy with a fresh hit state (SS14 client: research/oq-r3-r4-rea-2026-11-04.md)${state.projectile.tracking ? " (Recalled projectiles track enemies in the Vault)" : " (best case: the return path crosses the dummy)"}${state.projectile.recalledLines.length ? `; Recalled hits also take ${state.projectile.recalledLines.map((line) => `+${round(line.value)}% (${line.source.replace(/^Hero trait: /, "")})`).join(" × ")}` : ""} (switch "Recalled projectiles hit the dummy")` } : null
     };
   };
   const sustainedAt = { vault: s.vault ? s.vault.uptime : 0, central: centralUptime, selves: selves ? selves.uptime : 0, after: selves ? selves.afterUptime : 0 };
@@ -780,7 +824,7 @@ export function resolveYougaUltimateOne({ state, hits = [], target = {} } = {}) 
     ...state,
     // The settled Alternate Spacetime status: Inactive when no line applies at the sustained state (skill-mechanics census batch 2).
     alternate: state.alternate ? { ...state.alternate, status: state.alternate.lines.length && !settledAlternate(sustainedAt).length ? "Inactive" : state.alternate.status } : state.alternate,
-    mainHitKey: mainHit?.key || null, baseUsesPerSecond: r0, tanglesUsed: tangles, projectileHits, recallsPerProjectile,
+    mainHitKey: mainHit?.key || null, baseUsesPerSecond: r0, tanglesUsed: tangles, projectileHits, recallKeys, recallsPerProjectile,
     solved: { ...s, critFactor }, vault: s.vault, selves, descent, governanceStacks, governanceHits, centralUptime,
     sustainedAt, sustained, effectsFor, effectsAt, windowStates, assumptions
   };

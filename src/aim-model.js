@@ -70,7 +70,7 @@ const supportText = (support) => {
 
 // `statReader` (unification step 2, slice 2.16c): the pass's stat pool under TLI_POOL_STATS=oracle or pool (aimEffectAt below); `statPool` the same
 // pool under oracle only (Aim's Effect observes the record view).
-export function calculateAim(setup, { enabled = true, uptimePercent, charges, battleStacks = 3, modifierTexts = [], itemTrigger = null, conditions = null, statReader = null, statPool = null } = {}) {
+export function calculateAim(setup, { enabled = true, uptimePercent, charges, battleStacks = 3, modifierTexts = [], itemTrigger = null, preparedTrigger = null, conditions = null, statReader = null, statPool = null } = {}) {
   if (!setup || setup.enabled === false || !enabled) return inactive();
   const level = Number(setup.effectiveLevel || setup.baseLevel || 20);
   // Aim's buff (config_char_buff 10320, game mode; research §17): "+X% additional damage for Projectile and Beam Skills" (200000303) and
@@ -191,17 +191,36 @@ export function calculateAim(setup, { enabled = true, uptimePercent, charges, ba
   // Oracle (§3.15): Aim's Effect (attr 3401 queried with buff 10320's tags) against the record view: the character's additional Empower Effect
   // lines are lines; the supports' readings (Mass Effect, Well-Fought Battle by name, the others by their records) are not (model entries).
   statPool?.observe("effect", "aimEffect", effectPercent, { list: modifierTexts, query: { mine: AIM_BUFF_TAGS }, mods: [3, 4], entries: [...effect.sources.map((item) => ({ source: item.source, text: item.category, value: item.value, mod: item.additional ? 4 : 3, model: true })), ...empowerAdditional.sources.map((item) => ({ ...item, mod: 4 }))], note: "Aim's Effect: its supports' readings and the additional Empower Effect lines" });
-  const damagePercent = base * (1 + effectPercent / 100) * ownAdditionalFactor * empowerAdditional.factor;
+  let damagePercent = base * (1 + effectPercent / 100) * ownAdditionalFactor * empowerAdditional.factor;
   const durationSeconds = baseDurationSeconds * Math.max(0, 1 + durationPercent / 100) * additionalDurationFactor;
   const cooldownSeconds = baseCooldownSeconds / Math.max(1e-9, (1 + cooldownRecoveryPercent / 100) * additionalCooldownRecoveryFactor);
+  // Sage's Pungent Stimulant Salt (record 10568261; user decision 2026-12-18, 30 T Serpent Beam audit G6, after a user-approved Google AI Mode
+  // answer, research/google-ai-mode-answers-2026-12-18.md §2; not an in-game test): every P s while the Basic bottle's Elixir is active it casts one
+  // random installed Empower or Curse Skill of Active slots 1–5 (node 2320, checkCD: a prepare that finds Aim on cooldown casts nothing), and that
+  // cast's buff takes min(cap, ratio × the bottle Elixir's increased Elixir Skill Effect) additional Empower Effect (node 624, attr 34011 mod 4).
+  // As Aim's trigger: one prepare in `picks` is Aim's (read as evenly spread), on the prepare grid while the Elixir is up, so Aim is cast every
+  // E × ceil(cooldown ÷ E), E = P × picks ÷ Elixir share, each cast boosted. With no other trigger the best case of pressing Aim at its cooldown
+  // end (unboosted) and leaving it to the prepares is kept (provisional: open question sage-prepared-skills).
+  let prepared = null;
+  if (!trigger && preparedTrigger && preparedTrigger.everySeconds > 0 && preparedTrigger.activeShare > 0) {
+    const every = preparedTrigger.everySeconds * Math.max(1, preparedTrigger.picks || 1) / Math.min(1, preparedTrigger.activeShare);
+    const recast = every * Math.max(1, Math.ceil(cooldownSeconds / every - 1e-9));
+    const factor = Math.max(0, 1 + (Number(preparedTrigger.bonusPercent) || 0) / 100);
+    const preparedAverage = damagePercent * factor * Math.min(1, durationSeconds / recast), manualAverage = damagePercent * Math.min(1, durationSeconds / cooldownSeconds);
+    prepared = { everySeconds: preparedTrigger.everySeconds, picks: Math.max(1, preparedTrigger.picks || 1), activeShare: preparedTrigger.activeShare, effectiveEverySeconds: every, recastSeconds: recast, bonusPercent: Number(preparedTrigger.bonusPercent) || 0, factor, source: preparedTrigger.source, chosen: preparedAverage >= manualAverage, manualAverage, preparedAverage };
+    if (prepared.chosen) {
+      damagePercent *= factor;
+      trigger = { source: preparedTrigger.source, everySeconds: every, grid: true, text: `${preparedTrigger.source}: prepared every ${round(preparedTrigger.everySeconds)} s${prepared.picks > 1 ? ` (one of ${prepared.picks} installed Empower / Curse Skills)` : ""}, cast when off cooldown, +${round(prepared.bonusPercent)}% additional Empower Effect on the cast` };
+    }
+  }
   // A trigger fires at most once per cooldown; one slower than the cooldown sets the cadence.
   // Without a trigger, the best case is a manual recast the moment the cooldown ends.
   // Extra charges do not change the sustained rate: they recharge one per cooldown.
-  const recastSeconds = trigger ? (trigger.ignoresCooldown ? trigger.everySeconds : Math.max(cooldownSeconds, trigger.everySeconds)) : cooldownSeconds;
+  const recastSeconds = trigger ? (trigger.ignoresCooldown ? trigger.everySeconds : trigger.grid ? trigger.everySeconds * Math.max(1, Math.ceil(cooldownSeconds / trigger.everySeconds - 1e-9)) : Math.max(cooldownSeconds, trigger.everySeconds)) : cooldownSeconds;
   const derivedUptimePercent = Math.min(100, durationSeconds / recastSeconds * 100);
   const manualUptime = Number.isFinite(uptimePercent) && uptimePercent !== AIM_UPTIME_AUTO_SENTINEL;
   const resolvedUptimePercent = manualUptime ? Math.max(0, Math.min(100, uptimePercent)) : derivedUptimePercent;
-  const recastText = trigger ? (trigger.ignoresCooldown ? trigger.text : `${trigger.text}, else at cooldown end`) : "manual recast at cooldown end";
+  const recastText = trigger ? (trigger.ignoresCooldown || trigger.grid ? trigger.text : `${trigger.text}, else at cooldown end`) : prepared ? `manual recast at cooldown end (better than ${prepared.source}'s prepared casts here)` : "manual recast at cooldown end";
   const comparison = durationSeconds >= recastSeconds ? "≥" : "<";
   const derivedLabel = `Aim uptime ${round(derivedUptimePercent)}% (duration ${round(durationSeconds)} s ${comparison} recast ${round(recastSeconds)} s; ${recastText})`;
   const uptimeLabel = manualUptime ? `Aim uptime ${round(resolvedUptimePercent)}% (manual override; derived ${round(derivedUptimePercent)}%)` : derivedLabel;
@@ -216,7 +235,7 @@ export function calculateAim(setup, { enabled = true, uptimePercent, charges, ba
     durationSeconds, cooldownSeconds, recastSeconds, trigger, durationSources, cooldownSources,
     uptimePercent: resolvedUptimePercent, derivedUptimePercent, uptimeSource: manualUptime ? "manual" : "derived", uptimeLabel,
     sources: effect.sources, maxCharges, chargeSources, charges: effectiveCharges, chargesSource: manualCharges ? "manual" : "derived",
-    battleStacks: Math.max(0, Math.min(3, battleStacks))
+    battleStacks: Math.max(0, Math.min(3, battleStacks)), ...(prepared ? { prepared } : {})
   };
 }
 

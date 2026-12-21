@@ -331,8 +331,11 @@ export function sageState({ heroId = "", hero = {}, modifierTexts = [], boardEli
     const type = /empower/i.test(item.match[2]) ? "Empower" : "Curse";
     const ratio = Number(item.match[1]), cap = Number(item.match[3]);
     const installed = (type === "Empower" ? inputs.empowerSkills : inputs.curseSkills) || [];
-    // Empower Skill Effect reaches only the Empower skills whose effect the planner models (src/empower-effects.js).
-    const modeled = type === "Empower" ? (inputs.empowerModeled || []) : installed;
+    // Empower Skill Effect reaches only the Empower skills whose effect the planner models (src/empower-effects.js), and Aim (its own model:
+    // the prepares are its trigger and the bonus is on those casts, src/aim-model.js `preparedTrigger`; 30 T Serpent Beam audit G6, 2026-12-18).
+    const aimPrepared = type === "Empower" && installed.includes("Aim");
+    const modeled = type === "Empower" ? [...(inputs.empowerModeled || []), ...(aimPrepared ? ["Aim"] : [])] : installed;
+    const buffModeled = modeled.filter((name) => name !== "Aim");
     const bonus = round(Math.min(cap, ratio / 100 * bottleBonus));
     const share = preparedOn ? basicActive : 0;
     const total = round(bonus * share);
@@ -341,8 +344,9 @@ export function sageState({ heroId = "", hero = {}, modifierTexts = [], boardEli
     const reason = !basic ? "no Elixir in the Basic Scent Bottle" : !installed.length ? `no ${type} Skill is installed` : unmodeled ? `the planner does not model the Empower effect of ${installed.join(", ")} (src/empower-effects.js), so its prepared bonus moves nothing` : !(basicActive > 0) ? `${basic.name} is not active on the dummy (no Charging Progress)` : !preparedOn ? "the prepared-skill switch is off" : !bonus ? "the Basic bottle's Elixir has no increased Elixir Skill Effect" : "";
     // Additional, on the prepared cast of a skill in Active slots 1–5 (node 624, attr 34011 mod 4). A Curse takes it through
     // `preparedCurseFactor` (src/planner.js: board curses only, never a gear-triggered one); an Empower Skill through its derived line.
-    return { type, ratio, cap, bonus, share: round(share), value: total, factor: round(Math.max(0, 1 + total / 100)), installed, modeled, unmodeled, active, source: item.line.source, text: item.line.clean, body: active && type === "Empower" ? `${total > 0 ? "+" : ""}${total}% additional Empower Skill Effect` : null,
-      reason: active ? `${ratio}% × ${round(bottleBonus)}% (the Basic bottle Elixir's increased Elixir Skill Effect) = ${bonus}% additional (cap +${cap}%) for the prepared ${type} Skills (${modeled.join(", ")}), held ${pct(share)}% of the time (while ${basic.name} is active; a random installed skill cast every ${Number(prepareLine.match[1])} s; durations not read; provisional)` : reason };
+    return { type, ratio, cap, bonus, share: round(share), value: total, factor: round(Math.max(0, 1 + total / 100)), installed, modeled, unmodeled, active, source: item.line.source, text: item.line.clean, body: active && type === "Empower" && buffModeled.length ? `${total > 0 ? "+" : ""}${total}% additional Empower Skill Effect` : null,
+      ...(aimPrepared && preparedOn && basicActive > 0 && bonus ? { aimTrigger: { everySeconds: Number(prepareLine.match[1]), picks: ((inputs.empowerSkills || []).length + (inputs.curseSkills || []).length) || 1, activeShare: round(basicActive), bonusPercent: bonus, source: `${item.line.source.replace(/^Hero trait: /, "")}` } } : {}),
+      reason: active ? `${ratio}% × ${round(bottleBonus)}% (the Basic bottle Elixir's increased Elixir Skill Effect) = ${bonus}% additional (cap +${cap}%) for the prepared ${type} Skills (${modeled.join(", ")}), held ${pct(share)}% of the time (while ${basic.name} is active; a random installed skill cast every ${Number(prepareLine.match[1])} s; durations not read; provisional)${aimPrepared ? `; Aim takes it on the casts the prepares make, cast when off cooldown (src/aim-model.js; provisional: open question sage-prepared-skills)` : ""}` : reason };
   }) : [];
   const preparedCurse = prepared.find((item) => item.type === "Curse" && item.active);
 
@@ -388,7 +392,7 @@ export function sageState({ heroId = "", hero = {}, modifierTexts = [], boardEli
   if (ambition?.value > 0) assumptions.push({ id: "sage:scentOfAmbition", value: ambition.uptime, text: `Scent of Ambition: +${ambition.percent}% additional Elixir Skill Effect up ${pct(ambition.uptime)}% of the time (${round(totalCasts)} Elixir casts/s ÷ ${ambition.casts} × ${ambition.seconds} s), time-averaged (provisional).` });
   if (nectar?.value > 0) assumptions.push({ id: "sage:everlastingNectar", value: nectar.value, text: `Everlasting Nectar: ${nectar.ratio}% of the Max Life (+${nectar.life}%) and Max Mana (+${nectar.mana}%) bonuses = +${nectar.value}% Elixir Skill Effect (cap +${nectar.cap}%; provisional).` });
   for (const misfit of slotMisfits) assumptions.push({ id: `sage:bottleSlotNonElixir:${misfit.slot}`, value: 0, text: `Sage – ${misfit.note} (the game's skill picker; encrypted-scripts survey 2026-11-03).` });
-  return { heroId, scent, bottleElixir, chosen, applied, slotMisfits, omni: Boolean(omni), ingredientFactor: round(ingredientFactor), functional, functionalProgress: round(functionalProgress), elixirSetups: bottleSetups, elixirExtraLines: extraLines, specialElixirName, specialChosen, specialApplied, specialRead, specialFunctionalChosen, specialFunctionalApplied, specialFunctional, specialFunctionalNote, preparedCurseFactor: preparedCurse?.factor ?? 1,
+  return { heroId, scent, bottleElixir, chosen, applied, slotMisfits, omni: Boolean(omni), ingredientFactor: round(ingredientFactor), functional, functionalProgress: round(functionalProgress), elixirSetups: bottleSetups, elixirExtraLines: extraLines, specialElixirName, specialChosen, specialApplied, specialRead, specialFunctionalChosen, specialFunctionalApplied, specialFunctional, specialFunctionalNote, preparedCurseFactor: preparedCurse?.factor ?? 1, ...(prepared.some((item) => item.aimTrigger) ? { preparedAim: prepared.find((item) => item.aimTrigger).aimTrigger } : {}),
     elixirs, basic, special, basicActive: round(basicActive), totalCasts: round(totalCasts), ambition, nectar, ingredientRead, prepared, immortality, restorationKept, switches, assumptions,
     needsRates: allFunctional.some((item) => item.name === "Husk" || item.name === "Sword Lily Leaf") || applied.includes("Razor Leaf") || applied.includes("Twinspine Flower"), ingredientLines: Object.fromEntries([...ingredientText.entries()].map(([key, item]) => [key, item.line.clean])) };
 }
@@ -502,4 +506,16 @@ function lineRead(key, text, state) {
     case "pharmacology": return state.applied.length ? L(Object.values(state.ingredientRead).some((entry) => entry.active) || state.functionalProgress > 0 ? "In calc" : "Inactive", `Ingredient Effect ×${state.ingredientFactor} on the Basic bottle's Ingredients (${state.applied.join(", ")}; provisional)`) : L("Inactive", "no Ingredient in the Basic Scent Bottle");
     default: return L("Not modeled", "this Sage clause is not read");
   }
+}
+
+/**
+ * The Scent Bottle slot badges (Hero → Scent): one slot's status and reason, from the same rules as the trait line badges.
+ * kind: "elixir" | "specialElixir" | "damage" | "defense" | "functional" | "special" | "specialFunctional".
+ */
+export function sageScentSlotStatus(kind, name, state) {
+  if (!name) return null;
+  if (!state) return L("Inactive", "Sage's lines are not in the build");
+  if (kind === "elixir") return lineRead("basicBottle", "", state);
+  if (kind === "specialElixir") { const b = bottleState(state, "special"); return L(b.status, b.reason); }
+  return lineRead("ingredient", `${name}: `, state);
 }

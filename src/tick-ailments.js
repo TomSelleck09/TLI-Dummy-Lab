@@ -13,10 +13,10 @@
 //   Independent stacks: each attempt adds its expected stacks with the applying skill's own value.
 // - Scorching Beam: one action, a cycle whose last use carries the explosion, the Bard residual as a stream every tick, and Scorch's scale
 //   read from the chain's run (scorchFraction).
-// - A Reap: one per source, on its own timer, base time and Reaping Recovery Speed from the inputs, so the engine's whole-tick rule replaces
-//   the planner's continuous Reap timing on the recount (the Reap toggle is gone since chunk 15). Each DoT it settles at the seconds and settle scale the recount reads. A source with a DoT that is not on
+// - A Reap: one per source, on its own timer, base time and Reaping Recovery Speed from the inputs; the recovery is continuous, fired on the first
+//   tick at or after its due time with the remainder carried (user decision 2026-12-20, src/tick-frames.js reapGateRestart), as the closed form reads it. Each DoT it settles at the seconds and settle scale the recount reads. A source with a DoT that is not on
 //   the loop stays averaged, whole. Ill Omen is a series made from the DoT and Reap series when the run ends.
-import { strongestStacksEvaluator } from "./ailment-model.js";
+import { pooledAilmentStacksPerSuccess, strongestStacksEvaluator } from "./ailment-model.js";
 import { heldAttempt, heldExpire, heldGroup, heldRemove, heldStoreLevels, newHeldState } from "./held-ailment-store.js";
 import { wholePercentRoll } from "./whole-percent-roll.js";
 import { turbulenceSeries } from "./youga-spacetime.js";
@@ -148,11 +148,14 @@ function dotStateLines(planner, key, gates) {
   if (!ledger) return [];
   const lists = dot ? [ledger.additional, ledger.combatAdditional] : [ledger.additional, ledger.extraTown, ledger.combatOutgoing, ledger.extraCombat];
   const out = [];
+  // A skill DoT's own Max Affliction lines (src/skill-dot-model.js maxAfflictionAdditional: Pain Amplification) are also in the recount's ratio
+  // term (src/dummy-recount-inputs.js maxAfflictionAdditionalRatios); marked so dotPath takes them out of it where the gate reads them.
+  const own = new Set((dot?.maxAfflictionAdditional?.lines || []).map((line) => `${line.source}\u0000${line.text}`));
   for (const line of lists.flat().filter(Boolean)) {
     const value = Number(line.value);
     if (!(value > -100) || !value) continue;
     const gate = gates.find((item) => item.pattern.test(String(line.text || "")));
-    if (gate && !/^Frostbite \(keyword/.test(String(line.source || ""))) out.push({ ...line, value, gate });
+    if (gate && !/^Frostbite \(keyword/.test(String(line.source || ""))) out.push({ ...line, value, gate, ...(gate.maxAffliction && own.has(`${line.source}\u0000${line.text}`) ? { maxAdditional: true } : {}) });
   }
   return out;
 }
@@ -162,7 +165,16 @@ function dotPath(inputs, ailment, type, timedLayers, blessings = [], bus = null,
   const { configuredRating = 0, perPoint = 0 } = ailment.affliction || {};
   const live = simulated && perPoint > 0;
   const modifiers = live ? [{ source: "Affliction", text: `1 + rating × ${perPoint}`, affliction: true, layer: "affliction", perPoint, steadyAmount: configuredRating, liveKey: "affliction" }] : [];
-  const max = ailment.maxAffliction;
+  // The recount's max-Affliction ratio holds a skill DoT's own Max Affliction lines (Pain Amplification) as well as the resistance reduction; where
+  // the R4 gate below reads those lines at each application (the rating simulated), they leave the ratio, so the DoT takes them once (F2 of
+  // research/build-frost-terra-ss20-audit-2026-12-19.md: below 100 the loop had taken them out twice).
+  const gatedMax = stateLines.filter((line) => line.gate.maxAffliction && line.maxAdditional);
+  let max = ailment.maxAffliction;
+  if (max && gatedMax.length) {
+    const held = gatedMax.reduce((factor, line) => factor * (1 + line.value / 100), 1), full = gatedMax.reduce((factor, line) => factor * (1 + (line.fullValue ?? line.value) / 100), 1);
+    const ratioAtNone = max.ratioAtNone * held, ratioAtFull = max.ratioAtFull * held / full;
+    max = Math.abs(ratioAtNone - 1) < 1e-12 && Math.abs(ratioAtFull - 1) < 1e-12 ? null : { ...max, ratioAtNone, ratioAtFull };
+  }
   if (max) {
     const steadyRatio = max.ratioAtNone + (max.ratioAtFull - max.ratioAtNone) * max.steadyFraction;
     const common = { source: "Max Affliction", text: `resistance term at max Affliction: ×${max.ratioAtNone} below, ×${max.ratioAtFull} at it`, layer: "additional", steadyAmount: (steadyRatio - 1) * 100, liveKey: "maxAffliction" };
@@ -182,6 +194,19 @@ function dotPath(inputs, ailment, type, timedLayers, blessings = [], bus = null,
   // application, in place of the planner's held Blur on this DoT's ledger lines.
   const blur = bus?.blurCorrection ? bus.blurCorrection({ kind: "dot", key: ailment.key }) : null;
   if (blur) modifiers.push(blur);
+  // Stab In The Back's Blur cycle (src/stab-blur-cycle.js; src/planner.js stabBlurRecordDot): the Main Skill's DoT record a buff area builds reads Blur
+  // as it stands that many frames after the cast that created the area (its creation layer at the ledger's share, a re-add at its own check), the
+  // attacker's own value fixed at each application (R4); a Reap settling the record reads that value too (`reapAtRecord`, src/tick-engine.js).
+  const records = ailment.blurRecords;
+  if (records?.values?.length && records.base > 0) {
+    const table = records.values, base = records.base;
+    modifiers.push({ source: "Stab In The Back: Blur at this cast's own records", text: "Blur's lines at Blur and its Rating as they stand at each record's build, frames after the cast that created the area, fixed at each application", liveKey: "stabBlurRecords", layer: "additional", steadyAmount: 0, attacker: true, reapAtRecord: true,
+      amount: (world) => {
+        const start = world.areaStarts?.get(ailment.key) ?? world.areas?.get(ailment.key)?.startFrame;
+        if (!Number.isFinite(start)) return 0;
+        return ((table[Math.max(0, Math.min(table.length - 1, world.frame - start))] ?? base) / base - 1) * 100;
+      } });
+  }
   // Profane held on the loop when the trigger bus owns it (W10 step 4b, src/trigger-bus.js profaneCorrection): the same, on this DoT's Profane line.
   const profane = bus?.profaneCorrection ? bus.profaneCorrection({ kind: "dot", key: ailment.key }) : null;
   if (profane) modifiers.push(profane);
@@ -216,7 +241,8 @@ function dotPath(inputs, ailment, type, timedLayers, blessings = [], bus = null,
   for (const line of stateLines) {
     stateBase *= 1 + line.value / 100;
     // A Max Affliction gate (2026-11-22, Pain Amplification's "against enemies with Max Affliction"): the dummy's rating at the application.
-    const gate = line.gate.maxAffliction ? { amount: (world) => (world.affliction?.rating ?? 0) >= 100 - 1e-9 ? line.value : 0 } : { buff: line.gate.buff, percent: line.value };
+    // A line held at its share of time at Max Affliction (src/skill-dot-model.js) puts back its full value at 100 (`fullValue`).
+    const gate = line.gate.maxAffliction ? { amount: (world) => (world.affliction?.rating ?? 0) >= 100 - 1e-9 ? line.fullValue ?? line.value : 0 } : { buff: line.gate.buff, percent: line.value };
     modifiers.push({ source: line.source, text: `${line.text} (on the dummy's state at each application, fixed for the record)`, ...gate, layer: "additional", liveKey: line.gate.liveKey, steadyAmount: line.value, attacker: true });
   }
   return {
@@ -289,7 +315,9 @@ function streamRolls(planner, ailment, streams) {
 function retainedOverStreams(planner, ailment, streams) {
   const own = planner.ailments?.[ailment.key], ignite = own ? null : planner.theoretical?.combat?.expectedActiveIgnite;
   const rolls = streamRolls(planner, ailment, streams);
-  const stackLimit = own ? own.stackLimit : ignite.maximumActiveStacks ?? 1, stacksPerApplication = own ? own.stacksPerApplication ?? 1 : ignite.stacksPerApplication ?? 1;
+  // An ailment model's stacks per success pooled over its appliers' own extra stacks, as its steady chain reads them (src/ailment-model.js
+  // pooledAilmentStacksPerSuccess); the beam's Ignite ledger already holds its own (theoretical totals.additionalInflictedStacks).
+  const stackLimit = own ? own.stackLimit : ignite.maximumActiveStacks ?? 1, stacksPerApplication = own ? pooledAilmentStacksPerSuccess(own.stacksPerApplication ?? 1, own.appliers) : ignite.stacksPerApplication ?? 1;
   const cap = ailment.retainedBase.length - 1, memo = new Map();
   // expectedStrongestStacks prepared once for these rolls (bit-identical; it keeps each roll's grid and heads across the count tuples).
   const evaluate = strongestStacksEvaluator({ stackLimit, stacksPerApplication, rolls });
@@ -352,7 +380,9 @@ function compileAilment(planner, ailment, type, timedLayers, inputs, targetBless
   // On the loop when its hit gains landed on a hit or Reaps can build it (with no Reap on the loop src/tick-ledger.js holds it full, the planner's value).
   const blessings = targetBlessings.filter((item) => item.hitPlaced || (item.gains?.reap && inputs.reaping?.length)).map((item) => ({ ...item, percent: targetBlessingPercent(planner, ailment.key, item) }));
   // `relink`: a linked skill DoT is added again by its link the frame after a removal (src/tick-engine.js; Approaching Nightfall).
-  const shared = { key: ailment.key, seconds: ailment.duration, path: ailment.silent ? null : ailment.key, ...(ailment.relink ? { relink: true } : {}) };
+  // `areaReadd`: a persistent buff area adds a fresh layer at its next check after a removal (src/tick-engine.js nightfallOnReap; an area-layer DoT,
+  // Thornfield, re-adds through its own area effect instead).
+  const shared = { key: ailment.key, seconds: ailment.duration, path: ailment.silent ? null : ailment.key, ...(ailment.relink ? { relink: true } : {}), ...(ailment.areaReadd && !ailment.areaLayers ? { areaReadd: ailment.areaReadd } : {}) };
   // A Terra's area layers (src/area-dot-layers.js, S1): each layer carries one layer's value; the area effect (dotEffect) places them on its checks.
   const penetration = dotPenetrationStacks(planner, ailment.key, penetrationStacks);
   const stateLines = dotStateLines(planner, ailment.key, stateGates);
@@ -404,6 +434,9 @@ function reapSpec(source, ailments, simulated, atHundred, bus = null) {
   // it (`ailments`); `ailment` stays the recount's (the parity budgets read it).
   if (/^inflicting /.test(source.trigger)) { const heard = bus?.inflictReapAilments ? bus.inflictReapAilments(source.key) : null; return { ...spec, trigger: "success", ailment: successAilment(source, ailments), ...(heard?.length ? { ailments: heard } : {}) }; }
   if (label === "max channeled stacks") return { ...spec, trigger: "uses", usesPerTrigger: timing.usesPerTrigger ?? 1 };
+  // A skill a line casts on your Reaps (src/reap-triggered-casts.js, record 96616504): each Reap of yours that fires on the loop rolls its chance,
+  // through its gate (a fixed interval on whole frames, no Reaping Recovery Speed), and the cast's own Reap settles (src/tick-engine.js "reaps").
+  if (label === "Reaping" && source.reapCast) return { ...spec, trigger: "reaps", chance: source.reapCast.chance, baseSeconds: source.reapCast.gateSeconds, speedFactor: 1, ...(source.reapCast.skill ? { skill: source.reapCast.skill } : {}) };
   // "skill use": no recovery of its own (the planner's base time is the use interval). The Cycle I Resist's first cast has no previous Terra.
   if (label === "skill use") return { ...spec, trigger: "uses", baseSeconds: 0, usesPerTrigger: 1, ...(timing.skipFirstUse ? { startUses: -1 } : {}) };
   return spec;
@@ -421,8 +454,10 @@ function beamAfflictionFireModifiers(beam) {
   if (!beam?.entries?.length || beam.typedParts) return [];
   return beam.entries.filter((entry) => entry.applied && entry.value > 0 && (entry.key === "magmaskull" || entry.key === "maxAffliction")).map((entry) => {
     const off = (1 / (1 + entry.value / 100) - 1) * 100;
+    // A draining rating's steady entry is its value × the share held: while held, the full value (`fullValue`).
+    const on = entry.fullValue !== undefined ? ((1 + entry.fullValue / 100) / (1 + entry.value / 100) - 1) * 100 : 0;
     const held = entry.key === "maxAffliction" ? (rating) => rating >= 100 - 1e-9 : (rating) => rating > 0;
-    return { source: entry.source, text: `${entry.text} (on the beam: in force while ${entry.key === "maxAffliction" ? "the rating is at 100" : "the dummy has Affliction"})`, liveKey: "afflictionFire", layer: "additional", steadyAmount: 0, amount: (world) => held(Math.max(0, Number(world.affliction?.rating) || 0)) ? 0 : off };
+    return { source: entry.source, text: `${entry.text} (on the beam: in force while ${entry.key === "maxAffliction" ? "the rating is at 100" : "the dummy has Affliction"})`, liveKey: "afflictionFire", layer: "additional", steadyAmount: 0, amount: (world) => held(Math.max(0, Number(world.affliction?.rating) || 0)) ? on : off };
   });
 }
 
@@ -496,7 +531,10 @@ export function compileAilmentProgram(planner, readings = {}, timerFields = {}, 
   const removers = (inputs.reaping || []).filter((source) => source.trigger === "full Affliction").map((source) => ({ key: source.key, label: source.source, baseSeconds: source.timing?.baseSeconds ?? source.recoverySeconds ?? 0, speedFactor: source.timing?.speedFactor ?? 1, removedPercent: Math.max(0, Math.min(100, source.afflictionRemovedPercent ?? 100)), settle: readings.reapSettle ?? "lastDot" }));
   // Magmaskull's first infliction (src/initial-affliction.js): only where the rating builds from 0 (a configured rating holds from the start).
   const initial = simulated && Number.isFinite(inputs.initialAffliction?.value) ? inputs.initialAffliction.value : undefined;
-  const affliction = inputs.afflictionPerSecond > 0 ? { perSecond: inputs.afflictionPerSecond, removers, removalStage: readings.afflictionRemoval ?? "beforeDot", accrual: readings.afflictionAccrual ?? "whileDot", ...(initial !== undefined ? { initial } : {}), ...(inputs.afflictionClears?.length ? { clears: inputs.afflictionClears } : {}), ...(inputs.afflictionLate?.length ? { late: inputs.afflictionLate } : {}) } : null;
+  // A signed rate (research/affliction-negative-rate-2026-12-19.md): the spec exists when the rating can rise (a positive rate, the first
+  // infliction's set, a node 627 lump); a net-negative rate drains it each frame.
+  const lumps = inputs.afflictionLumps || [];
+  const affliction = inputs.afflictionPerSecond > 0 || (simulated && initial !== undefined) || lumps.length ? { perSecond: inputs.afflictionPerSecond, removers, ...(lumps.length ? { lumps } : {}), removalStage: readings.afflictionRemoval ?? "beforeDot", accrual: readings.afflictionAccrual ?? "whileDot", ...(initial !== undefined ? { initial } : {}), ...(inputs.afflictionClears?.length ? { clears: inputs.afflictionClears } : {}), ...(inputs.afflictionLate?.length ? { late: inputs.afflictionLate } : {}) } : null;
   const reapSpecs = (inputs.reaping || []).map((source) => ({ source, spec: reapSpec(source, inputs.ailments || [], simulated, readings.reapSettle === "atHundred", bus) }));
   // A use-driven Reap counts its skill's uses: a skill DoT it belongs to, or one that lands at its rate (The Cycle I Resist, the Main Terra's recasts).
   // A follower's Reap (Reaping Agony at 1/s) is never matched by rate to a DoT of yours.
@@ -504,7 +542,7 @@ export function compileAilmentProgram(planner, readings = {}, timerFields = {}, 
   const reapsOnDot = new Map();
   for (const item of reapSpecs) { const dot = usesOf(item); if (dot) reapsOnDot.set(dot, [...(reapsOnDot.get(dot) || []), item.spec.key]); }
   const beamEffects = [...compiled.values()].flatMap(({ ailment, streams }) => streams.map((stream, index) => stream.key === "beam" ? streamEffect(ailment, stream, index) : null).filter(Boolean));
-  const beam = (inputs.hits || beamEffects.length) ? beamProgram(inputs, beamEffects, timerFields, bus, simulated && inputs.afflictionPerSecond > 0 ? beamAfflictionFireModifiers(planner.afflictionFireHits?.beam) : [], readings.beamExplosionRoll !== false) : { paths: {}, actions: [], periodics: [] };
+  const beam = (inputs.hits || beamEffects.length) ? beamProgram(inputs, beamEffects, timerFields, bus, simulated && affliction ? beamAfflictionFireModifiers(planner.afflictionFireHits?.beam) : [], readings.beamExplosionRoll !== false) : { paths: {}, actions: [], periodics: [] };
   const placed = new Set(beamEffects.map((effect) => effect.ailment));
   const timedPeriodics = timedLayers.map((layer) => ({ key: layer.buff, actor: "player", label: "Timed DoT layer", startFrame: Math.max(1, Math.ceil(layer.startSeconds * 30 - EPS)), intervalSeconds: Infinity, effects: [{ kind: "buff", buff: layer.buff, seconds: layer.durationSeconds }] }));
 
@@ -549,13 +587,13 @@ export function compileAilmentProgram(planner, readings = {}, timerFields = {}, 
       const first = Number.isFinite(item.source.timing?.firstSeconds) ? { firstUseSeconds: item.source.timing.firstSeconds } : {};
       if (rate > 0) lists.actions = [...lists.actions, { key: `${item.spec.key}:uses`, label: `${item.source.source} uses`, actor: "player", useSeconds: 1 / rate, ...first, effects: [{ kind: "reapUse", reap: item.spec.key }] }];
     }
-    const reapEvents = ({ spec, source }) => spec.trigger === "affliction" ? `at full Affliction, behind a recovery of ${spec.baseSeconds} s ÷ ${Math.round(spec.speedFactor * 1e4) / 1e4}` : spec.trigger === "success" ? `on a success of ${spec.ailment}, the ready share of it, recovery ${spec.baseSeconds} s ÷ ${Math.round(spec.speedFactor * 1e4) / 1e4}` : spec.trigger === "uses" ? `every ${spec.usesPerTrigger} use${spec.usesPerTrigger === 1 ? "" : "s"} of its skill${spec.baseSeconds ? `, recovery ${spec.baseSeconds} s ÷ ${Math.round(spec.speedFactor * 1e4) / 1e4}` : ""}${spec.startUses ? ", the first use skipped" : ""} (${source.triggerLabel})` : `on each tick a DoT is dealt, recovery ${spec.baseSeconds} s ÷ ${Math.round(spec.speedFactor * 1e4) / 1e4}`;
+    const reapEvents = ({ spec, source }) => spec.trigger === "reaps" ? `on each Reap of yours, ${Math.round(spec.chance * 10000) / 100}% of the Reap's share that fired casts ${spec.skill || "the skill"}, through a ${Math.round(spec.baseSeconds * 10000) / 10000} s gate (in expectation; its own Reap settles in the Reap flush)` : spec.trigger === "affliction" ? `at full Affliction, behind a recovery of ${spec.baseSeconds} s ÷ ${Math.round(spec.speedFactor * 1e4) / 1e4}` : spec.trigger === "success" ? `on a success of ${spec.ailment}, the ready share of it, recovery ${spec.baseSeconds} s ÷ ${Math.round(spec.speedFactor * 1e4) / 1e4}` : spec.trigger === "uses" ? `every ${spec.usesPerTrigger} use${spec.usesPerTrigger === 1 ? "" : "s"} of its skill${spec.baseSeconds ? `, recovery ${spec.baseSeconds} s ÷ ${Math.round(spec.speedFactor * 1e4) / 1e4}` : ""}${spec.startUses ? ", the first use skipped" : ""} (${source.triggerLabel})` : `on each tick a DoT is dealt, recovery ${spec.baseSeconds} s ÷ ${Math.round(spec.speedFactor * 1e4) / 1e4}`;
     const assumptions = reaps.map((item) => ({ id: `tick:reap:${item.spec.key}`, value: item.spec.trigger ?? "dot", text: `${item.spec.label}: ${reapEvents(item)}.` }));
     const heldText = (ailment, held) => `one held stack: an application at least as strong on its own amount replaces it, a weaker one does nothing (no refresh), and it ends ${ailment.duration} s after its own application${held.variant ? `; Aim's +${Math.round(held.variant.fullPercent * 100) / 100}% enters each application's amount while Aim is up` : ""}`;
     assumptions.push(...kept.map(({ ailment, streams, held }) => ({ id: `tick:ailment:${ailment.key}`, value: held ? "held" : ailment.stacking, text: `${ailment.name}: ${ailment.stacking === "independent" ? `up to ${ailment.limit} stacks, each ${ailment.duration} s on its own timer` : held ? heldText(ailment, held) : `one shared ${ailment.duration} s timer, restarted by each success; the run's strongest applications are held`}${streams.length ? `, applied by ${streams.map((stream) => `${stream.name} (${Math.round(stream.chance * 100)}%)`).join(", ")}` : ""}.` })));
     // Approaching Nightfall answers the Reaps of yours on the loop (an averaged Reap is not on it, so it removes nothing there).
     const nightfall = nightfallOf(inputs) && reaps.some(({ spec }) => spec.holder !== "follower") ? nightfallOf(inputs) : null;
-    if (nightfall) assumptions.push({ id: "tick:nightfall", value: nightfall.percent, text: `${nightfall.label || "Approaching Nightfall"}: each Reap of yours settles ${nightfall.percent}% of what your DoT records still hold, then removes every DoT on the dummy until its next application (open question approaching-nightfall-settle).` });
+    if (nightfall) assumptions.push({ id: "tick:nightfall", value: nightfall.percent, text: `${nightfall.label || "Approaching Nightfall"}: each Reap of yours settles ${nightfall.percent}% of what your DoT records still hold, then removes every DoT on the dummy until its next application${(inputs.ailments || []).some((item) => item.areaReadd || item.areaLayers) ? " (a DoT a persistent buff area holds: until the area's next check while the area lives; open question nightfall-area-readd)" : ""} (open question approaching-nightfall-settle).` });
     return {
       ...lists,
       paths: Object.fromEntries(kept.filter(({ path }) => path).map(({ ailment, path }) => [ailment.key, path])),

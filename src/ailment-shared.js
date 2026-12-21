@@ -42,8 +42,9 @@ const AILMENT_DAMAGE_TYPE = { ignite: "Fire", trauma: "Physical", wilt: "Erosion
 
 // Lines the Ignite ledger carries for the main skill only: its supports ("Support: …", build-mechanics.js and
 // theoretical-sources.js) and its level bonus past Lv.20. Other inflicting skills replace them with their own
-// (src/ailment-applications.js `scale`).
-export const MAIN_SKILL_SCOPED_SOURCE = /^Support: |^Scorching Beam level \d+$/;
+// (src/ailment-applications.js `scale`). Disintegrate (Noble)'s star bonus is "+X% additional damage for the supported skill"
+// (src/theoretical-sources.js), so it is main-scoped too (30 T Serpent Beam audit G7, 2026-12-18: it reached another skill's Ignite).
+export const MAIN_SKILL_SCOPED_SOURCE = /^Support: |^Scorching Beam level \d+$|^Disintegrate \(Noble\): stars$/;
 
 // "−X% All Resistance when the enemy has max Affliction" (user decision 2026-10-21): every DoT of a type "All Resistance" writes
 // (Fire, Cold, Lightning, Erosion; src/max-affliction-resistance.js) takes it for the time the dummy sits at max Affliction, like

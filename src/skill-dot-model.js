@@ -8,7 +8,7 @@ import { normalizePercentageText } from "./percentage-text.js";
 import { AFFLICTION_DAMAGE_PER_POINT } from "./game-attribute-defaults.js";
 import { damageTypeRestriction, restrictionLine } from "./damage-type-restriction.js";
 import { luckyRollFraction, luckyRollsFor, randomRollNote } from "./lucky-damage.js";
-import { meanAreaLayers } from "./area-dot-layers.js";
+import { areaReaddSchedule, meanAreaLayers } from "./area-dot-layers.js";
 
 // Damage over time dealt by a skill itself (profile kind "dot", engine "skill-dot"): Wilting Beam.
 //
@@ -202,7 +202,7 @@ export function textSkillDotReading(line, profile) {
  * @param {boolean} [p.triggered] an Activation Medium triggers the skill (src/trigger-interval.js): triggered-only lines apply
  * @param {object} [p.lucky] the build's Lucky state (src/lucky-damage.js readLuckyDamage, via src/combat-states.js)
  */
-export function calculateSkillDot({ setup, profile, modifierTexts: allModifierTexts = [], shared, auraEntries = [], castsPerSecond = 0, firstApplicationSeconds = null, crit = {}, aim = null, sustainedWindowSeconds = 20, extraAdditional = [], triggered = false, lucky = null, dotTicksPerSecond = 0, castPattern = null, skillEffectDurationPercent = 0 }) {
+export function calculateSkillDot({ setup, profile, modifierTexts: allModifierTexts = [], shared, auraEntries = [], castsPerSecond = 0, firstApplicationSeconds = null, crit = {}, aim = null, sustainedWindowSeconds = 20, extraAdditional = [], triggered = false, lucky = null, dotTicksPerSecond = 0, castPattern = null, skillEffectDurationPercent = 0, maxAfflictionShare = undefined }) {
   // A buff for the character's "other skills" (Ice Bond's Euphoria, src/empower-effects.js) skips the skill that grants it.
   const ownKey = setup?.setupKey || setup?.instanceId;
   // The setup's stone-filter tag changes are the skill's own tags (wiring audit W1 gap 1; src/planner.js applies them to the sources too).
@@ -295,9 +295,15 @@ export function calculateSkillDot({ setup, profile, modifierTexts: allModifierTe
   const randomRollLine = randomRoll ? [{ source: `${profile.name}: ${profile.randomRoll.label}`, text: randomRoll.text, value: (randomRoll.factor - 1) * 100, category: "Additional damage" }] : [];
   const townAdditional = [...sharedAdditional, ...typed.additional, ...spell.additional, ...supports.additional, ...levelLine, ...enhancement, ...extraAdditional, ...randomRollLine, ...(typeRestriction ? [typeRestriction] : [])];
   const combatRating = shared?.combatAfflictionRating ?? 0;
-  // Max Affliction lines (Pain Amplification) hold at a combat rating of 100 (the steady state of a build that fills Affliction).
-  const atMaxAffliction = combatRating >= 100;
-  const maxAfflictionLines = atMaxAffliction ? supports.maxAffliction : [];
+  // Max Affliction lines (Pain Amplification, record 200000378: attr 5719 mod 4 on [this skill, DoT] behind the target's state 4000900) at the share
+  // of time the dummy is at Max Affliction (src/planner.js maxAfflictionShareFor: the uptime's steady share, 1 while the rating holds 100), one
+  // factor 1 + X × share, as on the ailments a skill inflicts (src/ailment-applications.js ownAilmentStateLines). A direct call without the share
+  // reads the rating: at 100 the whole time. F2 of research/build-frost-terra-ss20-audit-2026-12-19.md (user decision 2026-12-19): it read a binary
+  // gate on the average rating, so a rating at 100 on 98.9% of the time (the follower's clears) dropped the line whole. Each line keeps its full
+  // value (`fullValue`): the tick engine reads it at each application with the rating at 100 (src/tick-ailments.js, R4).
+  const atMaxShare = Number.isFinite(maxAfflictionShare) ? Math.max(0, Math.min(1, maxAfflictionShare)) : combatRating >= 100 ? 1 : 0;
+  const maxAfflictionLines = !(atMaxShare > 0) ? [] : atMaxShare >= 1 ? supports.maxAffliction
+    : supports.maxAffliction.map((line) => ({ ...line, value: line.value * atMaxShare, fullValue: line.value, atMaxShare, text: `${line.text} × ${Math.round(atMaxShare * 10000) / 100}% of the time at Max Affliction` }));
   const combatAdditional = [...townAdditional, ...sharedCombat, ...maxAfflictionLines];
   // An enemy debuff on all damage (an untagged attr 5720 write on the enemy: Deepened Curse, record 611820480; src/planner.js marks its derived line
   // `allDamageTaken`) reaches the skill's own DoT, and so its Reaps (2026-11-12, research/build-20t-mind-control-audit-2026-11-12.md G6): it
@@ -333,6 +339,10 @@ export function calculateSkillDot({ setup, profile, modifierTexts: allModifierTe
     key, name: profile.name, damageType, skillDot: true, setupKey: setup?.setupKey, profile, typeRestriction, randomRoll,
     // The area's layer schedule (S1): the recount carries the layers per recast, the tick engine their frames (src/dummy-recount-inputs.js, src/tick-ailments.js).
     ...(areaLayers ? { areaLayers: { meanLayers: areaLayers.meanLayers, coverage: areaLayers.coverage, addsPerUse: areaLayers.addsPerUse, settledPerUse: areaLayers.settledPerUse, removalTicks: areaLayers.removalTicks, gapFrames: areaLayers.gapFrames, layerSeconds: profile.dot.durationSeconds, areaSeconds, checkIntervalSeconds: areaLayers.schedule.checkIntervalSeconds, step: areaLayers.schedule.step, checks: areaLayers.schedule.checks, lifeFrames: areaLayers.schedule.lifeFrames, layerFrames: areaLayers.schedule.layerFrames, buff: profile.dot.areaLayers.buff ?? null, source: profile.dot.areaLayers.source ?? null } } : {}),
+    // A persistent buff area holding the DoT (profile.dot.buffArea): after a removal (Approaching Nightfall) it adds a fresh layer at its next check
+    // while it lives (src/area-dot-layers.js areaReaddSchedule; user decision 2026-12-19, research/frost-terra-area-readd-2026-12-19.md). Read by
+    // src/approaching-nightfall.js nightfallSteadyCycle and the tick engine (src/dummy-recount-inputs.js, src/tick-ailments.js).
+    ...(profile.dot.buffArea ? (() => { const schedule = areaReaddSchedule(profile.dot.buffArea, skillEffectDurationPercent); return schedule ? { areaReadd: schedule } : {}; })() : {}),
     ...(patternSeconds > 0 ? { castPattern } : {}),
     level, base, chancePercent: 100, rawChancePercent: 100, durationSeconds, stackLimit: 1, applicationsPerSecond: castsPerSecond, firstApplicationSeconds: Number.isFinite(firstApplicationSeconds) && firstApplicationSeconds >= 0 ? firstApplicationSeconds : null,
     town: { perBaseFactor: townFactor, minimumDps: base.min * townFactor, maximumDps: base.max * townFactor },
@@ -364,7 +374,7 @@ export function calculateSkillDot({ setup, profile, modifierTexts: allModifierTe
     },
     notes: randomRoll ? [...supports.notes, randomRoll.text] : supports.notes,
     // The Max Affliction share of the combat factor (Pain Amplification): the recount applies it once the simulated rating is 100.
-    maxAfflictionAdditional: { factor: product(maxAfflictionLines.map((line) => line.value)), lines: maxAfflictionLines },
+    maxAfflictionAdditional: { factor: product(maxAfflictionLines.map((line) => line.value)), ...(maxAfflictionLines.length && atMaxShare < 1 ? { fullFactor: product(maxAfflictionLines.map((line) => line.fullValue)), share: atMaxShare } : {}), lines: maxAfflictionLines },
     // Modifier texts the Spell rule applied (normalized like build-mechanics' `recognized` keys), for the coverage badges.
     spellLineTexts: [...spell.increased, ...spell.additional, ...(recipeInputs ? [...typed.increased, ...typed.additional] : [])].filter((line) => line.fromModifierText || line.skillTags).map((line) => normalizePercentageText(line.text)),
     modeled: perSecond > 0 && castsPerSecond > 0

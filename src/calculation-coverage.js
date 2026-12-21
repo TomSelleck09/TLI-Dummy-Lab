@@ -8,6 +8,8 @@ import { corrosionRemovesBaseAffixes } from "./gear-base-stats.js";
 import { splitJoinedLegendaryLines } from "./legendary-joined-lines.js";
 import { legendaryLineReason } from "./legendary-line-status.js";
 import { parseReapingSource } from "./reaping-sources.js";
+import { reapCastLineReason } from "./reap-triggered-casts.js";
+import { IGNITED_FIRE_RESISTANCE_LINE } from "./ignited-fire-resistance.js";
 import { normalizePercentageText } from "./percentage-text.js";
 import { auraGainedLineStatus } from "./aura-gained-effects.js";
 import { allHeroTraitsSs13 } from "./data/heroes/all-hero-traits-ss13.generated.js";
@@ -121,7 +123,7 @@ function parsedClauseStatus(clause, scope) {
   if (!matched) return null;
   // "Base Ailment Damage" is filed as base Ignite; Trauma and Wilt read it too (badge movement probe 2026-10-27).
   if (/Base Ailment Damage$/i.test(String(clause).trim()) && ["trauma", "wilt"].some((key) => coverageContext()?.ailments?.[key]?.chancePercent > 0)) return "In calc";
-  return routeStatus(matched.route, matched.values[0][0], coverageContext()) ?? "utility";
+  return routeStatus(matched.route, matched.values[0][0], coverageContext(), matched.values[0][1]) ?? "utility";
 }
 
 // Per-clause statuses combined: every clause settled by its route → their combination; an unparsed or utility clause
@@ -141,7 +143,7 @@ function baseTalentLineCoverage(text, active) {
 
 export function talentEffectCoverage(key, value, rank) {
   if (!(rank > 0)) return "Not allocated";
-  if (typeof value === "number" || key === "inflictsFireInfiltrationAgainstIgnited" && value === true) return routeStatus(talentKeyRoute(key), key, coverageContext()) ?? "In calc";
+  if (typeof value === "number" || key === "inflictsFireInfiltrationAgainstIgnited" && value === true) return routeStatus(talentKeyRoute(key), key, coverageContext(), typeof value === "number" ? value * rank : undefined) ?? "In calc";
   return "Not verified";
 }
 
@@ -657,7 +659,7 @@ function authorityLine(text) {
   return reading.status ? reading : null;
 }
 /** The badge title for a slate affix that is an inactive duplicate core copy, a curse-limit line or an Authority-conditioned line, else "". */
-export const slateLineCoverageReason = (text, slateId = null) => duplicateCoreReason(duplicateSlateCoreCopy(text, slateId)) || curseLimitLineReason(text) || (coverageContext() ? authorityLine(text)?.reason || "" : "");
+export const slateLineCoverageReason = (text, slateId = null) => duplicateCoreReason(duplicateSlateCoreCopy(text, slateId)) || curseLimitLineReason(text) || (coverageContext() ? authorityLine(text)?.reason || reapCastLineReason(text, coverageContext()) : "");
 
 // A joined legendary line's one badge (src/legendary-joined-lines.js; 2026-11-20): its parts are separate game rows, so a part that is
 // Inactive in this build (Stray Bird's return with no returning skill) is a row not in force, not a gap: In calc when a part is In calc
@@ -729,6 +731,12 @@ export const gearCopyReason = (item, text) => {
 const LOCAL_ARMOR = /^[+-][\d.]+% gear Armou?r$/i, OWN_FLAT_ARMOR = /^\+?[\d.]+ gear Armou?r\b/i;
 export function gearLineCoverage(item, text, active, block, lowResources, blurEffects) {
   if (active && duplicateGearCoreCopy(item, text)) return "Inactive";
+  // Sun's Embrace "Additionally increases Ignited enemies' Fire Resistance by X%" (src/ignited-fire-resistance.js, afterReductions since 2026-12-18):
+  // In calc while the build keeps the dummy Ignited (Ignite or Scorch) and its Fire Resistance is not fixed.
+  if (active && IGNITED_FIRE_RESISTANCE_LINE.test(normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim()) && coverageContext()) {
+    const reading = coverageContext().ignitedFireResistance;
+    return reading?.applies ? "In calc" : reading && !reading.ignited ? "Inactive" : "No DPS effect";
+  }
   // Isomorphic Arms' copy of the main-hand weapon on the Minions (isomorphicArmsCopy above).
   const copy = active ? isomorphicArmsCopy(item, text) : null;
   if (copy && !copy.unread) return copy.status;

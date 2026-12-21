@@ -221,13 +221,14 @@ export function aimLayer(ctx) {
   const speedDivisor = (1 + ctx.speeds.cooldown.increasedPercent / 100) * ctx.speeds.cooldown.additionalFactor;
   // Cooldown Recovery Speed is left in speeds.cooldown, so baseSeconds is Aim's own cooldown; one recharge timer for its Max Charges.
   ctx.triggers.push({
-    key: "aim", actor: "player", label: `Aim (${aim.trigger?.text || "on cooldown"})`, intervalSeconds: aim.trigger?.everySeconds ?? FRAME_SECONDS,
+    key: "aim", actor: "player", label: `Aim (${aim.trigger?.text || "on cooldown"})`, intervalSeconds: aim.trigger?.everySeconds ?? FRAME_SECONDS, ...(aim.trigger?.grid ? { grid: true } : {}),
     // An item cast with checkCD false (record 39246804; src/aim-model.js `ignoresCooldown`) spends no charge and waits for no cooldown.
     ...(aim.trigger?.ignoresCooldown ? {} : { cooldown: { baseSeconds: aim.cooldownSeconds * speedDivisor, speedFactor: { speed: "cooldown" }, maxCharges: aim.maxCharges } }),
     effects: [{ kind: "buff", buff: "aim", seconds: aim.durationSeconds }]
   });
   ctx.reported("aim").events = aim.trigger?.ignoresCooldown
     ? `${aim.trigger.text}: cast at the first check, then every ${aim.trigger.everySeconds} s (no cooldown wait); ${aim.durationSeconds} s buff`
+    : aim.trigger?.grid ? `${aim.trigger.text}: a prepare at the first check, then every ${aim.trigger.everySeconds} s; one that finds Aim on cooldown casts nothing; ${aim.durationSeconds} s buff`
     : `Preparation (node 253 + node 206): cast at the first check, then every ${aim.trigger?.everySeconds ?? "cooldown"} s when a charge is ready; ${aim.maxCharges} charges, one recharge timer, ${aim.durationSeconds} s buff`;
 }
 
@@ -1580,7 +1581,8 @@ function trueFlameApplied(planner) {
 export function afflictionFireLayer(ctx) {
   if (!ctx.isLive("afflictionFire") || !ctx.first("afflictionFire")) return;
   const { planner } = ctx, state = planner.afflictionFireHits?.state, inputs = planner.dummyRecount?.inputs;
-  if (!(state?.afflictionRating > 0) || inputs?.options?.afflictionModel !== "simulated" || !(inputs.afflictionPerSecond > 0)) return;
+  // The live rating's reading needs the planner's held rating (its ratio's base); a net-negative rate drains it on the loop (no rate floor).
+  if (!(state?.afflictionRating > 0) || inputs?.options?.afflictionModel !== "simulated") return;
   const heldRating = state.afflictionRating, others = ctx.othersIgnite || null;
   const minionShare = Math.max(0, Math.min(1, Number(others?.minionShare ?? state.ignitedBy?.minionShare) || 0));
   // A follower Ignite the loop cannot time (its skill is not on it) is held, as the planner holds it.
@@ -1596,11 +1598,15 @@ export function afflictionFireLayer(ctx) {
       counts.trueFlame += 1;
     }
     for (const line of target.claim("afflictionFire", (item) => MAGMASKULL_HIT_SOURCE.test(item.source))) {
-      target.addModifier(line, { percent: line.value, amount: (world) => rating(world) > 0 ? line.value : 0, steadyAmount: line.value });
+      // A draining rating's steady line is its value × the share of time the dummy has Affliction (state.afflictionHeldShare): in full while held.
+      const full = (state.afflictionHeldShare ?? 1) > 0 ? line.value / (state.afflictionHeldShare ?? 1) : line.value;
+      target.addModifier(line, { percent: line.value, amount: (world) => rating(world) > 0 ? full : 0, steadyAmount: line.value });
       counts.magmaskull += 1;
     }
     for (const line of target.claim("afflictionFire", (item) => MAX_AFFLICTION_HIT_SOURCE.test(item.source))) {
-      target.addModifier(line, { percent: line.value, amount: (world) => rating(world) >= 100 - 1e-9 ? line.value : 0, steadyAmount: line.value });
+      // Held at the share of time at Max Affliction (state.afflictionAtMaxShare, src/affliction-fire-hits.js): in full while the rating is at 100.
+      const share = state.afflictionAtMaxShare ?? 1, full = share > 0 ? line.value / share : line.value;
+      target.addModifier(line, { percent: line.value, amount: (world) => rating(world) >= 100 - 1e-9 ? full : 0, steadyAmount: line.value });
       counts.maxAffliction += 1;
     }
   }

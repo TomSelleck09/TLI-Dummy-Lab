@@ -52,6 +52,9 @@ export function resolveInitialAffliction(line, { afflictionOn = false, simulated
   if (!line) return null;
   if (!afflictionOn) return { ...line, status: "Inactive", reason: "the build inflicts no Affliction on the dummy", firstMaxSeconds: Infinity };
   if (!simulated) return { ...line, status: "No DPS effect", reason: "the configured Affliction rating holds from the start of the fight (manual mode)", firstMaxSeconds: 0 };
-  if (!(perSecond > 0)) return { ...line, status: "Inactive", reason: "the build inflicts no Affliction on the dummy", firstMaxSeconds: Infinity };
+  // A net-negative Affliction per second (research/affliction-negative-rate-2026-12-19.md): the set still opens the fight at N, then the rating
+  // drains toward 0 (once per DoT episode: again after a 4 s gap with no DoT record, open question affliction-negative-rate); the set and that
+  // frame's drain land together, so no frame reads 100 (firstMaxSeconds Infinity). A sum of exactly 0 holds N.
+  if (!(perSecond > 0)) return { ...line, status: "In calc", reason: perSecond < 0 ? `the first infliction puts the dummy at ${line.value} Affliction, which then drains at ${Math.round(-perSecond * 1000) / 1000} a second (your Affliction per second sums below 0; once per DoT episode)` : `the first infliction puts the dummy at ${line.value} Affliction, which holds (your Affliction per second sums to 0)`, firstMaxSeconds: perSecond === 0 && line.value >= 100 ? 0 : Infinity };
   return { ...line, status: "In calc", reason: `the first infliction puts the dummy at ${line.value} Affliction; the steady rating is unchanged (once per fight)`, firstMaxSeconds: Math.max(0, 100 - line.value) / perSecond };
 }

@@ -42,7 +42,12 @@ const round = (value, digits = 4) => Math.round(value * 10 ** digits) / 10 ** di
  */
 // `ignitedBy` (with the True Flame core; 10 T Barrier Burst triage L1 (B), 2026-11-18): another unit's Ignite on the dummy (src/ailment-applications.js
 // othersIgniteHolds: the follower's markers, your Minions' share), which the tick engine's True Flame layer reads beside your own Ignite on the loop.
-export function afflictionFireHitState({ modifierTexts = [], trueFlameCore = false, ignited = false, afflictionRating = 0, afflictionEffectIncreasedPercent = 0, additionalAfflictionEffect = [], ignitedBy = null } = {}) {
+// `afflictionHeldShare` (optional, default 1): the share of time the dummy has Affliction (a draining rating: research/affliction-negative-rate-2026-12-19.md,
+// src/affliction-rating.js afflictionFrameWalk), which Magmaskull's line holds in full; the steady line is its value × that share (`fullValue` the loop's).
+// `afflictionAtMaxShare` (optional): the share of time the dummy sits at Max Affliction (src/planner.js maxAfflictionShareFor), which the Max
+// Affliction line (record 3968477, target state 4000900) holds in full; below 1 the steady line is its value × that share (`fullValue` the loop's).
+// Without it the line reads the rating: in full at 100 (F2 of research/build-frost-terra-ss20-audit-2026-12-19.md: not a binary gate on the average).
+export function afflictionFireHitState({ modifierTexts = [], trueFlameCore = false, ignited = false, afflictionRating = 0, afflictionHeldShare = 1, afflictionAtMaxShare = undefined, afflictionEffectIncreasedPercent = 0, additionalAfflictionEffect = [], ignitedBy = null } = {}) {
   const magmaskull = [], maxAffliction = [];
   for (const line of modifierTexts) {
     if (line?.origin === "derived" || line?.lineEffect) continue;
@@ -51,7 +56,8 @@ export function afflictionFireHitState({ modifierTexts = [], trueFlameCore = fal
     const max = clean(line?.text).match(MAX_AFFLICTION_FIRE_LINE);
     if (max) maxAffliction.push({ source: line.source, text: clean(line.text), value: Number(max[1]) * (line.multiplier ?? 1) });
   }
-  return { ...(maxAffliction.length ? { maxAffliction } : {}), trueFlameCore: Boolean(trueFlameCore), ignited: Boolean(ignited), afflictionRating: Math.max(0, Number(afflictionRating) || 0), afflictionEffectIncreasedPercent: Number(afflictionEffectIncreasedPercent) || 0, additionalAfflictionEffect, magmaskull, ...(trueFlameCore && ignitedBy ? { ignitedBy: { followerSources: [...(ignitedBy.followerSources || [])], minionShare: Math.max(0, Math.min(1, Number(ignitedBy.minionShare) || 0)) } } : {}) };
+  const atMaxShare = Number(afflictionAtMaxShare);
+  return { ...(maxAffliction.length ? { maxAffliction } : {}), ...(maxAffliction.length && atMaxShare > 0 && atMaxShare < 1 ? { afflictionAtMaxShare: atMaxShare } : {}), trueFlameCore: Boolean(trueFlameCore), ignited: Boolean(ignited), afflictionRating: Math.max(0, Number(afflictionRating) || 0), ...(afflictionHeldShare < 1 ? { afflictionHeldShare: Math.max(0, Number(afflictionHeldShare) || 0) } : {}), afflictionEffectIncreasedPercent: Number(afflictionEffectIncreasedPercent) || 0, additionalAfflictionEffect, magmaskull, ...(trueFlameCore && ignitedBy ? { ignitedBy: { followerSources: [...(ignitedBy.followerSources || [])], minionShare: Math.max(0, Math.min(1, Number(ignitedBy.minionShare) || 0)) } } : {}) };
 }
 
 /**
@@ -75,16 +81,24 @@ export function afflictionFireHitLines(state, { ownAdditionalPercent = 0, label 
   }
   for (const line of state.magmaskull) {
     const raw = line.value * increasedFactor * additionalFactor;
-    const value = state.afflictionRating > 0 ? Math.min(line.cap, Math.max(0, raw)) : 0;
-    entries.push({ key: "magmaskull", source: line.source, text: line.text, applied: value > 0, value: round(value, 6),
-      reason: !(state.afflictionRating > 0) ? "no Affliction on the dummy" : `${line.value}% × ${effectText} = ${round(raw)}%${raw > line.cap ? `, capped at +${line.cap}%` : ""} while the dummy has Affliction (game recipe 16021013; provisional)` });
+    const full = state.afflictionRating > 0 ? Math.min(line.cap, Math.max(0, raw)) : 0, share = state.afflictionHeldShare ?? 1;
+    const value = full * share;
+    entries.push({ key: "magmaskull", source: line.source, text: line.text, applied: value > 0, value: round(value, 6), ...(share < 1 ? { fullValue: round(full, 6), heldShare: share } : {}),
+      reason: !(state.afflictionRating > 0) ? "no Affliction on the dummy" : `${line.value}% × ${effectText} = ${round(raw)}%${raw > line.cap ? `, capped at +${line.cap}%` : ""} while the dummy has Affliction${share < 1 ? ` (${round(share * 100, 3)}% of the time: the rating drains)` : ""} (game recipe 16021013; provisional)` });
   }
   for (const line of state.maxAffliction || []) {
+    const share = state.afflictionAtMaxShare;
+    if (share > 0 && share < 1) {
+      const value = line.value * share;
+      entries.push({ key: "maxAffliction", source: line.source, text: line.text, applied: value !== 0, value: round(value, 6), fullValue: round(line.value, 6), heldShare: share,
+        reason: `+${line.value}% additional Fire Hit Damage while the dummy holds Max Affliction, ${round(share * 100, 3)}% of the time (rating ${round(state.afflictionRating, 3)} on average: removals or clears; game recipe 3968477)` });
+      continue;
+    }
     const atMax = state.afflictionRating >= MAX_AFFLICTION_RATING - 1e-9;
     entries.push({ key: "maxAffliction", source: line.source, text: line.text, applied: atMax && line.value !== 0, value: atMax ? round(line.value, 6) : 0,
       reason: atMax ? `+${line.value}% additional Fire Hit Damage while the dummy holds Max Affliction (rating ${round(state.afflictionRating, 3)}; game recipe 3968477)` : `the dummy is not at Max Affliction (combat Affliction rating ${round(state.afflictionRating, 3)}; it needs ${MAX_AFFLICTION_RATING})` });
   }
   const lineSource = (entry) => entry.key === "trueFlame" ? `${entry.source} (Affliction on an Ignited dummy)` : entry.key === "maxAffliction" ? `${entry.source}: against Max Affliction` : `${entry.source}: Affliction's added effect`;
-  const lines = entries.filter((entry) => entry.applied).map((entry) => ({ text: `${entry.value >= 0 ? "+" : ""}${entry.value}% additional Fire Hit Damage`, source: lineSource(entry), origin: "derived", multiplier: 1, afflictionFire: entry.key }));
+  const lines = entries.filter((entry) => entry.applied).map((entry) => ({ text: `${entry.value >= 0 ? "+" : ""}${entry.value}% additional Fire Hit Damage`, source: lineSource(entry), origin: "derived", multiplier: 1, afflictionFire: entry.key, ...(entry.fullValue !== undefined ? { fullValue: entry.fullValue } : {}) }));
   return { lines, entries };
 }

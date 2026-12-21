@@ -36,7 +36,7 @@ export const IGNITED_FIRE_RESISTANCE_LINE = /^Additionally increases Ignited ene
 export const IGNITED_FIRE_RESISTANCE_READINGS = Object.freeze(["afterReductions", "beforeReductions", "nonNegative", "hitsOnly", "floor", "off"]);
 export const DUMMY_MAX_FIRE_RESISTANCE_PERCENT = MAX_RESISTANCE_DEFAULT_PERCENT;
 
-let activeReading = "off";
+let activeReading = "afterReductions";
 let activeFloorPercent = -Infinity;
 /** The reading the planner applies (see IGNITED_FIRE_RESISTANCE_READINGS). */
 export function ignitedFireResistanceReading() { return activeReading; }
@@ -85,14 +85,19 @@ export function ignitedFireResistance({ modifierTexts = [], ignited = false, bas
   const fixedValue = fixed === true ? 0 : Number.isFinite(fixed) ? fixed : null;
   const flat = fixedValue != null ? fixedValue : basePercent - reductionPercent;
   const applies = lines.length > 0 && ignited && fixedValue == null && reading !== "off" && multiplier !== 1;
-  // The resistance (before penetration) for a flat sum x, under the reading; `dot` false = hits.
+  // The resistance (before penetration) for a flat sum x, under the reading; `dot` false = hits. The multiplied 5101 sum is not capped here:
+  // the dummy's Elemental Resistance (5741: Ill Will, Weakened Elements) joins it first and the cap applies to the total (manual 1000010424; the
+  // Fire target trace adds 5741 to 5101), so a multiplied stat above the cap less a 5741 reduction can still sit at the cap (2026-12-18, with the
+  // reading applied).
+  const multiplied = applies && reading !== "beforeReductions";
   const at = (x, dot) => {
     if (!applies || (dot && reading === "hitsOnly")) return x;
     if (reading === "beforeReductions") return Math.min(basePercent * multiplier, maxPercent) + (x - basePercent);
     if (reading === "nonNegative" && !(x > 0)) return x;
-    if (reading === "floor") return Math.max(floorPercent, Math.min(x * multiplier, maxPercent));
-    return Math.min(x * multiplier, maxPercent);
+    if (reading === "floor") return Math.max(floorPercent, x * multiplier);
+    return x * multiplier;
   };
+  const capped = (value, dot) => multiplied && !(dot && reading === "hitsOnly") ? Math.min(value, maxPercent) : value;
   // Elemental Resistance on top (Ill Will), up to the cap; a stat already above it is left as it is.
   const raise = elementalRaise && elementalRaise.percent > 0 && elementalRaise.uptime > 0 && fixedValue == null ? { percent: elementalRaise.percent, uptime: Math.min(1, elementalRaise.uptime) } : null;
   // A held 5741 change (Weakened Elements) joins the sum: min(x + extra, max(x, cap)), a stat already above the cap kept as the raise keeps it.
@@ -101,12 +106,12 @@ export function ignitedFireResistance({ modifierTexts = [], ignited = false, bas
   const raised = (input) => { const value = withExtra(input); return raise ? raise.uptime * Math.max(value, Math.min(value + raise.percent, maxPercent)) + (1 - raise.uptime) * value : value; };
   return {
     lines, multiplier, reading, applies, ignited, basePercent, reductionPercent, maxPercent,
-    unmultipliedPercent: flat, hitPercent: raised(at(flat, false)), dotPercent: raised(at(flat, true)),
+    unmultipliedPercent: flat, hitPercent: capped(raised(at(flat, false)), false), dotPercent: capped(raised(at(flat, true)), true),
     capped: applies && reading !== "beforeReductions" && flat * multiplier > maxPercent,
-    dotFlatChange: (change) => raised(at(flat + change, true)) - raised(at(flat, true)),
+    dotFlatChange: (change) => capped(raised(at(flat + change, true)), true) - capped(raised(at(flat, true)), true),
     // Whether a flat change (the max-Affliction reduction) reaches the resistance through dotFlatChange rather than as it is.
     transformsFlat: applies || Boolean(raise) || Boolean(extra), elementalRaise: raise,
     ...(extra ? { elementalExtra: extra } : {}),
-    withoutRaise: { hitPercent: withExtra(at(flat, false)), dotPercent: withExtra(at(flat, true)) }
+    withoutRaise: { hitPercent: capped(withExtra(at(flat, false)), false), dotPercent: capped(withExtra(at(flat, true)), true) }
   };
 }

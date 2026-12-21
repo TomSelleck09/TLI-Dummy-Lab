@@ -13,6 +13,13 @@
 // The tick engine runs it (src/tick-engine.js nightfallOnReap). The sustained figure stays the closed form (decision 6, 2026-11-04): this module's
 // steady cycle walks the same rules on 1/30 s frames in expectation, with the planner's steady per-second figures, and returns what the DoTs, each
 // Reap and the settlement deal per second once the fight has settled. Provisional where inferred: open question approaching-nightfall-settle.
+// A DoT a persistent buff area holds (Frost Terra, Thornfield, the hit Terras: `areaReadd`, src/area-dot-layers.js) is added again
+// by its area at the area's next check after the removal, while the area lives (user decision 2026-12-19, "yes apply F1";
+// research/frost-terra-area-readd-2026-12-19.md, SS14 client: the check prunes its layer ids by membership in the target's buff list and adds
+// limit − alive; inferred: the check's place in the frame, open question nightfall-area-readd).
+
+import { nextAreaCheckFrame } from "./area-dot-layers.js";
+import { reapGateReady, reapGateRestart } from "./tick-frames.js";
 
 const FPS = 30;
 const EPS = 1e-9;
@@ -51,8 +58,10 @@ export function nightfallLineStatus(text, planner) {
     const sustained = planner?.damagePaths?.sustained, settle = sustained?.reaping?.nightfall;
     if (settle) {
       const linked = new Set((planner.skillDots || []).filter((item) => item.profile?.linked).map((item) => item.key));
-      const dot = (sustained.dots || []).filter((item) => Number.isFinite(item.heldShare)).map((item) => `${item.name} deals on ${round(item.heldShare * 100, 1)}% of the ticks${linked.has(item.key) ? ", its link adding it back the next frame" : ""}`).join("; ");
-      return { status: "Provisional", reason: `Each Reap of yours (${round(settle.removalsPerSecond)}/s) settles ${settle.percent}% of what your DoTs still hold, then removes every DoT until its next application${dot ? ` (${dot})` : ""}. Provisional: how soon a linked DoT comes back and whether the settlement is recorded as Reap damage (open question approaching-nightfall-settle).` };
+      const areas = new Map((planner.skillDots || []).filter((item) => item.areaReadd).map((item) => [item.key, item.areaReadd]));
+      const back = (key) => linked.has(key) ? ", its link adding it back the next frame" : areas.has(key) ? `, its area adding it back at its next check (every ${areas.get(key).checkIntervalSeconds} s while the area lives)` : "";
+      const dot = (sustained.dots || []).filter((item) => Number.isFinite(item.heldShare)).map((item) => `${item.name} deals on ${round(item.heldShare * 100, 1)}% of the ticks${back(item.key)}`).join("; ");
+      return { status: "Provisional", reason: `Each Reap of yours (${round(settle.removalsPerSecond)}/s) settles ${settle.percent}% of what your DoTs still hold, then removes every DoT until its next application${areas.size ? " or its area's next check" : ""}${dot ? ` (${dot})` : ""}. Provisional: how soon a linked DoT comes back${areas.size ? ", the frame an area's check re-adds it (open question nightfall-area-readd)" : ""} and whether the settlement is recorded as Reap damage (open question approaching-nightfall-settle).` };
     }
     const reaps = (sustained?.reaping?.sources || []).some((source) => (source.withoutNightfall?.reapsPerSecond ?? source.reapsPerSecond) > 0 && !source.follower);
     return { status: "Inactive", reason: !sustained ? "no damage over time on the dummy" : reaps ? "no damage over time on the dummy" : "no Reap of yours triggers" };
@@ -80,9 +89,15 @@ export const nightfallIntakeText = (text) => String(text || "").replace(/\.\s+(?
  *
  * @param {object} p
  * @param {{ key, unitDps, reapDps, applicationsPerSecond, chance?, notActiveChance?, durationSeconds, independent?, limit?, stacksPerApplication?, skillDot?, relink? }[]} p.dots
- *   relink: a linked skill DoT added again the frame after a removal (src/skill-damage-profiles.js `linked`); firstApplicationSeconds: the first use (the
+ *   relink: a linked skill DoT added again the frame after a removal (src/skill-damage-profiles.js `linked`); areaReadd: a persistent buff area's
+ *   schedule { checks, lifeFrames } (src/area-dot-layers.js areaReaddSchedule): after a removal the area adds a fresh application at its first check
+ *   after it, counted from the DoT's last application (the area's creation), while the area lives; a new application replaces the area (and drops a
+ *   re-add still waiting); firstApplicationSeconds: the first use (the
  *   phase of the uses against the Reaps' timers, as the engine places it), else the first frame
  *   unitDps: the DoT per second of one held application (shared) or one stack (independent); reapDps: the steady held DoT a Reap's damage was built on
+ *   blurRecords: { values, base } (Stab In The Back's Blur cycle, src/stab-blur-cycle.js, src/planner.js stabBlurRecordDot; a shared-timer DoT):
+ *   each application's record reads Blur as it stands o frames after the DoT's last cast, so it deals values[o] ÷ base of unitDps (the ledger holds
+ *   base), the attacker's own value fixed for the record (R4)
  * @param {object[]} p.sources src/reaping-model.js calculateMultiSourceReaping's `sources` (trigger, recoverySeconds, intervalSeconds, perDot,
  *   afflictionRemovedPercent, usesPerSecond, usesPerTrigger, follower)
  * @param {number} p.percent the settled share (35 on the affix)
@@ -97,35 +112,50 @@ export function nightfallSteadyCycle({ dots = [], sources = [], percent = 0, aff
   const live = dots.filter((dot) => dot.unitDps > 0 && dot.applicationsPerSecond > 0 && dot.durationSeconds > 0);
   const state = live.map((dot) => ({
     dot, independent: Boolean(dot.independent), limit: Math.max(1, dot.limit ?? 1), perApplication: Math.max(0, dot.stacksPerApplication ?? 1),
-    mass: 0, fresh: 0, expiry: 0, stacks: [], first: Math.max(1, Math.ceil((dot.firstApplicationSeconds ?? 0) * FPS - EPS)), uses: 0, dealt: 0, heldTicks: 0, relinkAt: Infinity,
+    mass: 0, fresh: 0, expiry: 0, stacks: [], weighted: 0, weightedFresh: 0, castFrame: null, first: Math.max(1, Math.ceil((dot.firstApplicationSeconds ?? 0) * FPS - EPS)), uses: 0, dealt: 0, heldTicks: 0, relinkAt: Infinity, areaStart: null, readdAt: Infinity,
     life: Math.max(1, Math.ceil(dot.durationSeconds * FPS - EPS)), interval: FPS / dot.applicationsPerSecond,
     chance: Math.max(0, Math.min(1, dot.chance ?? 1)), notActive: Math.max(0, Math.min(1, dot.notActiveChance ?? dot.chance ?? 1))
   }));
   for (const item of state) item.next = item.first;
+  // A record's own factor (blurRecords): 1 without one.
+  const recordFactor = (item, frame) => {
+    const records = item.dot.blurRecords;
+    if (!records || item.castFrame === null) return 1;
+    const table = records.values || [], index = Math.max(0, Math.min(table.length - 1, frame - item.castFrame));
+    return records.base > 0 ? (table[index] ?? records.base) / records.base : 1;
+  };
+  // What a shared timer holds weighted by each record's factor (the mass alone without blurRecords).
+  const weighted = (item) => item.dot.blurRecords ? item.weighted : item.mass;
   // What a DoT holds now (a shared timer's held share; the expected stacks), what of it settles on this frame's pass, and what it still holds.
   const held = (item) => item.independent ? item.stacks.reduce((sum, stack) => sum + stack.weight, 0) : item.mass;
   const settling = (item, frame) => item.independent ? item.stacks.reduce((sum, stack) => sum + (stack.frame < frame ? stack.weight : 0), 0) : Math.max(0, item.mass - item.fresh);
+  const settlingWeighted = (item, frame) => item.independent || !item.dot.blurRecords ? settling(item, frame) : Math.max(0, item.weighted - item.weightedFresh);
+  const heldWeighted = (item) => item.independent ? held(item) : weighted(item);
   const remaining = (item, frame, beforePass) => {
     const left = (expiry, fresh) => Math.max(0, expiry - frame + (beforePass && !fresh ? 1 : 0)) / FPS;
-    return item.independent ? item.stacks.reduce((sum, stack) => sum + stack.weight * left(stack.expiry, stack.frame === frame), 0) : item.mass * left(item.expiry, item.fresh > 0 && item.mass - item.fresh <= EPS);
+    return item.independent ? item.stacks.reduce((sum, stack) => sum + stack.weight * left(stack.expiry, stack.frame === frame), 0) : weighted(item) * left(item.expiry, item.fresh > 0 && item.mass - item.fresh <= EPS);
   };
   const reaps = sources.map((source) => ({
-    source, last: -Infinity, fires: 0, damage: 0, uses: 0, ready: 1, nextUse: 1,
-    gate: Math.max(1, Math.ceil(((source.recoverySeconds ?? source.intervalSeconds ?? 0) * FPS) - EPS)),
+    source, last: null, fires: 0, damage: 0, uses: 0, ready: 1, nextUse: 1,
+    // A Reap's own recovery is continuous, ready on the first frame at or after it with the remainder carried (src/tick-frames.js reapGateReady /
+    // reapGateRestart, the tick engine's rule; user decision 2026-12-20); a Reap with no recovery of its own (a skill use, a cast on your Reaps)
+    // keeps its use interval on whole frames.
+    carry: source.trigger !== "skill use" && source.trigger !== "Reaping",
+    gate: source.trigger !== "skill use" && source.trigger !== "Reaping" ? Math.max(0, source.recoverySeconds ?? source.intervalSeconds ?? 0) * FPS : Math.max(1, Math.ceil(((source.recoverySeconds ?? source.intervalSeconds ?? 0) * FPS) - EPS)),
     mine: !source.follower && source.holder !== "follower",
-    kind: source.trigger === "full Affliction" ? "affliction" : source.trigger === "dealing damage over time" ? "dot" : /^inflicting /.test(source.trigger) ? "success" : source.trigger === "max channeled stacks" || source.trigger === "skill use" ? "uses" : null
+    kind: source.trigger === "full Affliction" ? "affliction" : source.trigger === "dealing damage over time" ? "dot" : /^inflicting /.test(source.trigger) ? "success" : source.trigger === "max channeled stacks" || source.trigger === "skill use" || source.trigger === "Reaping" ? "uses" : null
   })).filter((reap) => reap.kind && Number.isFinite(reap.source.intervalSeconds) && reap.source.intervalSeconds > 0);
   // Per DoT key, the damage one Reap settles on the steady held DoT (the planner's perDot: per-second × seconds × scope × its settle scale).
   const perDot = (reap, key) => (reap.source.perDot || []).find((item) => item.key === key)?.damage || 0;
   const removal = (reap) => reap.kind === "affliction" ? Math.max(0, Math.min(100, reap.source.afflictionRemovedPercent ?? 0)) : 0;
   let rating = 100, settled = 0, removals = 0, ratingSum = 0;
-  const ready = (reap, frame) => frame - reap.last >= reap.gate;
+  const ready = (reap, frame) => reap.carry ? reapGateReady(reap.last, frame, reap.gate) : reap.last === null || frame - reap.last >= reap.gate;
   const fire = (reap, frame, mass, beforePass) => {
-    reap.last = frame;
+    reap.last = reap.carry ? reapGateRestart(reap.last, frame, reap.gate) : frame;
     if (!(mass > 0)) return;
     let damage = 0, left = 0;
     for (const item of state) {
-      const now = held(item) * item.dot.unitDps;
+      const now = heldWeighted(item) * item.dot.unitDps;
       if (!(now > 0)) continue;
       damage += perDot(reap, item.dot.key) * now / Math.max(EPS, item.dot.reapDps);
       left += remaining(item, frame, beforePass) * item.dot.unitDps;
@@ -138,8 +168,16 @@ export function nightfallSteadyCycle({ dots = [], sources = [], percent = 0, aff
     for (const item of state) {
       // A linked DoT (Mind Control) is added again on the link's next update: the next frame's Skill stage.
       if (item.dot.relink && held(item) > EPS) item.relinkAt = frame + 1;
+      // A persistent buff area's DoT: its area adds a fresh layer at its first check after the removal (a Reap fired before the DoT pass is answered
+      // by that frame's check, which runs after the pass), while the area lives.
+      else if (item.dot.areaReadd && !item.independent && held(item) > EPS) {
+        const at = nextAreaCheckFrame(item.dot.areaReadd, item.areaStart, beforePass ? frame - 1 : frame);
+        if (at !== null && at < item.readdAt) item.readdAt = at;
+      }
       item.mass *= keep;
       item.fresh *= keep;
+      item.weighted *= keep;
+      item.weightedFresh *= keep;
       for (const stack of item.stacks) stack.weight *= keep;
       if (!(keep > 0)) item.stacks.length = 0;
     }
@@ -151,10 +189,14 @@ export function nightfallSteadyCycle({ dots = [], sources = [], percent = 0, aff
     const successes = new Map();
     for (const item of state) {
       item.fresh = 0;
+      item.weightedFresh = 0;
       if (item.relinkAt <= frame && !item.independent) {
         item.relinkAt = Infinity;
-        item.fresh = 1 - item.mass;
+        const back = 1 - item.mass;
+        item.fresh = back;
         item.mass = 1;
+        item.weighted += back * recordFactor(item, frame);
+        item.weightedFresh = back * recordFactor(item, frame);
         item.expiry = frame + item.life;
       }
       while (item.next <= frame + EPS) {
@@ -170,8 +212,12 @@ export function nightfallSteadyCycle({ dots = [], sources = [], percent = 0, aff
           item.mass = before + fresh;
           item.fresh += fresh;
           item.expiry = frame + item.life;
+          // A cast: its records read their factor from this frame (a new area holds the whole layer as this cast's).
+          if (item.dot.blurRecords) { item.castFrame = frame; item.weighted = item.mass * recordFactor(item, frame); item.weightedFresh = Math.min(item.weighted, item.weightedFresh + fresh * recordFactor(item, frame)); }
           landed = before * item.chance + fresh;
         }
+        // The cast's new area replaces the old one: its re-add (if one was waiting) goes with it.
+        if (item.dot.areaReadd) { item.areaStart = frame; item.readdAt = Infinity; }
         // A skill's own DoT is no ailment for an "inflicting" Reap (wiring audit W2 gap 2).
         if (!item.dot.skillDot) successes.set(item.dot.key, (successes.get(item.dot.key) || 0) + landed);
         item.uses += 1;
@@ -188,9 +234,22 @@ export function nightfallSteadyCycle({ dots = [], sources = [], percent = 0, aff
     let dealt = false;
     for (const item of state) {
       const now = settling(item, frame);
-      if (now > 0) { dealt = true; if (frame > from) { item.dealt += now * item.dot.unitDps / FPS; item.heldTicks += item.independent ? Math.min(1, now) : now; } }
+      if (now > 0) { dealt = true; if (frame > from) { item.dealt += settlingWeighted(item, frame) * item.dot.unitDps / FPS; item.heldTicks += item.independent ? Math.min(1, now) : now; } }
       if (item.independent) item.stacks = item.stacks.filter((stack) => frame < stack.expiry);
-      else if (frame >= item.expiry && item.fresh <= 0) item.mass = 0;
+      else if (frame >= item.expiry && item.fresh <= 0) { item.mass = 0; item.weighted = 0; }
+    }
+    // A persistent buff area's check after this pass and its expiries: the share of its layer that is gone comes back, a fresh application (it
+    // settles from the next frame) on the DoT's duration.
+    for (const item of state) {
+      if (!(item.readdAt <= frame)) continue;
+      item.readdAt = Infinity;
+      const missing = 1 - item.mass;
+      if (!(missing > EPS)) continue;
+      item.fresh += missing;
+      item.mass = 1;
+      item.weighted += missing * recordFactor(item, frame);
+      item.weightedFresh += missing * recordFactor(item, frame);
+      item.expiry = frame + item.life;
     }
     // Reap flush, in the sources' order: a DoT Reap needs a DoT dealt and one still held; a success Reap the share that landed; a use Reap its count.
     for (const reap of reaps) {

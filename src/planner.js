@@ -8,7 +8,8 @@ import { demolisherChargeGains, demolisherUseGainLines } from "./demolisher-char
 import { prophecyOfRevelationInLines } from "./prophecy-of-revelation.js";
 import { calculateFiresAllure } from "./fires-allure.js";
 import { requestedCombatConditions, withRemovedCombatDefaults } from "./combat-condition-mode.js";
-import { calculateBlurEffects, blurLossRemoverLines } from "./blur-effects.js";
+import { calculateBlurEffects, blurLossRemoverLines, markPerRating } from "./blur-effects.js";
+import { areaLayerRecordShare } from "./area-dot-layers.js";
 import { EHP_DEFAULTS, storedCharacterLevel, resourcePool, baseMana, baseLife, baseEvasion, evadeChance, perAttributePoolLines, energyShieldPoolExtra, energyShieldPoolAt } from "./effective-hp.js";
 import { resourceConsumption, resourceUseFacts, RESOURCE_CONSUMED_LINE, attackLifeConsumeLines, skillUseLifeConsumeLines, currentLifeConsumeStreams, castsConsumeCurrentLife } from "./resource-consumption.js";
 import { settleLifeBalance, lifeBalanceBuffs, lifeBalanceRegainFromBuild, lifeLossStreams, notFullRegenerationPercent } from "./life-balance.js";
@@ -53,6 +54,7 @@ import { ailmentInputs, planAilmentRecipe, planTraumaRecipe, rewriteTraumaShared
 import { dotPathMode, dotPlanSummary, planReapingRecipe, planSkillDotRecipe, planWiltRecipe, reapPathMode, recipeReapingModifiers, recipeSharedOptions, wiltPathMode } from "./recipe-dot-layers.js";
 import { applyIgnitePatch, computeIgnitePatch, ignitePatchSummary, ignitePathMode, planIgniteRecipe } from "./recipe-ignite-layers.js";
 import { calculateMultiSourceReaping, collectAllReapingSources, collectReapingModifiers } from "./reaping-model.js";
+import { collectReapCastLines, ownReapsPerSecond, reapCastReport, reapCastSource } from "./reap-triggered-casts.js";
 import { approachingNightfall, nightfallSteadyCycle } from "./approaching-nightfall.js";
 import { addLateDamageTakenLine, addLateMechanicsLine, collectBuildMechanics, collectFocusBuffs } from "./build-mechanics.js";
 // A separate import: scripts/plumbing-hook.mjs anchors on the line above exactly.
@@ -151,7 +153,7 @@ import { skillTimingSs13 } from "./data/skills/skill-timing-ss13.generated.js";
 import { standStillBreak, breakingPresses, breakWindowSeconds, breakShares, breakMix } from "./standing-still-break.js";
 import { meanSustained, rememberTurnPlanners, supportRotation, turnFactor, turnGrants, turnParts, turnText } from "./rotating-supports.js";
 import { configFields } from "./config-chips.js";
-import { blessingUseWindow, pressRotation, collectPressInputs, mobilityNeeds, mobilityWindowSplit, mobilityWindowMovesDamage, mobilityPressInterval, setupTrigger, useTrigger, PRESS_SWITCH, resolveSkillUse, skillUseText } from "./press-schedule.js";
+import { blessingUseWindow, pressRotation, collectPressInputs, mobilityNeeds, mobilityWindowSplit, mobilityWindowMovesDamage, mobilityPressInterval, setupTrigger, useTrigger, PRESS_SWITCH, resolveSkillUse, skillUseText, withHeldUseTime, heldPressInterval } from "./press-schedule.js";
 import { idleBuffReason } from "./skill-coverage.js";
 import { scorchingBeamCritical, critLineReading, CRIT_NO_EXTRA_DAMAGE_LINE } from "./scorching-beam-critical.js";
 import { critRecipeAdjuster, scopedAttackSpeedAdjuster, speedRecipeAdjuster } from "./recipe-hit-aggregates.js";
@@ -171,6 +173,7 @@ import { collectDummyRecountInputs } from "./dummy-recount-inputs.js";
 import { demolisherChargeOnLoop, driveWithTickEngine, withFullDummyRecount } from "./tick-recount.js";
 import { skillUptime as skillUptimeOf } from "./skill-uptime.js";
 import { deriveAfflictionRating } from "./affliction-rating.js";
+import { speedScaledTimerFrames, TICKS_PER_SECOND } from "./tick-frames.js";
 import { followerAfflictionRate } from "./follower-catalyst.js";
 import { initialAfflictionLine, resolveInitialAffliction } from "./initial-affliction.js";
 import { curseTakenEffect, curseTakenLine } from "./curse-effects.js";
@@ -266,7 +269,9 @@ const exclusiveConditionGroups = [
       // Item-trigger lines on the movement events ("Triggers Lv. 30 Aim while standing still", "… Black Hole when moving"; gear affix
       // batch D 2026-10-22, src/item-triggered-skills.js) too: before, a standing-still trigger was never compared.
       possible: (planner) => planner.conditions.moving !== false && (Boolean(planner.blessings?.movementStacks) || supportConditionClauses(planner).some((clause) => ["standingStill", "moving"].includes(clause.condition)) || Boolean(planner.lineEffects?.groups?.has("movement"))
-        || (planner.modifierTexts || []).some((line) => line.origin !== "derived" && ["standingStill", "moving"].includes(parseItemTrigger(line.text)?.event)))
+        || (planner.modifierTexts || []).some((line) => line.origin !== "derived" && ["standingStill", "moving"].includes(parseItemTrigger(line.text)?.event))
+        // A per-metre Blur gain in Stab In The Back's cycle (src/stab-blur-cycle.js): moving brings Blur back sooner after each cast.
+        || Boolean(planner.blurEffects?.stabCycle?.movement))
     }]
   },
   {
@@ -281,7 +286,8 @@ const exclusiveConditionGroups = [
     alternatives: [{
       label: "Not pressed (standing still kept)",
       overrides: { mobilitySkillUsed: false },
-      possible: (planner) => planner.conditions?.moving === false && planner.conditions?.mobilitySkillUsed !== false && (planner.standStillBreak?.readers || []).length > 0
+      // A held skill (Config tab, Skill use: Hold) is pressed by the user's choice, so not pressing it is no alternative.
+      possible: (planner) => planner.conditions?.moving === false && planner.conditions?.mobilitySkillUsed !== false && (planner.standStillBreak?.readers || []).length > 0 && !planner.hitRateFacts?.pressInputs?.held
     }]
   },
   {
@@ -1470,7 +1476,9 @@ function withRecountConditionAssumptions(recount, groups, planner) {
     ...bestCaseAssumptions(planner),
     // Chunk 4 mechanics on modeled skill hits (provisional readings, listed so they can be checked in game).
     // Config → "Skill use" (user decision 2026-11-29): one line per skill whose cadence the user set.
-    ...(planner.hitRateFacts?.pressInputs?.skills || []).filter((item) => item.userSet).map((item) => ({ id: `skillUse:${item.key}`, value: item.userSet === "every" ? item.userSeconds : "never", text: `${item.reason}${item.userSet === "every" ? `: ${Math.round(item.intervalSeconds * 10000) / 10000} s between presses` : ""}.` })),
+    ...(planner.hitRateFacts?.pressInputs?.skills || []).filter((item) => item.userSet || item.heldOff).map((item) => ({ id: `skillUse:${item.key}`, value: item.userSet === "every" ? item.userSeconds : item.userSet === "hold" ? "hold" : "never", text: `${item.reason}${item.userSet === "every" ? `: ${Math.round(item.intervalSeconds * 10000) / 10000} s between presses` : ""}.` })),
+    // The Main Skill set to Never (Skill use, user decision 2026-12-20): no manual presses, its triggered uses kept.
+    ...((() => { const never = planner.hitRateFacts?.pressInputs?.mainNever; return never && !(planner.hitRateFacts.pressInputs.skills || []).some((item) => item.key === never.key) ? [{ id: `skillUse:${never.key}`, value: "never", text: `${never.name} (Main Skill): set to Never on the Config tab (Skill use): no manual presses; its triggered uses stay.` }] : []; })()),
     ...(planner.skillHits || []).flatMap((hit) => [
       // Shotgun volleys (src/shotgun-effect.js): how many of each volley land on the dummy and the linear falloff total.
       // One entry per strike (2026-10-15 hit-count fix): the typed parts of one strike share its volley (strikeKey).
@@ -1985,6 +1993,33 @@ function settleConsumeUses(facts, run, { fullTail = false, tailLater = false } =
   });
 }
 
+// Hold (Config tab, Skill use; user decision 2026-12-20): the held skill's whole-frame interval from the second pass's own hit. `facts` is the
+// measuring pass's (its press classification is replaced, so later passes, the consume settle's included, read the settled interval);
+// `passFacts` the facts this second pass runs on. At most HELD_SETTLE_MAX_PASSES extra passes; a warning when the frames do not settle.
+const HELD_SETTLE_MAX_PASSES = 3;
+function settleHeldUse(facts, passFacts, settling, run) {
+  let current = passFacts, result = run(current, settling), passes = 0;
+  const finalHit = (planner, key) => (planner?.skillHits || []).find((hit) => hit?.modeled && hit.setupKey === key);
+  while (passes < HELD_SETTLE_MAX_PASSES) {
+    const held = current.pressInputs?.held, hit = held && finalHit(result, held.key);
+    const useSeconds = Number(hit?.rate?.effectiveUseTimeSeconds) || 0;
+    if (!held || !(useSeconds > 0)) return result;
+    const cooldown = Number(hit.rate?.effectiveCooldownSeconds) || 0;
+    const rule = heldPressInterval(useSeconds, { hit, cooldownSeconds: cooldown, action: held.action ?? null });
+    // Settled: the pass ran on its own final use time's interval (the A shown is the final hit's).
+    if (held.useSource === "final" && Math.abs(rule.intervalSeconds - held.intervalSeconds) < 1e-12) return result;
+    const pressInputs = withHeldUseTime(current.pressInputs, useSeconds, cooldown, hit);
+    facts.pressInputs = pressInputs;
+    current = { ...current, pressInputs };
+    result = run(current, settling);
+    passes += 1;
+  }
+  const held = current.pressInputs?.held, hit = held && finalHit(result, held.key);
+  const last = hit ? heldPressInterval(Number(hit.rate?.effectiveUseTimeSeconds) || 0, { hit, cooldownSeconds: Number(hit.rate?.effectiveCooldownSeconds) || 0, action: held.action ?? null }) : null;
+  if (last && Math.abs(last.intervalSeconds - held.intervalSeconds) > 1e-12) result.warnings = [...(result.warnings || []), `${held.name} held: its whole-frame interval did not settle within ${HELD_SETTLE_MAX_PASSES} passes (${held.frames} frames used, its final use time gives ${last.frames}); the last pass is shown.`];
+  return result;
+}
+
 function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = false, debuffHitRates = null, hitRateFacts = null, deferDisplayTail = false, tailLater = false, turnPasses = new Map() } = {}) {
   const requestedSkipVariation = skipVariation;
   // The damage types each modeled hit really deals, measured by the hit pass (null on the first pass: the profiles' types are read).
@@ -2418,7 +2453,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // On the second pass each "every N s" reads the classification's own interval (max(N, the hit's effective cooldown, its fastest manual use,
   // its press time); collectPressInputs), so every reader of the presses takes the same interval as the hits.
   const withPressIntervals = (use) => {
-    if (use.every.size && hitRateFacts?.pressInputs) for (const item of hitRateFacts.pressInputs.skills || []) if (item.userSet === "every" && use.every.has(item.key) && item.intervalSeconds > 0) use.every.set(item.key, item.intervalSeconds);
+    if (use.every.size && hitRateFacts?.pressInputs) for (const item of hitRateFacts.pressInputs.skills || []) if ((item.userSet === "every" || item.userSet === "hold") && use.every.has(item.key) && item.intervalSeconds > 0) use.every.set(item.key, item.intervalSeconds);
+    // Hold: the skills the classification marks off (pressed or split skills you would press) are the held-off set the readers below take.
+    if (use.hold && hitRateFacts?.pressInputs) for (const item of hitRateFacts.pressInputs.skills || []) if (item.heldOff && !item.manualOff && use.byKey.has(item.key)) use.never.add(item.key);
     return use;
   };
   let skillUse = withPressIntervals(resolveSkillUse(state.combat?.skillUse, setups, { mainKey: resolvedMain?.setupKey ?? null, cooldownFor: skillUseCooldown }));
@@ -2605,7 +2642,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   const periodicBurst = resolvePeriodicBurst({ setups: skillUse.never.size ? setups.filter((setup) => !skillUse.never.has(setup.setupKey)) : setups, ...(skillUse.every.size ? { pressIntervalFor: (setup) => skillUse.every.get(setup.setupKey) || 0 } : {}), activeNames, mobilitySkillUsed: requestedConditions.mobilitySkillUsed !== false, cooldownFor: (setup) => { const profile = inferDamageProfile(setup); return (profile ? skillHitTiming(profile)?.cooldownSeconds : null) ?? 0; } });
   modifierTexts.push(...periodicBurst.lines);
   // One Cataclysm per setup (its 1 s Effect Cooldown belongs to the support), however many DoT components the skill has.
-  let skillDotAfflictionRate = [...new Map([...skillDotSources, ...skillHitDotSources].map((source) => [source.setupKey ?? source.name, source.setup])).values()].reduce((sum, setup) => sum + skillDotAfflictionPerSecond(setup), 0);
+  const skillDotCataclysmSetups = [...new Map([...skillDotSources, ...skillHitDotSources].map((source) => [source.setupKey ?? source.name, source.setup])).values()];
+  let skillDotAfflictionRate = skillDotCataclysmSetups.reduce((sum, setup) => sum + skillDotAfflictionPerSecond(setup), 0);
   // "+X% <Aura name> Aura (Effect)" lines (e.g. Decaying Blessing: +140% Erosion Amplification Aura Effect; a Belt corrosion's
   // "+25% Spell Amplification Aura") raise that aura and its Precise: version only (src/engine.js calculateAuraLedger). Gear Deep
   // Pain lines are read through the gear stat (deepPainAuraEffectPercent), so only other sources' Deep Pain lines come here.
@@ -3093,7 +3131,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const agilityEarly = earlyBlessings.entries.find((entry) => entry.name === "Agility") || null;
     const agilityWithRecords = agilityEarly ? withGainRecords(agilityEarly) : null;
     // The measured event rates a gain's record reads (`measured`: the hit pass's, null before it), with the facts known on every pass.
-    const gainFacts = (measured) => ({ ...(measured || {}), ...(measured ? {} : { pending: true }), moveSpeed: lineConditionState.playerMoveSpeed?.metersPerSecond ?? null, nearTarget: conditions.nearTarget !== false, ...(Number.isFinite(hitRateFacts?.multistrikeEventsPerSecond) ? { multistrikeEventsPerSecond: hitRateFacts.multistrikeEventsPerSecond } : {}), mobilityUsesPerSecond: boardMobilityUses(setups, requestedConditions, hitRateFacts?.pressInputs?.skills ?? null, skillUse), ...(mobilityUsesNote(setups, requestedConditions, hitRateFacts?.pressInputs?.skills ?? null) ? { mobilityUsesNote: mobilityUsesNote(setups, requestedConditions, hitRateFacts.pressInputs.skills) } : {}) });
+    const gainFacts = (measured) => ({ ...(measured || {}), ...(measured ? {} : { pending: true }), moveSpeed: lineConditionState.playerMoveSpeed?.metersPerSecond ?? null, moving: conditions.moving !== false, nearTarget: conditions.nearTarget !== false, ...(Number.isFinite(hitRateFacts?.multistrikeEventsPerSecond) ? { multistrikeEventsPerSecond: hitRateFacts.multistrikeEventsPerSecond } : {}), mobilityUsesPerSecond: boardMobilityUses(setups, requestedConditions, hitRateFacts?.pressInputs?.skills ?? null, skillUse), ...(mobilityUsesNote(setups, requestedConditions, hitRateFacts?.pressInputs?.skills ?? null) ? { mobilityUsesNote: mobilityUsesNote(setups, requestedConditions, hitRateFacts.pressInputs.skills) } : {}) });
     lineConditionState.consumption = resolveConsumption({ texts: modifierTexts.filter((line) => line.origin !== "derived" && !line.lineEffect).map((line) => String(line.text ?? "").replace(/\s+/g, " ").trim()),
       agility: agilityWithRecords, blurSources: earlyBlurSources, blurActive: requestedConditions.blur !== false && earlyBlurSources.some((source) => source.available),
       castsPerSecond: hitRateFacts?.consumption?.mainUsesPerSecond ?? lineConditionState.mainUsesPerSecond,
@@ -3104,6 +3142,14 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       // Node 623 on a Regain row (W10 step 4a, src/consumption-procs.js regainAgilitySpend): the Regains that spend an Agility stack.
       regainSpends: regainBlessingSpends(modifierTexts) });
     if (lineConditionState.consumption.agilityHeld && lineConditionState.blessingStacks) lineConditionState.blessingStacks.Agility = Math.min(lineConditionState.blessingStacks.Agility ?? 0, lineConditionState.consumption.agilityHeld.stacks);
+    // Stab In The Back's cycle on this pass (src/stab-blur-cycle.js): the held Blur the line resolver reads (Blur Rating lines, "while Blur is active")
+    // takes this pass's held share, not the measuring pass's (whose Main Skill cast rate was the early estimate).
+    const blurCycleNow = lineConditionState.consumption.blur?.cycle;
+    if (blurCycleNow && lineConditionState.blurHeld) {
+      const old = lineConditionState.blurHeld, oldShare = old.ratingShare ?? old.heldShare ?? 1;
+      lineConditionState.blurHeld = { ...old, rating: (oldShare > 0 ? old.rating / oldShare : old.rating) * blurCycleNow.ratingShare, heldShare: blurCycleNow.heldShare, ratingShare: blurCycleNow.ratingShare };
+      putBlur(lineConditionState.playerBuffs, { ...lineConditionState.blurHeld, active: true });
+    }
     // Banquet (End Night Banquet) while it is up: your Armor fixed at 0 (the combat Armor's readers are linear, so at its share of the time) and both Regain
     // Intervals x0.7 (a Regain rate averaged over the two intervals); its penetration is a derived line (src/combat-states.js).
     const banquetUp = lineConditionState.consumption.banquet?.active ? lineConditionState.consumption.banquet.uptime : 0;
@@ -3425,7 +3471,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // "deals <Type> Damage" reader: 2026-11-05), so any build with a modeled skill hit runs it.
   const dealtTypeRates = skillHitSources.length > 0;
   // Other active skills pressed on the dummy (src/press-schedule.js): the second pass reads their classification (hitRateFacts.pressInputs).
-  const pressRates = requestedConditions[PRESS_SWITCH] !== false && setups.some((setup) => setup.enabled !== false && activeNames.has(setup.name) && setup.setupKey !== resolvedMain?.setupKey && setup.role !== "support" && setupBoardTab(setup) === "skills");
+  // A Hold or a Main Skill set to Never (Config tab, Skill use) needs the press classification with the press switch off too.
+  const pressRates = (requestedConditions[PRESS_SWITCH] !== false && setups.some((setup) => setup.enabled !== false && activeNames.has(setup.name) && setup.setupKey !== resolvedMain?.setupKey && setup.role !== "support" && setupBoardTab(setup) === "skills")) || Boolean(skillUse.hold || skillUse.mainNever);
   // Thornfield: Sacrifice (record 778012032 row 3): a stack chance on each Reap of yours, so its held stacks read the Reaps per second the
   // measuring pass found (src/support-conditional-batch4.js sacrificeStacks; 8 T Thornfield audit G2, 2026-11-13).
   // "+X% Movement Speed if you have caused Reaping recently" (Abyssal King Soul, record 118504, key reapedRecently): your Reaps per second.
@@ -3797,7 +3844,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     conditions: { nearTarget: conditions.nearTarget, ...(Number.isFinite(conditions.distantMeters) ? { distantMeters: conditions.distantMeters } : {}) },
     // Its record's node 2320 with checkCD false (39246804, the boots' and Illusory Chimera's): the cast does not wait for Aim's cooldown
     // (6.6 T Chromatic Shot audit F4; src/item-triggered-skills.js itemTriggerChecksCooldown; open question item-trigger-check-cooldown).
-    itemTrigger: gearAimSetup ? { source: gearAim.line.source, everySeconds: gearAim.trigger.intervalSeconds, ignoresCooldown: itemTriggerChecksCooldown(gearAim.line) === false, text: `${gearAim.line.source}: every ${gearAim.trigger.intervalSeconds} s while standing still` } : null });
+    itemTrigger: gearAimSetup ? { source: gearAim.line.source, everySeconds: gearAim.trigger.intervalSeconds, ignoresCooldown: itemTriggerChecksCooldown(gearAim.line) === false, text: `${gearAim.line.source}: every ${gearAim.trigger.intervalSeconds} s while standing still` } : null,
+    // Sage's Pungent Stimulant Salt prepares a board Aim (src/sage-traits.js preparedAim; 30 T Serpent Beam audit G6): the prepares as its trigger.
+    preparedTrigger: boardAim || !gearAimSetup ? lineConditionState.sage?.preparedAim ?? null : null });
   damageCombat.aimDamagePercent = aim.ailmentDamagePercent;
   damageCombat.aimUptimePercent = aim.uptimePercent;
   damageCombat.aimUptimeLabel = aim.uptimeLabel;
@@ -3943,7 +3992,15 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   skillDotAfflictionRate += cataclysmAilments.afflictionPerSecond;
   // Cataclysm's 1 s Effect Cooldown is node 6 with calcIncress (recipe 599597): the client divides it by max(0.1, Cooldown Recovery Speed factor) at each check
   // (research/tick-engine-investigation-2026-10-30.md §7; chunk 8), so its 8 Affliction per second scales with general Cooldown Recovery Speed.
-  skillDotAfflictionRate *= Math.max(0.1, Math.max(0, 1 + (lineConditionState.cooldownRecoverySpeedPercent || 0) / 100) * (1 + (lineConditionState.additionalCooldownRecoverySpeedPercent || 0) / 100));
+  const cataclysmSpeedFactor = Math.max(0.1, Math.max(0, 1 + (lineConditionState.cooldownRecoverySpeedPercent || 0) / 100) * (1 + (lineConditionState.additionalCooldownRecoverySpeedPercent || 0) / 100));
+  skillDotAfflictionRate *= cataclysmSpeedFactor;
+  // The same adds as node 627 lumps on the rating (research/affliction-negative-rate-2026-12-19.md: Cataclysm 599597 changes resource 6 on the
+  // supported skill's DoT damage behind its 1 s gate, not char field 2006467): each setup's +P1 on whole frames of the speed-scaled gate. They are
+  // read apart from the continuous sum only where that sum is below 0 (src/affliction-rating.js afflictionFrameWalk; the engine's lumps).
+  const cataclysmLumpFrames = speedScaledTimerFrames(1, cataclysmSpeedFactor);
+  const afflictionLumps = [...skillDotCataclysmSetups.map((setup) => ({ source: `${setup.name}: Cataclysm`, amount: skillDotAfflictionPerSecond(setup) })), ...cataclysmAilments.setups.map((item) => ({ source: `${item.name}: Cataclysm`, amount: item.afflictionPerSecond }))]
+    .filter((lump) => lump.amount > 0).map((lump) => ({ ...lump, frames: cataclysmLumpFrames, intervalSeconds: cataclysmLumpFrames / TICKS_PER_SECOND }));
+  const afflictionLumpRate = skillDotAfflictionRate;
   // Fire Explosion (condition-unread batch 3; game recipe 13523221: a 4 s buff of +P1 Affliction Per Second renewed each time the supported
   // skill deals damage, 1 s gate): held while the supported skill's own damage reaches the dummy (the beam, or a modeled damage source).
   const recentDamageAffliction = setups.filter((setup) => setup.enabled !== false && activeNames.has(setup.name) && (setup.name === "Scorching Beam" || damageSources.some((source) => source.status === "modeled" && source.setupKey === setup.setupKey)))
@@ -3956,12 +4013,15 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Batch 1 (2026-10-27): Affliction is a debuff on the dummy (+1% additional damage taken per point, attr 5724, by every DoT), so a hit
   // skill's Ignite / Trauma / Wilt takes the build's Affliction even without Cataclysm (before, only the beam, skill DoTs and
   // Cataclysm-supported hit skills opened the Affliction condition).
-  const hitAilmentInflicters = cataclysmAilments.setups.length ? cataclysmAilments : cataclysmHitAilments({
+  const ownHitAilmentArgs = {
     hitSources: skillHitSources, excludedKeys: new Set(setups.filter((setup) => setup.name === "Scorching Beam").map((setup) => setup.setupKey)),
     modifierTexts, igniteBaseMax: theoretical.totals.baseIgniteDamage.max, igniteGlobalSources: igniteGlobalChanceSources(theoretical), igniteNotIgnitedSources: activeNames.has("Scorching Beam") ? [] : igniteNotIgnitedChanceSources(theoretical), includeUnsupported: true,
     auraChancePercent: aura.entries.filter((entry) => activeNames.has(entry.name)).reduce((sum, entry) => sum + (entry.effectiveEffects?.ailmentChancePercent || 0), 0)
-  });
-  if (!(canIgnite || (activeNames.has("Scorching Beam") && otherAilmentBase) || skillDotSources.length || skillHitDotSources.length || permafrostTerraDots || hitAilmentInflicters.setups.length) || theoretical.townTooltip.passiveAfflictionPerSecond + skillDotAfflictionRate <= 0) conditions.affliction = false;
+  };
+  const hitAilmentInflicters = cataclysmAilments.setups.length ? cataclysmAilments : cataclysmHitAilments(ownHitAilmentArgs);
+  // Every hit skill of yours that inflicts Ignite (Cataclysm or not): Fire's Allure's Scorch below.
+  const ownHitIgnite = (hitAilmentInflicters === cataclysmAilments ? cataclysmHitAilments(ownHitAilmentArgs) : hitAilmentInflicters).setups.some((item) => item.ailments.includes("ignite"));
+  if (!(canIgnite || (activeNames.has("Scorching Beam") && otherAilmentBase) || skillDotSources.length || skillHitDotSources.length || permafrostTerraDots || hitAilmentInflicters.setups.length) || (theoretical.townTooltip.passiveAfflictionPerSecond + skillDotAfflictionRate <= 0 && !initialAfflictionLine(modifierTexts) && !afflictionLumps.length)) conditions.affliction = false;
   // 10 T Barrier Burst triage L1 (2026-11-18): an Ignite whose only chance is "+X% Ignite Chance against enemies that haven't been Ignited" (record
   // 2214789) makes its skill an inflicter (the dummy starts clean), so the Affliction above opens. When it is your only DoT record and another unit
   // keeps the dummy Ignited for good (the follower's Additional Ignite, share 1 on the enemy-ailment model), the gate stays shut after your first
@@ -3977,19 +4037,43 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // the configured average. Affliction per second and Reap recovery do not depend on the rating.
   // The follower's Pain Amplification clears come off your rating (one resource on the dummy, research/oq-r1-r2-rea-2026-11-04.md R1.9).
   const followerAfflictionClears = lineEffects.follower?.afflictionClears || [];
+  // The signed sums (research/affliction-negative-rate-2026-12-19.md; user-approved 2026-12-19): the total (the lumps folded in at their rate),
+  // the continuous part (your field: the passive lines with Magmaskull's negative row, Fire Explosion's buff; the follower's Catalyst), and the
+  // node 627 lumps (Cataclysm). No floor: the rating clamps to [0, 100] each frame.
+  const afflictionSums = (compiled, less = 0) => {
+    const total = compiled.townTooltip.passiveAfflictionPerSecond + skillDotAfflictionRate - less;
+    return { afflictionPerSecond: total, continuousPerSecond: total - afflictionLumpRate, lumps: afflictionLumps };
+  };
   const resolveAfflictionRating = (compiled, { less = 0, peek = false } = {}) => {
     if (state.combat.conditionMode === "manual") return null;
-    const derived = deriveAfflictionRating({ afflictionPerSecond: compiled.townTooltip.passiveAfflictionPerSecond + skillDotAfflictionRate - less, removers: compiled.combat.afflictionRemovers || [], clears: followerAfflictionClears, ...(Number.isFinite(afflictionAccrualSeconds) ? { accrualSeconds: afflictionAccrualSeconds, initialRating: initialAfflictionLine(modifierTexts)?.value ?? 0 } : {}) });
+    const derived = deriveAfflictionRating({ ...afflictionSums(compiled, less), removers: compiled.combat.afflictionRemovers || [], clears: followerAfflictionClears, initialRating: initialAfflictionLine(modifierTexts)?.value ?? 0, ...(Number.isFinite(afflictionAccrualSeconds) ? { accrualSeconds: afflictionAccrualSeconds } : {}) });
     if (peek) return derived;
     damageCombat.afflictionAverage = derived.rating;
     damageCombat.afflictionDerivation = derived.text;
     return derived;
   };
   let afflictionRating = resolveAfflictionRating(theoretical);
+  // The share of time the dummy sits at Max Affliction (state 4000900), one reading for every line gated on it (Pain Amplification on a skill's
+  // own DoT and on the ailments a skill inflicts, Magmaskull's corroded Max Affliction hit line): the uptime's steady share (src/max-affliction-
+  // resistance.js), 1 while the rating holds 100 (no remover or clear; a first-infliction set at a rate of 0 included), 0 with Affliction off.
+  // Manual mode reads the configured average (at 100: the whole time). F2 of research/build-frost-terra-ss20-audit-2026-12-19.md: these lines
+  // read the share, never a binary gate on the average.
+  // A rating held below 100 with no remover (the accrual cap: another unit's Ignite holding the dummy, src/affliction-rating.js) never reaches it.
+  const maxAfflictionShareFor = (compiled) => {
+    if (!conditions.affliction) return 0;
+    if (Number(damageCombat.afflictionAverage) >= 100) return 1;
+    if (state.combat.conditionMode === "manual") return 0;
+    const share = maxAfflictionUptime({ ...afflictionSums(compiled), removers: compiled.combat.afflictionRemovers || [], clears: followerAfflictionClears }).steadyFraction;
+    return share >= 1 ? 0 : share;
+  };
   const configuredFor = () => calculateConfiguredCombatDamage(combat, { ...state.combat, afflictionAverage: damageCombat.afflictionAverage, conditions, ...curses, sourceDamageMultiplier, enemyOnTideDamageTakenPercent, tideEffectFactor, waveAriaPercent, idyllPerStackPercent, aimDamagePercent: aim.ailmentDamagePercent, aimUptimePercent: aim.uptimePercent });
   let configured = configuredFor();
+  // Fire's Allure (label 3001435, record 15137181: "Inflicts Scorch instead of Ignite", on you) turns every Ignite you inflict into Scorch (buff
+  // 131), and record 6775109 writes -P1 Fire Resistance per Scorch stack (GetBuffStack(131)) on enemies within 10 m: any skill of yours that
+  // inflicts Ignite applies it, not Scorching Beam alone (30 T Serpent Beam audit G8, 2026-12-18; it read canIgnite, the beam's Ignite only).
+  // Your follower's and Minions' Ignite stay Ignite (the label is on you). The stacks keep the existing best case (the Ignite limit).
   const firesAllure = calculateFiresAllure({ active: coreTalents.firesAllure, limit: igniteLimit,
-    canApply: canIgnite,
+    canApply: canIgnite || ownHitIgnite,
     nearby: conditions.firesAllureNearby !== false, stacks: state.combat.firesAllureScorchStacks,
     baseResistance: state.combat.targetFireResistancePercent, fixedResistance: fixedFireResistance ?? false });
   damageCombat.targetFireResistancePercent = firesAllure.effectiveResistancePercent;
@@ -4012,6 +4096,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   const hasReaping = Boolean(theoretical.combat.reaping?.sources.some(source => source.minimum.triggersPerSecond > 0))
     || (activeNames.has("Scorching Beam") && otherAilmentBase && collectAllReapingSources(modifierTexts).length > 0)
     || ((skillDotSources.length > 0 || skillHitDotSources.length > 0 || permafrostTerraDots > 0) && (collectAllReapingSources(modifierTexts).length > 0 || skillDotSources.some((source) => source.profile.builtInReaping) || skillHitSources.some((source) => source.profile.builtInReaping)))
+    // A hit skill's Ignite / Trauma / Wilt Reaped by your gear, talent or pact Reaps (the damage paths settle it; 30 T Serpent Beam audit G2,
+    // 2026-12-18: the early pass counted these Reaps, this one did not, so "when Reaping" Blur and Blessing gains never held).
+    || (hitAilmentInflicters.setups.length > 0 && collectAllReapingSources(modifierTexts).length > 0)
     // The Cycle I Resist Reaps on every Main Terra recast (src/selena-dance.js), as the early Blessing model counts it.
     || cycleResistReaps(modifierTexts, resolvedMain, activeNames);
   const blurSources = collectBlurSources({ equipment, talents: levelSources.talents, slates: levelSources.slates, setups, prismLines, activeNames, hasReaping, inflictsWilt: enemyBuffSet(mechanics.enemyAilments)?.holds("Wilt", { by: BY_YOU_OR_FOLLOWER }) ?? mechanics.enemyAilments.types.filter((type) => !type.byMinions).some((type) => type.name === "Wilt") });
@@ -4040,7 +4127,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const stab = lineConditionState.consumption?.blur;
     if (blurLossLines.stab && stab?.active && stab.castsPerSecond > 0) {
       const removals = (Number(stab.share) || 0) * stab.castsPerSecond;
-      if (removals > 0) removers.push({ kind: "consume", removalsPerSecond: removals, how: `Stab In The Back removes Blur (node 302) on ${Math.round(removals * 10000) / 10000} Main Skill casts a second that find it` });
+      // The Main Skill's first cast (the measuring pass's), where a Blur held at engagement is first removed (the after-end damage's opening).
+      const firstSeconds = Number(blurFacts?.firstMainCastSeconds);
+      if (removals > 0) removers.push({ kind: "consume", removalsPerSecond: removals, ...(Number.isFinite(firstSeconds) ? { firstSeconds } : {}), how: `Stab In The Back removes Blur (node 302) on ${Math.round(removals * 10000) / 10000} Main Skill casts a second that find it` });
     }
     return { removers, unread, unmeasured: !blurFacts };
   })();
@@ -4048,11 +4137,20 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Stab In The Back (chunk 4, src/consumption-procs.js blurHeldShare): each Main Skill cast ends Blur, so Blur's damage sources hold that
   // share of the time. A gain rate the planner cannot read keeps Blur held (open question core-consumption-gain-rate).
   const stabBlur = lineConditionState.consumption?.blur;
-  const stabBlurShare = conditions.blur && stabBlur?.active && Number.isFinite(stabBlur.gainPerSecond) ? blurHeldShare(stabBlur.gainPerSecond, stabBlur.castsPerSecond) : 1;
-  if (stabBlurShare < 1) {
+  // With every Blur gain read, the frame-by-frame cycle (src/stab-blur-cycle.js; user request 2026-12-20): Blur's share of the frames, read after
+  // each frame's gains (the time-averaged readers: every path but the Main Skill's own records, src/planner.js stabBlurRecordCorrection).
+  const stabCycle = conditions.blur && stabBlur?.cycle ? stabBlur.cycle : null;
+  const stabBlurShare = stabCycle ? stabCycle.heldShare : conditions.blur && stabBlur?.active && Number.isFinite(stabBlur.gainPerSecond) ? blurHeldShare(stabBlur.gainPerSecond, stabBlur.castsPerSecond) : 1;
+  // A per-Blur-Rating line (the Vorax "+X% additional Damage Over Time for each Blur Rating") at the Rating's average while held (the cycle's
+  // ratingShare: a fresh Blur at 100, −10 a second, records 762138 / 481277), the other Blur lines at the held share.
+  const stabRatingShare = stabCycle ? stabCycle.ratingShare : stabBlurShare;
+  // (The cycle keeps the trigger bus off Blur even when it holds Blur every frame: the loop does not run the removals.)
+  if (stabCycle) blurEffects.stabCycle = { findShare: stabCycle.findShare, heldShare: stabCycle.heldShare, ratingShare: stabCycle.ratingShare, heldAt: stabCycle.heldAt, recordAt: stabCycle.recordAt, recordRatingAt: stabCycle.recordRatingAt, castFrames: stabCycle.castFrames, waitFrames: stabCycle.waitFrames, movement: Boolean(stabCycle.movement) };
+  if (stabBlurShare < 1 || stabRatingShare < 1) {
     blurEffects.heldShare = stabBlurShare;
+    if (stabCycle) blurEffects.ratingShare = stabRatingShare;
     // The after-end damage of a Blur lost and held again is up whether Blur is held or not (its share is its own).
-    blurEffects.damageSources = blurEffects.damageSources.map((source) => source.blurLoss ? source : ({ ...source, value: source.value * stabBlurShare, source: `${source.source} (held ${Math.round(stabBlurShare * 1000) / 10}% of the time: Stab In The Back)` }));
+    blurEffects.damageSources = blurEffects.damageSources.map((source) => source.blurLoss ? source : source.perRating && stabCycle ? markPerRating({ ...source, value: source.value * stabRatingShare, source: `${source.source} (held ${Math.round(stabBlurShare * 1000) / 10}% of the time at Rating ${Math.round(stabRatingShare / Math.max(1e-12, stabBlurShare) * 1000) / 10} on average: Stab In The Back)` }) : ({ ...source, value: source.value * stabBlurShare, source: `${source.source} (held ${Math.round(stabBlurShare * 1000) / 10}% of the time: Stab In The Back)` }));
   }
   // Its opening on the 5 s / 20 s windows and the 60 s recount: a buff gained only from your own events on the dummy (a Reap, a Wilt stack)
   // starts at 0 at engagement (the 2026-11-02 rule) and is up from the first removal: level share × P(first removal by t), the part reaching
@@ -4088,7 +4186,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
         // Not pre-built: the first attempt at s gains Blur; the first removal is an attempt after s + gate (the attempts read as Poisson at λ then).
         refreshBy = prebuilt ? 1 - none : firstPmf.reduce((sum, mass, at) => { const wait = t - at / 30 - gate; return wait > 0 ? sum + mass * (1 - Math.exp(-lambda * wait)) : sum; }, 0);
       }
-      const consumeBy = consume ? 1 - Math.exp(-consume.removalsPerSecond * t) : 0;
+      // Stab In The Back with Blur held at engagement: the first Main Skill cast finds it and removes it (stab-in-the-back-blur-cycle); else Poisson.
+      const consumeBy = consume ? (prebuilt && Number.isFinite(consume.firstSeconds) ? (t >= consume.firstSeconds - 1e-9 ? 1 : 0) : 1 - Math.exp(-consume.removalsPerSecond * t)) : 0;
       const level = held.share * (1 - (1 - refreshBy) * (1 - consumeBy));
       points.push([t, level]);
       if (held.share - level < 1e-9 * held.share) break;
@@ -4144,7 +4243,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Miraculous Gain (Miraculous Touch; src/elixir-model.js miraculousGainState, user-supplied 2026-10-19): the Blessings maxed for a
   // share of the time and 10 Main Skill triggers per gain, averaged over the Elixir casts.
   const miraculousGain = miraculousGainState(lineEffects.combat?.elixir || null, modifierTexts);
-  const blessingArgs = { spellBurstConsumptionsPerSecond: spellBurstConsumptions(lineConditionState.bing), durationSeconds: blessingDurations(modifierTexts), dealsDot: Boolean(lineConditionState.dealsDamageOverTime), consumptionCycle: trueFlameCycleInput ? { ...trueFlameCycleInput, elixirCastsPerSecond: (lineConditionState.elixirSetups || []).reduce((sum, setup) => sum + (Number(setup.castsPerSecond) || 0), 0) || null } : null, nightFeatherMax, minionsDealDamage: Boolean(lineConditionState.minionsCrit), elixirCasts: Boolean(lineConditionState.elixirSkill), mobilityUsed, tangleCasts: tangles.setups.length > 0, fillShare: miraculousGain?.blessingShare || 0, fillSource: miraculousGain ? "Miraculous Gain (Miraculous Touch)" : null, extraLines: [...lineEffects.blessing, ...(lineEffects.follower?.blessingLines || []),...prismCoreBlessingLines, ...(theaInputs?.lines || []), ...nightFeatherGainLines], capRules: theaInputs?.capRules || null, stackOverrides: { ...(lineConditionState.consumption?.agilityHeld ? { Agility: lineConditionState.consumption.agilityHeld } : {}), ...(theaFocus !== null ? { Focus: { stacks: theaFocus, reason: "God's Boon consumes every Focus stack (Thea – Wisdom of The Gods: its cycle average, Q-H3)" } } : {}) }, stackUsers: new Set((lineEffects.lines || []).filter((line) => line.active && /^blessing/.test(line.condition || "")).map((line) => line.params?.name).filter(Boolean)), stackUserTexts: modifierTexts.map((line) => String(line.text)), hitRecently: requestedConditions.blockedRecently !== false, ownUseOf, pactState: state.pacts, talentState: state.talents, equipment, talents: levelSources.talents, slates: levelSources.slates, barrierSources, hasReaping, block, moving: conditions.moving, canHit: blessingCanHit, canCrit: blessingCanCrit, enemyAilments: mechanics.enemyAilments.types.map((type) => type.name), enemyBuffs: mechanics.enemyAilments.set, igniteOnTarget: beamIgnites, spellHitActive: activeNames.has("Scorching Beam") };
+  const blessingArgs = { spellBurstConsumptionsPerSecond: spellBurstConsumptions(lineConditionState.bing), durationSeconds: blessingDurations(modifierTexts), dealsDot: Boolean(lineConditionState.dealsDamageOverTime), consumptionCycle: trueFlameCycleInput ? { ...trueFlameCycleInput, elixirCastsPerSecond: (lineConditionState.elixirSetups || []).reduce((sum, setup) => sum + (Number(setup.castsPerSecond) || 0), 0) || null } : null, nightFeatherMax, minionsDealDamage: Boolean(lineConditionState.minionsCrit), elixirCasts: Boolean(lineConditionState.elixirSkill), elixirCastsPerSecond: (lineEffects.combat?.elixir?.setups || []).reduce((sum, setup) => sum + (Number(setup.castsPerSecond) || 0), 0) || null, mobilityUsed, tangleCasts: tangles.setups.length > 0, fillShare: miraculousGain?.blessingShare || 0, fillSource: miraculousGain ? "Miraculous Gain (Miraculous Touch)" : null, extraLines: [...lineEffects.blessing, ...(lineEffects.follower?.blessingLines || []),...prismCoreBlessingLines, ...(theaInputs?.lines || []), ...nightFeatherGainLines], capRules: theaInputs?.capRules || null, stackOverrides: { ...(lineConditionState.consumption?.agilityHeld ? { Agility: lineConditionState.consumption.agilityHeld } : {}), ...(theaFocus !== null ? { Focus: { stacks: theaFocus, reason: "God's Boon consumes every Focus stack (Thea – Wisdom of The Gods: its cycle average, Q-H3)" } } : {}) }, stackUsers: new Set((lineEffects.lines || []).filter((line) => line.active && /^blessing/.test(line.condition || "")).map((line) => line.params?.name).filter(Boolean)), stackUserTexts: modifierTexts.map((line) => String(line.text)), hitRecently: requestedConditions.blockedRecently !== false, ownUseOf, pactState: state.pacts, talentState: state.talents, equipment, talents: levelSources.talents, slates: levelSources.slates, barrierSources, hasReaping, block, moving: conditions.moving, canHit: blessingCanHit, canCrit: blessingCanCrit, enemyAilments: mechanics.enemyAilments.types.map((type) => type.name), enemyBuffs: mechanics.enemyAilments.set, igniteOnTarget: beamIgnites, spellHitActive: activeNames.has("Scorching Beam") };
   let blessings = calculateBlessings(blessingArgs);
   // Config → "Skill use" (user decision 2026-11-29): a Blessing whose every gain is a use of skills you press yourself (gained when using a
   // Mobility Skill, or a use-gain row such as Kismet: Pale Fox's "when using a Non-Main Skill", trigger 1000074 / 1000069) that no skill on
@@ -4579,6 +4678,10 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Cataclysm's additional Affliction effect joins (the theoretical ledger's main-skill Cataclysm line is left out of the shared terms).
   const afflictionFireState = afflictionFireHitState({ modifierTexts, trueFlameCore: coreNames.has("True Flame"), ignited: enemyBuffSet(mechanics.enemyAilments)?.holds("Ignite") ?? mechanics.enemyAilments.types.some((type) => type.name === "Ignite"),
     afflictionRating: conditions.affliction !== false ? Number(damageCombat.afflictionAverage) || 0 : 0,
+    // A draining rating (research/affliction-negative-rate-2026-12-19.md): the share of frames the dummy has Affliction, for Magmaskull's line.
+    ...(conditions.affliction !== false && afflictionRating?.walk ? { afflictionHeldShare: afflictionRating.walk.positiveFraction } : {}),
+    // The share at Max Affliction, for Magmaskull's corroded Max Affliction line (record 3968477; F2 of the SS20 Frost Terra audit).
+    afflictionAtMaxShare: maxAfflictionShareFor(theoretical),
     afflictionEffectIncreasedPercent: theoretical.ledger.filter((line) => line.category === "Affliction effect").reduce((sum, line) => sum + line.value, 0),
     additionalAfflictionEffect: theoretical.ledger.filter((line) => line.category === "Additional Affliction effect" && !/Cataclysm/.test(String(line.source))).map((line) => ({ source: String(line.source), value: line.value })),
     ignitedBy: { followerSources: othersIgnite.followerSources, minionShare: othersIgnite.minionShare } });
@@ -4860,7 +4963,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       if (!choice || !activeNames.has(setup.name)) continue;
       const hitProfile = inferDamageProfile(setup)?.engine === "skill-hit";
       const at = firstPassMobility.findIndex((item) => item.key === setup.setupKey);
-      const entry = choice.mode === "never" ? { key: setup.setupKey, name: setup.name, kind: "notNeeded", notPressed: true, userSet: "never" } : { key: setup.setupKey, name: setup.name, kind: "pressed", intervalSeconds: skillUse.every.get(setup.setupKey), userSet: "every" };
+      const entry = choice.mode === "never" ? { key: setup.setupKey, name: setup.name, kind: "notNeeded", notPressed: true, userSet: "never", ...(choice.heldOff ? { heldOff: choice.heldOff } : {}) } : { key: setup.setupKey, name: setup.name, kind: "pressed", intervalSeconds: skillUse.every.get(setup.setupKey), userSet: choice.mode === "hold" ? "hold" : "every" };
       if (at >= 0) firstPassMobility[at] = entry; else firstPassMobility.push(entry);
       if (!hitProfile) { firstPassMobilityRotation.delete(setup.setupKey); continue; }
       firstPassMobilityRotation.set(setup.setupKey, choice.mode === "never" ? { share: 0, notPressed: true, text: `not pressed: ${skillUseText(setup.name, choice)}; first pass` } : { pressEverySeconds: skillUse.every.get(setup.setupKey), cadence: true, text: `${skillUseText(setup.name, choice)}; first pass, before its time from the Main Skill is counted` });
@@ -5912,15 +6015,29 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   const maxAfflictionResistanceInfo = (() => {
     const all = theoretical.combat?.maxAfflictionAllResistance;
     if (!conditions.affliction || !all?.reductionPercent) return null;
-    const uptime = maxAfflictionUptime({ afflictionPerSecond: Math.max(0, theoretical.townTooltip.passiveAfflictionPerSecond + skillDotAfflictionRate), removers: theoretical.combat.afflictionRemovers || [], clears: followerAfflictionClears });
+    const uptime = maxAfflictionUptime({ ...afflictionSums(theoretical), removers: theoretical.combat.afflictionRemovers || [], clears: followerAfflictionClears });
     return { reductionPercent: all.reductionPercent, sources: all.sources, ...uptime };
   })();
+  // The share of time the dummy sits at Max Affliction (state 4000900): Pain Amplification on the ailments a skill inflicts (src/ailment-applications.js
+  // ownAilmentStateLines) and on a skill's own DoT (src/skill-dot-model.js, through skillDotShared). maxAfflictionShareFor above.
+  const maxAfflictionShare = maxAfflictionShareFor(theoretical);
   const maxAfflictionResistanceFor = (damageType) => {
     if (damageType === "Fire" && theoretical.combat?.maxAfflictionAllResistance?.fireResistanceFixed) return null;
-    // Ill Will raises Fire / Cold / Lightning inside the capped sum, so a type at its cap keeps less (or none) of this flat reduction.
-    if (!maxAfflictionResistanceInfo || !illWill || !["Fire", "Cold", "Lightning"].includes(damageType)) return maxAfflictionResistanceInfo;
+    if (!maxAfflictionResistanceInfo) return maxAfflictionResistanceInfo;
     const reduction = maxAfflictionResistanceInfo.reductionPercent;
-    const change = damageType === "Fire" ? ignitedResistance.dotFlatChange(reduction) : illWillResistance(illWill, damageType, illWillBase[damageType] + reduction) - illWillResistance(illWill, damageType, illWillBase[damageType]);
+    // Fire: the reduction is a flat 5101 write (record 371197, mod 1), inside the sum Sun's Embrace multiplies (record 11868477, mod 4) and Ill Will /
+    // Weakened Elements raise toward the cap (src/ignited-fire-resistance.js): stat = (base + Σ flat) × Π(1 + additional), then the cap, then
+    // penetration. The applied change is the transformed stat's change, with or without Ill Will, as the Scorching Beam path reads it
+    // (src/theoretical-sources.js dotFlatChange). Every Fire DoT on the dummy takes the same transformed resistance (the generic Ignite and a Fire
+    // skill DoT alike: damageCombat.targetFireResistancePercent is the transformed dotPercent for both).
+    if (damageType === "Fire") {
+      if (!ignitedResistance.transformsFlat) return maxAfflictionResistanceInfo;
+      const change = ignitedResistance.dotFlatChange(reduction);
+      return change === reduction ? maxAfflictionResistanceInfo : { ...maxAfflictionResistanceInfo, reductionPercent: change, ...(illWill ? { illWill: true } : {}) };
+    }
+    // Ill Will raises Cold / Lightning inside the capped sum, so a type at its cap keeps less (or none) of this flat reduction.
+    if (!illWill || !["Cold", "Lightning"].includes(damageType)) return maxAfflictionResistanceInfo;
+    const change = illWillResistance(illWill, damageType, illWillBase[damageType] + reduction) - illWillResistance(illWill, damageType, illWillBase[damageType]);
     return change === reduction ? maxAfflictionResistanceInfo : { ...maxAfflictionResistanceInfo, reductionPercent: change, illWill: true };
   };
   // Recipe interpreter step 2 (user-approved 2026-10-25; src/recipe-trauma-layers.js): the Trauma path places each modifier line from
@@ -5947,7 +6064,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     if (!percent) return applier;
     return { ...applier, additionalAfflictionEffectFactor: 1 + percent / 100, additionalAfflictionEffectSource: { source: `Support: Cataclysm (${applier.name})`, text: `Affliction grants an additional ${percent}% effect to the supported skill (its own ailments)`, value: percent } };
   });
-  const appliersFor = (key, shared) => withCataclysmEffect(ailmentAppliersFor({ ailmentKey: key, candidates: applierCandidates, modifierTexts, shared, overlyModified, channeledAilmentLine: singWithTheTide.channeledLine, mainSetupKey: ledgerMain?.setupKey ?? null, auraChancePercent: ailmentChanceFromAuras, curseChance: curses.ailmentChance[key] ?? null }), shared);
+  const appliersFor = (key, shared) => withCataclysmEffect(ailmentAppliersFor({ ailmentKey: key, candidates: applierCandidates, modifierTexts, shared, overlyModified, maxAfflictionShare, igniteStacks: igniteLimit, channeledAilmentLine: singWithTheTide.channeledLine, mainSetupKey: ledgerMain?.setupKey ?? null, auraChancePercent: ailmentChanceFromAuras, curseChance: curses.ailmentChance[key] ?? null }), shared);
   // "Gains X% - Y% of the added Flat Damage's value as Base <Ailment> Damage" (game node 381; Evil Heart Armor, Confusion Elemental
   // Belt; legendary audit batch 6): the main skill's added flat damage per hit, after added damage effectiveness, summed over its
   // first strike's parts and the added-only parts riding on it (provisional reading of "the added Flat Damage's value"). The beam's
@@ -6002,7 +6119,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // chance and some base Ignite, so non-beam hitting skills are Ignite appliers like the beam.
   // "+X% Ignite Chance against enemies that haven't been Ignited" (record 2214789; 10 T Barrier Burst triage L1, 2026-11-18): off the beam path each
   // applier also carries its chance while the dummy is not Ignited (notActiveChancePercent); the beam keeps its ledger's own reading.
-  const igniteAppliers = withCataclysmEffect(ailmentAppliersFor({ ailmentKey: "ignite", candidates: applierCandidates, modifierTexts, shared: igniteShared, overlyModified, channeledAilmentLine: singWithTheTide.channeledLine, mainSetupKey: ledgerMain?.setupKey ?? null, globalChanceSources: igniteGlobalChanceSources(theoretical), notActiveChanceSources: activeNames.has("Scorching Beam") ? [] : igniteNotIgnitedChanceSources(theoretical), curseChance: curses.ailmentChance.ignite ?? null }), igniteShared);
+  const igniteAppliers = withCataclysmEffect(ailmentAppliersFor({ ailmentKey: "ignite", candidates: applierCandidates, modifierTexts, shared: igniteShared, overlyModified, maxAfflictionShare, igniteStacks: igniteLimit, channeledAilmentLine: singWithTheTide.channeledLine, mainSetupKey: ledgerMain?.setupKey ?? null, globalChanceSources: igniteGlobalChanceSources(theoretical), notActiveChanceSources: activeNames.has("Scorching Beam") ? [] : igniteNotIgnitedChanceSources(theoretical), curseChance: curses.ailmentChance.ignite ?? null }), igniteShared);
   const applies = (applier) => !applier.blocked && applier.applicationsPerSecond > 0 && (applier.chancePercent ?? 0) > 0;
   let igniteAttemptsPerSecond = beamHitEvents(beamCastRate);
   let igniteChanceForRecount = null;
@@ -6047,13 +6164,16 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   const igniteBaseLines = theoretical.ledger.filter((line) => line.category === "Base Ignite" && !line.beamSettle);
   const igniteBase = { min: igniteBaseLines.reduce((sum, line) => sum + (line.value || 0), 0), max: igniteBaseLines.reduce((sum, line) => sum + (line.max ?? line.value ?? 0), 0) };
   const igniteFlatBase = Boolean(ailmentFlatAdded) && collectAilmentTypedSources("ignite", modifierTexts).flatBase.length > 0;
+  // The ledger's extra stacks without its "Support: …" lines: a support's extra stack ("Additional Ignite", record 483321632 on [this skill]) is
+  // the supported skill's own, which each applier carries in `extraStacks` (src/ailment-applications.js); the ledger's are Scorching Beam's.
+  const buildWideIgniteStacks = Math.max(0, theoretical.ledger.filter((line) => line.category === "Additional Ignite stacks inflicted" && !/^Support: /.test(line.source || "")).reduce((sum, line) => sum + (Number(line.value) || 0), 0));
   if (!canIgnite && (igniteBase.max > 0 || igniteFlatBase) && igniteAppliers.some((applier) => !applier.beam && applierAttempts(applier))) {
     ailments.ignite = { ...calculateAilment({
       ailmentKey: "ignite", modifierTexts, shared: igniteShared, crit: ailmentCrit, appliers: igniteAppliers.filter((applier) => !applier.beam), combat: damageCombat, flatAdded: ailmentFlatAdded,
       auraChancePercent: ailmentChanceFromAuras, auraDurationPercent: ailmentDurationFromAuras, enemyAilmentTypes, fieryFantasy: coreNames.has("Fiery Fantasy"),
       // The not-Ignited chance reaches the attempts that find the dummy Ignited by no one: in the steady figure, the share another unit (the
       // follower, your Minions) leaves it un-Ignited (`notActiveOthersShare`).
-      overrides: { chance: combineAilmentChance(igniteGlobalChanceSources(theoretical)), base: igniteBase, durationSeconds: theoretical.totals.igniteDurationSeconds, stackLimit: igniteLimit, stacksPerApplication: 1 + theoretical.totals.additionalInflictedStacks, stacking: "strongest", skipTypedDamage: true, notActiveOthersShare: othersIgniteShare, notActiveMinionShare: othersIgnite.minionShare, notActiveFollowerSources: othersIgnite.followerSources },
+      overrides: { chance: combineAilmentChance(igniteGlobalChanceSources(theoretical)), base: igniteBase, durationSeconds: theoretical.totals.igniteDurationSeconds, stackLimit: igniteLimit, stacksPerApplication: 1 + buildWideIgniteStacks, stacking: "strongest", skipTypedDamage: true, notActiveOthersShare: othersIgniteShare, notActiveMinionShare: othersIgnite.minionShare, notActiveFollowerSources: othersIgnite.followerSources },
       // The typed layers the Ignite ledger does not hold (crit-only, recent crits, crit-damage conversion, double damage, base from
       // flat) from the game recipes too (TLI_IGNITE_PATH; src/recipe-trauma-layers.js AILMENT_RECIPE.ignite).
       inputs: ignitePathMode() === "recipe" ? ailmentInputs(planAilmentRecipe(modifierTexts, "ignite")) : null, curseChance: curses.ailmentChance.ignite ?? null
@@ -6065,7 +6185,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // "+X% Fire Penetration against Ignited enemies" on the hits (src/build-mechanics.js addIgnitedBeamHitPenetration; records 101010706 / 391400:
   // the target Ignited) holds only once the beam's Ignite has landed: the clean dummy's opening resistance leaves it out (reach census gap 1).
   const ignitedHitPenetrationPercent = canIgnite ? (mechanics.penetration?.sources || []).filter((line) => line.condition === "target Ignited").reduce((sum, line) => sum + (Number(line.value) || 0), 0) : 0;
-  const beamScorch = (firesAllure.active && firesAllure.resistanceReductionPercent > 0) || ignitedHitChange ? {
+  const beamScorch = (canIgnite && firesAllure.active && firesAllure.resistanceReductionPercent > 0) || ignitedHitChange ? {
     active: true,
     baseResistancePercent: state.combat.targetFireResistancePercent - (hitPenetrationPercent - ignitedHitPenetrationPercent),
     activeResistancePercent: ignitedResistance.hitPercent - hitPenetrationPercent,
@@ -6350,7 +6470,53 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const r4 = (number) => Math.round(number * 10000) / 10000;
     return [{ source: `${source.name}: Max Life`, text: `+${r4(value)}% additional damage for this skill (${rule.percent}% for every ${rule.perMaxLife} Max Life: ${r4(maxLife)} Max Life${value >= rule.capPercent ? `, capped at +${rule.capPercent}%` : ""}; game record ${rule.record}, node 119 on Max Life, linear)`, value, category: "Additional damage" }];
   };
-  const skillDots = skillDotSources.map((source) => calculateSkillDot({
+  // Stab In The Back's cycle on the Main Skill's own records (src/stab-blur-cycle.js; user request 2026-12-20, "Model stab in the back"): each cast
+  // that finds Blur removes it (record 112064 lists node 302 before node 624; the cast's records are built after it), so a record the cast builds
+  // reads Blur as the cycle stands then, not Blur's time share. The cast's own record (a buff area's creation layer included) is built in the
+  // engine's Trigger / Skill stage, before that frame's damage events and the gains they raise (cycle.recordAt, RECORD_READS: the engine's order,
+  // R4's tick-dot-state-order); a buff area's re-added layer after Approaching Nightfall reads the table at its own check (src/approaching-nightfall.js
+  // and the loop, src/tick-ailments.js). Its Blur lines (on or off together: R, the value with Blur held over the value without) at that share, by
+  // one correcting additional line over the ledger's time share. A channel is one cast instance for its whole channel: it keeps the time share.
+  // Provisional: open question stab-in-the-back-blur-cycle.
+  const STAB_BLUR_LEDGER = new Set(["Configured Blur state", "Blur active"]);
+  const FRAMES_PER_SECOND_STAB = 30;
+  const stabBlurRecordDot = (source, args) => {
+    const dot = calculateSkillDot(args);
+    const cycle = blurEffects.stabCycle;
+    if (!cycle || !resolvedMain || source.setupKey !== resolvedMain.setupKey || !dot?.modeled || (source.profile?.tags || []).includes("Channeled")) return dot;
+    const held = cycle.heldShare, ratingShare = cycle.ratingShare ?? held;
+    if (!(held > 0) || !(ratingShare > 0)) return dot;
+    const isBlur = (line) => STAB_BLUR_LEDGER.has(line?.confidence);
+    // A per-Blur-Rating line (blurEffects.damageSources `perRating`) the ledger holds at the Rating's average share, the others at the held share.
+    const perRating = new Set(blurEffects.damageSources.filter((item) => item.perRating).map((item) => item.source));
+    const full = (line) => (Number(line.value) || 0) / (perRating.has(line.source) ? ratingShare : held);
+    const increased = dot.ledger?.increased || [], additional = [...(dot.ledger?.additional || []), ...(dot.ledger?.combatAdditional || [])];
+    const increasedTotal = increased.reduce((sum, line) => sum + (Number(line.value) || 0), 0);
+    const blurIncreased = increased.filter(isBlur), blurAdditional = additional.filter(isBlur);
+    const increasedNow = blurIncreased.reduce((sum, line) => sum + (Number(line.value) || 0), 0);
+    const rest = 100 + increasedTotal - increasedNow;
+    if ((!increasedNow && !blurAdditional.some((line) => Number(line.value))) || !(rest > 0)) return dot;
+    // What the ledger holds (each Blur line at its share), and the value of a record built with Blur held at Rating r (÷ 100).
+    const current = (rest + increasedNow) / rest * blurAdditional.reduce((factor, line) => factor * (1 + (Number(line.value) || 0) / 100), 1);
+    const at = (r) => (rest + blurIncreased.reduce((sum, line) => sum + full(line) * (perRating.has(line.source) ? r : 1), 0)) / rest
+      * blurAdditional.reduce((factor, line) => factor * (1 + full(line) * (perRating.has(line.source) ? r : 1) / 100), 1);
+    const heldTable = cycle.recordAt || cycle.heldAt, ratingTable = cycle.recordRatingAt || heldTable;
+    // A record built o frames after the cast: Blur off (1), or held at the Rating's average then (linear in the Rating with one per-Rating line).
+    const values = heldTable.map((share, offset) => (1 - share) + (share > 1e-12 ? share * at(Math.min(1, ratingTable[offset] / share)) : 0));
+    const area = Boolean(source.profile?.dot?.buffArea || source.profile?.dot?.areaLayers);
+    // A layered area (Thornfield's buff 11760, one record for every held layer): the record is read again when a layer is added or one ends while
+    // another is held (R1.7), so the creation layer reads Blur again from such a rebuild on (src/area-dot-layers.js areaLayerRecordShare).
+    const layered = dot.areaLayers?.gapFrames > 0 ? areaLayerRecordShare(dot.areaLayers, FRAMES_PER_SECOND_STAB / dot.areaLayers.gapFrames, values, dot.areaLayers.removalTicks) : null;
+    const target = layered ?? values[0];
+    const correction = target / current;
+    const r4 = (value) => Math.round(value * 10000) / 10000;
+    const ratio = at(1);
+    const records = { ratio, base: target, values, share: ratio > 1 ? (target - 1) / (ratio - 1) : 0, heldShare: held, ratingShare, area, varies: area && values.some((value) => Math.abs(value - target) > 1e-9 * target) };
+    if (Math.abs(correction - 1) < 1e-12) return { ...dot, stabBlurRecords: records };
+    const line = { source: "Stab In The Back: Blur at this cast's own records", text: `${r4((correction - 1) * 100)}% additional damage: Blur's lines on this DoT (×${r4(ratio)} with Blur held at Rating 100) at ×${r4(target)} when the Main Skill cast builds its record (${layered !== null ? "its layered area's record, built right after the cast removes Blur and read again when a layer is added or one ends while another is held" : area ? "its buff area's creation layer, right after the cast removes Blur, before that frame's Blur gains" : "right after the cast removes Blur, before that frame's Blur gains"}), not the time shares (held ${r4(held * 100)}%, Rating ${r4(ratingShare * 100)}% of 100; game record 112064: node 302 removes Blur on the cast; src/stab-blur-cycle.js; provisional)`, value: (correction - 1) * 100, category: "Additional damage" };
+    return { ...calculateSkillDot({ ...args, extraAdditional: [...(args.extraAdditional || []), line] }), stabBlurRecords: records };
+  };
+  const skillDotArgs = (source) => ({
     setup: source.setup, profile: source.profile, modifierTexts,
     shared: skillDotShared(source),
     auraEntries: aura.entries.filter((entry) => activeNames.has(entry.name)),
@@ -6359,9 +6525,10 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // the channel rate. Channel profiles with a per-additional-max-stack line read the build's channel stacks
     // (src/build-mechanics.js follows the resolved main skill's supports, so other setups keep the base count).
     // The channel rate is the DoT setup's own (its Quick Decision), not the Scorching Beam setup's (B5).
-    castsPerSecond: dotCastsPerSecond(source), firstApplicationSeconds: dotFirstApplication(source), castPattern: dotCastPattern(source), crit: beamCritical, aim, triggered: Boolean(windRhythmFor(source)), lucky: lineEffects.combat?.lucky || null, dotTicksPerSecond: DOT_TICKS_PER_SECOND, skillEffectDurationPercent: lineConditionState.skillEffectDurationPercent || 0,
+    castsPerSecond: dotCastsPerSecond(source), firstApplicationSeconds: dotFirstApplication(source), castPattern: dotCastPattern(source), crit: beamCritical, aim, triggered: Boolean(windRhythmFor(source)), lucky: lineEffects.combat?.lucky || null, dotTicksPerSecond: DOT_TICKS_PER_SECOND, skillEffectDurationPercent: lineConditionState.skillEffectDurationPercent || 0, maxAfflictionShare,
     extraAdditional: [...grantedSetupLines(source.setupKey).filter((line) => !line.increased), ...stabInTheBackLines(source.setupKey), ...bardDotLines(source), ...maxLifeDotLines(source), ...gashDotLines(source, 1 / Math.max(1e-9, dotCastsPerSecond(source)), windRhythmFor(source) ? 0 : 1), ...(windRhythmFor(source) || (tangles.setups || []).some((item) => item.setupKey === source.setupKey) ? (lineEffects.combat?.buffs?.triggeredSkillAdditional || []).filter((line) => !line.increased) : []), ...(source.profile.extraAdditional || []).map((line) => { if (!(source.profile.recast && /Terra Charge/.test(line.source || ""))) return line; if (terraSupportsFor(source).dropsChargeLine) return null; const interval = 1 / Math.max(1e-9, dotCastsPerSecond(source)), minimum = windRhythmFor(source) ? 0 : 1; const charges = terraChargesAtInterval(terraChargesFor(source.setup), interval, { minimum }); return terraChargeLine(line, charges, terraChargesConsumed(charges, interval, { minimum })); }).filter(Boolean), ...terraSupportsFor(source).lines, ...(source.profile.perAdditionalMaxStackAdditionalPercent && source.setupKey === resolvedMain?.setupKey && mechanics.channel.additionalMaxStacks > 0 ? [{ source: `${source.name}: additional Max Channeled Stacks`, text: `+${source.profile.perAdditionalMaxStackAdditionalPercent}% additional damage for every +1 additional Max Channeled Stack(s) (${mechanics.channel.additionalMaxStacks} additional; skill text)`, value: source.profile.perAdditionalMaxStackAdditionalPercent * mechanics.channel.additionalMaxStacks, category: "Additional damage" }] : [])]
-  }));
+  });
+  const skillDots = skillDotSources.map((source) => stabBlurRecordDot(source, skillDotArgs(source)));
   // Ground-effect DoTs of generic spell hits (src/skill-hit-profiles.js skillHitDotComponents): a status refreshed
   // while the dummy stands in the area (refresh rate from the profile), with the skill's Terra Charge line.
   skillDots.push(...skillHitDotSources.filter((source) => modeledSkillHits.some((hit) => hit.setupKey === source.setupKey)).map((source) => calculateSkillDot({
@@ -6369,7 +6536,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     shared: skillDotShared(source),
     auraEntries: aura.entries.filter((entry) => activeNames.has(entry.name)),
     // A DoT laid by every use of a cast skill (Corrosive Shot's Corrosion Terra) is applied at the hit's own use rate.
-    castsPerSecond: source.profile.refreshPerSecond ?? modeledSkillHits.find((hit) => hit.setupKey === source.setupKey)?.rate.usesPerSecond ?? 0, crit: beamCritical, aim, lucky: lineEffects.combat?.lucky || null, dotTicksPerSecond: DOT_TICKS_PER_SECOND, skillEffectDurationPercent: lineConditionState.skillEffectDurationPercent || 0, extraAdditional: [...grantedSetupLines(source.setupKey).filter((line) => !line.increased), ...stabInTheBackLines(source.setupKey), ...bardDotLines(source), ...gashDotLines(source, modeledSkillHits.find((hit) => hit.setupKey === source.setupKey)?.profile?.useModel?.durationSeconds || 6), ...(source.profile.extraAdditional || [])]
+    castsPerSecond: source.profile.refreshPerSecond ?? modeledSkillHits.find((hit) => hit.setupKey === source.setupKey)?.rate.usesPerSecond ?? 0, crit: beamCritical, aim, lucky: lineEffects.combat?.lucky || null, dotTicksPerSecond: DOT_TICKS_PER_SECOND, skillEffectDurationPercent: lineConditionState.skillEffectDurationPercent || 0, maxAfflictionShare, extraAdditional: [...grantedSetupLines(source.setupKey).filter((line) => !line.increased), ...stabInTheBackLines(source.setupKey), ...bardDotLines(source), ...gashDotLines(source, modeledSkillHits.find((hit) => hit.setupKey === source.setupKey)?.profile?.useModel?.durationSeconds || 6), ...(source.profile.extraAdditional || [])]
   })));
   // A skill's own debuff that its first hit finds missing (hit.ownMark / hit.ownAreaDebuff `cleanUntil`): that hit without it, on the windows and the loop.
   for (const hit of skillHits) for (const own of [hit.ownMark, hit.ownAreaDebuff]) if (hit.modeled && hit.key && own && Number.isFinite(own.cleanUntil)) timedParts.push({ type: null, reach: "hit", keys: [hit.key], percent: own.percent, target: "enemy", schedule: { kind: "steps", points: [[0, 0], [own.cleanUntil + 1 / 60, 1]], sustained: 1 } });
@@ -6412,7 +6579,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const dot = calculateSkillDot({
       setup, profile: source.profile, modifierTexts, shared: skillDotShared(source),
       auraEntries: aura.entries.filter((entry) => activeNames.has(entry.name)),
-      castsPerSecond: trigger.castsPerSecond, firstApplicationSeconds: trigger.firstApplicationSeconds, crit: beamCritical, aim, triggered: true, lucky: lineEffects.combat?.lucky || null, dotTicksPerSecond: DOT_TICKS_PER_SECOND, skillEffectDurationPercent: lineConditionState.skillEffectDurationPercent || 0,
+      castsPerSecond: trigger.castsPerSecond, firstApplicationSeconds: trigger.firstApplicationSeconds, crit: beamCritical, aim, triggered: true, lucky: lineEffects.combat?.lucky || null, dotTicksPerSecond: DOT_TICKS_PER_SECOND, skillEffectDurationPercent: lineConditionState.skillEffectDurationPercent || 0, maxAfflictionShare,
       extraAdditional: [...(chargeLine ? [chargeLine] : []), ...(overly ? [overly] : []), ...(lineEffects.combat?.buffs?.triggeredSkillAdditional || []).filter((line) => !line.increased)]
     });
     dot.triggeredBy = source.profile.triggeredBy;
@@ -6453,6 +6620,10 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Spell lines a Spell skill's own DoT applied (src/skill-dot-model.js) read as in calc in the coverage badges.
   for (const dot of skillDots.filter((item) => item.modeled)) for (const text of new Set(dot.spellLineTexts || [])) mechanics.recognized.set(text, [mechanics.recognized.get(text), `Spell Damage (${dot.name} damage over time)`].filter(Boolean).join("; "));
   const afflictionPerSecondTotal = theoretical.townTooltip.passiveAfflictionPerSecond + skillDotAfflictionRate;
+  // Below 0 the continuous part and the lumps go to the engine apart (the Cataclysm adds as +P1 on their gate, src/tick-ailments.js); otherwise
+  // the folded total, as before.
+  const afflictionRecountSums = afflictionSums(theoretical);
+  const afflictionDrains = afflictionRecountSums.continuousPerSecond < 0;
   // Magmaskull's first infliction on the final Affliction state (src/initial-affliction.js): its badge, and the recount's opening when In calc.
   const initialAffliction = initialAfflictionAt(afflictionRating);
   // Built-in Reaps on max channeled stacks, at the skill's use rate. The channel starts at startStacks (base 1 +
@@ -6517,6 +6688,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     reap.additionalRecoveryFactor = 1 + perBeam * beams / 100;
     reap.note = `${reap.note || ""} Rapid Completion: +${perBeam}% additional Reaping Recovery Speed × ${beams} added Beams (provisional).`.trim();
   }
+  // Skills a line casts on your Reaps (src/reap-triggered-casts.js): read once from the records; their Reap sources are built per window below.
+  const reapCastLines = collectReapCastLines(modifierTexts);
   // The recount's use schedule follows the resolved main skill (its hit or its own DoT), not whichever secondary
   // skill's hits happen to be modeled first (2026-10-11: Speed Phantom / Corrosion Focus hits beside a Wilting Beam main).
   const mainHit = modeledSkillHits.find((hit) => hit.setupKey === resolvedMain?.setupKey) || null;
@@ -6649,7 +6822,10 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       const ailment = ailments[dot.key];
       if (!ailment) return null;
       const timing = { applicationsPerSecond: ailment.applicationsPerSecond || 0, chance: ailment.skillDot ? 1 : Math.min(100, ailment.chancePercent ?? 100) / 100, durationSeconds: ailment.durationSeconds || 0 };
-      if (ailment.skillDot) return { ...timing, unitDps: steadyHeld, skillDot: true, ...(ailment.profile?.linked ? { relink: true } : {}), ...(Number.isFinite(ailment.firstApplicationSeconds) ? { firstApplicationSeconds: ailment.firstApplicationSeconds } : {}) };
+      // A linked skill DoT comes back the next frame (Mind Control), a persistent buff area's at the area's next check (src/area-dot-layers.js; F1 of
+      // research/build-frost-terra-ss20-audit-2026-12-19.md, user decision 2026-12-19).
+      // Stab In The Back's cycle (stabBlurRecordDot): each re-added layer's record reads Blur at its own check.
+      if (ailment.skillDot) return { ...timing, unitDps: steadyHeld, skillDot: true, ...(ailment.profile?.linked ? { relink: true } : ailment.areaReadd ? { areaReadd: { checks: ailment.areaReadd.checks, lifeFrames: ailment.areaReadd.lifeFrames } } : {}), ...(Number.isFinite(ailment.firstApplicationSeconds) ? { firstApplicationSeconds: ailment.firstApplicationSeconds } : {}), ...(ailment.stabBlurRecords?.varies ? { blurRecords: { values: ailment.stabBlurRecords.values, base: ailment.stabBlurRecords.base } } : {}) };
       const steadyBase = ailment.combat?.reapBasisDps?.[0] ?? ailment.combat?.steadyDps ?? 0, factor = ailment.combat?.factor ?? 0, average = ailment.combat?.averageApplication ?? 0;
       const limit = Math.max(1, Number(ailment.stackLimit) || 1), perApplication = Math.max(1, Number(ailment.stacksPerApplication) || 1);
       const independent = ailment.combat?.stacking === "independent";
@@ -6692,7 +6868,23 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       // The Reaps' Reaping Duration / Recovery Speed lines and their line-granted sources come from the recipes (src/recipe-dot-layers.js;
       // TLI_REAP_PATH=text: a modeled Trauma's recipe lines only, as before).
       const recipeReaping = reapPlan ? recipeReapingModifiers(reapPlan, windowModifierTexts, extraRecoverySources) : traumaPlan && ailments.trauma?.modeled ? traumaReapingModifiers(traumaPlan, windowModifierTexts, extraRecoverySources) : null;
-      const baseReaping = calculateMultiSourceReaping({ modifierTexts: windowModifierTexts, dots: baseDots, extraSources: windowReaps, extraRecoverySources, successfulApplicationsPerSecond, successesByAilment, afflictionPerSecond: afflictionPerSecondTotal, damagingAilmentTypes: baseDots.filter((dot) => dot.dps > 0 && !dot.skillDot).length, sourceDotScale: canIgnite ? applicationTiming(seconds) : null, modifiers: recipeReaping });
+      // A removing full-Affliction Reap that fires on the first frame the rating reads 100 settles the DoT pass of the frame before (src/tick-frames.js
+      // fullAfflictionReapRead; research/reap-settle-short-gap-2026-12-20.md): each DoT's Affliction damage per point and its max-Affliction
+      // resistance at none ÷ at full. The derived rating only (manual mode keeps the settle at 100).
+      const fullAfflictionSettle = state.combat.conditionMode === "manual" ? null : Object.fromEntries(baseDots.map((dot) => {
+        if (dot.key === "ignite") return [dot.key, { perPoint: (theoretical.combat.fullAfflictionScale || 1) > 1 ? theoretical.combat.afflictionPerPoint || 0 : 0, noneOverFull: Number.isFinite(theoretical.combat.fullAfflictionNoneResistanceScale) && theoretical.combat.fullAfflictionResistanceScale > 0 ? theoretical.combat.fullAfflictionNoneResistanceScale / (theoretical.combat.fullAfflictionResistanceScale || 1) : 1 }];
+        const ailment = ailments[dot.key], recount = ailment?.maxAfflictionResistance?.recount;
+        return [dot.key, { perPoint: (ailment?.fullAfflictionScale ?? 1) > 1 ? ailment.afflictionPerPoint || 0 : 0, noneOverFull: recount?.ratioAtFull > 0 ? recount.ratioAtNone / recount.ratioAtFull : 1 }];
+      }));
+      const reapingArgs = { modifierTexts: windowModifierTexts, dots: baseDots, extraSources: windowReaps, extraRecoverySources, successfulApplicationsPerSecond, successesByAilment, afflictionPerSecond: afflictionPerSecondTotal, damagingAilmentTypes: baseDots.filter((dot) => dot.dps > 0 && !dot.skillDot).length, sourceDotScale: canIgnite ? applicationTiming(seconds) : null, modifiers: recipeReaping, fullAfflictionSettle };
+      let baseReaping = calculateMultiSourceReaping(reapingArgs);
+      // A skill a line casts on your Reaps (src/reap-triggered-casts.js; 9 T Serpent Beam audit G1, record 96616504): your other Reaps a second (the
+      // follower's are its own) through each line's chance and gate give its casts, and each cast's Reap joins the sources (the others do not move:
+      // every source keeps its own timer).
+      if (reapCastLines.length) {
+        const ownReaps = ownReapsPerSecond(baseReaping.sources);
+        baseReaping = calculateMultiSourceReaping({ ...reapingArgs, extraSources: [...windowReaps, ...reapCastLines.map((entry) => reapCastSource(entry, ownReaps))] });
+      }
       // Approaching Nightfall (src/approaching-nightfall.js): each Reap of yours settles a share of the remaining DoT and removes every DoT until its
       // next application; the window's DoTs and Reaps are the steady cycle's.
       const { dots, reaping } = nightfall ? withNightfall(baseDots, baseReaping) : { dots: baseDots, reaping: baseReaping };
@@ -6737,6 +6929,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   if (damagePaths?.sustained && rotatingMix) damagePaths.sustained = meanSustained([damagePaths.sustained, ...rotatingMix.passes.map((pass) => pass.damagePaths?.sustained || {})], rotation);
   // Reaping Agony's badges (src/follower-model.js): In calc where its Reap settles a DoT of yours on the sustained figure.
   settleReapingAgonyBadges(lineEffects.follower, damagePaths?.sustained?.reaping || null);
+  // Skills a line casts on your Reaps (src/reap-triggered-casts.js): each line's casts and badge on the sustained figure (left out with none).
+  const reapTriggeredCasts = reapCastLines.length ? reapCastReport(reapCastLines, damagePaths?.sustained?.reaping || null) : null;
   // Hasty Howl's badge (src/follower-model.js): In calc where one of your Warcries reads it.
   settleHastyHowlBadge(lineEffects.follower, empowerEffects?.entries || []);
   // Ignite-only builds (no damagePaths): the same Ill Omen definition, factor × (DoT + Reaping), on the Ignite path's 5 s / 20 s
@@ -6762,7 +6956,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       // Hit ailments need a hitting main skill (applications > 0); skill DoTs carry their own rate, and one that lands with its skill's hits
       // starts at that skill's first use.
       ailments: damagePaths ? otherAilments.filter((ailment) => ailment.applicationsPerSecond > 0).map((ailment) => { const hit = ailment.skillDot ? modeledSkillHits.find((item) => item.setupKey === ailment.setupKey && Math.abs(item.rate.usesPerSecond / ailment.applicationsPerSecond - 1) < 1e-9) : null; return hit ? { ...ailment, firstUseSeconds: hit.rate.firstUseSeconds } : ailment; }) : [], multiReaping: damagePaths ? damagePaths.twentySeconds.reaping : null, channel: mechanics.channel,
-      castsPerSecond: mainUsesPerSecond, afflictionPerSecond: afflictionPerSecondTotal, ...(followerAffliction.perSecond > 0 ? { afflictionLate: [{ perSecond: followerAffliction.perSecond, fromSeconds: followerAffliction.firstSeconds, source: "follower Catalyst" }] } : {}),
+      castsPerSecond: mainUsesPerSecond, afflictionPerSecond: afflictionDrains ? afflictionRecountSums.continuousPerSecond : afflictionPerSecondTotal, ...(afflictionDrains && afflictionLumps.length ? { afflictionLumps } : {}), ...(followerAffliction.perSecond > 0 ? { afflictionLate: [{ perSecond: followerAffliction.perSecond, fromSeconds: followerAffliction.firstSeconds, source: "follower Catalyst" }] } : {}),
       // Magmaskull's first infliction (src/initial-affliction.js): the engine and the continuous recount start the rating at it.
       initialAffliction: initialAffliction?.status === "In calc" ? initialAffliction : null,
       // The follower's Affliction clears (Pain Amplification): the engine and the continuous recount take them off the rating.
@@ -7012,6 +7206,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       const boardRows = skillBoardRows(setups.filter((setup) => setup.role !== "support"), state.skills.boardSlots, "skills", { traitGrants: true });
       const fillerSetup = boardRows.find((setup) => setup && setup.enabled !== false && activeNames.has(setup.name) && setup.role !== "aura"
         && !String(setup.setupKey || "").startsWith("item-trigger") && !String(setup.setupKey || "").startsWith("trait:") && (setup.setupKey === resolvedMain?.setupKey || !(setup.tags || []).includes("Mobility"))
+        // Config → Skill use (user decision 2026-12-20): the held skill and a Main Skill set to Never are pressed by your choice, not the filler.
+        && setup.setupKey !== skillUse.hold?.key && setup.setupKey !== skillUse.mainNever?.key
         && !setupTrigger(setup, tangleSet) && ["beam", "hit", "dot"].includes(useOf(setup.setupKey)?.kind) && !cooldownBound(setup.setupKey));
       const mainKey = fillerSetup?.setupKey ?? resolvedMain?.setupKey ?? null;
       const main = useOf(mainKey);
@@ -7020,12 +7216,12 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       const mainUse = mainKey !== (resolvedMain?.setupKey ?? null) ? useOf(resolvedMain?.setupKey ?? null) : null;
       const freeKeys = mainUse?.kind === "free" && mainUse.reason !== "it has no modeled casts of yours" ? new Map([[resolvedMain.setupKey, mainUse.reason]]) : new Map();
       // `fillerKey` only where the filler is not the Main Skill (the other builds' results are unchanged).
-      return { main, ...(mainKey !== (resolvedMain?.setupKey ?? null) ? { fillerKey: mainKey } : {}), ...collectPressInputs({ setups, activeNames, mainKey, skillHits, empowerEntries: empowerEffects?.entries || [], aim, elixirSetups: lineEffects.combat?.elixirs?.setups || [], periodicBurst: periodicBurst?.entries || [],
+      return { main, ...(mainKey !== (resolvedMain?.setupKey ?? null) ? { fillerKey: mainKey } : {}), ...collectPressInputs({ setups, activeNames, mainKey, skillHits, empowerEntries: empowerEffects?.entries || [], aim, elixirSetups: lineEffects.combat?.elixir?.setups || [], periodicBurst: periodicBurst?.entries || [],
         mobilityNeeds: mobilityWindowInputs.needs, pureHeart, mobilityItemTriggers, tangleKeys: new Set((tangles.setups || []).map((item) => item.setupKey)), ownTimeKeys: new Set((triggerSkills || []).map((item) => item.setupKey ?? item.key).filter(Boolean)), skillDots: skillDots || [], freeKeys, inactiveReasons: new Map(damageSources.filter((source) => source.status === "inactive" && source.setupKey).map((source) => [source.setupKey, source.reason || "inactive"])),
         // A buff skill whose buff nothing reads (the skill badge's rule, src/skill-coverage.js idleBuffReason) is not pressed.
         idleBuff: (name) => idleBuffReason({ activation: { activeNames, setups }, skillHits, skillDots, minions, ailments, theoretical, mechanics, mark, aim, igniteAppliers, empowerEffects }, name), modifierTexts, castSpeedFactor: beamCastRate.baseRate > 0 ? beamCastRate.castsPerSecond / beamCastRate.baseRate / (beamCastRate.pressShare || 1) : 1,
         // The damage-window rule for the Mobility skills (switch on; user decision 2026-11-23): each window judged by the readers above.
-        damageWindows: pressSwitchOn, moves: mobilityMoves, mobilitySetupNeeds: mobilityWindowInputs.setupNeeds, ...(skillUse.any ? { skillUse } : {}) }) };
+        damageWindows: pressSwitchOn, moves: mobilityMoves, mobilitySetupNeeds: mobilityWindowInputs.setupNeeds, ...(skillUse.any || skillUse.mainNever ? { skillUse } : {}) }) };
     })();
     // The press rotation the second pass applies (2 T Whirlwind audit G3, user-approved 2026-11-22): this pass computed the hits without it,
     // so a pressed Main Skill's uses, hits and crits read its full manual rate (Whirlwind 8.4355 attacks/s for the 7.0296 it keeps with Blink
@@ -7425,7 +7621,11 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       facts.ownReapsPerSecond = ownRates.reduce((sum, rate) => sum + rate, 0);
       // The Blur removers' opening (src/blur-effects.js): your first Reap, read as one interval of your fastest Reap source in (provisional), and
       // the Wilt stacks a second ("Gains Blur per N stacks of Wilt inflicted").
-      if (blurLossRates) facts.blurLoss = { firstOwnReapSeconds: ownRates.length ? 1 / Math.max(...ownRates) : null, wiltSuccessesPerSecond: ailments.wilt?.modeled ? ailments.wilt.combat?.successesPerSecond || 0 : 0 };
+      // The Main Skill's first cast (Stab In The Back's first removal): its DoT's first application (one interval in without a set one), else its hit's.
+      const mainDotSource = blurLossLines.stab ? skillDotSources.find((source) => source.setupKey === resolvedMain?.setupKey) : null;
+      const mainCastRate = mainDotSource ? dotCastsPerSecond(mainDotSource) : 0;
+      const firstMainCastSeconds = mainDotSource ? (dotFirstApplication(mainDotSource) ?? (mainCastRate > 0 ? 1 / mainCastRate : null)) : blurLossLines.stab ? modeledSkillHits.find((hit) => hit.setupKey === resolvedMain?.setupKey)?.rate?.firstUseSeconds ?? null : null;
+      if (blurLossRates) facts.blurLoss = { firstOwnReapSeconds: ownRates.length ? 1 / Math.max(...ownRates) : null, wiltSuccessesPerSecond: ailments.wilt?.modeled ? ailments.wilt.combat?.successesPerSecond || 0 : 0, ...(Number.isFinite(firstMainCastSeconds) ? { firstMainCastSeconds } : {}) };
     }
     // Carino (hero trait audit B9): every modeled Projectile skill's uses per second (one ammo per cast, Q-H8), measured without the
     // ammo factor (this pass applies none).
@@ -7535,13 +7735,17 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // 203% seal; source 37's own cap is not traced.
     if (firstPassFacts) {
       facts.levelFacts = { resistances: Object.fromEntries((resistances.entries || []).map((entry) => [entry.element, { total: entry.total, effective: entry.effective }])), lifeSealedPercent: Math.min(100, Math.max(0, 100 - (aura.lifeRemainingPercent ?? 100))), fullMana: (aura.manaRemainingPercent ?? 100) >= FULL_MANA_AT_LEAST_PERCENT };
-      facts.blurHeld = blurEffects.active ? { rating: blurEffects.rating * (blurEffects.heldShare ?? 1), effectPercent: blurEffects.effectPercent || 0, ...(blurEffects.heldShare != null ? { heldShare: blurEffects.heldShare } : {}) } : null;
+      facts.blurHeld = blurEffects.active ? { rating: blurEffects.rating * (blurEffects.ratingShare ?? blurEffects.heldShare ?? 1), effectPercent: blurEffects.effectPercent || 0, ...(blurEffects.heldShare != null ? { heldShare: blurEffects.heldShare } : {}), ...(blurEffects.ratingShare != null ? { ratingShare: blurEffects.ratingShare } : {}) } : null;
     }
     if (resourceRates) facts.resource = measureResourceUses(facts.pressInputs?.skills || []);
     // The consumption settles at the second pass's own uses (settleConsumeUses): a build whose consumption feeds its own use rate (the
     // Vorax neck's Attack Speed per Life consumed) is computed again on its final uses until they stop moving; every other build returns
     // the first second pass unchanged.
-    return settleConsumeUses(facts, (passFacts, settling) => calculatePlannerOnce(input, conditionOverrides, settling ? { skipVariation: true, debuffHitRates: rates, hitRateFacts: passFacts, deferDisplayTail: true, turnPasses } : { skipVariation: requestedSkipVariation, debuffHitRates: rates, hitRateFacts: passFacts, deferDisplayTail, turnPasses }), { fullTail: !requestedSkipVariation && !deferDisplayTail, tailLater });
+    const runPass = (passFacts, settling) => calculatePlannerOnce(input, conditionOverrides, settling ? { skipVariation: true, debuffHitRates: rates, hitRateFacts: passFacts, deferDisplayTail: true, turnPasses } : { skipVariation: requestedSkipVariation, debuffHitRates: rates, hitRateFacts: passFacts, deferDisplayTail, turnPasses });
+    // A held skill (Config tab, Skill use: Hold) is pressed every heldPressInterval(A) (whole frames of its held action) with A its own FINAL use time (the second pass's hit,
+    // which holds what the measuring pass does not: the Realm of Mercury's +20% on Rosa), so the second pass runs again on that A until the
+    // whole frames stop moving (settleHeldUse); a build with no Hold runs as before.
+    return settleConsumeUses(facts, facts.pressInputs?.held ? (passFacts, settling) => settleHeldUse(facts, passFacts, settling, runPass) : runPass, { fullTail: !requestedSkipVariation && !deferDisplayTail, tailLater });
   }
   // Skills an item (or a support) triggers whose value the calculation reads at their level (user decision 2026-11-16, itemSkillLevel): the
   // level-line badges count them as users (src/line-coverage.js). Listed only when the build has one, so other results stay as they were.
@@ -7589,7 +7793,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const reasons = [...new Set(turns.flatMap((turn) => turn.supports.filter((support) => support.reason).map((support) => `${support.name}: ${support.reason}`)))];
     return rememberTurnPlanners({ setupKey: resolvedMain?.setupKey ?? null, skill: resolvedMain?.name ?? null, active: turns.some((turn) => turn.supports.some((support) => support.applied)), cycleSeconds: rotation.cycleSeconds, lines: rotation.lines.map(({ text, source, seconds }) => ({ text, source, seconds })), turns, ...(reasons.length ? { reason: reasons.join("; ") } : {}) }, passes);
   })() : null;
-  const result = { ...(copies.groups.length ? { summonCopies: copies.groups } : {}), ...(rotatingSummary ? { rotatingSupports: rotatingSummary } : {}), ...(standStillSummary ? { standStillBreak: standStillSummary } : {}), ...(chargingArmor ? { followerChargingArmor: chargingArmor } : {}), ...(offHandBlock?.stored ? { offHandBlocked: { mainHand: offHandBlock.mainHand.name, stored: offHandBlock.stored.name, reason: `${offHandBlock.stored.name} kept in Weapon 2 but not counted: Weapon 1 (${offHandBlock.mainHand.name}) is two-handed` } } : {}), ...(skillHitDebuffs.entries.length ? { skillHitDebuffs: skillHitDebuffs.entries } : {}), ...(heartOfTheStorm ? { heartOfTheStorm: (({ lines, ...rest }) => ({ ...rest, lines: lines.map((line) => line.text) }))(heartOfTheStorm) } : {}), ...(returnChance ? { projectileReturnChance: returnChance } : {}), ...((() => { const readers = [...(heartOfTheStorm?.readsDistance ? ["Heart of the Storm"] : []), ...(lineConditionState.carino?.returning?.readsDistance && lineConditionState.carino.returning.on ? ["Evil Ouroboros"] : [])]; return readers.length ? { standingDistanceReaders: readers } : {}; })()), pressRotation: pressRotationState ? { assumptions: pressRotationState.assumptions, bySetup: Object.fromEntries(pressRotationState.bySetup) } : null, state, playerBuffs, playerMoveSpeed: lineConditionState.playerMoveSpeed || null, prophecyOfRevelation, minionAilmentTypes, ...(minionFrostbite ? { minionFrostbite: (({ schedules, types, ...rest }) => rest)(minionFrostbite) } : {}), beamTypedTypes: [...new Set(beamTypedAdded.flatMap((part) => part.chain))], levelFacts: hitRateFacts?.levelFacts || null,pactLimits: pactLimitsSummary, moduleProtocols: moduleProtocols.modules, coreCopies: { active: Object.fromEntries([...coreCopies.active].map(([name, copy]) => [name, { kind: copy.kind, source: copy.source, label: copy.label }])), duplicates: coreCopies.duplicates.map(({ name, kind, source, activeFrom, affix, lines, slot, slateId }) => ({ name, kind, source, activeFrom, affix: affix ?? null, lines: lines ?? null, slot: slot ?? null, slateId: slateId ?? null })) }, damageTypeRestriction, enemyDebuffCores, weaponToSpells, critNumbedBuffs, periodicBurst, hitRateFacts, modifierTexts, lineEffects, follower: lineEffects.follower, mechanics: mechanicsSummary, supportEffects, afflictionRating, initialAffliction, cataclysmAilments: cataclysmAilments.setups, afflictionFireHits: { state: afflictionFireState, bySetup: { ...Object.fromEntries(skillHits.filter((hit) => hit.setupKey).map((hit) => { const setup = setups.find((item) => item.setupKey === hit.setupKey); return [hit.setupKey, setup ? afflictionFireHitLines(afflictionFireState, { ownAdditionalPercent: cataclysmEffectPercent(setup), label: setup.name }).entries : []]; })), ...(beamAfflictionFire?.entries.length && main?.setupKey ? { [main.setupKey]: beamAfflictionFire.entries } : {}) }, ...(beamAfflictionFire?.entries.length ? { beam: { setupKey: main?.setupKey ?? null, entries: beamAfflictionFire.entries, typedParts: beamTypedParts.some((part) => part.added?.min > 0 || part.added?.max > 0) } } : {}) }, ailments, igniteAppliers, igniteAttemptsPerSecond, skillDots, skillHits, triggerSkills, minions, minionCores: { commanderGambit, spiritMagiLimit, darkGate: lineConditionState.darkGate, bond: { canObtain: minionBond.canObtain, maxStacks: minionBond.maxStacks, intervalSeconds: minionBond.intervalSeconds, prebuilt: minionBond.prebuilt, any: minionBond.any, lineCounts: Object.fromEntries(Object.entries(minionBond.sources).map(([key, list]) => [key, list.length])) }, summonCastSpeed: minionSummonCast, overlyModified, isomorphicArms: isomorphicArms ? { weapon: isomorphicArms.weapon, read: isomorphicArms.read || [], unread: isomorphicArms.unread, lines: isomorphicArms.lines.length, reason: isomorphicArms.reason } : null, comradeship: comradeship ? { belt: comradeship.belt, read: comradeship.read, unread: comradeship.unread, ...(comradeship.neutral?.length ? { neutral: comradeship.neutral } : {}), lines: comradeship.lines.length, reason: comradeship.reason } : null, command: minionCommand ? { perSecond: minionCommand.perSecond, returnPerSecond: minionCommand.returnPerSecond, returnPerPoint: minionCommand.returnPerPoint, full: minionCommand.full, points: minionCommand.points, value: minionCommand.value, sources: minionCommand.sources.map((item) => item.source), gated: minionCommand.gated || [] } : null }, weaponAttack, damageSources, mainSkill: resolvedMain, timedDotLayers, fullLife, damagePaths, dummyRecount, firesAllure, lowResources, resistances, curseLimit, resolvedSlates: slate.setup.slates, netherKingAuthority: slate.setup.netherKingAuthority || null, blessings, aim, block, barrierSources, blurSources, blurEffects, effectiveTargetFireResistancePercent: damageCombat.targetFireResistancePercent, coreTalents, murmursTideEffectPercent, seaFoamNocturne, tideEffectFactor, singWithTheTide, danceOfTheDeep, windStalker, yougaUltimateOne: yougaPlainState(yougaUltimateOne), mark, pureHeart: pureHeartWithPresses(pureHeart, hitRateFacts?.pressInputs?.skills), activationMediumTerra, cycleResist, illOmen, tangles, miraculousGain, igniteIllOmen, windRhythmTerra: Object.fromEntries([...windRhythmTerra].filter(([, value]) => value)), dotTriggers: Object.fromEntries([...dotTriggers].filter(([, value]) => value)), empowerEffects, defensiveBuffs, ...(terrainCurses.length ? { terrainCurses, curseState: { share: curseState.share, terrainOnly: curseState.terrainOnly } } : {}), heroMemories, support, townSupportPrediction, talentSlate, equipment, pact, activation, aura, igniteLimit, igniteRecipe: ignitePatchSummary(ignitePatch), skillLevelFactor, sourceDamageMultiplier, theoretical, directHit, beamCastRate, beamCritical, beamAddedDamage, nativeHitCycle, bardDelivery, beamDelivery, combatProjection, recountFiveSeconds, recountOpening, recountVariation, configured, conditions, ...(auraAllies.derived && safetyInNumbersActive ? { auraAllies } : {}), ...(itemTriggeredSkills.length ? { itemTriggeredSkills } : {}), ...(ignitedFirePenetration ? { ignitedFirePenetration } : {}), ...(ignitedFireInfiltration ? { ignitedFireInfiltration } : {}), ...(beamAilmentCrit && activeNames.has("Scorching Beam") ? { beamAilmentCrit } : {}), ...(heroTraitSlot ? { heroTraitSlot: { heroId: heroTraitSlot.heroId, skill: heroTraitSlot.skill, stone: heroTraitSlot.stone, tags: heroTraitSlot.tags, support: heroTraitSlot.supportName, baseLevel: heroTraitSlot.support?.baseLevel ?? null, effectiveLevel: heroTraitSlot.support?.effectiveLevel ?? null, fits: heroTraitSlot.fits, active: heroTraitSlot.active, reason: heroTraitSlot.reason, barrierHeld: Boolean(heroTraitSlot.barrierHeld), barrierReaders: heroTraitSlot.barrierReaders || [] } } : {}), warnings: [...new Set(warnings)] };
+  const result = { ...(copies.groups.length ? { summonCopies: copies.groups } : {}), ...(rotatingSummary ? { rotatingSupports: rotatingSummary } : {}), ...(standStillSummary ? { standStillBreak: standStillSummary } : {}), ...(chargingArmor ? { followerChargingArmor: chargingArmor } : {}), ...(offHandBlock?.stored ? { offHandBlocked: { mainHand: offHandBlock.mainHand.name, stored: offHandBlock.stored.name, reason: `${offHandBlock.stored.name} kept in Weapon 2 but not counted: Weapon 1 (${offHandBlock.mainHand.name}) is two-handed` } } : {}), ...(skillHitDebuffs.entries.length ? { skillHitDebuffs: skillHitDebuffs.entries } : {}), ...(heartOfTheStorm ? { heartOfTheStorm: (({ lines, ...rest }) => ({ ...rest, lines: lines.map((line) => line.text) }))(heartOfTheStorm) } : {}), ...(returnChance ? { projectileReturnChance: returnChance } : {}), ...((() => { const readers = [...(heartOfTheStorm?.readsDistance ? ["Heart of the Storm"] : []), ...(lineConditionState.carino?.returning?.readsDistance && lineConditionState.carino.returning.on ? ["Evil Ouroboros"] : [])]; return readers.length ? { standingDistanceReaders: readers } : {}; })()), pressRotation: pressRotationState ? { assumptions: pressRotationState.assumptions, bySetup: Object.fromEntries(pressRotationState.bySetup) } : null, state, playerBuffs, playerMoveSpeed: lineConditionState.playerMoveSpeed || null, prophecyOfRevelation, minionAilmentTypes, ...(minionFrostbite ? { minionFrostbite: (({ schedules, types, ...rest }) => rest)(minionFrostbite) } : {}), beamTypedTypes: [...new Set(beamTypedAdded.flatMap((part) => part.chain))], levelFacts: hitRateFacts?.levelFacts || null,pactLimits: pactLimitsSummary, moduleProtocols: moduleProtocols.modules, coreCopies: { active: Object.fromEntries([...coreCopies.active].map(([name, copy]) => [name, { kind: copy.kind, source: copy.source, label: copy.label }])), duplicates: coreCopies.duplicates.map(({ name, kind, source, activeFrom, affix, lines, slot, slateId }) => ({ name, kind, source, activeFrom, affix: affix ?? null, lines: lines ?? null, slot: slot ?? null, slateId: slateId ?? null })) }, damageTypeRestriction, enemyDebuffCores, weaponToSpells, critNumbedBuffs, periodicBurst, hitRateFacts, modifierTexts, lineEffects, follower: lineEffects.follower, mechanics: mechanicsSummary, supportEffects, afflictionRating, initialAffliction, cataclysmAilments: cataclysmAilments.setups, afflictionFireHits: { state: afflictionFireState, bySetup: { ...Object.fromEntries(skillHits.filter((hit) => hit.setupKey).map((hit) => { const setup = setups.find((item) => item.setupKey === hit.setupKey); return [hit.setupKey, setup ? afflictionFireHitLines(afflictionFireState, { ownAdditionalPercent: cataclysmEffectPercent(setup), label: setup.name }).entries : []]; })), ...(beamAfflictionFire?.entries.length && main?.setupKey ? { [main.setupKey]: beamAfflictionFire.entries } : {}) }, ...(beamAfflictionFire?.entries.length ? { beam: { setupKey: main?.setupKey ?? null, entries: beamAfflictionFire.entries, typedParts: beamTypedParts.some((part) => part.added?.min > 0 || part.added?.max > 0) } } : {}) }, ailments, igniteAppliers, igniteAttemptsPerSecond, skillDots, skillHits, triggerSkills, minions, minionCores: { commanderGambit, spiritMagiLimit, darkGate: lineConditionState.darkGate, bond: { canObtain: minionBond.canObtain, maxStacks: minionBond.maxStacks, intervalSeconds: minionBond.intervalSeconds, prebuilt: minionBond.prebuilt, any: minionBond.any, lineCounts: Object.fromEntries(Object.entries(minionBond.sources).map(([key, list]) => [key, list.length])) }, summonCastSpeed: minionSummonCast, overlyModified, isomorphicArms: isomorphicArms ? { weapon: isomorphicArms.weapon, read: isomorphicArms.read || [], unread: isomorphicArms.unread, lines: isomorphicArms.lines.length, reason: isomorphicArms.reason } : null, comradeship: comradeship ? { belt: comradeship.belt, read: comradeship.read, unread: comradeship.unread, ...(comradeship.neutral?.length ? { neutral: comradeship.neutral } : {}), lines: comradeship.lines.length, reason: comradeship.reason } : null, command: minionCommand ? { perSecond: minionCommand.perSecond, returnPerSecond: minionCommand.returnPerSecond, returnPerPoint: minionCommand.returnPerPoint, full: minionCommand.full, points: minionCommand.points, value: minionCommand.value, sources: minionCommand.sources.map((item) => item.source), gated: minionCommand.gated || [] } : null }, weaponAttack, damageSources, mainSkill: resolvedMain, timedDotLayers, fullLife, damagePaths, dummyRecount, firesAllure, lowResources, resistances, curseLimit, resolvedSlates: slate.setup.slates, netherKingAuthority: slate.setup.netherKingAuthority || null, blessings, aim, block, barrierSources, blurSources, blurEffects, effectiveTargetFireResistancePercent: damageCombat.targetFireResistancePercent, ...(ignitedResistance.lines.length ? { ignitedFireResistance: { applies: ignitedResistance.applies, ignited: ignitedResistance.ignited, reading: ignitedResistance.reading, multiplier: ignitedResistance.multiplier, unmultipliedPercent: ignitedResistance.unmultipliedPercent, dotPercent: ignitedResistance.dotPercent, hitPercent: ignitedResistance.hitPercent, capped: ignitedResistance.capped } } : {}), coreTalents, murmursTideEffectPercent, seaFoamNocturne, tideEffectFactor, singWithTheTide, danceOfTheDeep, windStalker, yougaUltimateOne: yougaPlainState(yougaUltimateOne), mark, pureHeart: pureHeartWithPresses(pureHeart, hitRateFacts?.pressInputs?.skills), activationMediumTerra, cycleResist, ...(reapTriggeredCasts ? { reapTriggeredCasts } : {}), illOmen, tangles, miraculousGain, igniteIllOmen, windRhythmTerra: Object.fromEntries([...windRhythmTerra].filter(([, value]) => value)), dotTriggers: Object.fromEntries([...dotTriggers].filter(([, value]) => value)), empowerEffects, defensiveBuffs, ...(terrainCurses.length ? { terrainCurses, curseState: { share: curseState.share, terrainOnly: curseState.terrainOnly } } : {}), heroMemories, support, townSupportPrediction, talentSlate, equipment, pact, activation, aura, igniteLimit, igniteRecipe: ignitePatchSummary(ignitePatch), skillLevelFactor, sourceDamageMultiplier, theoretical, directHit, beamCastRate, beamCritical, beamAddedDamage, nativeHitCycle, bardDelivery, beamDelivery, combatProjection, recountFiveSeconds, recountOpening, recountVariation, configured, conditions, ...(auraAllies.derived && safetyInNumbersActive ? { auraAllies } : {}), ...(itemTriggeredSkills.length ? { itemTriggeredSkills } : {}), ...(ignitedFirePenetration ? { ignitedFirePenetration } : {}), ...(ignitedFireInfiltration ? { ignitedFireInfiltration } : {}), ...(beamAilmentCrit && activeNames.has("Scorching Beam") ? { beamAilmentCrit } : {}), ...(heroTraitSlot ? { heroTraitSlot: { heroId: heroTraitSlot.heroId, skill: heroTraitSlot.skill, stone: heroTraitSlot.stone, tags: heroTraitSlot.tags, support: heroTraitSlot.supportName, baseLevel: heroTraitSlot.support?.baseLevel ?? null, effectiveLevel: heroTraitSlot.support?.effectiveLevel ?? null, fits: heroTraitSlot.fits, active: heroTraitSlot.active, reason: heroTraitSlot.reason, barrierHeld: Boolean(heroTraitSlot.barrierHeld), barrierReaders: heroTraitSlot.barrierReaders || [] } } : {}), warnings: [...new Set(warnings)] };
   // A second pass of a build whose consumption the hit pass measured: its consume uses again, on its own final hits (settleConsumeUses). With
   // Disarmed (Ritual of Offering, rehanPlayer) the player's Attack hits carry this pass's own use-rate factor and player-phase lines, which the
   // Rage cycle applies again to the rates it reads, so its Rehan facts stay the hit pass's (no fixture has it; the Disarmed uses are the

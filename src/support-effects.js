@@ -561,7 +561,10 @@ export const SUPPORT_CLAUSE_RULES = [
   // triggered skill "generates skill effects directly without any action" (no use time).
   { family: "manualPenalty", pattern: new RegExp(`^${N}% additional damage for manually used Supported Skill$`, "i"), build: (m) => ({ value: num(m[1]) }) },
   { family: "conditionalAdditional", pattern: new RegExp(`^Auto-used supported skills ${N}% additional damage$`, "i"), build: (m) => ({ value: num(m[1]), condition: "standingStill", autoUsed: true }) },
-  { family: "conditionalAdditional", pattern: new RegExp(`^The next skill triggered by the supported skill ${N}% additional damage for every \\d+m of movement made during the trigger interval, up to ${N}%$`, "i"), build: (m) => ({ value: num(m[2]), perMeter: num(m[1]), condition: "moving", triggeredOnly: true }) },
+  // Rhythm's per-metre bonus (record 861659584: row 2 on trigger 1000060 of this skill, node 624 aFL 57191 on the triggered cast instance, no
+  // tag filter): `instanceWide`, so it reaches the triggered cast's hits, its own DoT and the ailments it inflicts (src/ailment-applications.js;
+  // user decision 2026-12-19; which entity a DoT record is built from is inferred, open question rhythm-per-metre-ailments).
+  { family: "conditionalAdditional", pattern: new RegExp(`^The next skill triggered by the supported skill ${N}% additional damage for every \\d+m of movement made during the trigger interval, up to ${N}%$`, "i"), build: (m) => ({ value: num(m[2]), perMeter: num(m[1]), condition: "moving", triggeredOnly: true, instanceWide: true, instanceRecord: 861659584 }) },
   { family: "conditionalAdditional", pattern: /^The supported skill is supported by Lv\. (\d+) Willpower$/i, build: (m) => ({ value: 6, condition: "standingStill", multiplies: true, grantedWillpower: num(m[1]) }) },
   // First trigger after engaging (user decision 2026-10-22: skills start ready; a trigger that only fires after a delay waits for
   // it): an "Always attempts to trigger …" medium (Perpetual Motion, Boss / Elite, Wind Rhythm) starts ready like the skill, so it
@@ -1181,7 +1184,9 @@ function clauseStatus(clause, support, ctx) {
       if (clause.stackSource === "remainingForks") return engine === "skill-hit" ? (ctx.forks > 0 ? s("In calc", `× ${ctx.forks} forks remaining at the first hit (the only hit on one dummy; provisional)`, [engine]) : s("Inactive", "the supported skill does not fork")) : s("Not modeled", "read on the generic skill-hit path only");
       if (clause.stackSource === "channel") return beam ? s("In calc", "per channeled stack at full channel (src/build-mechanics.js)", ["scorching-beam"]) : s("Not modeled", "per-channeled-stack roll is read on the Scorching Beam path only");
       if (beam && dedicated) return s("In calc", "dedicated Ignite model", ["ignite"]);
-      return s("Not modeled", "Ignite stack scaling is modeled for Scorching Beam only");
+      // On the Ignite a hit skill inflicts (src/ailment-applications.js ownAilmentStateLines; 30 T Serpent Beam audit G5, 2026-12-18).
+      if (clause.stackSource === "igniteOnEnemy" && engine === "skill-hit") return s("Provisional", "the generic Ignite model: on the Ignite the supported skill inflicts, at the Ignite stacks held on the dummy (the Ignite limit; record 483321632, its stack count read as the target's Ignite stacks, inferred)", ["ailment-applications"]);
+      return s("Not modeled", "Ignite stack scaling is modeled for Scorching Beam and the Ignite a hit skill inflicts only");
     case "dotAdditional":
       if (engine === "skill-dot") return s("In calc", "the skill's damage over time", ["skill-dot"]);
       if (beam) return s("In calc", "Scorching Beam's Ignite (and its other ailments); provisional (Q10)", ["ignite"]);
@@ -1468,7 +1473,11 @@ function clauseStatus(clause, support, ctx) {
     case "tags":
       return tagClauseStatus(clause, ctx, s);
     case "maxAfflictionDot":
-      return engine === "skill-dot" ? s("In calc", "additional damage over time while the dummy is at Max Affliction (rating 100): the steady state, and the recount from the moment the simulated rating reaches 100 (src/skill-dot-model.js)", ["skill-dot"]) : s("Not modeled", "read for skill DoTs only");
+      if (engine === "skill-dot") return s("In calc", "additional damage over time while the dummy is at Max Affliction (rating 100): the steady figure at the share of time it is, the loop at each application made with the rating at 100 (src/skill-dot-model.js)", ["skill-dot"]);
+      // The Ignite / Trauma / Wilt a hit skill inflicts (record 200000378 on [this skill, DoT]: src/ailment-applications.js ownAilmentStateLines;
+      // 30 T Serpent Beam audit G4, 2026-12-18), at the share of time the dummy is at Max Affliction. The beam's Ignite ledger does not read it.
+      if (engine === "skill-hit") return s("Provisional", "on the Ignite, Trauma and Wilt the supported skill inflicts, at the share of time the dummy is at Max Affliction (the skill's ailment records carry its id and the DoT tag; provisional: open question max-affliction-ailment-dot)", ["ailment-applications"]);
+      return s("Not modeled", beam ? "Scorching Beam's Ignite ledger does not read it (open question max-affliction-ailment-dot)" : "read for skill DoTs and the ailments a hit skill inflicts only");
     case "terraCharge":
       if (!tags.has("Terra")) return s("No DPS effect", "the supported skill is not a Terra skill");
       return s("In calc", clause.kind === "max" ? "Max Terra Charge Stacks of the supported Terra skill: charges consumed per cast (src/selena-dance.js)" : "Terra Charge restoration of the supported skill: the 0.5 s charge interval ÷ (1 + Σ%) (game manual: Restoration Duration = base ÷ (1 + all non-additional bonuses))", ["terra-charge"]);

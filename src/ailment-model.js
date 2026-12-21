@@ -240,6 +240,17 @@ export function expectedStrongestMixture(streams = [], steps = 400) {
   return total;
 }
 
+// Stacks per success of a shared-timer ailment's run, pooled over its inflicting streams by success rate: the ailment's own stacks per application
+// plus each stream's expected extra stacks (a support's "inflicts N additional stack(s)" on its own skill, src/ailment-applications.js extraStacks;
+// B8). `appliers`: the model's streams, or its result's applier summaries (the same filter: not blocked, attempting, a chance or a fresh chance).
+// One number for the steady chain (calculateAilment's evaluator) and the loop's tables (src/dummy-recount-inputs.js otherAilment, src/tick-ailments.js
+// retainedOverStreams), so the two read the same ranks.
+export function pooledAilmentStacksPerSuccess(stacksPerApplication, appliers = []) {
+  const streams = (appliers || []).filter((applier) => !applier.blocked && applier.applicationsPerSecond > 0 && (applier.chancePercent > 0 || (applier.steadyNotActiveChancePercent ?? applier.chancePercent) > 0));
+  const successes = streams.reduce((sum, applier) => sum + applier.successesPerSecond, 0);
+  return successes > 0 ? streams.reduce((sum, applier) => sum + applier.successesPerSecond * (stacksPerApplication + (applier.extraStacks || 0)), 0) / successes : stacksPerApplication;
+}
+
 // Expected total base held by a shared-timer ailment at its stack limit (Ignite, Trauma). User-confirmed 2026-10-19: "Trauma
 // maximum stack mechanics work exactly like Ignite. When you have reached your maximum stack limit for either ailment, applying a
 // subsequent weaker hit will refresh the duration of your strongest active stacks, but it will not overwrite their higher damage
@@ -569,10 +580,7 @@ export function calculateAilment({ ailmentKey, modifierTexts = [], shared, crit 
   const doubleChancePercent = Math.min(100, typed.doubleChance.reduce((sum, line) => sum + line.value, 0));
   const rollFor = (applier) => ({ min: baseFor(applier).min * applier.scale, max: baseFor(applier).max * applier.scale, chancePercent: applier.chancePercent, critChancePercent: applier.critChancePercent, critFactor: critOnlyFactor, doubleChancePercent });
   // Stacks per success, pooled over the streams by success rate (each applier's expected extra stacks, B8).
-  const pooledStacksPerSuccess = () => {
-    const successes = streams.reduce((sum, applier) => sum + applier.successesPerSecond, 0);
-    return successes > 0 ? streams.reduce((sum, applier) => sum + applier.successesPerSecond * (stacksPerApplication + (applier.extraStacks || 0)), 0) / successes : stacksPerApplication;
-  };
+  const pooledStacksPerSuccess = () => pooledAilmentStacksPerSuccess(stacksPerApplication, streams);
   // Shared-timer stacks above one rank (user-confirmed 2026-10-19, kept there): the strongest stacks of the run are held. One rank (limit 1, or an
   // application that fills it) is the held store below (2026-11-02); this stays the window and steady fallback for the rest.
   // expectedStrongestStacks, prepared once per roll kind (the rolls and the pooled stacks per success are fixed here; bit-identical).

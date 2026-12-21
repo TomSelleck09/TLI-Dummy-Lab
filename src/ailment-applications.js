@@ -83,7 +83,12 @@ const AILMENT_DAMAGE_TYPE = { ignite: "Fire", trauma: "Physical", wilt: "Erosion
 // Over Time for the supported skill" (Shadow Swamp: Gushing Spring names ailments as an explicit exception, so the plain line
 // reaches them; provisional, Q10) and the active conditional lines. Never Spell / Area / Projectile / Melee / Attack / Hit
 // scopes (manual "Ailment Damage": unrelated to the hit), crit-only lines or added / converted damage.
-export function ownAilmentSupportLines(setup, ailmentKey) {
+// `triggered`: the applier's cast is triggered (its hit model found an Activation Medium trigger, `hit.rate.trigger`; then every modeled
+// use is triggered, as the hit model reads it). A triggered-only clause the client writes on the whole triggered cast instance
+// (`instanceWide`: Rhythm's per-metre bonus, record 861659584 node 624 with no tag filter) reaches the ailments that cast inflicts too
+// (user decision 2026-12-19; the DoT record built from the cast instance is inferred, open question rhythm-per-metre-ailments). The
+// other triggered-only clauses (Instruction 906826944, Root Attack 584521024) stay on the hits and the skill's own DoT.
+export function ownAilmentSupportLines(setup, ailmentKey, { triggered = false } = {}) {
   if (!setup) return [];
   const type = AILMENT_DAMAGE_TYPE[ailmentKey];
   const effects = supportEffectsFor(setup, {});
@@ -96,11 +101,39 @@ export function ownAilmentSupportLines(setup, ailmentKey) {
     // Elemental Impact (2026-10-15 patch update): an "additional Elemental Damage" line, so it reaches the Elemental ailments as the
     // plain Elemental lines above do, while the skill deals all three Elemental types.
     else if (clause.family === "allElementalAdditional" && clause.active && ["Fire", "Cold", "Lightning"].includes(type)) lines.push({ source: clause.source, text: `${clause.text} — the skill deals Fire, Cold and Lightning`, value: clause.value });
-    // Lines for triggered uses only (Rhythm) are applied to the triggered hits (src/skill-hit-model.js), not here (provisional).
+    // Lines for triggered uses only reach the triggered hits (src/skill-hit-model.js) and the skill's own DoT (src/skill-dot-model.js); an
+    // instance-wide one (Rhythm's per-metre bonus) reaches the triggered cast's ailments here, the others do not.
     // hitOnly lines (Recklessness, game recipe: Attack hits only) never reach an ailment.
     // Census item #2 typed bodies (src/support-effects.js typedParts): the part of this ailment's damage type.
     else if (clause.family === "conditionalAdditional" && clause.typedParts) { if (clause.active && ["In calc", "Provisional"].includes(clause.status)) for (const part of clause.typedParts) if (part.value && (part.typed === type || (part.typed === "Elemental" && ["Fire", "Cold", "Lightning"].includes(type)))) lines.push({ source: clause.source, text: `${part.value >= 0 ? "+" : ""}${part.value}% additional ${part.typed} Damage (${clause.text}) — ${clause.conditionText}`, value: part.value }); }
+    else if (clause.family === "conditionalAdditional" && clause.active && clause.appliedValue && clause.triggeredOnly && clause.instanceWide && triggered && !clause.hitOnly) lines.push({ source: clause.source, text: `${clause.text} — ${clause.conditionText}; on the ${ailmentKey} the triggered cast inflicts (record ${clause.instanceRecord}, node 624 on the cast instance; provisional)`, value: clause.appliedValue, instanceWide: true });
     else if (clause.family === "conditionalAdditional" && clause.active && clause.appliedValue && !clause.triggeredOnly && !clause.hitOnly) lines.push({ source: clause.source, text: `${clause.text} — ${clause.conditionText}`, value: clause.appliedValue });
+  }
+  return lines;
+}
+
+// The supported skill's own lines that read the dummy's state, on the ailments it inflicts (30 T Serpent Beam audit, 2026-12-18):
+//   Pain Amplification "+X% additional Damage Over Time against enemies with Max Affliction for the supported skill" (record 200000378: attr 5719
+//   mod 4, mine [this skill 5000002, DoT 5000004], the target in state 4000900): an ailment's DoT record keeps the inflicting skill's own id and
+//   the DoT flow tag (the link the planner already uses for Cataclysm's 599597 on these ailments; inferred), so every Ignite / Trauma / Wilt the
+//   skill inflicts takes it while the dummy is at Max Affliction: here at the steady share of time it is (one factor 1 + X × share; the loop holds
+//   it at that share from t = 0, provisional: open question max-affliction-ailment-dot).
+//   Additional Ignite "For each stack of Ignite an enemy has, the supported skill deals +X% additional Ignite Damage to the enemy, up to +Y%"
+//   (record 483321632: trigger 1000031 on [Ignite 5100003, this skill], attr 5719 mod 4 = min(P2, P1 × l0), l0 the target's Ignite stacks from a
+//   row the table drops, inferred): on the supported skill's own Ignite at the held stacks, min(cap, X × stacks), the same reading as the beam
+//   ledger's "Support: Additional Ignite" (src/theoretical-sources.js, at the Ignite limit; 30 T Serpent Beam audit G5, 2026-12-18).
+export function ownAilmentStateLines(setup, ailmentKey, { maxAfflictionShare = 0, igniteStacks = 0 } = {}) {
+  if (!setup) return [];
+  const lines = [];
+  for (const clause of supportEffectsFor(setup, {}).clauses) {
+    if (clause.family === "maxAfflictionDot" && clause.value && maxAfflictionShare > 0) {
+      const value = clause.value * maxAfflictionShare;
+      lines.push({ source: clause.source, text: `${clause.text} × ${Math.round(maxAfflictionShare * 10000) / 100}% of the time at Max Affliction (on the ${ailmentKey} the supported skill inflicts; record 200000378; provisional)`, value });
+    }
+    if (ailmentKey === "ignite" && clause.family === "perStack" && clause.stackSource === "igniteOnEnemy" && clause.value && igniteStacks > 0) {
+      const value = Math.min(clause.cap ?? Infinity, clause.value * igniteStacks);
+      lines.push({ source: `${clause.source} (per Ignite stack)`, text: `${clause.text}: ${igniteStacks} Ignite stacks held on the dummy (the Ignite limit), +${Math.round(value * 10000) / 10000}% (record 483321632; provisional)`, value });
+    }
   }
   return lines;
 }
@@ -136,7 +169,7 @@ export function skillAilmentDuration(setup, ailmentKey) {
 // triage L1, 2026-11-18): the chance an attempt adds while the dummy is not Ignited. Each non-beam applier then carries a second chance,
 // `notActiveChancePercent` (its regular chance plus these lines, one whole-percent roll), read by src/ailment-model.js and the tick engine on
 // the attempts that find the dummy not Ignited by anyone. The beam keeps its ledger's own not-Ignited chance.
-export function ailmentAppliersFor({ ailmentKey, candidates = [], modifierTexts = [], shared = {}, mainSetupKey = null, auraChancePercent = 0, globalChanceSources = null, notActiveChanceSources = [], overlyModified = null, channeledAilmentLine = null, curseChance = null }) {
+export function ailmentAppliersFor({ ailmentKey, candidates = [], modifierTexts = [], shared = {}, mainSetupKey = null, auraChancePercent = 0, maxAfflictionShare = 0, igniteStacks = 0, globalChanceSources = null, notActiveChanceSources = [], overlyModified = null, channeledAilmentLine = null, curseChance = null }) {
   const globalChance = globalChanceSources || textGlobalChanceSources(ailmentKey, modifierTexts, auraChancePercent);
   const mainScopedFactor = shared.mainScopedFactor || 1;
   return candidates.map((candidate) => {
@@ -156,7 +189,7 @@ export function ailmentAppliersFor({ ailmentKey, candidates = [], modifierTexts 
       // Core-supported skill is Core-fired, so the share is 1 (src/youga-ultimate-one.js markCore).
       const hitLines = (candidate.hit?.primary?.additional || []).filter((line) => (/^(?:Support: |Activation Medium: Terra )/.test(line.source || "") && supportedSkillAdditional.test(line.text || "") && !line.condition) || line.source === `${candidate.name} level ${candidate.level}` || (/^Selves of All Realms: (?:Hound's Fangs|Shadow Shot) /.test(line.source || "") && typedOwn.test(line.text || "")) || line.clockworkCore === true);
       let own = 1;
-      for (const line of [...hitLines, ...ownAilmentSupportLines(candidate.setup, ailmentKey)]) { own *= 1 + line.value / 100; scaleSources.push({ source: line.source, text: line.text, factor: 1 + line.value / 100 }); }
+      for (const line of [...hitLines, ...ownAilmentSupportLines(candidate.setup, ailmentKey, { triggered: Boolean(candidate.hit?.rate?.trigger) }), ...ownAilmentStateLines(candidate.setup, ailmentKey, { maxAfflictionShare, igniteStacks })]) { own *= 1 + line.value / 100; scaleSources.push({ source: line.source, text: line.text, factor: 1 + line.value / 100 }); }
       if (!hitLines.some((line) => line.source === `${candidate.name} level ${candidate.level}`) && candidate.level > 20) {
         const factor = skillLevelDamageMultiplier(candidate.level);
         own *= factor;

@@ -143,7 +143,7 @@ export function driveWithTickEngine(planner, { seconds = TICK_RECOUNT_SECONDS, f
   const dummyRecount = {
     ...recount, timeline: { ...timeline, options }, fiveSeconds, twentySeconds, recount20: summarizeRecount(timeline, { span: 20 }), options,
     assumptions: [
-      ...(recount.assumptions || []).map((item) => item?.id === "reapTiming" ? { id: "reapTiming", value: "tick", text: "Reap recovery: each Reap's timer is its base time ÷ Reaping Recovery Speed and fires on the first 1/30 s tick at or after it (the tick engine; chunk 0 D1)." } : item),
+      ...(recount.assumptions || []).map((item) => item?.id === "reapTiming" ? { id: "reapTiming", value: "tick", text: "Reap recovery: each Reap's timer is its base time ÷ Reaping Recovery Speed, continuous: it fires on the first 1/30 s tick at or after its due time and keeps the remainder when it fires within a tick of it, so a recovery-bound Reap fires speed ÷ base times a second (the tick engine; user decision 2026-12-20, observed in game)." } : item),
       ...run.assumptions.filter((item) => !/^tick:averaged:/.test(item.id))
     ],
     engine

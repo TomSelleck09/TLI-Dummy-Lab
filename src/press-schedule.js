@@ -36,6 +36,8 @@ import { setupBoardTab } from "./magus-active-slot.js";
 import { BASE_BLESSING_SECONDS, longestRefreshGap } from "./blessing-layers.js";
 import { classifyHitLine } from "./skill-hit-lines.js";
 import { skillTagsWithSupportChanges } from "./support-compatibility.js";
+import { TICKS_PER_SECOND, wholeFramesAtOrAfter } from "./tick-frames.js";
+import { heldActionRowsSs14 } from "./data/skills/held-action-rows-ss14.generated.js";
 
 export const PRESS_SWITCH = "castOtherSkills";
 export const PRESS_SWITCH_LABEL = "Cast other active skills on the dummy";
@@ -97,10 +99,17 @@ export function useTrigger(setup, tangleKeys = new Set()) {
 // own model sets (Curse, Elixir, Aim and the other Empowers, Warcry, Defensive: their models do not read the press cadence yet, so a row there
 // would move only the press time). A Mobility skill always qualifies; another skill only with a modeled hit or damage over time, which follows
 // the cadence.
+// Hold (user decision 2026-12-20, "build both settings"; research/groundshaker-leap-rate-2026-12-20.md): { mode: "hold", previous? } holds the
+// key down: the skill is pressed back to back at the client's held-key rate (heldPressInterval: with a once segment and no loop, fire + ceil(30 ×
+// once) + ceil(30 × tails) frames, research/held-jump-rule-2026-12-20.md; else ceil(30 × A) ÷ 30 s; A its own final use time), bounded by its
+// effective cooldown. Holding a key takes all your time: no other skill is pressed by hand (the Main Skill's
+// manual presses and every other row are off, their saved choices kept), triggered uses stay. At most one Hold (the first in the saved order;
+// a later one reads its `previous` choice). `previous` is the choice the row had before Hold, which it returns to when Hold moves elsewhere.
+// The Main Skill's own row takes only Auto / Never: Never (combat.skillUse[mainKey] = { mode: "never" }) gives it no manual presses; its
+// triggered uses keep their own rules.
 export const SKILL_USE_MIN_SECONDS = 0.1, SKILL_USE_MAX_SECONDS = 600;
 const SKILL_USE_EXCLUDED_TAGS = ["Aura", "Passive", "Summon", "Spirit Magus", "Synthetic Troop", "Minion", "Curse", "Elixir", "Empower", "Warcry", "Defensive"];
-/** The saved choice for one setup, normalised (seconds clamped to 0.1–600 s), or null for Auto. */
-export function skillUseChoice(saved) {
+const plainChoice = (saved) => {
   if (!saved || typeof saved !== "object") return null;
   if (saved.mode === "never") return { mode: "never" };
   if (saved.mode === "every") {
@@ -109,7 +118,70 @@ export function skillUseChoice(saved) {
     return { mode: "every", seconds: Math.min(SKILL_USE_MAX_SECONDS, Math.max(SKILL_USE_MIN_SECONDS, seconds)) };
   }
   return null;
+};
+/** The saved choice for one setup, normalised (seconds clamped to 0.1–600 s), or null for Auto. Hold carries its `previous` choice (or null). */
+export function skillUseChoice(saved) {
+  if (saved && typeof saved === "object" && saved.mode === "hold") return { mode: "hold", previous: plainChoice(saved.previous) };
+  return plainChoice(saved);
 }
+/**
+ * The action record a held skill repeats on: its own Split's, or the Split a support selects (by support name), from
+ * src/data/skills/held-action-rows-ss14.generated.js (scripts/build-held-action-rows.mjs). Null when the Split's action has no once segment
+ * or has a loop (no __auto_once Wait), and for a skill the file does not hold. `supportNames` the setup's enabled supports.
+ */
+export function heldActionFor(name, supportNames = []) {
+  const entry = heldActionRowsSs14[name];
+  if (!entry) return null;
+  // The first support whose selected Split has a held action (as splitSpeedShape's find(Boolean)): with Frequent Quake beside it, Wrathful Vault
+  // picks Split 895434, whose rows equal 189074's (the builder checks it), so the pair is still the leap. Else a support that selects a Split
+  // with none switches the rule off; else the skill's own.
+  const matched = supportNames.filter((support) => entry.variants && Object.prototype.hasOwnProperty.call(entry.variants, support)).map((support) => entry.variants[support]);
+  const action = matched.find(Boolean);
+  if (action) return action;
+  return matched.length ? null : entry.action ?? null;
+}
+/** The held action of a setup (heldActionFor on its name and enabled supports). */
+export const heldActionOfSetup = (setup) => setup ? heldActionFor(setup.name, (setup.supports || []).filter((support) => support?.enabled !== false).map((support) => support.name)) : null;
+/**
+ * Frames of one held use of a skill whose action has a once segment and no loop (research/held-jump-rule-2026-12-20.md §1 and §8; SS14 client:
+ * the SkillTimer 0x1423fb4b0 and the __auto_once Wait 0x141d0e920): fire + ceil(30 × O) + ceil(30 × (T1 + T2)), fire = max(1, ceil(30 × P − the
+ * back swing's carried leftover)). O, T1, T2, P are the row's once, tails and precast × r, r = T ÷ (precast + tail1 + tail2 + onceFixedTime when
+ * bOnceDelay). The Wait ignores its first tick and drops its overshoot; tail1 starts on a frame boundary; the fire frame is spent on the cast.
+ * `T` the skill's attack time (read as its final client use time: reading 1 of the note's §4, inferred). Null without such an action.
+ */
+export function heldActionFrames(T, action) {
+  if (!action || !(action.once > 0) || action.loop > 0 || action.precast0 > 0 || !(T > 0)) return null;
+  const base = action.precast + action.tail1 + action.tail2 + (action.onceDelay ? action.onceFixedTime : 0);
+  if (!(base > 0)) return null;
+  const r = T / base, precast = action.precast * r, once = action.once * r, tails = (action.tail1 + action.tail2) * r;
+  const ceil = (x) => Math.ceil(x - 1e-9);
+  const tailFrames = ceil(TICKS_PER_SECOND * tails);
+  const carried = Math.min(tailFrames - TICKS_PER_SECOND * tails, 1);
+  const fireFrames = Math.max(1, ceil(TICKS_PER_SECOND * precast - carried));
+  const onceFrames = ceil(TICKS_PER_SECOND * once);
+  return { frames: fireFrames + onceFrames + tailFrames, fireFrames, onceFrames, tailFrames };
+}
+/**
+ * The held-key interval: the one place its rule lives. `useTimeSeconds` the held skill's own final use time (A, read as its attack time T),
+ * `action` its held action record (heldActionFor), `cooldownSeconds` its effective cooldown; `hit` unused. Rule (research/held-jump-rule-2026-12-20.md,
+ * derived from the client's timers and tested against the user's 60 fps recordings of Groundshaker + Wrathful Vault: 7 → 6 ticks a jump at
+ * 6.881–6.924/s, 6 → 5 at 7.135–7.176/s, 5 → 4 at 10.702–10.755/s; open question held-key-interval): with a once segment and no loop,
+ * heldActionFrames; otherwise (no once segment: the fire goes straight to the back swing and the leftover carries, so about continuous,
+ * inferred) ceil(30 × A) whole frames (src/tick-frames.js wholeFramesAtOrAfter: 30 × 0.1 is 3, not 3.0000000000000004). At least one frame,
+ * bounded by the cooldown.
+ * @returns {{ frames: number, heldSeconds: number, intervalSeconds: number, bound: "frames"|"cooldown", rule: string, segments?: object }}
+ */
+export function heldPressInterval(useTimeSeconds, { hit = null, cooldownSeconds = 0, action = null } = {}) {
+  void hit;
+  const useTime = Math.max(0, Number(useTimeSeconds) || 0);
+  const segments = heldActionFrames(useTime, action);
+  const frames = Math.max(1, segments ? segments.frames : wholeFramesAtOrAfter(useTime));
+  const held = frames / TICKS_PER_SECOND, cooldown = Math.max(0, Number(cooldownSeconds) || 0);
+  const rule = segments ? `${segments.fireFrames} + ceil(30 × once) ${segments.onceFrames} + ceil(30 × tails) ${segments.tailFrames}, Split ${action.splitId}` : "ceil(30 × A)";
+  return { frames, heldSeconds: held, intervalSeconds: Math.max(held, cooldown), bound: cooldown > held + 1e-12 ? "cooldown" : "frames", rule, ...(segments ? { segments } : {}) };
+}
+/** The held interval at a use time, cooldown and action (heldPressInterval). */
+export const heldIntervalSeconds = (useSeconds, cooldownSeconds = 0, action = null) => heldPressInterval(useSeconds, { cooldownSeconds, action });
 /** Whether a setup can take a Skill use choice, from the setup alone (the hit pass's trigger is checked by the entry). */
 export function skillUseSetupEligible(setup, { mainKey = null, tangleKeys = new Set() } = {}) {
   if (!setup || setup.enabled === false || setup.role === "support" || setup.role === "aura" || setupBoardTab(setup) !== "skills") return false;
@@ -129,20 +201,52 @@ export function skillUseEntryEligible(setup, entry, { mainKey = null, hasDamage 
 /**
  * The user's Skill use choices that apply to this build (planner side): `byKey` setupKey → choice, `never` / `every` the keys, `names`.
  * Choices for a setup that no longer qualifies (it became the Main Skill, gained a trigger, left the board) are ignored, not removed.
+ * `hold` { key, name, intervalSeconds? }: the held skill (in `byKey` and `every`, at `holdSecondsFor(setup)` or one frame / its cooldown until
+ * the press classification sets it); every other qualifying setup is in `never` and `heldOff` (not pressed while you hold, its saved choice
+ * kept). `mainNever` { key, name }: the Main Skill set to Never (not in `byKey`: its triggered uses stay; the rotation sets its manual share 0).
  */
-export function resolveSkillUse(saved, setups = [], { mainKey = null, tangleKeys = new Set(), cooldownFor = () => 0 } = {}) {
-  const byKey = new Map(), never = new Set(), every = new Map();
-  for (const [key, raw] of Object.entries(saved && typeof saved === "object" ? saved : {})) {
-    const choice = skillUseChoice(raw);
+export function resolveSkillUse(saved, setups = [], { mainKey = null, tangleKeys = new Set(), cooldownFor = () => 0, holdSecondsFor = null } = {}) {
+  const byKey = new Map(), never = new Set(), every = new Map(), heldOff = new Set();
+  let hold = null, mainNever = null;
+  const entries = Object.entries(saved && typeof saved === "object" ? saved : {});
+  for (const [key, raw] of entries) {
+    if (key !== mainKey || !mainKey) continue;
+    const setup = setups.find((item) => item?.setupKey === key);
+    if (setup && skillUseChoice(raw)?.mode === "never") mainNever = { key, name: setup.name };
+  }
+  for (const [key, raw] of entries) {
+    let choice = skillUseChoice(raw);
     const setup = choice && setups.find((item) => item?.setupKey === key);
     if (!setup || !skillUseSetupEligible(setup, { mainKey, tangleKeys })) continue;
-    byKey.set(key, { ...choice, name: setup.name, mobility: hasTag(setup, "Mobility"), attackMobility: hasTag(setup, "Mobility") && hasTag(setup, "Attack") });
+    // One Hold at a time: a later saved Hold reads the choice it had before (its `previous`, else Auto).
+    if (choice.mode === "hold" && hold) choice = choice.previous;
+    if (!choice) continue;
+    const flags = { name: setup.name, mobility: hasTag(setup, "Mobility"), attackMobility: hasTag(setup, "Mobility") && hasTag(setup, "Attack") };
+    if (choice.mode === "hold") {
+      const cooldown = Number(cooldownFor(setup)) || 0;
+      const estimate = Number(holdSecondsFor?.(setup)) || Math.max(1 / TICKS_PER_SECOND, cooldown);
+      hold = { key, name: setup.name };
+      byKey.set(key, { mode: "hold", ...flags });
+      every.set(key, Math.max(estimate, cooldown));
+      continue;
+    }
+    byKey.set(key, { ...choice, ...flags });
     if (choice.mode === "never") never.add(key); else every.set(key, Math.max(choice.seconds, Number(cooldownFor(setup)) || 0));
   }
-  return { byKey, never, every, any: byKey.size > 0 };
+  if (hold) {
+    // Holding a key takes all your time: every other skill you would press is off, whatever its own choice (kept in the saved state).
+    for (const setup of setups) {
+      if (!setup || setup.setupKey === hold.key || !skillUseSetupEligible(setup, { mainKey, tangleKeys })) continue;
+      every.delete(setup.setupKey); never.add(setup.setupKey); heldOff.add(setup.setupKey);
+      byKey.set(setup.setupKey, { mode: "never", heldOff: hold.name, name: setup.name, mobility: hasTag(setup, "Mobility"), attackMobility: hasTag(setup, "Mobility") && hasTag(setup, "Attack") });
+    }
+  }
+  return { byKey, never, every, heldOff, hold, mainNever, mainKey, any: byKey.size > 0 };
 }
 /** Text for one choice, for the recount assumptions and the reasons. */
 export function skillUseText(name, choice) {
+  if (choice.heldOff) return `${name}: not pressed: you hold ${choice.heldOff} (Config tab, Skill use; its own choice is kept): its own hits and damage over time deal nothing, and the windows only it renews are off`;
+  if (choice.mode === "hold") return `${name}: held on the Config tab (Skill use): pressed back to back at the held-key rate`;
   return choice.mode === "never" ? `${name}: set to Never on the Config tab (Skill use): not pressed, its own hits and damage over time deal nothing, and the windows only it renews are off`
     : `${name}: set to every ${round(choice.seconds)} s on the Config tab (Skill use)`;
 }
@@ -412,6 +516,8 @@ export function collectPressInputs(inputs = {}) {
       continue;
     }
     if (name === "Aim" && aim && aim.active === false) { other("notNeeded", "Aim is inactive"); continue; }
+    // Sage's Pungent Stimulant Salt casts it on its prepares (src/aim-model.js, 30 T Serpent Beam audit G6): not pressed.
+    if (name === "Aim" && aim?.trigger?.grid) { other("triggered", `${aim.trigger.text}: takes none of your time`); continue; }
     if (name === "Aim" && aim) {
       pressed(Math.max(Number(aim.cooldownSeconds) || 0, Number(aim.durationSeconds) || 0), `when Aim lapses (${round(Number(aim.durationSeconds) || 0)} s, cooldown ${round(Number(aim.cooldownSeconds) || 0)} s)`);
       continue;
@@ -467,7 +573,9 @@ export function collectPressInputs(inputs = {}) {
   // The user's Skill use choices (Config tab; resolveSkillUse): each replaces the classified entry of a skill it applies to (the automatic
   // result is not kept: the windows it was computed from already follow the choice). Every N s: pressed every max(N s, its cooldown, its fastest manual use); a skill
   // with a hit follows that interval (`cadence`: pressRotation hands it to the hit model as pressEverySeconds). Never: not pressed (the
-  // damage-window rule's notPressed entry: its hits a share of 0, its damage over time left out by src/planner.js).
+  // damage-window rule's notPressed entry: its hits a share of 0, its damage over time left out by src/planner.js). Hold: pressed every
+  // heldIntervalSeconds (heldEntry), all your time; the other skills you press are off (heldOff, as Never).
+  let held = null, mainOff = null;
   if (skillUse?.any) {
     for (let index = 0; index < skills.length; index += 1) {
       const entry = skills[index], choice = skillUse.byKey.get(entry.key);
@@ -475,7 +583,7 @@ export function collectPressInputs(inputs = {}) {
       const hit = setup && skillHits.find((item) => item.setupKey === entry.key && item.modeled);
       const hasDamage = Boolean(hit) || skillDots.some((item) => item.setupKey === entry.key);
       if (!choice || !skillUseEntryEligible(setup, entry, { mainKey, hasDamage })) continue;
-      if (choice.mode === "never") { skills[index] = { key: entry.key, name: entry.name, kind: "notNeeded", notPressed: true, userSet: "never", reason: skillUseText(entry.name, choice) }; continue; }
+      if (choice.mode === "never") { skills[index] = { key: entry.key, name: entry.name, kind: "notNeeded", notPressed: true, userSet: "never", ...(choice.heldOff ? { heldOff: choice.heldOff } : {}), reason: skillUseText(entry.name, choice) }; continue; }
       const name = setup.name;
       const header = headerUseTime(name, castSpeedFactor);
       const timedHit = hit || skillHits.find((item) => item.setupKey === entry.key && Number(item?.rate?.effectiveUseTimeSeconds) > 0);
@@ -483,6 +591,11 @@ export function collectPressInputs(inputs = {}) {
       const pressSeconds = useSeconds;
       const useNote = `${round(useSeconds)} s use time`;
       const cooldown = Number(hit?.rate?.effectiveCooldownSeconds) || buffTiming({ name, clauses: setup.supportEffects?.clauses || [], modifierTexts, durationSeconds: 0, cooldownSeconds: Number(skillTimingSs13[name]?.cooldown) || 0, mobility: hasTag(setup, "Mobility") }).cooldownSeconds || 0;
+      if (choice.mode === "hold") {
+        skills[index] = heldEntry({ key: entry.key, name: entry.name, cadence: Boolean(hit), hit: timedHit || null, action: heldActionOfSetup(setup), useSeconds: Number(skillUse.hold?.useSeconds) > 0 ? skillUse.hold.useSeconds : useSeconds, cooldownSeconds: cooldown, useSource: Number(skillUse.hold?.useSeconds) > 0 ? "final" : timedHit ? "measuring" : "header" });
+        held = skills[index].held;
+        continue;
+      }
       const manualRate = Number(hit?.rate?.fullManualUsesPerSecond) || 0;
       // A press cannot come before the last one ends: the interval is at least the press time.
       const intervalSeconds = Math.max(choice.seconds, cooldown, manualRate > 0 ? 1 / manualRate : 0, pressSeconds);
@@ -490,7 +603,49 @@ export function collectPressInputs(inputs = {}) {
       skills[index] = { key: entry.key, name: entry.name, kind: "pressed", ...(hit ? { cadence: true } : {}), intervalSeconds, pressSeconds, useNote, userSet: "every", userSeconds: choice.seconds, reason: `${skillUseText(entry.name, choice)}${limit}` };
     }
   }
-  return { skills };
+  // Hold: the other skills you would press that have no row (a Curse, Aim, an Empower, Elixir or Warcry pressed when its buff lapses) are not
+  // pressed either: their press time and hits are off (`notPressed`); their own buff models keep the uptime they compute (they do not read the
+  // press cadence; listed in the reason).
+  if (held) {
+    for (let index = 0; index < skills.length; index += 1) {
+      const entry = skills[index];
+      if (entry.key === held.key || entry.key === skillUse?.mainKey || entry.userSet || entry.heldOff || !(entry.kind === "pressed" || entry.kind === "split")) continue;
+      skills[index] = { key: entry.key, name: entry.name, kind: "notNeeded", notPressed: true, heldOff: held.name, reason: `${entry.name}: not pressed: you hold ${held.name} (Config tab, Skill use): its press time and own hits are off; a buff it gives keeps its own model's uptime (that model does not read the presses)` };
+    }
+  }
+  // The Main Skill when it has a press entry here (it is not the press filler: a cooldown-bound Main Skill): Never, or a Hold on another
+  // skill, takes its manual presses off (its rotation share 0; `manualOff`, not `notPressed`, so its triggered uses and triggered damage over
+  // time stay). As the filler, pressRotation sets its share 0 (`mainNever` / `held` below).
+  const mainSkillKey = skillUse?.mainKey ?? null;
+  if (mainSkillKey && (skillUse?.mainNever || held)) {
+    const index = skills.findIndex((item) => item.key === mainSkillKey && (item.kind === "pressed" || item.kind === "split"));
+    if (index >= 0) {
+      const entry = skills[index];
+      mainOff = held ? `you hold ${held.name}` : "set to Never on the Config tab (Skill use)";
+      skills[index] = { key: entry.key, name: entry.name, kind: "notNeeded", manualOff: true, ...(held ? { heldOff: held.name } : { userSet: "never" }), reason: `${entry.name} (Main Skill): not pressed by hand: ${mainOff}; its triggered uses stay` };
+    }
+  }
+  return { skills, ...(held ? { held } : {}), ...(skillUse?.mainNever ? { mainNever: { key: skillUse.mainNever.key, name: skillUse.mainNever.name } } : {}), ...((skillUse?.mainNever || held) && mainSkillKey ? { mainSkillKey } : {}) };
+}
+
+/**
+ * The held skill's press entry (Hold, user decision 2026-12-20): one use every heldIntervalSeconds(A, cooldown), and the press takes the whole
+ * interval (holding a key takes all your time, so nothing is left for the Main Skill). `useSource`: "final" (the second pass's own hit, the
+ * planner's hold settle), "measuring" (the first pass's hit), "header" (no hit: the Split header's time).
+ */
+export function heldEntry({ key, name, cadence = true, useSeconds, cooldownSeconds = 0, useSource = "measuring", hit = null, action = null }) {
+  const rule = heldPressInterval(useSeconds, { hit, cooldownSeconds, action });
+  const held = { key, name, frames: rule.frames, useSeconds, useSource, heldSeconds: rule.heldSeconds, cooldownSeconds, intervalSeconds: rule.intervalSeconds, bound: rule.bound, rule: rule.rule, action, ...(rule.segments ? { segments: rule.segments } : {}), provisional: true };
+  const boundText = rule.bound === "cooldown" ? `, held to its ${round(cooldownSeconds)} s cooldown` : "";
+  return { key, name, kind: "pressed", ...(cadence ? { cadence: true } : {}), intervalSeconds: rule.intervalSeconds, pressSeconds: rule.intervalSeconds, useNote: `the key held: all your time (${rule.frames} frames a use = ${rule.rule}, A = ${round(useSeconds)} s${boundText}; provisional)`, userSet: "hold", held, reason: `${name} held: pressed every ${round(rule.intervalSeconds)} s (${rule.frames} frames = ${rule.rule}, A = ${round(useSeconds)} s${boundText}; provisional, open question held-key-interval; Config tab, Skill use)` };
+}
+/** The press classification with the held skill's use time replaced (the planner's hold settle: the second pass's own final hit). */
+export function withHeldUseTime(inputs, useSeconds, cooldownSeconds = null, hit = null) {
+  const index = (inputs?.skills || []).findIndex((item) => item.userSet === "hold");
+  if (index < 0) return inputs;
+  const entry = inputs.skills[index], next = heldEntry({ key: entry.key, name: entry.name, cadence: Boolean(entry.cadence), useSeconds, cooldownSeconds: cooldownSeconds ?? (entry.held?.cooldownSeconds || 0), useSource: "final", hit, action: entry.held?.action ?? null });
+  const skills = inputs.skills.slice(); skills[index] = next;
+  return { ...inputs, skills, held: next.held };
 }
 
 /**
@@ -558,18 +713,29 @@ export function mobilityNeeds(lines = [], blessings = [], { setups = null, activ
  * collectPressInputs; without it the hit pass's facts (`bySetup[key].press`) are classified on the old rules (cast skills only).
  * @returns {{ bySetup: Map, assumptions: object[], main: object|null }|null}
  */
+/** Why the press filler takes no manual press (a Hold on another skill, or the Main Skill set to Never), or null. */
+function mainManualOff(inputs, fillerKey) {
+  if (!fillerKey) return null;
+  if (inputs?.held) return inputs.held.key !== fillerKey ? `not pressed by hand: you hold ${inputs.held.name} (all your time)` : null;
+  if (inputs?.mainNever?.key === fillerKey) return "not pressed by hand: set to Never on the Config tab (Skill use); its triggered uses stay";
+  return null;
+}
 export function pressRotation({ setups = [], mainKey = null, bySetup = null, inputs = null, enabled = true, main = null } = {}) {
   if (!enabled || !mainKey) {
     // The user's Skill use choices still set those skills' own cadence with the press switch off or no Main Skill (no press time is taken
     // then): Never a share of 0, Every N s a hit at that interval.
-    const user = (inputs?.skills || []).filter((item) => item.userSet);
-    if (!user.length) return null;
+    const user = (inputs?.skills || []).filter((item) => item.userSet || item.manualOff);
+    const off = mainManualOff(inputs, mainKey);
+    if (!user.length && !off) return null;
     const rotation = new Map();
     for (const skill of user) {
       if (skill.notPressed) rotation.set(skill.key, { share: 0, notPressed: true, text: `not pressed: ${skill.reason}` });
+      else if (skill.manualOff) rotation.set(skill.key, { share: 0, text: skill.reason });
       else if (skill.cadence) rotation.set(skill.key, { pressEverySeconds: skill.intervalSeconds, pressSeconds: skill.pressSeconds, cadence: true, text: `pressed every ${round(skill.intervalSeconds)} s (${skill.reason}); no press time is taken from another skill (${enabled ? "no Main Skill" : "the press switch is off"})` });
     }
-    return rotation.size ? { bySetup: rotation, assumptions: [], share: 1, busy: 0, skills: user } : null;
+    // Hold or Main Skill Never is the user's choice: the Main Skill (the filler) takes no manual press with the press switch off too.
+    if (off && mainKey && main?.kind !== "free" && !rotation.has(mainKey)) rotation.set(mainKey, { share: 0, timeBound: main?.timeBound !== false, text: off });
+    return rotation.size ? { bySetup: rotation, assumptions: [], share: off && mainKey && main?.kind !== "free" ? 0 : 1, busy: 0, skills: user } : null;
   }
   const nameOf = (key) => setups.find((setup) => setup.setupKey === key)?.name || key;
   let skills = inputs?.skills;
@@ -595,7 +761,8 @@ export function pressRotation({ setups = [], mainKey = null, bySetup = null, inp
   for (const skill of skills.filter((item) => item.kind === "pressed")) {
     const share = skill.pressSeconds / skill.intervalSeconds;
     busy += share;
-    const text = `pressed every ${round(skill.intervalSeconds)} s (${skill.reason}), ${round(skill.pressSeconds)} s a press (${skill.useNote}): ${round(share * 100)}% of your time; ${mainName} takes the rest (rotation estimate, provisional)`;
+    const text = skill.userSet === "hold" ? `held (Config tab, Skill use): pressed every ${round(skill.intervalSeconds)} s (${skill.useNote}); ${mainName} is not pressed by hand`
+      : `pressed every ${round(skill.intervalSeconds)} s (${skill.reason}), ${round(skill.pressSeconds)} s a press (${skill.useNote}): ${round(share * 100)}% of your time; ${mainName} takes the rest (rotation estimate, provisional)`;
     // A Demolisher proc's and a Mobility attack's own rate follow the press interval (the skill-hit model reads pressEverySeconds; user
     // decision 2026-11-08 for the Mobility attack); the other pressed skills keep their models' cadence, which the press interval matches.
     if (skill.demolisher || skill.cadence) rotation.set(skill.key, { pressEverySeconds: skill.intervalSeconds, pressSeconds: skill.pressSeconds, text, ...(skill.cadence ? { cadence: true } : {}), ...(skill.demolisher ? { onCharge: true } : {}) });
@@ -605,6 +772,17 @@ export function pressRotation({ setups = [], mainKey = null, bySetup = null, inp
   // A Mobility skill not pressed under the damage-window rule (user decision 2026-11-23): its hits get a share of 0 of their manual rate (the
   // skill-hit model's rotation share), so they deal nothing; src/planner.js leaves its damage over time out the same way.
   for (const skill of skills.filter((item) => item.notPressed)) rotation.set(skill.key, { share: 0, notPressed: true, text: `not pressed: ${skill.reason}` });
+  // The Main Skill with a press entry of its own (not the filler) under Hold or Never: its manual presses off, its triggered uses kept.
+  for (const skill of skills.filter((item) => item.manualOff)) rotation.set(skill.key, { share: 0, text: skill.reason });
+  const off = mainManualOff(inputs, mainKey);
+  if (off && main?.kind !== "free") {
+    // Hold or Main Skill Never (user decision 2026-12-20): the filler takes no manual press, whatever time is left.
+    rotation.set(mainKey, { share: 0, text: off, timeBound: main?.timeBound !== false });
+    if (inputs?.held) assumptions.unshift({ id: "pressRotation", value: 0, text: `${mainName}: ${off} (Config tab, Skill use).` });
+    const free = skills.filter((item) => ["triggered", "held", "notNeeded"].includes(item.kind) && !item.manualOff && !item.heldOff);
+    if (free.length) assumptions.push({ id: "pressRotation:free", value: free.map((item) => item.name).join(", "), text: `Not pressed during the fight: ${free.map((item) => `${item.name} (${item.reason})`).join("; ")}.` });
+    return { bySetup: rotation, assumptions, share: 0, busy: round(busy), skills };
+  }
   const share = Math.max(0, 1 - busy);
   if (busy > 0 && main?.kind === "free") {
     assumptions.unshift({ id: "pressRotation", value: 1, text: `Other active skills pressed on the dummy: ${parts.join("; ")}; ${mainName} is not cast by you (${main.reason || "triggered"}), so it loses no time (rotation estimate, provisional).` });
@@ -615,7 +793,7 @@ export function pressRotation({ setups = [], mainKey = null, bySetup = null, inp
   }
   const unresolved = skills.filter((item) => item.kind === "split");
   if (unresolved.length) assumptions.push({ id: "pressRotation:unresolved", value: unresolved.map((item) => item.name).join(", "), text: `${unresolved.map((item) => item.name).join(", ")}: no press interval is derived from its effects, so it keeps its own rate beside ${mainName} and takes none of its action time (provisional).` });
-  const free = skills.filter((item) => ["triggered", "held", "notNeeded"].includes(item.kind));
+  const free = skills.filter((item) => ["triggered", "held", "notNeeded"].includes(item.kind) && !item.heldOff && !item.manualOff);
   if (free.length && (busy > 0 || inputs)) assumptions.push({ id: "pressRotation:free", value: free.map((item) => item.name).join(", "), text: `Not pressed during the fight: ${free.map((item) => `${item.name} (${item.reason})`).join("; ")}.` });
   return rotation.size || assumptions.length ? { bySetup: rotation, assumptions, share: busy > 0 && main?.kind !== "free" ? share : 1, busy: round(busy), skills } : null;
 }

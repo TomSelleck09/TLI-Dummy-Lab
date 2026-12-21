@@ -104,7 +104,7 @@ const OPTION_TEXT = {
   },
   reapTiming: {
     continuous: "Reaps fire as soon as they are ready (reapTiming = continuous).",
-    tick: "Reap triggers wait for the next 1/30 s server tick (reapTiming = tick)."
+    tick: "Reap triggers wait for the next 1/30 s server tick; a timed Reap that fires within a tick of its continuous recovery keeps the remainder, as the tick engine's (reapTiming = tick; user decision 2026-12-20)."
   },
   retention: {
     strongest: "A run of refreshed ailment applications keeps its strongest rolls for the whole run (retention = strongest).",
@@ -122,6 +122,8 @@ export function recountOptionAssumptions(options) {
   return Object.keys(OPTION_VALUES).map((id) => ({ id, value: normalized[id], text: OPTION_TEXT[id][normalized[id]] }));
 }
 
+// The recount's "dealing damage over time" Reaps that are use-driven on the loop (src/dummy-recount-inputs.js maps them; triggerLabel keeps the kind).
+const USE_DRIVEN_REAPS = new Set(["max channeled stacks", "skill use", "Reaping"]);
 const snapToTick = (time) => Math.ceil(time / RECOUNT_STEP_SECONDS - 1e-6) * RECOUNT_STEP_SECONDS;
 const APPLICATION_TRIGGERS = new Set(["inflicting an ailment", "inflicting Ignite"]);
 
@@ -514,7 +516,14 @@ export function simulateDummyTimeline(inputs, { seconds = 60, stepSeconds = RECO
     }
   };
   const accruing = (time) => afflictionPerSecond > 0 && (options.afflictionAccrual === "windowStart" || anyDotActive(time));
+  // The continuous due time; `timedDue` the tick it fires on in tick mode. A Reap that fires within a tick of its continuous due keeps the
+  // remainder (its next recovery starts at that due time: the tick engine's carried gate, src/tick-frames.js reapGateRestart; user decision
+  // 2026-12-20), so a recovery-bound Reap fires speed ÷ base times a second on ticks as well.
   const timedDue = (index, time) => {
+    const due = rawDue(index, time);
+    return tick && Number.isFinite(due) ? snapToTick(due) : due;
+  };
+  const rawDue = (index, time) => {
     const source = reaping[index];
     let due;
     if (source.trigger === "full Affliction") {
@@ -524,7 +533,7 @@ export function simulateDummyTimeline(inputs, { seconds = 60, stepSeconds = RECO
     } else if (source.trigger === "dealing damage over time") {
       due = anyDotActive(time) ? Math.max(readyAt[index], time) : Infinity;
     } else return Infinity;
-    return tick && Number.isFinite(due) ? snapToTick(due) : due;
+    return due;
   };
 
   const lastUse = lastUseIn(rate, firstUse, seconds);
@@ -582,7 +591,9 @@ export function simulateDummyTimeline(inputs, { seconds = 60, stepSeconds = RECO
       if (!(timedDue(index, time) <= time + EPS)) continue;
       const bin = binAt(time);
       bySource[source.key][bin] += ailments.reduce((sum, ailment, j) => sum + chains[j].stats(time).base * reapPerBase(source, ailment, time, affliction), 0);
-      readyAt[index] = time + recoveryOf(source);
+      // A use-driven Reap (its recount recovery is a use interval: max channeled stacks, a skill use, a cast on your Reaps) keeps the tick rounding.
+      const continuousDue = tick && !USE_DRIVEN_REAPS.has(source.triggerLabel) ? readyAt[index] : null;
+      readyAt[index] = (tick && Number.isFinite(continuousDue) && time - continuousDue < RECOUNT_STEP_SECONDS - EPS && time >= continuousDue - EPS ? continuousDue : time) + recoveryOf(source);
       if (source.trigger === "full Affliction") affliction = Math.max(0, affliction - Math.max(0, Math.min(100, source.afflictionRemovedPercent ?? 100)));
       else removeOnReap(source, 1);
     }
@@ -862,10 +873,11 @@ export function steadyState(inputs) {
     };
     const timeValue = ailments.reduce((sum, ailment, index) => sum + stats[index].timeBase * perBase(ailment), 0);
     let interval = Infinity, value = timeValue;
+    // Tick mode: the refill waits for ticks, a recovery keeps its continuous length (the remainder is carried, user decision 2026-12-20).
     if (source.trigger === "full Affliction") {
-      if (afflictionPerSecond > 0) interval = quantize(Math.max(recovery, Math.max(0, Math.min(100, source.afflictionRemovedPercent ?? 100)) / afflictionPerSecond));
+      if (afflictionPerSecond > 0) interval = Math.max(tick ? Math.max(RECOUNT_STEP_SECONDS, recovery) : recovery, quantize(Math.max(0, Math.min(100, source.afflictionRemovedPercent ?? 100)) / afflictionPerSecond));
     } else if (source.trigger === "dealing damage over time") {
-      if (timeValue > 0) interval = quantize(recovery);
+      if (timeValue > 0) interval = tick && !USE_DRIVEN_REAPS.has(source.triggerLabel) ? Math.max(RECOUNT_STEP_SECONDS, recovery) : quantize(recovery);
     } else if (APPLICATION_TRIGGERS.has(source.trigger)) {
       const triggerIndex = triggerAilmentIndex(source, ailments);
       const p = triggerIndex >= 0 ? stats[triggerIndex].perUseSuccess : 0;

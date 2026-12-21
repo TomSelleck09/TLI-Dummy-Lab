@@ -20,6 +20,7 @@
 //   12001–12010 and stored on the slate as `authorityEffect`).
 // An Authority is active with its three Brand slots filled (the crafter's "3 → Authority"; src/slate-judgment.js isActiveJudgment).
 import { slateCells } from "./slate-board.js";
+import { judgmentAffectedSlateIds, isActiveJudgment } from "./slate-judgment.js";
 
 export const NETHER_KING_SLATE = /^Nether King's (?:Broken )?Divinity: /;
 export const isNetherKingSlate = (slate) => NETHER_KING_SLATE.test(String(slate?.template || slate?.name || ""));
@@ -113,22 +114,26 @@ const PROJECTION_BONUS = /When Contamination is active,( and Statue of The New G
 const DIAGONAL = /When Contamination is active, diagonally adjacent spaces are also within its effect area/i;
 export const hasDiagonalProjection = (lines) => lines.some((line) => DIAGONAL.test(String(line)));
 /**
- * The Projection Effect bonus that reaches `target`: the largest applicable "+X% Projection Effect for all <scope>" line (only one
- * such affix can exist at a time, game text; with several the best one is kept, provisional), added to the -88% (provisional:
- * open question slate-contamination-projection).
+ * The Projection Effect bonus that reaches `target`: the applicable "+X% Projection Effect for all <scope>" lines, added to the -88%. User
+ * decision 2026-12-18 (30 T Serpent Beam audit G1, after a user-approved Google AI Mode answer, research/google-ai-mode-answers-2026-12-18.md
+ * §1; not an in-game test): distinct Projection Effect nodes add (+30% for Non-Legendary slates and +12% for all slates: -88 + 42 = -46%);
+ * each node's "Max Divinity Effect: 1" caps that node only, so two copies of one node (same scope and condition) count once, the larger.
+ * A projected whole value rounds to nearest, no minimum of 1 (src/slate-judgment.js). Provisional: open question slate-contamination-projection.
  */
 export function projectionBonusFor(target, lines, { statueHasEmptySlot = false } = {}) {
   const name = String(target.template || target.name);
-  let best = 0;
+  const byNode = new Map();
   for (const line of lines) {
     const match = String(line).match(PROJECTION_BONUS);
     if (!match) continue;
     if (match[1] && !statueHasEmptySlot) continue;
     const scope = match[3].trim(), value = Number(match[2]);
     const applies = /^Divinity Slates?$/i.test(scope) || scope === name || (/^Non-Legendary Divinity Slates?$/i.test(scope) && isCrafted(target));
-    if (applies) best = Math.max(best, value);
+    if (!applies) continue;
+    const node = `${match[1] ? "empty-slot:" : ""}${scope.toLowerCase()}`;
+    byNode.set(node, Math.max(byNode.get(node) ?? 0, value));
   }
-  return best;
+  return [...byNode.values()].reduce((sum, value) => sum + value, 0);
 }
 
 // ---- Banishment: the ten special Bonus Effects ---------------------------------------------------------------------------------------
@@ -166,16 +171,39 @@ export const BANISHMENT_EFFECTS = {
   Indomitable: { lines: ["Upon taking Fatal Damage, gains Temporary Life equal to 100% of Max Life and loses 100% Max Life over the next 4s. Interval: 20s", "+10% additional damage and Minion Damage while this effect is ready or triggered"], read: ["+10% additional damage", "+10% additional Minion Damage"], status: "In calc", reason: "always ready on the dummy (no Fatal Damage taken)" }
 };
 /**
+ * Ids of the slates whose Nether King effects count, as the calc reads them (src/candidate-sources.js effectiveIds): equipped, placed on
+ * the board (not parked) and within their template's Max Active Divinity Slate count. A Nether King's Divinity past that count gives no
+ * Authority, and a slate past its count is neither linked, counted nor projected onto.
+ */
+export function effectiveSlateIds(slates, placements, equippedIds) {
+  const equipped = new Set(equippedIds);
+  const placed = (slates || []).filter((slate) => equipped.has(slate.id) && placements?.[slate.id]);
+  const overLimit = overLimitSlates(placed);
+  return placed.filter((slate) => !overLimit.has(slate.id)).map((slate) => slate.id);
+}
+/**
+ * What the board and the slate tooltip show for Judgment (2026-12-20, user request: no Nether King effect shows on other slates until its
+ * condition is met), on the calc's rule: `linked` the slates on an active Judgment's connecting lines (its +40% link boost), `ownAuthority`
+ * the active Judgment whose own Brands take -30%. Both only for an equipped, placed Judgment with its three Brand slots filled and within
+ * Max Active 1, and only for linked slates within their own count. Before, the display read every equipped Judgment.
+ */
+export function judgmentDisplayState(slates, placements, equippedIds) {
+  const ids = effectiveSlateIds(slates, placements, equippedIds);
+  const effective = new Set(ids);
+  return {
+    linked: judgmentAffectedSlateIds(slates || [], placements, ids),
+    ownAuthority: new Set((slates || []).filter((slate) => effective.has(slate.id) && isActiveJudgment(slate)).map((slate) => slate.id))
+  };
+}
+/**
  * The slates an equipped, active Banishment or Contamination acts on, for the board's outline and the slate tooltip (2026-11-02):
  * Banishment counts every other placed slate as adjacent (sharing an edge with one of its cells) or non-adjacent; Contamination
  * projects onto the directly adjacent ones (corners too with its diagonal node). The rules of resolveNetherKingAuthority
  * (src/candidate-sources.js), on the equipped, placed slates within their Max Active count. Map id → { authority, kind, label }.
  */
 export function authorityMarkedSlates(slates, placements, equippedIds) {
-  const equipped = new Set(equippedIds);
-  const placed = (slates || []).filter((slate) => equipped.has(slate.id) && placements?.[slate.id]);
-  const overLimit = overLimitSlates(placed);
-  const effective = placed.filter((slate) => !overLimit.has(slate.id));
+  const effectiveIds = new Set(effectiveSlateIds(slates, placements, equippedIds));
+  const effective = (slates || []).filter((slate) => effectiveIds.has(slate.id));
   const nether = effective.find(isNetherKingSlate);
   const marks = new Map();
   if (!nether || !isAuthorityActive(nether)) return marks;

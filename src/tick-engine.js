@@ -11,10 +11,13 @@
 // - Fixed interval: node 206, periodic affix nodes, collectors 610 / 611 / 612. F = nearest(T × 30), ties away from zero, one-frame
 //   floor, fires every F frames, never scaled by speed: fixedIntervalFrames, fixedGateReady. A value that reads an attribute
 //   (Immolating World's p1 / GetAttr(Cast Speed)) is re-evaluated on each check, then rounded: immolatingWorldFrames.
-// - Speed-scaled: nodes 251, 6 (with calcIncress), 252, 254, the built-in Reap, skill cooldowns. cd = base ÷ max(0.1, speed factor),
+// - Speed-scaled: nodes 251, 6 (with calcIncress), 252, 254, skill cooldowns. cd = base ÷ max(0.1, speed factor),
 //   not snapped; it ends on the first tick with cd ≤ elapsed, which acts as ceil(30 × cd): scaledSeconds, scaledTimerReady,
 //   scaledTimerFrames, scaledGateReady. The speed is read at each check. Elapsed is frames ÷ 30 exactly (the client accumulates
 //   soft doubles, so exact breakpoints can differ by float noise; §3.3).
+// - A Reap's recovery: the same cd, continuous (user decision 2026-12-20, observed in game over the client-code reading above): it fires on the
+//   first tick at or after its due time and keeps the remainder when it fires within a frame of it, so the rate is speed ÷ base, at most one a
+//   tick: reapRecoveryGateReady, reapGateFire (open question reap-recovery-continuous).
 // - Buff duration: seconds against world time, so the first tick at or after the end: buffExpiryFrame (no snap found; inferred).
 // - DoT: settles every tick, scaled by dt (Buff_Damage); type-1 records resolve in a first pass before hits (§4.1). An ailment's last layer
 //   settles the remainder on its expiry tick, an independent stack expiring while others are held nothing (SS14 client, 2026-11-03:
@@ -44,20 +47,23 @@
 //   question tick-affliction-removal). The Reap's damage lands in the Damage stage. In the Damage loop the DoT pass, the hits, the Reaps, then the
 //   gain of rate ÷ 30, clamped to 0-100 (the per-target loop FUN_141d5c3f0 calls the gain 0x141c07a90 after them), only while one of your DoT
 //   records is on the dummy (SS14 0x141d4cd50, research/oq-r1-r2-rea-2026-11-04.md R1.3). The first infliction (1000022, the first tick one of
-//   your DoT records exists, once per fight) gains Magmaskull's N instead when the build has it (spec.affliction.initial; src/initial-affliction.js).
+//   your DoT records exists, once per DoT episode) adds Magmaskull's N before that tick's gain when the build has it (spec.affliction.initial;
+//   src/initial-affliction.js). The rate is signed (a net-negative sum drains the rating; research/affliction-negative-rate-2026-12-19.md).
 //   Any Reap of yours removes it beside a remover (R1.6), and the follower's clears come off the same rating (R1.9).
 // - Reaps (spec.reaps): one timer each (independent, user-confirmed). A Reap settles every DoT it reaches at that DoT's rate on the tick × its
 //   seconds × its settle scale, the expected base included, with no crit and no second resistance step: the path is past resistance already.
 //   Triggers: dealing damage over time, a success (a ready share, as the mean-field share of src/dummy-recount.js), full Affliction, or use events.
 
-/** Ticks per second: the client's default frame time (proven default, §3.1). */
-export const TICKS_PER_SECOND = 30;
+/** Ticks per second: the client's default frame time (proven default, §3.1). The frame rules live in src/tick-frames.js, shared with the closed
+ * form's Reaps (the continuous Reap recovery, user decision 2026-12-20). */
+import { TICKS_PER_SECOND, MIN_SPEED_FACTOR, wholeFramesAtOrAfter, speedScaledSeconds, speedScaledTimerFrames, reapGateReady, reapGateRestart } from "./tick-frames.js";
+import { nextAreaCheckFrame } from "./area-dot-layers.js";
+export { TICKS_PER_SECOND, MIN_SPEED_FACTOR };
 export const FRAME_SECONDS = 1 / TICKS_PER_SECOND;
 /** "Recently" (game hyperlink 103). The client hard-codes 4 × FPS at 0x141c16e20 and 0x141d4ba70. */
 export const RECENT_WINDOW_SECONDS = 4;
 export const RECENT_WINDOW_FRAMES = 120;
-/** FUN_141dac340 floors the speed factor at 0.1: a cooldown never grows past ×10 (it is not a 0.1 s floor on the time). */
-export const MIN_SPEED_FACTOR = 0.1;
+// MIN_SPEED_FACTOR (src/tick-frames.js): FUN_141dac340 floors the speed factor at 0.1: a cooldown never grows past ×10 (it is not a 0.1 s floor on the time).
 
 /**
  * Does a use's overshoot carry into the next use? OPEN (§3.4, open question `tick-cast-overshoot`). FUN_14220e070 carries overshoot
@@ -107,16 +113,13 @@ export function immolatingWorldFrames(baseSeconds, castSpeedFactor) {
 export function framesAtOrAfter(seconds) {
   if (seconds === Infinity) return Infinity;
   assertTime(seconds, "time");
-  let frames = Math.ceil(seconds * TICKS_PER_SECOND);
-  while (frames > 0 && (frames - 1) / TICKS_PER_SECOND >= seconds) frames -= 1;
-  while (frames / TICKS_PER_SECOND < seconds) frames += 1;
-  return frames;
+  return wholeFramesAtOrAfter(seconds);
 }
 
 /** Speed-scaled class: the running length of a timer (FUN_141dac340). */
 export function scaledSeconds(baseSeconds, speedFactor) {
   assertTime(baseSeconds, "base time");
-  return baseSeconds / Math.max(MIN_SPEED_FACTOR, speedFactor);
+  return speedScaledSeconds(baseSeconds, speedFactor);
 }
 
 /** The elapsed check itself: ready on the first tick with cd ≤ elapsed. */
@@ -126,7 +129,8 @@ export function scaledTimerReady(baseSeconds, speedFactor, elapsedFrames) {
 
 /** Frames a speed-scaled timer lasts at a constant speed: ceil(30 × cd), at least one. */
 export function scaledTimerFrames(baseSeconds, speedFactor) {
-  return Math.max(1, framesAtOrAfter(scaledSeconds(baseSeconds, speedFactor)));
+  assertTime(baseSeconds, "base time");
+  return speedScaledTimerFrames(baseSeconds, speedFactor);
 }
 
 /** The tick a buff or DoT applied on `startFrame` ends: the first tick at or after start + duration. */
@@ -158,6 +162,20 @@ export function fixedGateReady(gate, frame, intervalSeconds) {
 /** Speed-scaled gate: re-reads the speed on each check; one-frame floor. */
 export function scaledGateReady(gate, frame, baseSeconds, speedFactor) {
   return gate.lastFrame === null || (frame > gate.lastFrame && scaledTimerReady(baseSeconds, speedFactor, frame - gate.lastFrame));
+}
+
+/**
+ * A Reap's recovery gate, continuous (user decision 2026-12-20, "lets do continuous", observed in game: research/reap-frames-ab-test-2026-12-20.md;
+ * it supersedes the whole-frame reading of this timer, open question reap-recovery-continuous): re-reads the speed on each check, ready on the
+ * first frame at or after the due time, and a Reap that fires within one frame of it keeps the remainder (src/tick-frames.js reapGateReady /
+ * reapGateRestart), so a recovery-bound Reap fires speed ÷ base times a second, at most once a frame. `reapGateFire` restarts the timer.
+ */
+const reapRecoveryFrames = (baseSeconds, speedFactor) => TICKS_PER_SECOND * scaledSeconds(baseSeconds, speedFactor);
+export function reapRecoveryGateReady(gate, frame, baseSeconds, speedFactor) {
+  return reapGateReady(gate.lastFrame, frame, reapRecoveryFrames(baseSeconds, speedFactor));
+}
+export function reapGateFire(gate, frame, baseSeconds, speedFactor) {
+  gate.lastFrame = reapGateRestart(gate.lastFrame, frame, reapRecoveryFrames(baseSeconds, speedFactor));
 }
 
 /** A Collector window: entries are read for `frames` ticks after the tick that added them, then pruned at that tick's Collector stage. */
@@ -470,7 +488,11 @@ const newAilmentRun = (spec) => ({ chain: spec.stacking === "independent" || (sp
 // the tick it landed on (0 before).
 // `late`: another attacker's share of the rate that starts at its own first DoT record ([{ perSecond, fromSeconds }]: the follower's Catalyst,
 // src/follower-catalyst.js): before that frame the tick's gain leaves it out.
-const newAffliction = ({ perSecond = 0, removers = [], removalStage = "beforeDot", accrual = "whileDot", initial, clears = [], late = [] } = {}) => ({ rating: 0, perTick: perSecond / TICKS_PER_SECOND, late: late.filter((item) => item.perSecond > 0).map((item) => ({ perTick: item.perSecond / TICKS_PER_SECOND, fromFrame: Math.max(0, Math.ceil((Number(item.fromSeconds) || 0) * TICKS_PER_SECOND - 1e-9)) })), removalStage, accrual, removers: removers.map((item) => ({ spec: item, gate: newGate(), fires: 0, firedFrame: 0 })), clears: clears.filter((item) => item.amount > 0 && item.eventSeconds > 0).map((item) => ({ spec: item, next: item.firstSeconds || 0, gateUntil: -Infinity, cleared: 0 })), settleRating: undefined, lastRead: 0, readSum: 0, ticksAtMax: 0, ...(Number.isFinite(initial) ? { initial, inflictedFrame: 0 } : {}) });
+// `lumps`: node 627 adds on the rating apart from a continuous rate below 0 ([{ amount, frames }]: Cataclysm's +P1 on your DoT damage behind its
+// speed-scaled 1 s gate, research/affliction-negative-rate-2026-12-19.md), each clamped to 0-100; `lastDotFrame` the last tick any DoT record
+// (anyone's) was on the dummy, for buff 400's 4 s.
+const AFFLICTION_LIST_CLEAR_FRAMES = 4 * TICKS_PER_SECOND;
+const newAffliction = ({ perSecond = 0, removers = [], removalStage = "beforeDot", accrual = "whileDot", initial, clears = [], late = [], lumps = [] } = {}) => ({ rating: 0, perTick: perSecond / TICKS_PER_SECOND, lumps: lumps.filter((item) => item.amount > 0).map((item) => ({ amount: item.amount, frames: Math.max(1, item.frames || 30), last: null })), lastDotFrame: 0, late: late.filter((item) => item.perSecond > 0).map((item) => ({ perTick: item.perSecond / TICKS_PER_SECOND, fromFrame: Math.max(0, Math.ceil((Number(item.fromSeconds) || 0) * TICKS_PER_SECOND - 1e-9)) })), removalStage, accrual, removers: removers.map((item) => ({ spec: item, gate: newGate(), fires: 0, firedFrame: 0 })), clears: clears.filter((item) => item.amount > 0 && item.eventSeconds > 0).map((item) => ({ spec: item, next: item.firstSeconds || 0, gateUntil: -Infinity, cleared: 0 })), settleRating: undefined, lastRead: 0, readSum: 0, ticksAtMax: 0, ...(Number.isFinite(initial) ? { initial, inflictedFrame: 0 } : {}) });
 // `pendingBy`: a Reap the trigger bus fires from several ailments (W10 step 4b, `spec.ailments`) keeps each one's fired share and base.
 const newReap = (item) => ({ spec: item, gate: newGate(), fires: 0, ready: 1, recovering: [], head: 0, pendingMass: 0, pendingBase: 0, pendingBy: new Map(), uses: item.startUses ?? 0 });
 // The ailments whose successes fire a "success" Reap: `spec.ailments` when the trigger bus hears every application of yours that fits the Reap's
@@ -538,7 +560,12 @@ function createWorld(spec, frames, trace) {
     // Approaching Nightfall (spec.nightfall): the share of the remaining DoT each Reap of yours settles, then every DoT record goes.
     nightfall: spec.nightfall?.percent > 0 ? { percent: spec.nightfall.percent, fires: 0, removed: 0 } : null,
     relinks: new Map(),
+    // A persistent buff area's DoT (spec.ailments[].areaReadd): the frame its area was created (its last application by a cast) and a re-add waiting
+    // for the area's next check after a removal (nightfallOnReap).
+    areaStarts: new Map(), areaReadds: new Map(),
     reapWatchers: new Map([...new Set(reaps.flatMap((reap) => reapAilments(reap.spec)).filter(Boolean))].map((key) => [key, reaps.filter((reap) => reap.spec.trigger === "success" && reapAilments(reap.spec).includes(key))])),
+    // The Reaps a skill cast on your Reaps settles (trigger "reaps", src/reap-triggered-casts.js): they hear every Reap of yours that fires.
+    reapListeners: reaps.filter((reap) => reap.spec.trigger === "reaps"),
     averaged: (spec.averaged || []).map((item) => ({ ...item, startFrame: Math.max(1, framesAtOrAfter(item.fromSeconds ?? 0)) })),
     attacks: [], hits: [], dotRecords: [],
     // The trigger bus (src/trigger-bus.js, W10), handed in through the spec like a held store, its runtime on this engine's timer rules: null on the
@@ -759,6 +786,22 @@ function successReaches(world, ailment, success, successBase) {
   }
 }
 
+// A Reap of yours reaches the skills a line casts on your Reaps (trigger "reaps", src/reap-triggered-casts.js; record 96616504: trigger 1000032,
+// gate 188 the chance, gate 206 the cooldown): in expectation the share of this Reap that fired × the chance × the share of the gate that is open
+// (`ready`, back after its fixed interval: reapRecovered at speed 1) casts the skill, whose own Reap settles in the Reap flush. The follower's Reaps
+// raise 1000032 on the follower, and a cast's own Reap falls inside its own gate (it never reaches itself).
+function reapCastsHear(world, reap, mass) {
+  for (const listener of world.reapListeners) {
+    if (listener === reap) continue;
+    reapRecovered(world, listener);
+    const fired = listener.ready * mass * (listener.spec.chance ?? 1);
+    if (!(fired > 0)) continue;
+    listener.ready -= fired;
+    listener.pendingMass += fired;
+    listener.recovering.push({ frame: world.frame, mass: fired });
+  }
+}
+
 // A use counts toward its Reap. A Reap that stayed averaged is not on the loop, so its use counts for nothing.
 function countReapUse(world, key) {
   const reap = world.reapByKey.get(key);
@@ -778,6 +821,9 @@ function applyAilment(world, effect, origin) {
   const spec = world.ailmentSpecs.get(effect.ailment);
   if (!spec) throw new RangeError(`tick engine: unknown ailment ${effect.ailment}`);
   const key = effect.key ?? effect.ailment, run = world.ailmentRuns.get(spec.key);
+  // A cast's application of a persistent buff area's DoT creates the area (the old one goes, a re-add it still owed with it); the area's own re-add
+  // (`areaReadd` on the effect) keeps the area.
+  if (spec.areaReadd && !effect.areaReadd) { world.areaStarts.set(spec.key, world.frame); world.areaReadds.delete(spec.key); }
   let state = world.accumulators.get(key);
   if (!state) { state = { sum: 0, gate: newGate(), fires: 0 }; world.accumulators.set(key, state); }
   const attempts = effect.attempts ?? 1, whole = Math.floor(attempts + 1e-12), part = Math.max(0, attempts - whole), notActive = notActiveChanceOf(world, effect);
@@ -905,6 +951,18 @@ function snapshotDotAmount(world, path, dot, fresh, expiring = null) {
   return total * FRAME_SECONDS;
 }
 
+// A Reap or a settlement on a path whose attacker value a record fixes at its build and that moves within a record's life (Stab In The Back's
+// Blur cycle: src/tick-ailments.js, a modifier flagged `reapAtRecord`) reads what the held records saw at their application (R4), not the value
+// now; every other path keeps the value now (the engine's long-standing reading).
+function reapPathValue(world, path, dot) {
+  if (!(path.modifiers || []).some((modifier) => modifier.reapAtRecord)) return currentPathValue(world, path);
+  let weight = 0;
+  if (dot.chain) for (const group of dot.groups) weight += group.base * group.scale;
+  else if (dot.stacks) { const until = freshStacks(world, dot).from; for (let at = dot.head; at < until; at += 1) weight += dot.stacks[at].weight * dot.stacks[at].value; }
+  else weight = dotBase(dot);
+  return weight > 0 ? snapshotDotAmount(world, path, dot, false) / FRAME_SECONDS / weight : currentPathValue(world, path);
+}
+
 // Another unit's clears of the rating (the follower's Pain Amplification): its damage events every `eventSeconds` from `firstSeconds`, each one
 // that finds the gate open and the rating at least `minRating` takes `amount` off and restarts the gate.
 function clearAffliction(world) {
@@ -943,8 +1001,9 @@ function fireRemovers(world) {
   let { rating } = state;
   for (const remover of state.removers) {
     const { spec } = remover;
-    if (!atMaxAffliction(rating) || !scaledGateReady(remover.gate, world.frame, spec.baseSeconds ?? spec.recoverySeconds, speedFactorOf(spec.speedFactor, world))) continue;
-    remover.gate.lastFrame = world.frame;
+    const removerSpeed = speedFactorOf(spec.speedFactor, world), removerBase = spec.baseSeconds ?? spec.recoverySeconds;
+    if (!atMaxAffliction(rating) || !reapRecoveryGateReady(remover.gate, world.frame, removerBase, removerSpeed)) continue;
+    reapGateFire(remover.gate, world.frame, removerBase, removerSpeed);
     remover.fires += 1;
     remover.firedFrame = world.frame;
     rating = Math.max(0, rating - spec.removedPercent);
@@ -973,8 +1032,10 @@ function removeOnReap(world, key, mass) {
 // (removeRule 1: the target's buffs tagged 5100309 Damage Over Time, every attacker's) on the event's other unit, the dummy. In the share of a Reap
 // that fired: the percent of what your DoT records still hold (each one's amount per second now × its remaining seconds; a chain's or a held
 // store's groups and a stack record's stacks each on their own timer) lands as one settlement on its own series, then every DoT record goes. A
-// DoT comes back at its next application, a linked one (`relink`: Mind Control's link) in the next frame's Skill stage; the Affliction gains only
-// while one of yours is held, as before.
+// DoT comes back at its next application, a linked one (`relink`: Mind Control's link) in the next frame's Skill stage, one a persistent buff area
+// holds (`areaReadd`; an area-layer DoT through its area effect) at the area's next check while the area lives (user decision 2026-12-19, F1 of
+// research/build-frost-terra-ss20-audit-2026-12-19.md; research/frost-terra-area-readd-2026-12-19.md: the check prunes its layer ids by membership in
+// the target's buff list and adds limit − alive); the Affliction gains only while one of yours is held, as before.
 export const NIGHTFALL_SERIES = "reap:nightfall";
 // The base × seconds a DoT record still holds after this tick's pass (a Reap of the buff stage runs before it: one tick more on a record that settled
 // before).
@@ -1038,7 +1099,7 @@ function nightfallOnReap(world, reapSpec, mass) {
   for (const [key, dot] of world.dots) {
     const dotSpec = world.dotSpecs.get(key);
     if (!dotSpec?.path || world.otherOrigins.has(dot.by)) continue;
-    total += remainingBaseSeconds(world, dot, beforePass) * currentPathValue(world, world.paths.get(dotSpec.path));
+    total += remainingBaseSeconds(world, dot, beforePass) * reapPathValue(world, world.paths.get(dotSpec.path), dot);
   }
   total *= state.percent / 100 * mass;
   state.fires += mass;
@@ -1046,6 +1107,14 @@ function nightfallOnReap(world, reapSpec, mass) {
   for (const [key, dot] of [...world.dots]) {
     // A linked DoT (Mind Control's link, Split 513922 component 167513) is added again on the link's next update, the next frame's Skill stage.
     if (world.ailmentSpecs.get(key)?.relink && !world.otherOrigins.has(dot.by)) world.relinks.set(key, { frame: world.frame + 1, origin: dot.by });
+    // A persistent buff area's DoT: the area adds a fresh layer at its first check after this removal (the check runs at the end of the Buff stage,
+    // so a Reap fired before the DoT pass is answered on this frame; one of the Reap flush on a later frame), while the area lives.
+    const readd = world.ailmentSpecs.get(key)?.areaReadd;
+    if (readd && !world.otherOrigins.has(dot.by)) {
+      const at = nextAreaCheckFrame(readd, world.areaStarts.get(key), beforePass ? world.frame - 1 : world.frame), waiting = world.areaReadds.get(key);
+      if (at !== null && !(waiting?.frame <= at)) world.areaReadds.set(key, { frame: at, origin: dot.by });
+    }
+    // An area-layer DoT (effect "area"): the removed share of its live layer, re-added at the area's next check (the area loop in the Buff stage).
     removeDotShare(world, key, dot, Math.min(1, mass));
   }
   state.removed += Math.min(1, mass);
@@ -1066,7 +1135,7 @@ function settleReap(world, reap, mass = 1, triggerBase = null, rating = undefine
     // Several firing ailments (W10 step 4b): each ailment's own share at the base its successes hold, the rest of the Reap at what the DoT holds.
     const fired = triggerBase instanceof Map ? triggerBase.get(key) : null;
     const path = world.paths.get(dotSpec.path), base = triggerBase instanceof Map ? (fired ? fired.base + (mass - fired.mass) * dotBase(dot) : mass * dotBase(dot)) : key === spec.ailment && triggerBase !== null ? triggerBase : mass * dotBase(dot);
-    const value = base * currentPathValue(world, path) * seconds * (settle?.scale ?? spec.scale ?? 1);
+    const value = base * reapPathValue(world, path, dot) * seconds * (settle?.scale ?? spec.scale ?? 1);
     total += value;
     if (parts) parts.push({ dot: key, base, seconds, ...(settle?.durationScale ? { heldSeconds } : {}), value, amounts: (path.modifiers || []).map((modifier) => modifierAmount(world, modifier)) });
   }
@@ -1078,6 +1147,8 @@ function settleReap(world, reap, mass = 1, triggerBase = null, rating = undefine
   if (spec.holder !== "follower" && mass > 0) removeOnReap(world, spec.key, mass);
   // Approaching Nightfall answers the same 1000032 of yours: the share of the remaining DoT, then no DoT record is left.
   if (world.nightfall && spec.holder !== "follower" && mass > 0) nightfallOnReap(world, spec, mass);
+  // A skill a line casts on your Reaps (trigger "reaps"): this Reap of yours rolls it.
+  if (world.reapListeners.length && spec.holder !== "follower" && mass > 0) reapCastsHear(world, reap, mass);
   // What a Reap grants (a Blessing gained when Reaping): the share of a Reap that fired, in expectation.
   // (A refresh-all buff's gain in that share: it renews only that share of the stacks held.)
   if (spec.onFire) fireEffects(world, spec.onFire.map((effect) => effect.refresh ? { ...effect, share: (effect.share ?? 1) * mass } : { ...effect, stacks: (effect.stacks ?? 1) * mass }), spec.label || spec.key);
@@ -1086,8 +1157,10 @@ function settleReap(world, reap, mass = 1, triggerBase = null, rating = undefine
   if (world.bus) world.bus.emitReap(world, spec, mass, (effects) => fireEffects(world, effects, spec.label || spec.key));
 }
 
-// The Reap flush, after the hits. A Reap's timer, speed-scaled, ends on the first tick with cd ≤ elapsed. Uses arm a Reap: it fires on the tick the
-// count is reached, or the first tick after that its recovery allows, and the count restarts.
+// The Reap flush, after the hits. A Reap's recovery, speed-scaled and continuous (user decision 2026-12-20), is ready on the first tick at or after
+// its due time, the remainder carried when it fires within a frame of it (reapRecoveryGateReady). Uses arm a Reap: it fires on the tick the count
+// is reached, or the first tick after that its recovery allows, and the count restarts. A success Reap (reapRecovered) fires on a success, a
+// frame event, so its recovery's first frame at or after is the same under either reading.
 function flushReaps(world, dotDealt) {
   for (const reap of world.reaps) {
     const { spec } = reap;
@@ -1098,6 +1171,13 @@ function flushReaps(world, dotDealt) {
       reap.pendingBy.clear();
       continue;
     }
+    if (spec.trigger === "reaps") {
+      // The casts the Reaps before it on this tick rolled; one rolled by a later Reap of this flush settles on the next tick.
+      const pending = reap.pendingMass;
+      reap.pendingMass = 0;
+      if (pending > 0) settleReap(world, reap, pending, null);
+      continue;
+    }
     if (spec.trigger === "affliction") {
       const remover = world.affliction.removers.find((item) => item.spec.key === spec.remover);
       if (remover?.firedFrame === world.frame && remover.spec.settle !== "lastDot") settleReap(world, reap, 1, null, AFFLICTION_MAX);
@@ -1105,8 +1185,9 @@ function flushReaps(world, dotDealt) {
     }
     const uses = spec.trigger === "uses";
     if (!world.dots.size || (uses ? reap.uses < (spec.usesPerTrigger ?? 1) : !dotDealt)) continue;
-    if (!scaledGateReady(reap.gate, world.frame, spec.baseSeconds ?? 0, speedFactorOf(spec.speedFactor, world))) continue;
-    reap.gate.lastFrame = world.frame;
+    const reapSpeed = speedFactorOf(spec.speedFactor, world);
+    if (!reapRecoveryGateReady(reap.gate, world.frame, spec.baseSeconds ?? 0, reapSpeed)) continue;
+    reapGateFire(reap.gate, world.frame, spec.baseSeconds ?? 0, reapSpeed);
     reap.uses = 0;
     settleReap(world, reap);
   }
@@ -1114,7 +1195,8 @@ function flushReaps(world, dotDealt) {
 
 // A buff area's adds (effect "area"): fired as any effects, the stacks they pushed kept as the area's live layers (one area holds one layer at a
 // time, so the last add's), which a replacing recast cuts.
-function fireAreaEffects(world, area, effects = [], origin) {
+// `kept`: the layers of this area still on the dummy (a re-add after a removal of part of its layer keeps the rest).
+function fireAreaEffects(world, area, effects = [], origin, kept = []) {
   const keys = [...new Set(effects.filter((item) => item.kind === "ailment").map((item) => item.ailment))];
   const before = keys.map((key) => { const record = world.dots.get(key); return { key, record, length: record?.stacks?.length ?? 0 }; });
   fireEffects(world, effects, origin);
@@ -1123,7 +1205,7 @@ function fireAreaEffects(world, area, effects = [], origin) {
     const now = world.dots.get(key);
     if (now?.stacks) live.push(...now.stacks.slice(now === record ? length : 0));
   }
-  if (live.length) area.live = live;
+  if (live.length) area.live = kept.length ? [...kept, ...live] : live;
 }
 // The replaced area's live layers end on `lastFrame` (they settle it, then expire): removed, no remainder (`cut`).
 function cutAreaLayers(area, lastFrame) {
@@ -1353,8 +1435,16 @@ const STAGES = {
   // ready" and node 206, inCdOnCreating false) fires on the first tick both hold, so it starts at once and waits out a cooldown.
   triggerAffix(world) {
     for (const trigger of world.triggers) {
-      if (trigger.cooldown && !cooldownReady(world, trigger.cooldown)) continue;
-      if (!fixedGateReady(trigger.gate, world.frame, resolve(trigger.spec.intervalSeconds, world))) continue;
+      // A grid trigger (Sage's Pungent Stimulant Salt prepares, checkCD; src/aim-model.js) checks on its own clock: a check that finds the skill
+      // on cooldown casts nothing and the next check is one interval later.
+      if (trigger.spec.grid) {
+        if (!fixedGateReady(trigger.gate, world.frame, resolve(trigger.spec.intervalSeconds, world))) continue;
+        trigger.gate.lastFrame = world.frame;
+        if (trigger.cooldown && !cooldownReady(world, trigger.cooldown)) continue;
+      } else {
+        if (trigger.cooldown && !cooldownReady(world, trigger.cooldown)) continue;
+        if (!fixedGateReady(trigger.gate, world.frame, resolve(trigger.spec.intervalSeconds, world))) continue;
+      }
       trigger.gate.lastFrame = world.frame;
       trigger.fires += 1;
       if (trigger.cooldown) spendCharge(world, trigger.cooldown);
@@ -1471,13 +1561,27 @@ const STAGES = {
     }
     // A chain kept beside a held store (Scorch's share of the run) runs out on its own timers.
     for (const [key, run] of world.ailmentRuns) if (run.store && run.chain?.groups.length) expireChain(world, key, run.chain, run, false);
-    // Buff areas (S1): after this tick's settlement and expiries, an area on a check frame whose own layer has ended adds another, while it lives.
+    // Buff areas (S1): after this tick's settlement and expiries, an area on a check frame whose own layer is gone adds another, while it lives. Its
+    // layer is gone when it ended, or when a removal took it (Approaching Nightfall; 2026-12-19, research/frost-terra-area-readd-2026-12-19.md: the
+    // check prunes its layer ids by membership in the target's buff list): the area adds limit − alive, in expectation the share of its layer that
+    // is not held.
     for (const [key, area] of world.areas) {
       const offset = world.frame - area.startFrame;
       if (offset >= area.effect.lifeFrames) { world.areas.delete(key); continue; }
-      if (offset <= 0 || !area.checks.has(offset) || world.frame < area.lastAddFrame + area.effect.layerFrames) continue;
+      if (offset <= 0 || !area.checks.has(offset)) continue;
+      const kept = (area.live || []).filter((stack) => world.frame < stack.expiryFrame && stack.weight > 1e-15);
+      const missing = 1 - kept.reduce((sum, stack) => sum + stack.weight, 0);
+      if (!(missing > 1e-12)) continue;
       area.lastAddFrame = world.frame;
-      fireAreaEffects(world, area, area.effect.readd, area.origin);
+      fireAreaEffects(world, area, missing < 1 - 1e-12 ? area.effect.readd.map((effect) => effect.kind === "ailment" ? { ...effect, chance: (effect.chance ?? 1) * missing } : effect) : area.effect.readd, area.origin, kept);
+    }
+    // A persistent buff area's DoT removed earlier (nightfallOnReap): the area's check adds a fresh layer where none is held (chance 0 on the share
+    // still held, 1 on the rest), a new record reading the attacker's stats now (R4).
+    if (world.areaReadds.size) for (const [key, item] of [...world.areaReadds]) {
+      if (world.frame < item.frame) continue;
+      world.areaReadds.delete(key);
+      applyAilment(world, { kind: "ailment", ailment: key, key: `${key}:areaReadd`, chance: 0, notActiveChance: 1, areaReadd: true }, item.origin);
+      note(world, "areaReadd", { ailment: key });
     }
   },
   // 7. Attack: hit records, read after this tick's expiries.
@@ -1544,15 +1648,36 @@ const STAGES = {
     // tick-affliction-accrual (SS14 client 0x141d4cd50, research/oq-r1-r2-rea-2026-11-04.md R1.3, proven): the rating gains only while one of
     // your DoT records (an ailment or a skill DoT; not the follower's or a Minion's, other attacker entries) is on the dummy, after this tick's
     // DoT pass. "fromStart" (the earlier provisional reading) gains from engagement.
+    // Buff 400 (the Affliction buff) is refreshed every tick a DoT record of anyone is on the dummy and outlives the last by 4 s; when it ends the
+    // attacker list clears, the rating is 0 (Buff_Worson's exit) and the next record raises 1000022 again, so Magmaskull's set re-fires
+    // (research/affliction-negative-rate-2026-12-19.md (c); the reset and the 4 s inferred, open questions affliction-negative-rate and
+    // tick-affliction-buff-400-reset).
+    if (world.dots.size) world.affliction.lastDotFrame = world.frame;
+    else if (world.affliction.accrual !== "fromStart" && world.affliction.lastDotFrame > 0 && world.frame - world.affliction.lastDotFrame >= AFFLICTION_LIST_CLEAR_FRAMES && (world.affliction.rating > 0 || world.affliction.inflictedFrame > 0)) {
+      world.affliction.rating = 0;
+      if (world.affliction.initial !== undefined) world.affliction.inflictedFrame = 0;
+      for (const lump of world.affliction.lumps) lump.last = null;
+      note(world, "afflictionListCleared", {});
+    }
     if (world.affliction.accrual === "fromStart" || ownDotHeld(world)) {
       const affliction = world.affliction;
+      // Node 627 adds on your DoT damage (Cataclysm), each on its own gate, clamped: only where the continuous rate is below 0 (the planner folds
+      // them into the rate otherwise).
+      for (const lump of affliction.lumps) {
+        if (lump.last !== null && world.frame - lump.last < lump.frames) continue;
+        lump.last = world.frame;
+        affliction.rating = Math.max(0, Math.min(AFFLICTION_MAX, affliction.rating + lump.amount));
+      }
       // The first infliction (the first tick the dummy gains Affliction: the first tick one of your DoT records exists, after that tick's DoT
       // pass; engagement under "fromStart") raises 1000022 once per fight; Magmaskull's node 627 makes it N instead of that tick's gain
       // (src/initial-affliction.js, R1.3). A removal changes the rating only, so it never re-fires. Without the line the gain is the tick's share.
       const first = affliction.initial !== undefined && affliction.inflictedFrame === 0;
       if (first) { affliction.inflictedFrame = world.frame; note(world, "initialAffliction", { rating: Math.min(AFFLICTION_MAX, affliction.rating + affliction.initial) }); }
       const perTick = affliction.perTick - affliction.late.reduce((sum, item) => sum + (world.frame < item.fromFrame ? item.perTick : 0), 0);
-      affliction.rating = Math.max(0, Math.min(AFFLICTION_MAX, affliction.rating + (first ? affliction.initial : perTick)));
+      // The set is a node 627 add, clamped, then the frame's gain of the signed sum (your rate joins the sum at that record, 0x141d48bc0), clamped
+      // again: a net-negative sum drains the rating toward 0 (research/affliction-negative-rate-2026-12-19.md (b)).
+      if (first) affliction.rating = Math.max(0, Math.min(AFFLICTION_MAX, affliction.rating + affliction.initial));
+      affliction.rating = Math.max(0, Math.min(AFFLICTION_MAX, affliction.rating + perTick));
     }
     // Sources the loop does not model yet: the planner's average, spread over the ticks (named in the result as averaged).
     for (const item of world.averaged) {
@@ -1622,7 +1747,8 @@ export const firstHitTimeline = (run) => ({ ...run, firstDamageSeconds: Number.i
  *   queue's next use, whichever action it is),
  *   timeline: [{ frame, effects }] (whole ticks in place of uses: a schedule, in its actor's place in the Skill stage) }
  * @param {string} [spec.queueOrder] who goes next in a queue: "ready" (longest ready, the default) or "list" (the first ready in the list)
- * @param {object[]} [spec.triggers] a skill fired by a fixed node when it is ready: { key, label, actor, intervalSeconds, cooldown, effects }
+ * @param {object[]} [spec.triggers] a skill fired by a fixed node when it is ready: { key, label, actor, intervalSeconds, cooldown, effects, grid }
+ *   (`grid`: the node checks every interval whatever the cooldown, and a check that finds it on cooldown casts nothing)
  * @param {object[]} [spec.periodics] fixed-interval nodes: { key, label, actor, intervalSeconds (number or world => number), startFrame,
  *   requiresBuff, effects }
  * @param {object[]} [spec.gauges] a held buff that restores only while it is not held: { key, label, actor, buff, perFrame (the part of one restored a
@@ -1639,7 +1765,8 @@ export const firstHitTimeline = (run) => ({ ...run, firstDamageSeconds: Number.i
  *   Magmaskull, src/initial-affliction.js; absent, the first tick gains its share like any other) }
  * @param {object[]} [spec.reaps] { key, label, baseSeconds, speedFactor, trigger, reapSeconds, scale, onFire (effects a Reap grants), holder ("follower": the follower's Reap, for the trigger bus; default yours), dots: { [dot]: { seconds, scale, durationScale (world → this tick's seconds over `seconds`: a Reaping Duration stack the trigger bus holds) } } }. trigger: none, a DoT
  *   was dealt this tick; "success", a success of `ailment`; "affliction", `remover` fired; "uses", `usesPerTrigger` uses counted by `reapUses` on an
- *   ailment effect or the effect "reapUse", from `startUses`
+ *   ailment effect or the effect "reapUse", from `startUses`; "reaps", each Reap of yours that fires (not the follower's, not its own) casts it with
+ *   probability `chance` in expectation, through a gate of `baseSeconds` at `speedFactor` (a skill a line casts on your Reaps, src/reap-triggered-casts.js)
  * @param {object} [spec.nightfall] Approaching Nightfall { percent, label }: each Reap of yours settles percent% of what your DoT records still hold on
  *   the series NIGHTFALL_SERIES, then removes every DoT record (in the share of the Reap that fired); a held store needs `store.remove`
  * @param {object[]} [spec.derived] a series made from others when the run ends: { key, label, factor, builders: [series key], reason }

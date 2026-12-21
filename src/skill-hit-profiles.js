@@ -69,7 +69,7 @@ const DEFINITIONS = [
     components: [
       { key: "bombs", label: "Fire Bombs", groupId: 265, perUse: { perTick: 2, intervalSeconds: 0.7, castSpeedScaled: true }, ...provisional("Reference data: 2 Fire Bombs every 0.7 s (cast-speed scaled) while the Terra lasts; best case assumes both land on the dummy. The \"-50% additional damage after splitting\" line applies to the split bombs only (Parabolic Projectile Splits; user-supplied 2026-10-19, provisional).") },
       { key: "eruption", label: "Fire Terra Eruption", groupId: 264, perUse: 1, ...text("game description: the eruption is the explosion when the Flame Terra ends, once per Terra") },
-      { key: "terra-dot", label: "Flame Terra", groupId: 263, kind: "dot", durationSeconds: 2, appliedPerUse: true, ...text("Reference data: 373 Persistent Fire Damage every second for 2 s; applied once per Terra cast, so 2 s of each 6 s Terra (Flame Jet Lv16 dummy run 2026-10-11: 21 s average 121 = hits + DoT × 2/6; a continuously refreshed status would read ~192)") }
+      { key: "terra-dot", label: "Flame Terra", groupId: 263, kind: "dot", durationSeconds: 2, appliedPerUse: true, buffArea: { split: 869450, buff: 10210, checkIntervalSeconds: 0.1, seconds: 6, source: "Split 869450 buffArea (6 s × Skill Effect Duration, a check every 0.1 s, persistent, not hit-once; buff 10210)" }, ...text("Reference data: 373 Persistent Fire Damage every second for 2 s; applied once per Terra cast, so 2 s of each 6 s Terra (Flame Jet Lv16 dummy run 2026-10-11: 21 s average 121 = hits + DoT × 2/6; a continuously refreshed status would read ~192)") }
     ],
     notes: ["Flame Jet: group 266 (Fire 5, chain-linked only) is not modeled; its role is not described."] },
   { name: "Frost Shield", delivery: "spell-other", components: [{ key: "shield", label: "Frost Shield orbits", groupId: 191, perUse: 20, ...provisional("game description: 3 orbiting shields that damage enemies they touch at most every 0.25 s for the buff duration (reference data 5 s, game description 4 s); best case taken as one shield in contact for 5 s = 20 hits per cast (3 shields would be 60)") }],
@@ -80,7 +80,7 @@ const DEFINITIONS = [
   { name: "Nether Grasp", delivery: "spell-terra", useModel: terra(), terraCharge: TERRA_CHARGE,
     components: [
       { key: "grasp", label: "Nether Grasp hits", groupId: 1252, perUse: { perTick: 1, intervalSeconds: 0.5, castSpeedScaled: false }, ...text("Reference data: a Nether Grasp hits every 0.5 s while the Terra lasts") },
-      { key: "terra-dot", label: "Corrosion Terra", groupId: 1251, kind: "dot", durationSeconds: 2, appliedPerUse: true, ...text("Reference data: 562 Persistent Erosion Damage every second for 2 s; applied once per Terra cast (2 s of each 6 s Terra), the reading the Flame Jet Lv16 run fixed for the same wording") }
+      { key: "terra-dot", label: "Corrosion Terra", groupId: 1251, kind: "dot", durationSeconds: 2, appliedPerUse: true, buffArea: { split: 606837, buff: 11780, checkIntervalSeconds: 0.1, seconds: 6, source: "Split 606837 buffArea (6 s × Skill Effect Duration, a check every 0.1 s, persistent, not hit-once; buff 11780)" }, ...text("Reference data: 562 Persistent Erosion Damage every second for 2 s; applied once per Terra cast (2 s of each 6 s Terra), the reading the Flame Jet Lv16 run fixed for the same wording") }
     ],
     notes: ["Nether Grasp: its Reap only eliminates enemies under 10% Life (no settled duration is published), so no Reaping source is modeled for it."] },
   { name: "Scorching Pulse", delivery: "spell-area", components: [{ key: "hit", label: "Scorching Pulse", groupId: 541, perUse: 1, ...text("one area hit per cast; 5 s cooldown (game)") }],
@@ -104,7 +104,7 @@ const DEFINITIONS = [
   { name: "Shadow Swamp", delivery: "spell-terra", useModel: terra(),
     components: [
       { key: "explosion", label: "Explosion", groupId: 102, perUse: 1, ...text("one explosion per cast") },
-      { key: "terra-dot", label: "Swamp Terra", groupId: 101, kind: "dot", durationSeconds: 2, appliedPerUse: true, ...text("Reference data: 546 Persistent Erosion Damage every second for 2 s; applied once per Terra cast (2 s of each 6 s Terra), the reading the Flame Jet Lv16 run fixed for the same wording") }
+      { key: "terra-dot", label: "Swamp Terra", groupId: 101, kind: "dot", durationSeconds: 2, appliedPerUse: true, buffArea: { split: 571080, buff: 10130, checkIntervalSeconds: 0.1, seconds: 6, source: "Split 571080 buffArea (6 s × Skill Effect Duration, a check every 0.1 s, persistent, not hit-once; buff 10130)" }, ...text("Reference data: 546 Persistent Erosion Damage every second for 2 s; applied once per Terra cast (2 s of each 6 s Terra), the reading the Flame Jet Lv16 run fixed for the same wording") }
     ],
     notes: ["Shadow Swamp: its Terra Charge bonus applies only when Shadow Shot moves the swamp, so it is not applied; Weakened has no DPS effect."] },
   { name: "Split Firebolt", delivery: "spell-projectile", components: [{ key: "hit", label: "Fireball", groupId: 131, perUse: 1, ...text("game description (group 131): the explosion and the small fireballs do not hit the unit the big fireball hit, so one hit per cast on a single dummy") }],
@@ -439,7 +439,10 @@ export function skillHitDotComponents(profile) {
       name: `${profile.name}: ${component.label}`, parentName: profile.name, componentKey: component.key,
       kind: "dot", engine: "skill-dot", damageType: type, spell: profile.spell, tags: profile.tags,
       delivery: profile.delivery, channeled: false, beam: false,
-      dot: { durationSeconds: component.durationSeconds, perSecondAtLevel, stacking: "strongest", referenceLevel: 20, referencePerSecond: perSecondAtLevel(20) },
+      // A persistent buff area holding the DoT (`buffArea`, Split bytes read 2026-12-19): read only for its re-add after a removal (src/area-dot-layers.js
+      // areaReaddSchedule; Approaching Nightfall). The once-per-Terra reading above (the Flame Jet Lv16 run) is kept: the area holding the status past
+      // its 2 s without a removal is not read (open question nightfall-area-readd).
+      dot: { durationSeconds: component.durationSeconds, perSecondAtLevel, stacking: "strongest", referenceLevel: 20, referencePerSecond: perSecondAtLevel(20), ...(component.buffArea ? { buffArea: Object.freeze({ ...component.buffArea }) } : {}) },
       // Applications per second: once per Terra cast (1 / Terra duration) when appliedPerUse on a Terra skill; null for a
       // cast skill whose every use lays one (Corrosive Shot: the planner uses the hit's own use rate); a refresh rate otherwise.
       refreshPerSecond: component.appliedPerUse ? (profile.useModel?.kind === "terra" ? 1 / (profile.useModel?.durationSeconds || 6) : null) : (component.refreshPerSecond || 2),

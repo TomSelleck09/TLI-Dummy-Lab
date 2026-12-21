@@ -8,6 +8,7 @@ import { escapeHtml } from "./html.js";
 import { displayGameText, t } from "./i18n.js";
 import { aimUptimeControl } from "./aim-controls.js";
 import { PRESS_SWITCH, PRESS_SWITCH_LABEL, PRESS_SWITCH_HELP, SKILL_USE_MIN_SECONDS, SKILL_USE_MAX_SECONDS, skillUseChoice, skillUseEntryEligible } from "./press-schedule.js";
+import { mobilityTriggeredDamage, holdHintApplies } from "./skill-use-hints.js";
 
 // Manual mode lists only the conditions this build has a source for (read from the automatic-mode probe planner).
 const manualConditionLabels = [
@@ -102,23 +103,63 @@ function projectileHitsHtml(rows, combat, icon) {
 }
 
 // "Skill use" (user decision 2026-11-29: "skills you use yourself, so nothing automated"): one row per skill the press rotation decides
-// (src/press-schedule.js skillUseEntryEligible), with Auto (the rotation's own cadence, the default), Every N s or Never; stored in
-// combat.skillUse[setupKey] (absent = Auto). The Auto text reads the rotation's cadence (`auto` on a set entry keeps it).
+// (src/press-schedule.js skillUseEntryEligible), with Auto (the rotation's own cadence, the default), Every N s, Never or Hold (user decision
+// 2026-12-20: pressed back to back at the held-key rate, all your time); stored in combat.skillUse[setupKey] (absent = Auto). The Auto text
+// reads the rotation's cadence (`auto` on a set entry keeps it). While a skill is held, the other rows read "Not pressed: you hold X" (their
+// saved choice kept). A Mobility row whose triggered effects deal more than half the sustained damage shows a hint to choose Hold (never applied
+// by itself; src/skill-use-hints.js). The Main Skill has its own row first, Auto / Never (skillUseMainRow).
 const roundSeconds = (value) => Math.round(value * 10) / 10;
+const roundUse = (value) => Math.round(value * 10000) / 10000;
 export function skillUseRows(planner) {
   const skills = planner?.hitRateFacts?.pressInputs?.skills || [];
   const setups = planner?.activation?.setups || [];
   const mainKey = planner?.mainSkill?.setupKey ?? null;
   const damaging = new Set([...(planner?.skillHits || []).filter((hit) => hit?.modeled && hit.setupKey).map((hit) => hit.setupKey), ...(planner?.skillDots || []).filter((dot) => dot?.setupKey).map((dot) => dot.setupKey)]);
   const seen = new Set();
-  return skills.flatMap((entry) => {
+  const rows = skills.flatMap((entry) => {
     const setup = setups.find((item) => item.setupKey === entry.key);
     if (seen.has(entry.key) || !skillUseEntryEligible(setup, entry, { mainKey, hasDamage: damaging.has(entry.key) })) return [];
     seen.add(entry.key);
     // A set entry no longer carries the rotation's own cadence (the windows it came from follow the choice), so its Auto text is left out.
     const autoText = entry.userSet ? null : entry.kind === "pressed" && entry.intervalSeconds > 0 ? `every ${roundSeconds(entry.intervalSeconds).toFixed(1)} s` : entry.kind === "split" ? "its own rate beside the Main Skill" : "not pressed";
-    return [{ setupKey: entry.key, name: entry.name, autoText, autoSeconds: !entry.userSet && entry.kind === "pressed" && entry.intervalSeconds > 0 ? entry.intervalSeconds : null, userSet: entry.userSet || null, intervalSeconds: entry.intervalSeconds ?? null }];
+    return [{ setupKey: entry.key, name: entry.name, autoText, autoSeconds: !entry.userSet && entry.kind === "pressed" && entry.intervalSeconds > 0 ? entry.intervalSeconds : null, userSet: entry.userSet || null, intervalSeconds: entry.intervalSeconds ?? null, mobility: (setup?.tags || []).includes("Mobility"), ...(entry.heldOff ? { heldOff: entry.heldOff } : {}), ...(entry.held ? { held: entry.held } : {}) }];
   });
+  // The hold hint: a Mobility row you press yourself (Auto or Every, not held or held off) whose triggered effects deal more than half the damage.
+  if (!planner?.hitRateFacts?.pressInputs?.held) {
+    const pressed = rows.filter((row) => row.mobility && !row.heldOff && row.userSet !== "never" && (row.userSet === "every" || row.autoSeconds > 0));
+    const triggered = mobilityTriggeredDamage(planner, pressed.map((row) => row.setupKey));
+    for (const row of pressed) if (holdHintApplies(triggered.get(row.setupKey))) row.holdHint = { share: triggered.get(row.setupKey).share };
+  }
+  return rows;
+}
+/**
+ * The Main Skill's own row (user decision 2026-12-20): Auto / Never. Shown beside the other rows, or when it is set to Never. `triggeredUses`
+ * its triggered hit uses a second; `free` why it is cast without you (an Activation Medium's recasts, its Tangles, a trigger), or null.
+ */
+export function skillUseMainRow(planner, combat = {}, otherRows = []) {
+  const main = planner?.mainSkill;
+  if (!main?.setupKey) return null;
+  const saved = skillUseChoice(combat.skillUse?.[main.setupKey]);
+  const never = saved?.mode === "never";
+  if (!otherRows.length && !never) return null;
+  const hit = (planner.skillHits || []).find((item) => item?.modeled && item.setupKey === main.setupKey);
+  const inputs = planner.hitRateFacts?.pressInputs || null;
+  const entry = (inputs?.skills || []).find((item) => item.key === main.setupKey);
+  const fillerIsMain = !inputs?.fillerKey || inputs.fillerKey === main.setupKey;
+  const free = fillerIsMain && inputs?.main?.kind === "free" ? inputs.main.reason || "triggered" : entry?.kind === "triggered" ? entry.reason : null;
+  return { setupKey: main.setupKey, name: main.name, never, triggeredUses: Number(hit?.rate?.usesBySource?.triggered) || 0, free, held: inputs?.held || null };
+}
+function skillUseMainHtml(row, icon) {
+  if (!row) return "";
+  const mode = row.never ? "never" : "auto";
+  const head = `<span class="config-projectile-skill">${icon(row.name)}<span><strong>${escapeHtml(displayGameText("skill", row.name))} · ${t("Main Skill")}</strong>`;
+  const triggered = row.triggeredUses > 0 ? t("triggered uses only: {uses} a second", { uses: roundUse(row.triggeredUses) }) : row.free ? t("cast without you: {reason}", { reason: row.free }) : t("nothing triggers it: its damage is 0");
+  const note = row.held && !row.never ? t("Not pressed: you hold {skill}", { skill: displayGameText("skill", row.held.name) })
+    : mode === "never" ? `${t("Set: no manual presses")}; ${triggered}`
+    : t("Auto: pressed by you");
+  const label = `How often ${row.name} is used`;
+  const button = (value, text) => `<button type="button" class="${mode === value ? "active" : ""}" aria-pressed="${mode === value}" data-skill-use-mode="${value}" data-skill-use-key="${escapeHtml(row.setupKey)}" data-skill-use-main="true">${t(text)}</button>`;
+  return `<div class="config-choice config-projectile-row config-skill-use-row config-skill-use-main">${head}<small>${escapeHtml(note)}</small></span></span><span class="config-projectile-control config-skill-use-control"><span class="config-segmented" role="group" aria-label="${escapeHtml(label)}">${button("auto", "Auto")}${button("never", "Never")}</span></span></div>`;
 }
 
 function skillUseHtml(rows, combat, icon) {
@@ -126,14 +167,18 @@ function skillUseHtml(rows, combat, icon) {
     const saved = skillUseChoice(combat.skillUse?.[row.setupKey]);
     const mode = saved?.mode || "auto";
     const head = `<span class="config-projectile-skill">${icon(row.name)}<span><strong>${escapeHtml(displayGameText("skill", row.name))}</strong>`;
-    const note = mode === "auto" ? t("Auto: {auto}", { auto: t(row.autoText || "not pressed") })
+    const heldText = row.held ? `${t("Set: held: every {seconds} s", { seconds: roundUse(row.held.intervalSeconds) })} (${t("{frames} frames a use, A = {use} s", { frames: row.held.frames, use: roundUse(row.held.useSeconds) })}${row.held.bound === "cooldown" ? `; ${t("held to its cooldown")}` : ""})` : t("Set: held down");
+    const note = row.heldOff ? t("Not pressed: you hold {skill}", { skill: displayGameText("skill", row.heldOff) })
+      : mode === "hold" ? heldText
+      : mode === "auto" ? t("Auto: {auto}", { auto: t(row.autoText || "not pressed") })
       : mode === "never" ? t("Set: never pressed; its windows lapse unless another skill renews them")
       : `${t("Set: every {seconds} s", { seconds: saved.seconds })}${row.intervalSeconds > saved.seconds + 1e-9 ? ` (${t("held to {seconds} s by its cooldown or press time", { seconds: roundSeconds(row.intervalSeconds) })})` : ""}`;
+    const hint = row.holdHint ? `<small class="config-skill-use-hint">${escapeHtml(t("Played by holding {skill}? Choose Hold.", { skill: displayGameText("skill", row.name) }))} <span class="config-segmented"><button type="button" data-skill-use-mode="hold" data-skill-use-key="${escapeHtml(row.setupKey)}">${t("Hold")}</button></span></small>` : "";
     const label = `How often ${row.name} is used`;
     const button = (value, text) => `<button type="button" class="${mode === value ? "active" : ""}" aria-pressed="${mode === value}" data-skill-use-mode="${value}" data-skill-use-key="${escapeHtml(row.setupKey)}">${t(text)}</button>`;
     const fallback = roundSeconds(row.autoSeconds ?? 4) || SKILL_USE_MIN_SECONDS;
     const input = mode === "every" ? `<input type="number" min="${SKILL_USE_MIN_SECONDS}" max="${SKILL_USE_MAX_SECONDS}" step="0.1" inputmode="decimal" data-skill-use-seconds="${escapeHtml(row.setupKey)}" value="${saved.seconds}" aria-label="${escapeHtml(`Seconds between uses of ${row.name}`)}"><span class="config-skill-use-unit" aria-hidden="true">s</span>` : "";
-    return `<div class="config-choice config-projectile-row config-skill-use-row">${head}<small>${escapeHtml(note)}</small></span></span><span class="config-projectile-control config-skill-use-control"><span class="config-segmented" role="group" aria-label="${escapeHtml(label)}" data-skill-use-default="${fallback}">${button("auto", "Auto")}${button("every", "Every")}${button("never", "Never")}</span>${input}</span></div>`;
+    return `<div class="config-choice config-projectile-row config-skill-use-row">${head}<small>${escapeHtml(note)}</small>${hint}</span></span><span class="config-projectile-control config-skill-use-control"><span class="config-segmented" role="group" aria-label="${escapeHtml(label)}" data-skill-use-default="${fallback}">${button("auto", "Auto")}${button("every", "Every")}${button("never", "Never")}${button("hold", "Hold")}</span>${input}</span></div>`;
   }).join("");
 }
 
@@ -205,7 +250,7 @@ export function timeBarSegments(planner) {
   const scale = busy > 1 ? 1 / busy : 1;
   const free = inputs.main?.kind === "free";
   const segments = [{ kind: "main", setupKey: mainKey, name: mainName, via: trigger?.name || null, share: Math.max(0, 1 - busy) * (busy > 1 ? 0 : 1), free }];
-  for (const skill of pressed) segments.push({ kind: "pressed", setupKey: skill.key, name: skill.name, share: (skill.pressSeconds / skill.intervalSeconds) * scale, everySeconds: skill.intervalSeconds, why: skill.cadence ? "buffs" : skill.demolisher ? "charge" : null });
+  for (const skill of pressed) segments.push({ kind: "pressed", setupKey: skill.key, name: skill.name, share: (skill.pressSeconds / skill.intervalSeconds) * scale, everySeconds: skill.intervalSeconds, why: skill.userSet === "hold" ? "held" : skill.cadence ? "buffs" : skill.demolisher ? "charge" : null });
   return { segments, texts: (planner.pressRotation.assumptions || []).map((item) => item.text) };
 }
 
@@ -219,7 +264,7 @@ function timeBarHtml(bar, icon) {
     return `<span class="config-time-segment ${segment.kind}${segment.free ? " free" : ""}${wide ? "" : " narrow"}" style="flex-basis:${(segment.share * 100).toFixed(3)}%" title="${escapeHtml(text)}">${segment.free ? "" : icon(segment.name)}${wide ? `<span class="config-time-label"><strong>${escapeHtml(segment.free ? t("Free time") : segment.via ? `${displayGameText("skill", segment.via)} → ${displayGameText("skill", segment.name)}` : displayGameText("skill", segment.name))}</strong><small>${pct(segment.share)}</small></span>` : ""}</span>`;
   }).join("");
   const lines = bar.segments.filter((segment) => segment.kind === "pressed").map((segment) => {
-    const key = segment.why === "buffs" ? "{skill} pressed every {seconds} s ({share} of your time) to keep its buffs up" : segment.why === "charge" ? "{skill} pressed every {seconds} s ({share} of your time) once per Demolisher Charge" : "{skill} pressed every {seconds} s ({share} of your time)";
+    const key = segment.why === "held" ? "{skill} held: pressed every {seconds} s ({share} of your time)" : segment.why === "buffs" ? "{skill} pressed every {seconds} s ({share} of your time) to keep its buffs up" : segment.why === "charge" ? "{skill} pressed every {seconds} s ({share} of your time) once per Demolisher Charge" : "{skill} pressed every {seconds} s ({share} of your time)";
     return `<li>${escapeHtml(t(key, { skill: displayGameText("skill", segment.name), seconds: seconds(segment.everySeconds), share: pct(segment.share) }))}</li>`;
   });
   const main = bar.segments[0];
@@ -279,9 +324,10 @@ export function configurationPanelMarkup({ planner, combat, probe = null, active
   }
   const derived = bestCase.filter((item) => categoryOf(item) === "derived");
   const assumed = bestCase.filter((item) => categoryOf(item) === "assumed");
-  const skillUseBody = skillUse.map((row) => `<div class="config-skill-use-group">${skillUseHtml([row], combat, icon)}${subSwitchesHtml(nested.get(row.setupKey) || [])}</div>`).join("");
+  const mainRow = skillUseMainRow(planner, combat, skillUse);
+  const skillUseBody = `${mainRow ? `<div class="config-skill-use-group">${skillUseMainHtml(mainRow, icon)}</div>` : ""}${skillUse.map((row) => `<div class="config-skill-use-group">${skillUseHtml([row], combat, icon)}${subSwitchesHtml(nested.get(row.setupKey) || [])}</div>`).join("")}`;
   const choicesBody = `${choiceGroupsHtml(groups, format)}${skillUseBody}${plainChoices.map((item) => switchRowHtml(item, picture)).join("")}`;
-  const choiceCount = groups.length + skillUse.length + plainChoices.length;
+  const choiceCount = groups.length + skillUse.length + (mainRow ? 1 : 0) + plainChoices.length;
   const bar = timeBarSegments(planner);
   const advanced = advancedHtml(planner, combat, probe);
   const projectileRows = projectileLandingRows(planner);

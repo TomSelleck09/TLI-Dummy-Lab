@@ -23,11 +23,21 @@ const shape = (fields) => (value, path) => {
 };
 const nullable = (check) => (value, path) => { if (value !== null) check(value, path); };
 // Config → "Skill use" (2026-11-29): { mode: "never" } or { mode: "every", seconds: 0.1–600 } per setup key (src/press-schedule.js).
-const skillUseChoice = (value, path) => {
+// Hold (2026-12-20): { mode: "hold" } with an optional `previous`, the plain choice the row had before (never / every).
+const plainSkillUseChoice = (value, path) => {
   object(value, path);
   if (value.mode === "never") { if (Object.keys(value).length !== 1) fail(path); return; }
   if (value.mode !== "every" || Object.keys(value).some((key) => key !== "mode" && key !== "seconds")) fail(`${path}.mode`);
   number(0.1, 600)(value.seconds, `${path}.seconds`);
+};
+const skillUseChoice = (value, path) => {
+  object(value, path);
+  if (value.mode === "hold") {
+    if (Object.keys(value).some((key) => key !== "mode" && key !== "previous")) fail(path);
+    if ("previous" in value) plainSkillUseChoice(value.previous, `${path}.previous`);
+    return;
+  }
+  plainSkillUseChoice(value, path);
 };
 const levels = shape({ baseLevel: number(1, 40, true), addedLevels: number(0, 30, true), manualAddedLevels: bool });
 // Support affix rolls (batch 7, 2026-10-28): up to ±10000, the reference data tables go past ±1000 (Bombard: Cannon (Magnificent) T0 +2540–2620% additional

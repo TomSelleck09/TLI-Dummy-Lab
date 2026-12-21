@@ -90,8 +90,10 @@ function heroPart(state, planner, idMap, build, skipped) {
   const hero = heroCatalogSs13.find((entry) => entry.id === state.hero?.selectedHeroId);
   if (!hero) { if (state.hero?.selectedHeroId) skipped.push({ part: "hero", item: state.hero.selectedHeroId, reason: "not in the hero catalog" }); return null; }
   // "Title|Name" (format notes §3): the title from the game's hero purchase names ("Berserker Rehan | Anger") when the id map is given.
-  const purchase = idMap ? Object.values(idMap.heroPurchases || {}).find(([label, trait]) => trait === hero.trait && String(label).includes(hero.name)) : null;
-  const title = purchase ? String(purchase[0]).split(/\s*\|\s*/)[0].replace(new RegExp(`\\s*${hero.name}$`), "").trim() : "";
+  const purchase = idMap ? Object.values(idMap.heroPurchases || {}).find(([label, trait]) => String(trait).toLowerCase() === String(hero.trait).toLowerCase() && String(label).includes(hero.name)) : null;
+  // The game's label can carry punctuation before the name ("Tide Whisper: Selena | Dance of the Deep"); the title is the words alone
+  // (Torch of Building's own codes write "Tide Whisper|Selena").
+  const title = purchase ? String(purchase[0]).split(/\s*\|\s*/)[0].replace(new RegExp(`\\s*${hero.name}$`), "").replace(/[\s:;,.\-–—]+$/u, "").trim() : "";
   build.hero = `${title}|${hero.name}`;
   const catalog = allHeroTraitsSs13[hero.id]?.traits || [];
   const base = catalog.find((trait) => trait.level === 1);
@@ -759,7 +761,10 @@ function followerPart(state, planner, build, skipped) {
   const follower = followers.find((entry) => entry.id === saved.followerId);
   if (!follower) return;
   const rarity = followerRarities.find((entry) => entry.id === saved.rarity);
-  const name = `${follower.title || follower.displayName || follower.name} Follower`;
+  // A species letter is "<species> Follower" ("Witch Rat Follower"); a ULT letter is the named follower's own name with its title, no
+  // suffix (Torch of Building's own codes: "Selene Blade of the Silver Moon"), which is the planner's displayName.
+  const ult = saved.rarity === "ult" || (follower.rarities || []).every((id) => id === "ult");
+  const name = ult ? (follower.displayName || [follower.name, follower.title].filter(Boolean).join(" ")) : `${follower.displayName || follower.name} Follower`;
   const skill = (entry) => entry && entry.name ? { name: `${entry.name}${entry.tier ? ` ${entry.tier}` : ""}`, supports: (entry.affixes || []).filter(Boolean).map((affix) => tartarusAffixes.find((record) => record.id === affix.id)?.name).filter(Boolean) } : null;
   const skills = (saved.skills || []).map(skill);
   const ailments = [...new Set((planner?.follower?.lines || []).flatMap((line) => [...(line.markerTexts || []), line.text]).map((text) => String(text || "").match(/(?:^Inflicts|The Follower inflicts) (Ignite|Frostbite|Numbed|Trauma|Wilt|Freeze|Shock)\b/)?.[1]).filter(Boolean))].sort();

@@ -84,7 +84,9 @@ export function resolveTalentCandidate(captured, catalogue, ranks, selections, {
       if (rank > 0 && parsed.unsupported.length) warnings.push(`${name} (${node.coordinate}): unmodeled ${parsed.unsupported.join("; ")}`);
       const numeric=Object.fromEntries(Object.entries(parsed.effects).filter(([,value])=>typeof value==="number"));
       const flags=Object.fromEntries(Object.entries(parsed.effects).filter(([,value])=>typeof value!=="number"));
-      return { ...node, rank, inverseEffectMultiplier:multiplier, effectsPerRank:node.reflectedFrom?reflectedEffectsPerRank(source.description,rank,multiplier):scaleEffects(numeric,1), ...(Object.keys(flags).length?{effects:flags}:{}), ...(known?.replacedBy&&!node.reflectedFrom?{replacedBy:known.replacedBy}:{}), ...(prism&&!node.reflectedFrom&&node.coordinate.join(",")===selections.installedPrismNodes?.[name]?{replacedBy:"Prism"}:{}) };
+      // The capture's replacedBy (its Fire's Allure prism on Psychic (5,2)) belongs to the captured ranks only; a build with its own
+      // ranks is replaced only by its own prism (9 T Serpent Beam audit G2, 2026-12-19: it dropped Psychic (5,2)'s Blur Effect).
+      return { ...node, rank, inverseEffectMultiplier:multiplier, effectsPerRank:node.reflectedFrom?reflectedEffectsPerRank(source.description,rank,multiplier):scaleEffects(numeric,1), ...(Object.keys(flags).length?{effects:flags}:{}), ...(known?.replacedBy&&!node.reflectedFrom&&selections.useCapturedRanks!==false?{replacedBy:known.replacedBy}:{}), ...(prism&&!node.reflectedFrom&&node.coordinate.join(",")===selections.installedPrismNodes?.[name]?{replacedBy:"Prism"}:{}) };
     });
     const points = allocatedNodes.reduce((sum, node) => sum + node.rank, 0);
     // An Ethereal Prism grants its base as a core talent (replacing the panel's core unless the
@@ -164,13 +166,15 @@ export function resolveSlateCandidate(captured, equippedIds, state = {}) {
     return [slate.id, slots ? slots.map((affix) => (affix ? scaleJudgmentAffix(affix, slate.amplifiedPercent || 0, 0) : "")) : null];
   }));
   for (const item of slates) if (isCopySlate(item)) {
-    item.copiedAffixSources = active.includes(item) ? copiedSlateAffixes(item, placements, active, source => source.baseTalentAffixes, source => baseBrandSlots.get(source.id) ?? null) : [];
+    // A copy slate past its own Max Active count copies nothing (only the first N equipped copies take effect; 2026-12-20: its copies, a
+    // Nether King cell's Brand among them, reached the readers before).
+    item.copiedAffixSources = active.includes(item) && !overLimit.has(item.id) ? copiedSlateAffixes(item, placements, active, source => source.baseTalentAffixes, source => baseBrandSlots.get(source.id) ?? null) : [];
     item.copiedTalents = item.copiedAffixSources.map(source => source.affix);
     item.resolvedCopiedTotals = {};
     item.copyStatus = "resolved-from-current-layout";
   }
   const effective = active.filter((item) => !overLimit.has(item.id));
-  const authority = resolveNetherKingAuthority(effective, placements, multipliers);
+  const authority = resolveNetherKingAuthority(effective, placements, multipliers, active);
   for (const item of slates) item.authorityContext = authority.context;
   // "(Max Active Divinity: 1)" nodes: one copy counts across the equipped slates (copies and projections included); game text
   // (Effect Increase, Projection): "the stronger effect takes priority when exceeding the limit" (a tie keeps the first).
@@ -208,7 +212,7 @@ export function resolveSlateCandidate(captured, equippedIds, state = {}) {
  * onto the adjacent slates (`projectedTalents`), Banishment's adjacency counts and its special Bonus Effect (`authorityLines`).
  * `context` is what slateTalentLines reads for the "When … is active" lines; `summary` the planner's report.
  */
-function resolveNetherKingAuthority(effective, placements, multipliers) {
+function resolveNetherKingAuthority(effective, placements, multipliers, onBoard = effective) {
   const nether = effective.find(isNetherKingSlate) || null;
   const type = nether ? authorityOf(nether) : null;
   const active = Boolean(nether && isAuthorityActive(nether));
@@ -222,10 +226,16 @@ function resolveNetherKingAuthority(effective, placements, multipliers) {
   if (type === "Contamination" && active) {
     const diagonal = hasDiagonalProjection(ownLines);
     const targets = touchingSlateIds(nether, others, placements, { diagonal });
-    const covered = new Set(effective.flatMap((item) => slateCells(item, placements[item.id]).map((cell) => `${cell.column},${cell.row}`)));
+    // "Statue of The New God has an empty slot": a cell no placed slate covers. A slate past its Max Active count takes no effect but still
+    // sits on its (grown) cells, so it fills them too (2026-12-20; before, only the slates within their count were read as covering).
+    const covered = new Set(onBoard.flatMap((item) => slateCells(item, placements[item.id]).map((cell) => `${cell.column},${cell.row}`)));
     const statueHasEmptySlot = [...SLATE_BOARD_CELLS].some((cell) => !covered.has(cell));
     // The Brand talents as written (no Judgment can be active beside a Contamination: one Nether King's Divinity at a time).
-    const brands = (nether.affixGroups?.brand ? nether.affixGroups.brand : nether.brands || []).filter(Boolean);
+    // The Contamination lines that set the projection itself ("+X% Projection Effect for all …", "diagonally adjacent spaces") act on
+    // the Contamination slate only; they are not projected onto the targets (user report 2026-12-19; only one Projection Effect affix
+    // can exist at a time, hyperlink 15000105). No figure moves: the copies were consumed text with no reader.
+    const brands = (nether.affixGroups?.brand ? nether.affixGroups.brand : nether.brands || []).filter(Boolean)
+      .filter((affix) => !/When Contamination is active,.*(?:Projection Effect|diagonally adjacent spaces)/i.test(String(affix)));
     const projections = [];
     for (const item of others.filter((other) => targets.has(other.id))) {
       const percent = CONTAMINATION_PROJECTION_EFFECT_PERCENT + projectionBonusFor(item, ownLines, { statueHasEmptySlot });

@@ -250,7 +250,9 @@ const PATTERNS = {
   miraculousGain: MIRACULOUS_GAIN_LINE,
   // "Gains N stack(s) of all Blessings when casting an Elixir Skill" (Belt base affix; gear affix batch A): a Blessing gain source,
   // read by src/blessing-model.js (every Blessing while an Elixir Skill is on the board and cast).
-  elixirBlessings: /^Gains \d+ stack\(s\) of all Blessings when casting an Elixir Skill$/i,
+  // Dual Kismet: Unholy Grail's "When casting an Elixir Skill, gains 4 stacks of a random Blessing" (record 11275053; src/blessing-model.js reads it
+  // since the 30 T Serpent Beam audit's G3) is one too: it read "Elixir Skill effects are not modeled" here while the Blessing model held it.
+  elixirBlessings: /^(?:Gains \d+ stack\(s\) of all Blessings when casting an Elixir Skill|When casting an Elixir Skill, gains \d+ stacks?(?:\(s\))? of a random Blessing|Gains \d+ stacks?(?:\(s\))? of a random Blessing when casting an Elixir Skill)$/i,
   elixirOther: /Elixir Skill/i,
   // Nether King's Divinity: Banishment's Bonus Effect Provision (affixes 819689024, 4155397; read with the Elixir Skills below).
   elixirToMinions: /^Non-Restorative Elixir effects apply to Minions instead of yourself$/i,
@@ -1078,7 +1080,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     else { const gain = miraculousGainState(elixirs, [line]); entry(line, Boolean(gain), gain ? gain.text : `${elixirStateText}: no Elixir cast`, { provisional: true, status: gain ? "Partly modeled" : "Not on dummy" }); }
   }
   const elixirRead = [PATTERNS.elixirActive, PATTERNS.elixirProgress, PATTERNS.elixirEffect, PATTERNS.elixirAdditionalEffect, PATTERNS.elixirDuration, PATTERNS.tailoredRemedy, PATTERNS.restorationKept, PATTERNS.miraculousGain, PATTERNS.elixirBlessings, PATTERNS.elixirCastRecently, PATTERNS.elixirPerCastRecently];
-  for (const line of find(PATTERNS.elixirBlessings)) entry(line, hasElixir, hasElixir ? "an Elixir Skill on the skill board is cast during the fight: a gain source of every Blessing (src/blessing-model.js; provisional)" : "no Elixir Skill on the skill board", { provisional: true });
+  for (const line of find(PATTERNS.elixirBlessings)) entry(line, hasElixir, hasElixir ? `an Elixir Skill on the skill board is cast during the fight: a gain source of every Blessing${/random Blessing/i.test(line.clean) ? " (one of the three each cast, with equal odds)" : ""} (src/blessing-model.js; provisional)` : "no Elixir Skill on the skill board", { provisional: true });
   // Legendary audit batch 1 (2026-10-22): lines that hold while an Elixir Skill is active, or after one was cast recently (4 s, game
   // hyperlink 103), read from the Elixir model's casts and uptimes. "While active": the share of time some Elixir is up, 1 − Π(1 −
   // each Elixir's active share) (independent casts: provisional); "cast recently": min(1, casts per second × 4 s) (regular casts);

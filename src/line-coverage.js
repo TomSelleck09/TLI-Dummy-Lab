@@ -11,6 +11,7 @@ import { collectAilmentTypedSources, collectDamagingAilmentChance, collectAilmen
 import { collectReapingModifiers } from "./reaping-model.js";
 import { skillHitDotComponents } from "./skill-hit-profiles.js";
 import { parseReapingSource } from "./reaping-sources.js";
+import { reapCastLineStatus } from "./reap-triggered-casts.js";
 import { plannerContributions } from "./skill-coverage.js";
 import { isCharacterStatLine, parseCharacterStatClause } from "./character-stats.js";
 import { classifyDamageLine, routeDamageLine } from "./damage-line-classifier.js";
@@ -357,7 +358,8 @@ export function engineLineStatus(text, planner = context) {
   // An Affliction rate line ("+N Affliction inflicted per second", Magmaskull's "-6 Affliction Per Second for every +10% Affliction Effect") where
   // the first infliction puts the dummy at 100 (Magmaskull's "Changes the initially inflicted Affliction to 100", src/initial-affliction.js) and
   // nothing removes it: the rating is 100 from the first infliction on, whatever the rate (badge movement probe 2026-11-15).
-  if (/^[+-]?[\d.]+ Affliction (?:inflicted )?Per Second\b/i.test(normalizePercentageText(String(text || "")).trim()) && afflictionRatePinned(planner)) return "No DPS effect";
+  { const rateText = normalizePercentageText(String(text || "")).trim();
+    if (/^[+-]?[\d.]+ Affliction (?:inflicted )?Per Second\b/i.test(rateText) && afflictionRatePinned(planner, afflictionRateLineValue(rateText, planner))) return "No DPS effect"; }
   const enabler = regainEnablerStatus(text, planner);
   if (enabler) return enabler;
   const regainAmount = regainAmountStatus(text, planner);
@@ -686,7 +688,8 @@ function aimLineMoves(value, kind, planner) {
   const duration = sum(aim.durationSources), recovery = sum(aim.cooldownSources);
   const baseDuration = aim.durationSeconds / Math.max(1e-9, 1 + duration / 100), baseCooldown = aim.cooldownSeconds * (1 + recovery / 100);
   // An item trigger that ignores Aim's cooldown (checkCD false) recasts at its interval alone: a Cooldown Recovery line does not move it.
-  const uptime = (d, c) => Math.min(100, baseDuration * Math.max(0, 1 + d / 100) / (aim.trigger?.ignoresCooldown ? aim.trigger.everySeconds : Math.max(baseCooldown / Math.max(1e-9, 1 + c / 100), aim.trigger?.everySeconds || 0)) * 100);
+  const recastFor = (cooldown) => aim.trigger?.ignoresCooldown ? aim.trigger.everySeconds : aim.trigger?.grid ? aim.trigger.everySeconds * Math.max(1, Math.ceil(cooldown / aim.trigger.everySeconds - 1e-9)) : Math.max(cooldown, aim.trigger?.everySeconds || 0);
+  const uptime = (d, c) => Math.min(100, baseDuration * Math.max(0, 1 + d / 100) / recastFor(baseCooldown / Math.max(1e-9, 1 + c / 100)) * 100);
   const text = `${value >= 0 ? "+" : ""}${value}% ${kind === "duration" ? "Skill Effect Duration" : "Cooldown Recovery Speed"}`;
   const carried = (planner.modifierTexts || []).some((line) => normalizePercentageText(String(line.text ?? "")).trim() === text);
   const delta = carried ? -value : value;
@@ -710,12 +713,28 @@ export function dazeStatus(planner = context) {
   return planner.blurEffects.damageSources.some((line) => line.source === "Daze · Blur active") && (!engines || engines.ignite || engines.otherAilment) ? "In calc" : "Inactive";
 }
 
-/** The dummy's Affliction is 100 from the first infliction on and nothing removes it (src/initial-affliction.js), so no rate line changes it. */
-export function afflictionRatePinned(planner = context) {
-  return planner?.initialAffliction?.status === "In calc" && Number(planner.initialAffliction.value) >= 100 && Number(planner.afflictionRating?.rating) >= 100 && !planner.afflictionRating.limitingRemover;
+/**
+ * The dummy's Affliction is 100 from the first infliction on and nothing removes it (src/initial-affliction.js), so no rate line changes it, as long
+ * as the continuous sum stays at or above 0 without the line: since 2026-12-19 a negative sum drains the rating (research/affliction-negative-rate-
+ * 2026-12-19.md). `delta` (optional): the line's own Affliction per second; a positive one is pinned only when your passive sum without it stays at
+ * or above 0 (the raw passive sum: Fire Explosion's buff and the follower's Catalyst only add, so this can read a drain that they would cover).
+ */
+export function afflictionRatePinned(planner = context, delta) {
+  if (!(planner?.initialAffliction?.status === "In calc" && Number(planner.initialAffliction.value) >= 100 && Number(planner.afflictionRating?.rating) >= 100 && !planner.afflictionRating.limitingRemover)) return false;
+  if (!(Number(delta) > 0)) return true;
+  const raw = Number(planner.theoretical?.townTooltip?.rawPassiveAfflictionPerSecond);
+  return !Number.isFinite(raw) || raw - Number(delta) >= 0;
+}
+/** A rate line's own Affliction per second: "+N Affliction (inflicted) Per Second" or "+X … for every +Y% Affliction Effect" at the build's increased Affliction Effect. */
+export function afflictionRateLineValue(text, planner = context) {
+  const match = String(text || "").match(/^([+-]?[\d.]+) Affliction (?:inflicted )?Per Second(?: for every \+?([\d.]+) ?% Affliction Effect)?/i);
+  if (!match) return undefined;
+  if (!match[2]) return Number(match[1]);
+  const effect = (planner?.theoretical?.ledger || []).filter((line) => line.category === "Affliction effect").reduce((sum, line) => sum + (Number(line.value) || 0), 0);
+  return Number(match[1]) * effect / Number(match[2]);
 }
 /** Status of a parsed key's route (src/talent-text-effects.js) in this build, or null when the engine layer decides. */
-export function routeStatus(route, key, planner = context) {
+export function routeStatus(route, key, planner = context, value) {
   if (route === "defense") return "Counted in stats";
   if (route === "utility" || !route) return null;
   const engines = plannerEngines(planner);
@@ -730,7 +749,7 @@ export function routeStatus(route, key, planner = context) {
     // while the talent badge read Inactive).
     case "ignite": if (key === "fireDamageOverTimePercent" && engines.dotTypes.has("Fire")) return "In calc"; return on(key === "baseIgniteDamage" ? engines.igniteChance : /^igniteChance/.test(key) ? engines.baseIgnite && engines.igniteAppliers : engines.ignite);
     case "ailment": return on(engines.ignite || engines.otherAilment);
-    case "affliction": return /^afflictionPerSecond/.test(key) && afflictionRatePinned(planner) ? "No DPS effect" : on(engines.anyDot && (key === "afflictionPerSecond" || engines.affliction));
+    case "affliction": return /^afflictionPerSecond/.test(key) && afflictionRatePinned(planner, key === "afflictionPerSecond" ? value : undefined) ? "No DPS effect" : on(engines.anyDot && (key === "afflictionPerSecond" || engines.affliction));
     case "reaping": return on(engines.anyDot && engines.reaping);
     case "castSpeed": return on(engines.castRate, "Counted in stats");
     case "attackAndCastSpeed": return on(engines.castRate || engines.attackRate, "Counted in stats");
@@ -784,6 +803,8 @@ export function appliedByPlanner(text, planner = context) {
   const additional = /\badditional\b/i.test(text);
   // Aggregate rows ("Pacts: additional Damage") only stand for plain "+X% [additional] damage" lines.
   const plainDamage = /^\+[\d.]+% (?:additional )?damage$/i.test(text);
+  // A "while Blur is active" line the ledgers hold at Blur's held share (Stab In The Back's cycle, src/planner.js: value × heldShare).
+  const blurScaled = / while Blur is active$/i.test(text) && planner.blurEffects?.heldShare > 0 && planner.blurEffects.heldShare < 1 ? planner.blurEffects.heldShare : null;
   return lines.some((line) => {
     const value = Number.isFinite(number) ? number * (line.multiplier ?? 1) : NaN;
     const names = sourceNames(line.source, line.origin);
@@ -797,7 +818,7 @@ export function appliedByPlanner(text, planner = context) {
       if (entryCore && line.grantedCore !== entryCore) return false;
       // An entry that carries (or shares source and value with an entry carrying) a different
       // text is a different line from the same source.
-      if (!entry.text && !knownTexts.has(`${entry.source}|${round2(entry.value)}`) && round2(entry.value) === round2(value) && names.some((name) => namesSource(entry.source, name))) return true;
+      if (!entry.text && !knownTexts.has(`${entry.source}|${round2(entry.value)}`) && (round2(entry.value) === round2(value) || (blurScaled && round2(entry.value) === round2(value * blurScaled))) && names.some((name) => namesSource(entry.source, name))) return true;
       const entryAdditional = entry.bucket === "additional" || /additional/i.test(`${entry.category} ${entry.source}`);
       return plainDamage && Boolean(aggregate?.test(entry.source)) && entryAdditional === additional && /damage/i.test(`${entry.source} ${entry.category}`) && entry.value >= value - 1e-9;
     });
@@ -1614,6 +1635,13 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
   // condition state on the spot (talent batch chunk 4: statuses from the resolver for every origin).
   const lineEffect = lineEffectFor(planner, text) || resolveOnTheSpot(text, planner);
   if (lineEffect) {
+    // A combat source with no body of its own that the Blessing model reads as a gain or cap (the Elixir-cast Blessing gains: "Gains 1 stack(s) of
+    // all Blessings when casting an Elixir Skill", Unholy Grail's random Blessing): the Blessing model decides, In calc where the stacks it holds
+    // feed damage (src/blessing-model.js lineStatus), not the resolver's "an Elixir is cast" (Serpent Beam badge check 2026-12-19).
+    if (lineEffect.condition === "combatState" && !lineEffect.bodies?.length && lineEffect.status !== "Inactive") {
+      const blessing = planner?.blessings?.lineStatus?.get?.(text);
+      if (blessing) return blessing;
+    }
     // A body with no damage effect (Movement Speed, Evasion, Resistance) changes no dummy damage whether or not its condition
     // holds (residual batch P3: such lines read Inactive when the condition was false).
     // (An enemy debuff's "… Damage taken" body is the dummy's, not a defence: an inactive one stays Inactive with its reason.)
@@ -1925,6 +1953,14 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
   if (/additional damage taken by Spirit Magi$|Sealed Mana Compensation for Spirit Magus Skills$/i.test(text)) return "No DPS effect";
   // Blur grants follow the build's Blur sources (src/blur-sources.js): In calc while that source holds Blur, Inactive
   // otherwise (a Reaping grant without a Reaping source). "On defeat" grants never fire: the training dummy never dies.
+  // Stab In The Back's Blur cycle (src/stab-blur-cycle.js): a grant the cycle reads as giving no Blur on the dummy (Energy Shield never starts to
+  // charge: the dummy never hits you; a per-metre roll while standing still) moves nothing there.
+  const blurCycle = planner?.lineEffects?.state?.consumption?.blur?.cycle;
+  if (blurCycle && /\bBlur\b/.test(text)) {
+    const own = (planner?.blurSources || []).filter((source) => source.available && normalizePercentageText(String(source.text ?? "")).trim() === text);
+    const none = (blurCycle.none || []).filter((item) => own.some((source) => String(item).startsWith(`${source.source}:`)));
+    if (own.length && none.length === own.length) return none.some((item) => /never hits you/.test(item)) ? "Not on dummy" : "Inactive";
+  }
   if (/chance to (?:gain|regain) Blur/i.test(text)) {
     if (/\bdefeat/i.test(text)) return "Not on dummy";
     const own = (planner?.blurSources || []).filter((source) => normalizePercentageText(String(source.text ?? "")).trim() === text);
@@ -2016,7 +2052,7 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
   // that reads them (talent batch T7).
   const parsedKey = matchTalentTextClause(text, "talent") || matchTalentTextClause(text, "slate");
   if (parsedKey) {
-    const status = routeStatus(parsedKey.route, parsedKey.values[0][0], planner);
+    const status = routeStatus(parsedKey.route, parsedKey.values[0][0], planner, parsedKey.values[0][1]);
     if (status) return status;
   }
   const readerStatus = readerLineStatus(text, planner);
@@ -2227,6 +2263,10 @@ export function refineCoverage(status, text, planner = context, baseForClause = 
   // Minions. Counted in stats.
   if (status === "In calc" && /^\+?[\d.]+% Attack Speed$/i.test(String(text || "").trim()) && planner?.activation && !plainAttackSpeedReader(planner)) return "Counted in stats";
   if (settled.includes(status)) return status;
+  // A skill a line casts on your Reaps (src/reap-triggered-casts.js; the Contamination Brand's Scorching Pulse, record 96616504): the planner's entry
+  // decides (Provisional where its cast Reaps a DoT of yours, Inactive with no Reap or DoT of yours, Not modeled where the cast is not read).
+  const reapCast = reapCastLineStatus(text, planner);
+  if (reapCast) return reapCast;
   const armorSource = armorSourceLineStatus(text, planner);
   if (armorSource) return armorSource;
   const repentance = repentanceSourceStatus(text, planner);

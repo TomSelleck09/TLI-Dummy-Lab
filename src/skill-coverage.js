@@ -716,7 +716,14 @@ function aimClauseStatus(planner, supportName, clause) {
   }
   if (clause.family === "cooldown") {
     const line = (aim.cooldownSources || []).find((entry) => own(entry, supportName));
-    if (line) return result("In calc", `${signed(line.value)}% ${line.kind === "additional" ? "additional " : ""}Cooldown Recovery Speed: ${aim.uptimeLabel || "Aim uptime"}`);
+    // On Pungent Stimulant Salt's prepare grid (src/aim-model.js) the cooldown matters only when it moves Aim to another prepare.
+    if (line && aim.trigger?.grid) {
+      const increased = (aim.cooldownSources || []).filter((entry) => entry.kind !== "additional").reduce((sum, entry) => sum + entry.value, 0);
+      const without = line.kind === "additional" ? aim.cooldownSeconds * (1 + line.value / 100) : aim.cooldownSeconds * (1 + increased / 100) / Math.max(1e-9, 1 + (increased - line.value) / 100);
+      const slots = (cooldown) => Math.max(1, Math.ceil(cooldown / aim.trigger.everySeconds - 1e-9));
+      if (slots(without) === slots(aim.cooldownSeconds)) return result("No DPS effect", `Aim is cast on ${aim.trigger.text.split(":")[0]}'s prepares every ${round(aim.recastSeconds)} s with or without it (cooldown ${round(aim.cooldownSeconds)} s, ${round(without)} s without)`);
+    }
+    if (line) return result("In calc",`${signed(line.value)}% ${line.kind === "additional" ? "additional " : ""}Cooldown Recovery Speed: ${aim.uptimeLabel || "Aim uptime"}`);
   }
   if (clause.family === "empower" && /Max Charges/i.test(text) && (aim.chargeSources || []).some((entry) => String(entry?.source ?? entry).includes(supportName))) return result("In calc", `Aim has ${aim.charges} charges (${aim.chargesSource || "base 1 + supports"}); the per-Charge effect reads them`);
   if (clause.family === "empower" || /Effect/i.test(text)) {
@@ -794,6 +801,17 @@ function refineSupportClause(planner, setup, supportName, clause, base) {
     const minion = (planner?.minions || []).find((item) => item?.modeled && (item.setupKeys || []).includes(setup?.setupKey));
     if (minion) return minion.extraMinions?.count > 0 ? result("In calc", `${minion.count} × ${minion.name} out (+${minion.extraMinions.count} from ${minion.extraMinions.sources.join(", ") || supportName}), within the map cap of one per Magus skill + the "Max Spirit Magi In Map" lines (provisional)`) : result("Inactive", `the map cap (one per Magus skill + the "Max Spirit Magi In Map" lines) leaves ${minion.name} no free slot`);
   }
+  // A support's "inflicts N additional stack(s) of Ignite / Trauma" on a skill other than Scorching Beam (src/support-effects.js reads Not modeled):
+  // since 2026-12-19 each applier carries its own support's extra stacks (src/ailment-applications.js skillExtraAilmentStacks → the applier's
+  // extraStacks, read by the strongest-stacks chain and the loop's tables, src/ailment-model.js). In calc where this setup's applier carries them
+  // below the ailment's limit; No DPS effect where one application already fills the limit (Serpent Beam badge check 2026-12-19).
+  if (clause.family === "ailmentExtraStacks" && keep.status === "Not modeled" && planner?.ailments) {
+    const ailment = planner.ailments[String(clause.ailment || "").toLowerCase()];
+    const applier = (ailment?.appliers || []).find((entry) => entry.setupKey === setup?.setupKey && entry.extraStacks > 0);
+    const carried = (planner.mechanics?.enemyAilments?.types || []).some((type) => String(type.name).toLowerCase() === String(clause.ailment || "").toLowerCase());
+    if (applier && !carried) return result("Inactive", `the build has no base ${clause.ailment} damage, so the dummy never carries it (src/enemy-ailments.js: a damaging ailment needs a base)`);
+    if (applier) return (ailment.stackLimit ?? 1) > (ailment.stacksPerApplication ?? 1) ? result("In calc", `${round(applier.extraStacks)} extra ${clause.ailment} stack(s) on each of ${applier.name}'s successful applications: ${round((ailment.stacksPerApplication ?? 1) + applier.extraStacks)} a success under the limit of ${ailment.stackLimit} (src/ailment-applications.js extraStacks, src/ailment-model.js)`) : result("No DPS effect", `one application already fills the ${clause.ailment} limit of ${ailment.stackLimit ?? 1} (${ailment.stacksPerApplication ?? 1} stack(s) a success), so the extra stacks add nothing`);
+  }
   // A chance or extra stacks for a damaging ailment the dummy never carries (no base damage for it in the build, the support's own
   // clauses included): the chance inflicts nothing (batch 7, 2026-10-28: Improved Corrosion, Deep Wounds, Enhanced Ailment and
   // Additional Ignite read In calc on skills with no base and moved nothing). src/enemy-ailments.js: a damaging ailment needs a base.
@@ -806,11 +824,18 @@ function refineSupportClause(planner, setup, supportName, clause, base) {
     const wanted = DAMAGING_AILMENT_KEYS.includes(named) ? [named] : DAMAGING_AILMENT_KEYS;
     if (!wanted.some((key) => carried.has(key))) return result("Inactive", `the build has no base ${wanted.map((key) => key[0].toUpperCase() + key.slice(1)).join(" / ")} damage, so the dummy never carries it (src/enemy-ailments.js: a damaging ailment needs a base)`);
   }
-  // Pain Amplification's Max Affliction DoT bonus (src/skill-dot-model.js maxAfflictionLines): the skill DoT holds it only at a combat
-  // Affliction rating of 100; a build with no Affliction source never gets there (batch 7 badge fixes, 2026-10-28).
+  // Pain Amplification's Max Affliction DoT bonus (src/skill-dot-model.js maxAfflictionLines): the skill DoT holds it at the share of time the dummy
+  // is at Max Affliction (F2 of the SS20 Frost Terra audit, 2026-12-19); a build that never gets there (no Affliction source) reads Inactive.
   if (clause.family === "maxAfflictionDot" && ["In calc", "Provisional"].includes(keep.status)) {
     const dot = (planner?.skillDots || []).find((entry) => entry.setupKey === setup?.setupKey);
     if (dot && !(dot.maxAfflictionAdditional?.lines || []).length) return result("Inactive", `the dummy never reaches Max Affliction in this build (combat Affliction rating ${round(dot.steps?.afflictionRating ?? 0)}; it needs 100), so it never applies`);
+    const share = dot?.maxAfflictionAdditional?.share;
+    if (dot && share > 0 && share < 1) return result(keep.status, `${keep.reason}; at Max Affliction ${round(share * 100)}% of the time here (removals or clears), so the steady figure takes +${round(dot.maxAfflictionAdditional.lines[0]?.value ?? 0)}%`);
+    // On the ailments a hit skill inflicts (src/ailment-applications.js ownAilmentStateLines): Inactive when none of them carries it.
+    if (!dot && keep.status === "Provisional" && planner?.ailments) {
+      const carried = Object.values(planner.ailments).some((ailment) => (ailment?.appliers || []).some((applier) => applier.setupKey === setup?.setupKey && (applier.scaleSources || []).some((line) => line.source === clause.source)));
+      if (!carried) return result("Inactive", "the supported skill inflicts no Ignite, Trauma or Wilt that reaches Max Affliction on the dummy, so it never applies");
+    }
   }
   // Deepened Curse (src/support-effects.js curseTaken → src/planner.js): In calc while the planner carries its derived line.
   if (clause.family === "curseTaken") {
@@ -851,6 +876,9 @@ function refineSupportClause(planner, setup, supportName, clause, base) {
     if (/^[+-]?\d+(?:\.\d+)?% (?:additional )?Curse Effect/i.test(clause.text)) return base.status === "In calc" ? result("In calc", base.reason) : result("Not modeled", "curse effect from supports is not applied");
     return result("No DPS effect", ["trigger", "cooldown", "duration"].includes(clause.family) ? "duration/cooldown only; curse uptime is already continuous" : ["additional", "increased"].includes(clause.family) ? "applies only to the supported skill's own damage; the curse deals none" : "curse area / cast behaviour only: the dummy stands inside the area (best case)");
   }
+  // An Elixir's own Duration clause (Extended Duration, an Activation Medium's "+X% additional Duration"): src/elixir-model.js reads it into the
+  // Effect's duration and so its uptime (mas0ny1 Agony Dew, 2026-12-19: it read Not modeled while applied); In calc while dropping it alone (as one factor) would lower an uptime that feeds damage.
+  { const elixir = clause.family === "duration" && Number.isFinite(clause.value) && (setup?.tags || []).includes("Elixir") ? (planner?.lineEffects?.combat?.elixir?.setups || []).find((item) => item.name === skillName) : null; if (elixir && elixir.uptime > 0 && (elixir.effectLines || []).some((line) => line.derivedText && line.damage)) return elixir.castsPerSecond * elixir.durationSeconds / (1 + clause.value / 100) < 1 ? result("In calc", `${signed(clause.value)}% ${clause.additional ? "additional " : ""}Duration of ${skillName}'s Elixir Effect: ${elixir.durationSeconds} s × ${elixir.castsPerSecond} casts/s, uptime ${round(elixir.uptime * 100)}% (src/elixir-model.js; provisional)`) : result("No DPS effect", `${skillName}'s Elixir Effect is up all the time without it (${elixir.castsPerSecond} casts/s × ${elixir.durationSeconds} s)`); }
   const hit = (planner?.skillHits || []).find((item) => item.name === skillName && item.modeled);
   if (hit && /no Sentries are within/i.test(clause.text)) return result("No DPS effect", `the model keeps ${skillName}'s Sentry deployed for the whole window anyway (recast on expiry; best case), so the automatic re-deploy changes no figure`);
   if (hit && /Sentries that can be deployed/i.test(clause.text)) return result("Not modeled", `one Sentry is modeled (${skillName}'s max base Sentry quantity 1, recast on expiry); a second Sentry's hits are not added`, true);

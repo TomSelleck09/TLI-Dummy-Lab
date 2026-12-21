@@ -4,6 +4,7 @@ import { tartarusSkillTiming } from "./data/followers/tartarus-skill-timing.gene
 import { DISTANT_STANDING_METERS, explicitRadiusHolds } from "./dummy-target.js";
 import { TARTARUS_SKILL_TIERS, normalizeTartarusAffixes, tartarusAffixById, tartarusAffixLines } from "./follower-affixes.js";
 import { REAP_TICK_SECONDS } from "./reaping-model.js";
+import { TICKS_PER_SECOND, speedScaledTimerFrames } from "./tick-frames.js";
 import { ailmentDefinitions } from "./ailment-model.js";
 import { followerPathMode, followerRecipe, followerRecipeMatch, followerRecipeNumber } from "./recipe-follower-layers.js";
 import { refreshTimeline } from "./blessing-layers.js";
@@ -755,9 +756,10 @@ export function followerDotWindows(selection, cadence = followerCadence(selectio
 const followerCastReapSourceName = (selection, skill) => `${selection?.follower?.displayName ?? "Follower"}: ${skill.shortName} (follower)`;
 const reapingAgonySourceName = (selection, label) => `${selection?.follower?.displayName ?? "Follower"}: ${label} (follower)`;
 
-/** Reaping Agony's Reaps per second over the follower's DoT windows, one per `recoverySeconds` at most. */
+/** Reaping Agony's Reaps per second over the follower's DoT windows, one per `recoverySeconds` at most (in whole 1/30 s frames, the tick engine's
+ * rule, src/tick-frames.js; user decision 2026-12-19: its 1 s gate is 30 frames either way). */
 export function reapingAgonyRate(windows, recoverySeconds) {
-  const gate = Math.max(REAP_TICK_SECONDS, Number(recoverySeconds) || 0);
+  const gate = Number(recoverySeconds) > 0 && Number.isFinite(Number(recoverySeconds)) ? speedScaledTimerFrames(Number(recoverySeconds), 1) / TICKS_PER_SECOND : REAP_TICK_SECONDS;
   if (!windows?.length || !(gate > 0)) return { reapsPerSecond: 0, continuous: false, firstSeconds: Infinity };
   const raw = windows.reduce((sum, window) => sum + Math.ceil(window.seconds / gate - 1e-9) / window.periodSeconds, 0);
   return { reapsPerSecond: Math.min(1 / gate, raw), continuous: raw >= 1 / gate - 1e-12, firstSeconds: Math.min(...windows.map((window) => window.firstSeconds)) };

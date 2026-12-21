@@ -103,7 +103,10 @@ export function permafrostTerraProfile(baseProfile, trigger, carrier, terraCharg
   return Object.freeze({
     ...baseProfile, name: PERMAFROST_TERRA_NAME, recast: null, refreshPerSecond: trigger.castsPerSecond, extraAdditional: [],
     ...(terraChargeLine ? { terraCharge: terraChargeLine } : {}),
-    dot: { ...baseProfile.dot, areaSeconds: PERMAFROST_TERRA_AREA_SECONDS, areaSource: `Split ${PERMAFROST_TERRA_SPLIT} buffArea (stone ${PERMAFROST_TERRA_STONE}: the board Frost Terra's 6 s × 1.66)` },
+    // Its own buff area for the re-add after a removal (Split 619202, struct 984206 read 2026-12-19: 10 s × calculator 634254, a check every 0.1 s,
+    // persistent, not hit-once; buff 10200; src/area-dot-layers.js areaReaddSchedule).
+    dot: { ...baseProfile.dot, areaSeconds: PERMAFROST_TERRA_AREA_SECONDS, areaSource: `Split ${PERMAFROST_TERRA_SPLIT} buffArea (stone ${PERMAFROST_TERRA_STONE}: the board Frost Terra's 6 s × 1.66)`,
+      ...(baseProfile.dot?.buffArea ? { buffArea: Object.freeze({ ...baseProfile.dot.buffArea, split: PERMAFROST_TERRA_SPLIT, seconds: PERMAFROST_TERRA_AREA_SECONDS, source: `Split ${PERMAFROST_TERRA_SPLIT} buffArea (${PERMAFROST_TERRA_AREA_SECONDS} s × Skill Effect Duration, a check every 0.1 s, persistent, not hit-once; buff 10200)` }) } : {}) },
     triggeredBy: { support: PERMAFROST_SUPPORT, setupKey: carrier.setupKey, name: carrier.name },
     notes: [`${PERMAFROST_TERRA_NAME}: ${PERMAFROST_SUPPORT} on ${carrier.name} casts stone ${PERMAFROST_TERRA_STONE} (Split ${PERMAFROST_TERRA_SPLIT}: Frost Terra's DoT row 271, 2 s status, a ${PERMAFROST_TERRA_AREA_SECONDS} s area × Skill Effect Duration) at Lv. ${PERMAFROST_TERRA_LEVEL} + the build's skill level lines (user decision 2026-11-16) on the dummy; its own skill (no support of ${carrier.name} reaches it), Terra Charge +${PERMAFROST_TERRA_CHARGE_PERCENT}% per charge consumed (stone ${PERMAFROST_TERRA_STONE}'s value); the area holds the status while the dummy stands in it (provisional, open question permafrost-frost-terra).`],
     sources: { ...(baseProfile.sources || {}), gameData: `config_skill_damage group 271 (Lv. ${PERMAFROST_TERRA_LEVEL}, DoT row); stone ${PERMAFROST_TERRA_STONE}, record ${PERMAFROST_RECORD}`, timing: `SkillEditor Split ${PERMAFROST_TERRA_SPLIT}` }

@@ -5,6 +5,9 @@
 //
 // Contract: POST `${endpoint}/report`, JSON { form, title, fields: { <fieldId>: string }, buildCode?, installId,
 // plannerVersion?, website: "" }. Replies 200 { ok: true, url, number }, else { ok: false, error, message, retryAfter? }.
+// With images (2026-12-20) the same JSON goes as the "report" part of a multipart/form-data body, each image (already
+// shrunk, src/feedback-images.js) as an "image" part; a helper without image storage, or past its daily image cap, replies
+// images_unavailable / images_limited before posting anything (IMAGE_REFUSALS), and the dialog then sends the text alone.
 import { REPORT_ENDPOINT } from "./feedback-links.js";
 import { BUILD_CODE_FIELD, TITLE_FIELD, buildCodeIncluded, completeIssueTitle, defaultIssueTitle, feedbackForm } from "./feedback-dialog-model.js";
 import { t } from "./i18n.js";
@@ -13,6 +16,13 @@ import { t } from "./i18n.js";
 export const INSTALL_ID_KEY = "tli-builder:report-install-id:v1";
 /** How long a direct send may take before the dialog falls back to GitHub. */
 export const DIRECT_SEND_TIMEOUT_MS = 15000;
+/** How long a send with images may take (several megabytes on a slow connection). */
+export const DIRECT_SEND_IMAGES_TIMEOUT_MS = 60000;
+/**
+ * The helper's error codes that refuse only the images: the report can be sent again without them. bad_content_type is a
+ * helper from before images (it takes JSON only); every one of these is returned before anything is posted.
+ */
+export const IMAGE_REFUSALS = Object.freeze(["images_unavailable", "images_limited", "bad_content_type"]);
 /** The address parameter that points a local check at a stub helper. */
 export const ENDPOINT_PARAM = "report-endpoint";
 
@@ -80,12 +90,25 @@ export function directReportPayload(formKey, values = {}, options = {}) {
   return payload;
 }
 
+/** The request body: the JSON alone, or with images a FormData of the JSON ("report") and each image ("image"). */
+export function directRequestBody(payload, images = []) {
+  if (!images.length) return { headers: { "content-type": "application/json" }, body: JSON.stringify(payload) };
+  const form = new FormData();
+  form.append("report", JSON.stringify(payload));
+  images.forEach((blob, index) => {
+    const ext = blob.type === "image/png" ? "png" : blob.type === "image/jpeg" ? "jpg" : "webp";
+    form.append("image", blob, `image-${index + 1}.${ext}`);
+  });
+  // No content-type header: the browser writes the multipart boundary itself.
+  return { headers: {}, body: form };
+}
+
 /**
- * POSTs the payload. Resolves { ok: true, url, number } or { ok: false, kind, status?, error?, message?, retryAfter? },
+ * POSTs the payload (with options.images, as multipart/form-data). Resolves { ok: true, url, number } or { ok: false, kind, status?, error?, message?, retryAfter? },
  * kind "timeout" (no full reply within timeoutMs, body included), "network", "reply" (a non-ok or unreadable reply) or
  * "aborted" (the caller's signal). Never rejects.
  */
-export async function sendDirectReport(endpoint, payload, { fetchImpl = globalThis.fetch, timeoutMs = DIRECT_SEND_TIMEOUT_MS, signal, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+export async function sendDirectReport(endpoint, payload, { fetchImpl = globalThis.fetch, timeoutMs = DIRECT_SEND_TIMEOUT_MS, signal, setTimer = setTimeout, clearTimer = clearTimeout, images = [] } = {}) {
   if (typeof fetchImpl !== "function") return { ok: false, kind: "network" };
   const controller = new AbortController();
   let timedOut = false;
@@ -96,7 +119,8 @@ export async function sendDirectReport(endpoint, payload, { fetchImpl = globalTh
   const expired = new Promise((resolve) => controller.signal.addEventListener("abort", () => resolve(null), { once: true }));
   try {
     const read = (async () => {
-      const response = await fetchImpl(`${String(endpoint).replace(/\/+$/, "")}/report`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload), signal: controller.signal });
+      const request = directRequestBody(payload, images);
+      const response = await fetchImpl(`${String(endpoint).replace(/\/+$/, "")}/report`, { method: "POST", headers: request.headers, body: request.body, signal: controller.signal });
       let body = null;
       try { body = await response.json(); } catch { body = null; }
       return { response, body };
@@ -130,10 +154,10 @@ const shortText = (text, max = 160) => {
 };
 
 /** The inline message the dialog shows when a direct send failed (a failed sendDirectReport result). */
-export function directFailureMessage(result = {}) {
+export function directFailureMessage(result = {}, { timeoutMs = DIRECT_SEND_TIMEOUT_MS } = {}) {
   if (result.status === 429) return t("You've sent several reports today. Click Open on GitHub to send it there.");
   let reason;
-  if (result.kind === "timeout") reason = t("no reply in 15 s");
+  if (result.kind === "timeout") reason = timeoutMs === DIRECT_SEND_TIMEOUT_MS ? t("no reply in 15 s") : t("no reply in {seconds} s", { seconds: Math.round(timeoutMs / 1000) });
   else if (result.kind === "network") reason = t("no connection");
   else if (result.message) reason = shortText(result.message);
   else if (result.status) reason = `HTTP ${result.status}`;

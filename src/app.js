@@ -23,6 +23,7 @@ import { classifySkillCoverage, supportClauseCoverage, supportLineCoverage } fro
 import { curseSlotSummary } from "./curse-limit.js";
 import { configurationPanelMarkup, clampCombatValue } from "./configuration-panel.js";
 import { SKILL_USE_MIN_SECONDS, SKILL_USE_MAX_SECONDS } from "./press-schedule.js";
+import { sageScentSlotStatus } from "./sage-traits.js";
 import { coverageBadge, gearCopyReason, gearJoinedLineParts, gearLineCoverage, gearLineCoverageReason, talentEffectCoverage, talentLineCoverage, slateLineCoverage, slateLineCoverageReason, prismAffixCoverage, prismAffixCoverageReason, hazeClauseReason, heroTraitCoverage, heroTraitCoverageReason } from "./calculation-coverage.js";
 import { hazeCoreSectionHtml } from "./prism-core-hover.js";
 import { scorchingBeamBaseHits, strippedBeamHitCoefficient } from "./scorching-beam-base-hit.js";
@@ -67,10 +68,10 @@ import { boardSkillChoices, minionInherentSkills, removeActiveSlotMagi } from ".
 import { isModuleSkillName, moduleAffixById, moduleAffixOptions, normalizeModuleProtocols, MODULE_AFFIX_SLOT_COUNT } from "./module-protocols.js";
 import { supportSlotsForSetup, supportFitsSlot, transferSupportSlot, userInstalledSupports, itemGrantedSupports } from "./support-slot-transfer.js";
 import { gameRuleDecides, supportCanSupportSkill, exclusiveSupportFits } from "./support-compatibility.js";
-import { judgmentAffectedSlateIds, scaleJudgmentAffix, isActiveJudgment, judgmentAffixTargetPercent, JUDGMENT_LINK_EFFECT_PERCENT } from "./slate-judgment.js";
+import { scaleJudgmentAffix, judgmentAffixTargetPercent, JUDGMENT_LINK_EFFECT_PERCENT } from "./slate-judgment.js";
 import { netherKingUltimateAffixesSs13 } from "./data/nether-king-ultimate-affixes-ss13.js";
 import { legendarySlateSlotTypesSs14 } from "./data/slates/legendary-slate-slot-types-ss14.js";
-import { BANISHMENT_EFFECTS, AUTHORITY_TEXTS, authorityMarkedSlates } from "./nether-king-authority.js";
+import { BANISHMENT_EFFECTS, AUTHORITY_TEXTS, authorityMarkedSlates, judgmentDisplayState } from "./nether-king-authority.js";
 import { netherKingLineNote } from "./nether-king-migration.js";
 import { pedigreeCoreAffixesSs13 } from "./data/pedigree-core-affixes-ss13.js";
 import { PEDIGREE_OF_GODS, pedigreeSlotTypes, normalizePedigreeAffixes } from "./pedigree-slots.js";
@@ -2382,6 +2383,7 @@ const sageScentList = (kind) => sageScentIngredientsSs13[kind==="specialFunction
 
 function renderSageScentBottle(){
   const scent=plannerState.hero.sageScent||{}, elixir=sageElixirsSs13.find((entry)=>entry.name===scent.elixir), special=sageTinctureBlendSelected();
+  // The calculation status shows only in each slot's hover tooltip (sageScentTooltipContent; user request 2026-12-19), not on the slots.
   const slot=(kind,label,extra="")=>{ const value=scent[kind], ingredient=sageScentList(kind).find((entry)=>entry.name===value); // An empty slot is a plain solid ring (user 2026-10-30: no dashes, no "+"), named "Add <ingredient>" for screen readers.
   return `<button type="button" class="sage-ingredient-slot ${extra} ${value?"filled":""}" data-open-sage-scent="${kind}" ${ingredient?`data-sage-scent-tooltip="${kind}"`:`aria-label="Add ${label}"`}><span>${label}</span><b${ingredient?"":" aria-hidden=\"true\""}>${ingredient?`<img src="${ingredient.icon}" alt="">`:""}</b>${ingredient?`<small>${gameName("ingredient",ingredient.name)}</small>`:""}</button>`; };
   const specialElixir=special?sageSpecialElixir():null;
@@ -3193,7 +3195,7 @@ function renderEquipment() {
   $("#equipment-grid").innerHTML = equipmentSlots.map(([slot,label]) => { if(slot==="secondaryHand"&&blocked)return blockedOffHandTile(label,blocked); const item=items.find((entry)=>entry.slot===slot); const empty=!item||disabledEquipmentSlots.has(slot); return `<button type="button" class="equipment-item ${slot===selectedEquipmentSlot?"selected":""}${!empty&&curseItemOffReason(item)?" curse-limit-item":""} ${empty?"disabled":`rarity-${itemCardRarity(itemDisplayRarity(item),item)}${sixAffixClass(item)}${pricelessClass(item)}${itemLevel100Class(item)}${/scepter/i.test(item.base||"")?" scepter-icon":""}${/\bwand\b/i.test(item.base||"")?" wand-icon":""}`}" data-equipment-slot="${slot}" title="${t(empty?"Select this slot, then choose an Inventory item":"Right-click to unequip")}">${!empty&&curseItemOffReason(item)?curseOffBadge(curseItemOffReason(item)):""}<span>${t(label)}</span><b>${empty?"+":`<img src="${gearIcon(item)}" alt="">`}</b><strong>${empty?t("Empty"):gameName("item",item.name)}</strong><small>${empty?t("Select slot"):`Lv.${item.level||100}`}</small></button>`; }).join("");
   const inventory=inventoryItems();
   const inventoryCount=document.querySelector("#inventory-count"); if(inventoryCount)inventoryCount.textContent=`(${inventory.length})`; /* not shown since 2026-10-29 */
-  $("#equipment-inventory").innerHTML=inventory.length ? `<div class="gear-inventory-grid">${inventory.map((item)=>{ const curse=isItemEquipped(item)?curseItemOffReason(item):""; /* the equipped copy's curse past the limit: the Gear tile's outline and badge (user request 2026-12-01) */ return `<article class="inventory-item rarity-${itemCardRarity(itemDisplayRarity(item),item)}${sixAffixClass(item)}${pricelessClass(item)}${itemLevel100Class(item)}${curse?" curse-limit-item":""}" data-equip-inventory="${escapeHtml(item.id)}"><button type="button" class="inventory-item-main" data-equip-inventory="${escapeHtml(item.id)}"><span class="inventory-item-icon"><img src="${gearIcon(item)}" alt="">${curse?curseOffBadge(curse):""}</span><strong>${gameName("item",item.name)}</strong><small>${escapeHtml(item.base||titleCase(item.slot))} · Lv.${item.level||100}</small></button>${isItemEquipped(item)?`<em class="equipment-status">${t("Equipped")}</em>`:""}<span class="inventory-item-tools"><button type="button" data-quick-edit-item="${escapeHtml(item.id)}" title="${t("Edit item")}">✎</button><button type="button" data-duplicate-item="${escapeHtml(item.id)}" title="${t("Duplicate item")}">◉</button></span></article>`; }).join("")}</div>`:`<div class="gear-empty"><strong>${t("No items crafted yet")}</strong><span>${t("Use a crafting button above to add an item.")}</span></div>`;
+  $("#equipment-inventory").innerHTML=inventory.length ? `<div class="gear-inventory-grid">${inventory.map((item)=>{ const curse=isItemEquipped(item)?curseItemOffReason(item):""; /* the equipped copy's curse past the limit: the Gear tile's outline and badge (user request 2026-12-01) */ return `<article class="inventory-item rarity-${itemCardRarity(itemDisplayRarity(item),item)}${sixAffixClass(item)}${pricelessClass(item)}${itemLevel100Class(item)}${curse?" curse-limit-item":""}" data-equip-inventory="${escapeHtml(item.id)}"><button type="button" class="inventory-item-main" data-equip-inventory="${escapeHtml(item.id)}"><span class="inventory-item-icon"><img src="${gearIcon(item)}" alt=""></span><strong>${gameName("item",item.name)}</strong><small>${escapeHtml(item.base||titleCase(item.slot))} · Lv.${item.level||100}</small></button>${isItemEquipped(item)?`<em class="equipment-status">${t("Equipped")}</em>`:""}${curse?curseOffBadge(curse):""}<span class="inventory-item-tools"><button type="button" data-quick-edit-item="${escapeHtml(item.id)}" title="${t("Edit item")}">✎</button><button type="button" data-duplicate-item="${escapeHtml(item.id)}" title="${t("Duplicate item")}">◉</button></span></article>`; }).join("")}</div>`:`<div class="gear-empty"><strong>${t("No items crafted yet")}</strong><span>${t("Use a crafting button above to add an item.")}</span></div>`;
   const item=items.find((entry)=>entry.slot===selectedEquipmentSlot);
   if(!item||disabledEquipmentSlots.has(selectedEquipmentSlot)){ $("#equipment-inspector").innerHTML=`<div class="comparison-empty"><strong>${equipmentSlots.find(([slot])=>slot===selectedEquipmentSlot)?.[1]||"Slot"} is empty</strong><span>${t("Select a compatible item in Inventory to equip it here.")}</span></div>`; renderEquipmentComparison(); return; }
   const edited=Boolean(plannerState.equipmentOverrides[item.slot]);
@@ -4613,7 +4615,9 @@ function centerSlateGridInPanel(){
 
 function renderSlates() {
   const slates = slatesForBoard();
-  const judgmentAffected = judgmentAffectedSlateIds(slates, slatePlacements, equippedSlateIds);
+  // An active Judgment's links and own-Brand penalty on the calc's rule (equipped, placed, three Brands, within Max Active 1).
+  const judgmentDisplay = judgmentDisplayState(slates, slatePlacements, [...equippedSlateIds]);
+  const judgmentAffected = judgmentDisplay.linked;
   // The same outline for the slates an active Banishment counts or a Contamination projects onto (2026-11-02).
   const authorityMarked = authorityMarkedSlates(slates, slatePlacements, [...equippedSlateIds]);
   $("#slate-count").textContent = equippedSlateIds.size;
@@ -4652,7 +4656,7 @@ function renderSlates() {
   const selectedBoosted=judgmentAffected.has(slate.id);
   // The link boost after Judgment's Effect Increase Multipliers, as the calc reads it (src/candidate-sources.js judgmentLinkPercent).
   const selectedLinkPercent=judgmentLinkPercentOf(slate.id);
-  const selectedJudgment={linked:selectedBoosted,linkPercent:selectedLinkPercent,ownAuthority:Boolean(isActiveJudgment(slate)&&equippedSlateIds.has(slate.id)&&slatePlacements[slate.id])};const selectedAffix=(effect)=>scaleJudgmentAffix(effect,slate.amplifiedPercent||0,judgmentAffixTargetPercent(slate,effect,selectedJudgment));
+  const selectedJudgment={linked:selectedBoosted,linkPercent:selectedLinkPercent,ownAuthority:judgmentDisplay.ownAuthority.has(slate.id)};const selectedAffix=(effect)=>scaleJudgmentAffix(effect,slate.amplifiedPercent||0,judgmentAffixTargetPercent(slate,effect,selectedJudgment));
   const inspectorBonus=$("#slate-inspector .slate-amplified");
   if(inspectorBonus)inspectorBonus.textContent=selectedBoosted?`Judgment · Affix effect +${selectedLinkPercent}%`:"Judgment bonus inactive at this position";
   else if(selectedBoosted)$("#slate-inspector .modifier-list").insertAdjacentHTML("beforebegin",`<div class="slate-amplified">Judgment · Affix effect +${selectedLinkPercent}%</div>`);
@@ -5287,10 +5291,11 @@ function slateTooltipContent(element){
   const art=slateArtTransform(slate,Number(pose.rotation)||0,pose.flipX,pose.flipY);
   const rotation=((art.rotation%360)+360)%360,flipX=art.flipX,flipY=art.flipY;
   const affixes=slateAffixes(slate);
-  const affected=judgmentAffectedSlateIds(slatesForBoard(),slatePlacements,equippedSlateIds).has(slate.id);
+  const judgmentDisplay=judgmentDisplayState(slatesForBoard(),slatePlacements,[...equippedSlateIds]);
+  const affected=judgmentDisplay.linked.has(slate.id);
   const authorityMark=authorityMarkedSlates(slatesForBoard(),slatePlacements,[...equippedSlateIds]).get(slate.id)||null;
   const linkPercent=judgmentLinkPercentOf(slate.id);
-  const judgmentContext={linked:affected,linkPercent,ownAuthority:Boolean(isActiveJudgment(slate)&&equippedSlateIds.has(slate.id)&&slatePlacements[slate.id])};const displayed=(affix)=>scaleJudgmentAffix(affix,slate.amplifiedPercent||0,judgmentAffixTargetPercent(slate,affix,judgmentContext));
+  const judgmentContext={linked:affected,linkPercent,ownAuthority:judgmentDisplay.ownAuthority.has(slate.id)};const displayed=(affix)=>scaleJudgmentAffix(affix,slate.amplifiedPercent||0,judgmentAffixTargetPercent(slate,affix,judgmentContext));
   const limited=new Set(Object.values(divinitySlateAffixesSs13).flat().filter((affix)=>affix.maxDivinityEffect===1).map((affix)=>`${affix.tree}: ${affix.name}: ${affix.effect}`));
   // Max Active copies the calculation left out on this placed slate (the last rows holding each lost key; a whole slate past its count: all).
   const maxOff=equippedSlateIds.has(slate.id)&&slatePlacements[slate.id]?slateMaxActiveOff(slate.id):null, maxOffNotes=maxOff?slateMaxActiveNotes(slate.id):[];
@@ -5392,7 +5397,7 @@ function sageScentTooltipContent(element){
   const elixirCatalog=isElixir?refdataSkillCatalogSs13.find((item)=>item.name===name)||null:null;
   const elixirLevel=isElixir?(currentPlanner()?.lineEffects?.combat?.elixir?.setups||[]).find((setup)=>kind==="elixir"?setup.bottle==="basic":setup.name===name)?.level:null;
   const lines=(elixirCatalog?skillDisplaySs13(elixirCatalog,elixirLevel).effects.join("\n"):entry.description||"").split("\n").map((line)=>line.trim()).filter(Boolean);
-  return {scentHtml:`<div class="sage-tooltip-head"><img src="${escapeHtml(entry.icon)}" alt=""><div><small>${escapeHtml(label)}</small><strong>${gameName("ingredient",entry.name)}</strong></div></div>${tags.length?`<div class="sage-tooltip-tags">${tags.map((tag)=>`<span>${gameName("tag",tag)}</span>`).join("")}</div>`:""}<div class="sage-tooltip-effects">${lines.map((line)=>`<p>${gameLineHtml("ingredient",line)}</p>`).join("")}${inactiveNote?`<p>${coverageBadge("Inactive",inactiveNote)} ${escapeHtml(inactiveNote)}</p>`:""}</div><small class="sage-tooltip-hint">${t("Click to change")}</small>`};
+  return {scentHtml:`<div class="sage-tooltip-head"><img src="${escapeHtml(entry.icon)}" alt=""><div><small>${escapeHtml(label)}</small><strong>${gameName("ingredient",entry.name)}</strong></div></div>${tags.length?`<div class="sage-tooltip-tags">${tags.map((tag)=>`<span>${gameName("tag",tag)}</span>`).join("")}</div>`:""}<div class="sage-tooltip-effects">${lines.map((line)=>`<p>${gameLineHtml("ingredient",line)}</p>`).join("")}${(()=>{ const read=sageScentSlotStatus(kind,entry.name,currentPlanner()?.lineEffects?.state?.sage); return read?`<p class="sage-tooltip-status">${coverageBadge(read.status,read.reason)} ${escapeHtml(read.reason||"")}</p>`:""; })()}</div><small class="sage-tooltip-hint">${t("Click to change")}</small>`};
 }
 function damageSourceTooltipContent(element) {
   const source = element.dataset.damageSource;
@@ -7559,9 +7564,12 @@ document.addEventListener("click", (event) => {
 // render); a press or focus anywhere else releases it.
 document.addEventListener("focusin", (event) => { if (skillUseFocus && !event.target.closest?.("[data-skill-use-mode],[data-skill-use-seconds]")) skillUseFocus = null; });
 document.addEventListener("pointerdown", (event) => { if (skillUseFocus && !event.target.closest?.("[data-skill-use-mode],[data-skill-use-seconds]")) skillUseFocus = null; });
-const writeSkillUse = (key, choice) => {
+// Hold (user decision 2026-12-20): { mode: "hold", previous } keeps the row's choice before Hold; at most one Hold, so choosing Hold on another
+// row puts the first back to its previous choice (Auto when it had none). The Main Skill's row (data-skill-use-main) offers Auto / Never only.
+const writeSkillUse = (key, choice, extra = {}) => {
   const next = { ...(plannerState.combat.skillUse || {}) };
   if (choice) next[key] = choice; else delete next[key];
+  for (const [other, value] of Object.entries(extra)) { if (value) next[other] = value; else delete next[other]; }
   if (Object.keys(next).length) plannerState.combat.skillUse = next; else delete plannerState.combat.skillUse;
   persistPlannerState(); renderConfiguration();
 };
@@ -7569,11 +7577,20 @@ document.addEventListener("click", (event) => {
   const button = event.target.closest("[data-skill-use-mode]");
   if (!button) return;
   const key = button.dataset.skillUseKey, mode = button.dataset.skillUseMode, saved = plannerState.combat.skillUse?.[key];
+  if (button.dataset.skillUseMain && mode !== "auto" && mode !== "never") return;
   skillUseFocus = `[data-skill-use-mode="${mode}"][data-skill-use-key="${CSS.escape(key)}"]`;
   if (mode === "auto") { if (saved) writeSkillUse(key, null); return; }
   if (mode === "never") { if (saved?.mode !== "never") writeSkillUse(key, { mode: "never" }); return; }
+  if (mode === "hold") {
+    if (saved?.mode === "hold") return;
+    const moved = {};
+    for (const [other, value] of Object.entries(plannerState.combat.skillUse || {})) if (other !== key && value?.mode === "hold") moved[other] = value.previous || null;
+    writeSkillUse(key, { mode: "hold", ...(saved && saved.mode !== "hold" ? { previous: saved } : {}) }, moved);
+    return;
+  }
   if (saved?.mode === "every") return;
-  const seconds = clampCombatValue("skillUseSeconds", button.closest("[data-skill-use-default]")?.dataset.skillUseDefault ?? 4, { min: SKILL_USE_MIN_SECONDS, max: SKILL_USE_MAX_SECONDS }) ?? 4;
+  const kept = saved?.mode === "hold" && saved.previous?.mode === "every" ? saved.previous.seconds : null;
+  const seconds = kept ?? clampCombatValue("skillUseSeconds", button.closest("[data-skill-use-default]")?.dataset.skillUseDefault ?? 4, { min: SKILL_USE_MIN_SECONDS, max: SKILL_USE_MAX_SECONDS }) ?? 4;
   skillUseFocus = `[data-skill-use-seconds="${CSS.escape(key)}"]`;
   writeSkillUse(key, { mode: "every", seconds });
 });

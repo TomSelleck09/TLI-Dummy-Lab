@@ -60,6 +60,11 @@ export function blurLossShare(removers = [], seconds) {
 // `loss`: the removers that end Blur while it is held ({ removers: [{ kind: "refresh", gateSeconds, attemptsPerSecond, how } | { kind:
 // "consume", removalsPerSecond, how }], unmeasured?, unread? }, src/planner.js): with Blur active they hold Stealth Stab's after-end damage at
 // its share of the time (blurLossShare), beside the Blur-active sources.
+/** Marks a Blur damage source whose value follows the Blur Rating (a non-enumerable `perRating`, kept off the planner result). */
+export function markPerRating(entry) {
+  return Object.defineProperty(entry, "perRating", { value: true, enumerable: false });
+}
+
 export function calculateBlurEffects({ equipment, talents = [], slates = [], active = false, recentlyEnded = false, hasSource = false, prismLines = [], loss = null } = {}) {
   const texts = [], ratingGainSources = [];
   const add = (text, source, multiplier = 1) => texts.push({ text: normalizePercentageText(text), source, multiplier });
@@ -90,7 +95,9 @@ export function calculateBlurEffects({ equipment, talents = [], slates = [], act
   for (const line of texts) {
     if (line.multiplier <= 0) continue;
     const dot = line.text.match(/^Blur gains an additional effect:\s*\+([\d.]+)% (additional )?Damage Over Time for (?:each|every 1) Blur Rating$/i);
-    if (dot && active) damageSources.push({ source: line.source + " · Blur", value: Number(dot[1]) * line.multiplier * rating * (1 + effectPercent / 100), additional: Boolean(dot[2]) });
+    // `perRating` (not enumerable: no result field): its value follows the Blur Rating (Stab In The Back's cycle reads it at the Rating's average,
+    // src/stab-blur-cycle.js).
+    if (dot && active) damageSources.push(markPerRating({ source: line.source + " · Blur", value: Number(dot[1]) * line.multiplier * rating * (1 + effectPercent / 100), additional: Boolean(dot[2]) }));
     if (/\bDaze\b|additional Ailment Damage while Blur is active/i.test(line.text)) daze = true;
     const body = line.text.replace(/^\[[^\]]+\]\s*/, "");
     const afterEndLine = body.match(/(?:^|\s)\+([\d.]+)% additional damage for ([\d.]+) ?s after Blur ends$/i);

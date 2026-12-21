@@ -1,7 +1,8 @@
 import { escapeHtml } from "./html.js";
 import { AUTO_FIELD_IDS, BUILD_CODE_FIELD, TITLE_FIELD, buildCodeIncluded, clearDraft, defaultIssueTitle, dialogHeading, draftKeyFor, draftValues, feedbackForm, feedbackSubmission, missingRequired, prefillValues, readDraft, saveDraft, sendToast } from "./feedback-dialog-model.js";
 import { compactBuildCode } from "./build-code-compact.js";
-import { directFailureMessage, directReportPayload, reportInstallId, resolveReportEndpoint, safeIssueUrl, sendDirectReport } from "./feedback-direct-send.js";
+import { DIRECT_SEND_IMAGES_TIMEOUT_MS, DIRECT_SEND_TIMEOUT_MS, IMAGE_REFUSALS, directFailureMessage, directReportPayload, reportInstallId, resolveReportEndpoint, safeIssueUrl, sendDirectReport } from "./feedback-direct-send.js";
+import { IMAGES_NOT_ATTACHED_NOTE, IMAGES_ON_GITHUB_NOTE, MAX_REPORT_IMAGES, PASTE_ON_GITHUB_NOTE, attachImagesMarkup, imageErrorMessage, imageFilesFrom, imageThumbsMarkup, imagesToAdd, shrinkImage } from "./feedback-images.js";
 import { t } from "./i18n.js";
 
 // The in-planner feedback dialog behind "Report calculation issue", "Report bug" and "Submit an answer" (src/app.js).
@@ -14,10 +15,17 @@ import { t } from "./i18n.js";
 // the primary button is "Send report": it POSTs the report (src/feedback-direct-send.js), shows "Report sent" with the issue
 // link; on any failure it shows why and its button becomes "Open on GitHub", which runs the GitHub flow above from that
 // click (a tab opened after an awaited reply would be blocked); "Open on GitHub instead" runs it at once. With no
-// endpoint the dialog is the GitHub flow alone, its markup unchanged; the only network access is that one POST.
+// endpoint the dialog is the GitHub flow alone (its markup as before, plus the Screenshots field's paste-on-GitHub line);
+// the only network access is that one POST.
+// Images (2026-12-20): with direct sending, the Screenshots field has an "Attach images" row (Add image, drag and drop onto
+// the dialog, Ctrl+V anywhere in it): up to 3 images, each shrunk in the browser (src/feedback-images.js) and sent with the
+// report as multipart. A helper that refuses the images (no image storage, daily image cap) gets the text alone and the sent
+// view says the images were not attached. Images never go through the GitHub link: without direct sending, and on the
+// GitHub fallback, one line says to paste them into the issue on GitHub. Images are never kept in the draft.
 
 const NOTE = "GitHub opens with everything filled in. Click Create to post it publicly (free GitHub account needed).";
 const fieldDomId = (id) => `feedback-field-${id}`;
+const SCREENSHOTS_FIELD = "screenshots";
 const TITLE_LABEL = "Title";
 
 /** The muted line above the buttons when the report is sent directly. */
@@ -27,9 +35,10 @@ export function directNote(codeIncluded) {
 
 /**
  * The dialog's inner markup for one form (pure; tests read it). state: { heading, values, buildCode, includeBuildCode,
- * direct (a report helper is set: "Send report" plus "Open on GitHub instead"), codeIncluded (the note's second sentence) }.
+ * direct (a report helper is set: "Send report" plus "Open on GitHub instead", and the Attach images row), codeIncluded
+ * (the note's second sentence), images ([{ url }]: thumbnails already attached) }.
  */
-export function feedbackDialogMarkup(formKey, { heading = "", values = {}, buildCode = "", includeBuildCode = false, direct = false, codeIncluded = false } = {}) {
+export function feedbackDialogMarkup(formKey, { heading = "", values = {}, buildCode = "", includeBuildCode = false, direct = false, codeIncluded = false, images = [] } = {}) {
   const form = feedbackForm(formKey);
   const editable = [];
   const auto = [];
@@ -50,6 +59,7 @@ export function feedbackDialogMarkup(formKey, { heading = "", values = {}, build
       continue;
     }
     const value = values[field.id] ?? "";
+    const label = field.dialogLabel || field.label;
     const help = field.description ? `<p class="feedback-help" id="${id}-help">${escapeHtml(field.description)}</p>` : "";
     const describedBy = [field.description ? `${id}-help` : "", field.required ? `${id}-error` : ""].filter(Boolean).join(" ");
     const attrs = `id="${id}" name="${field.id}" data-feedback-input="${field.id}"${field.required ? ` required aria-required="true"` : ""}${describedBy ? ` aria-describedby="${describedBy}"` : ""}${field.placeholder ? ` placeholder="${escapeHtml(field.placeholder)}"` : ""}`;
@@ -58,7 +68,8 @@ export function feedbackDialogMarkup(formKey, { heading = "", values = {}, build
     else if (field.type === "textarea") control = `<textarea ${attrs} rows="${Math.min(6, Math.max(3, String(value).split("\n").length))}">${escapeHtml(value)}</textarea>`;
     else control = `<input type="text" ${attrs} value="${escapeHtml(value)}">`;
     const error = field.required ? `<p class="feedback-error" id="${id}-error" hidden>This field is required.</p>` : "";
-    editable.push(`<div class="feedback-field" data-feedback-field="${field.id}"><label for="${id}">${escapeHtml(field.label)}${star}</label>${help}${control}${error}</div>`);
+    const attach = field.id !== SCREENSHOTS_FIELD ? "" : direct ? attachImagesMarkup(images) : `<p class="feedback-help feedback-paste-note">${escapeHtml(t(PASTE_ON_GITHUB_NOTE))}</p>`;
+    editable.push(`<div class="feedback-field" data-feedback-field="${field.id}"><label for="${id}">${escapeHtml(label)}${star}</label>${help}${control}${error}${attach}</div>`);
   }
   const autoBlock = auto.length ? `<div class="feedback-auto"><p>Included automatically</p><dl>${auto.map((field) => `<div><dt>${escapeHtml(field.label)}</dt><dd data-feedback-auto="${field.id}">${escapeHtml(values[field.id] || "—")}</dd></div>`).join("")}</dl></div>` : "";
   const head = `<header><h2 id="feedback-dialog-title">${escapeHtml(heading)}</h2><button type="button" class="feedback-close" data-feedback-close aria-label="Close">×</button></header><section class="feedback-body">${editable.join("")}${autoBlock}</section>`;
@@ -67,10 +78,11 @@ export function feedbackDialogMarkup(formKey, { heading = "", values = {}, build
 }
 
 /** The view after a direct send worked: the thanks, the issue link (when it is a github.com address) and Close (pure). */
-export function feedbackSentMarkup(heading, url) {
+export function feedbackSentMarkup(heading, url, { imagesDropped = false } = {}) {
   const link = safeIssueUrl(url);
   const view = link ? `<p><a class="feedback-sent-link" href="${escapeHtml(link)}" target="_blank" rel="noopener">${escapeHtml(t("View it on GitHub"))}</a></p>` : "";
-  return `<header><h2 id="feedback-dialog-title">${escapeHtml(heading)}</h2><button type="button" class="feedback-close" data-feedback-close aria-label="Close">×</button></header><section class="feedback-body feedback-sent" data-feedback-done><p>${escapeHtml(t("Report sent. Thank you!"))}</p>${view}</section><div class="feedback-actions"><button type="button" data-feedback-cancel>${escapeHtml(t("Close"))}</button></div>`;
+  const dropped = imagesDropped ? `<p class="feedback-images-dropped" data-feedback-images-dropped>${escapeHtml(t(IMAGES_NOT_ATTACHED_NOTE))}</p>` : "";
+  return `<header><h2 id="feedback-dialog-title">${escapeHtml(heading)}</h2><button type="button" class="feedback-close" data-feedback-close aria-label="Close">×</button></header><section class="feedback-body feedback-sent" data-feedback-done><p>${escapeHtml(t("Report sent. Thank you!"))}</p>${dropped}${view}</section><div class="feedback-actions"><button type="button" data-feedback-cancel>${escapeHtml(t("Close"))}</button></div>`;
 }
 
 const safeStorage = () => { try { return globalThis.localStorage || null; } catch { return null; } };
@@ -89,10 +101,11 @@ export function initialIncludeBuildCode(formKey, buildCode, draft) {
 /**
  * Wires the <dialog>. deps: { dialog, toast(message), openWindow(url), writeClipboard(text) → Promise, storage,
  * compactCode, reportEndpoint (the report helper's base URL; "" turns direct sending off; by default REPORT_ENDPOINT or a
- * localhost "?report-endpoint="), fetchImpl, timeoutMs, cryptoObject, search }.
+ * localhost "?report-endpoint="), fetchImpl, timeoutMs, cryptoObject, search, shrink (file → shrinkImage's result),
+ * createObjectUrl / revokeObjectUrl (thumbnail URLs) }.
  * Returns { open(formKey, context) } where context is what prefillValues takes plus { buildCode }.
  */
-export function createFeedbackDialog({ dialog, toast = () => {}, openWindow = (url) => window.open(url, "_blank", "noopener,noreferrer"), writeClipboard = (text) => navigator.clipboard.writeText(text), storage = safeStorage(), compactCode = compactBuildCode, reportEndpoint, fetchImpl = (...args) => globalThis.fetch(...args), timeoutMs, cryptoObject = globalThis.crypto, search = addressSearch() }) {
+export function createFeedbackDialog({ dialog, toast = () => {}, openWindow = (url) => window.open(url, "_blank", "noopener,noreferrer"), writeClipboard = (text) => navigator.clipboard.writeText(text), storage = safeStorage(), compactCode = compactBuildCode, reportEndpoint, fetchImpl = (...args) => globalThis.fetch(...args), timeoutMs, cryptoObject = globalThis.crypto, search = addressSearch(), shrink = (file) => shrinkImage(file), createObjectUrl = (blob) => URL.createObjectURL(blob), revokeObjectUrl = (url) => URL.revokeObjectURL(url) }) {
   let current = null;
   const endpoint = resolveReportEndpoint({ override: reportEndpoint, search });
 
@@ -110,8 +123,10 @@ export function createFeedbackDialog({ dialog, toast = () => {}, openWindow = (u
   }
   function refresh() {
     const missing = missingRequired(current.formKey, values(), options());
-    const blocked = missing.length > 0 || Boolean(current.sending);
+    const blocked = missing.length > 0 || Boolean(current.sending) || current.pendingImages > 0;
     dialog.querySelector("[data-feedback-send]").disabled = blocked;
+    const add = dialog.querySelector("[data-feedback-add-image]");
+    if (add) add.disabled = Boolean(current.sending) || current.images.length + current.pendingImages >= MAX_REPORT_IMAGES;
     const github = dialog.querySelector("[data-feedback-github]");
     if (github) github.disabled = blocked;
     const note = dialog.querySelector("[data-feedback-note]");
@@ -123,9 +138,56 @@ export function createFeedbackDialog({ dialog, toast = () => {}, openWindow = (u
     if (!current || current.done) return;
     saveDraft(storage, current.draftKey, { values: draftValues(current.formKey, values(), current.prefilled, current.context), includeBuildCode: current.formKey === "calculation" || !(current.codeChoice || current.legacyInclude) ? false : includeCode(), codeChoice: current.formKey !== "calculation" && current.codeChoice });
   }
+  // ---- Images: kept in memory only (never in the draft); each thumbnail's object URL is released when it goes. ----
+  function releaseImages(state) {
+    for (const image of state?.images || []) { try { revokeObjectUrl(image.url); } catch { /* already released */ } }
+    if (state) state.images = [];
+  }
+  function showImageError(text) {
+    const error = dialog.querySelector("[data-feedback-image-error]");
+    if (!error) return;
+    error.textContent = text;
+    error.hidden = !text;
+  }
+  function renderThumbs() {
+    const list = dialog.querySelector("[data-feedback-thumbs]");
+    if (list) list.innerHTML = imageThumbsMarkup(current.images);
+  }
+  async function addImages(fileList) {
+    const adding = current;
+    if (!adding || adding.done || adding.sending || !endpoint) return;
+    const { take, overflow } = imagesToAdd(fileList, adding.images.length, adding.pendingImages);
+    const errors = overflow ? [imageErrorMessage("limit")] : [];
+    showImageError(errors.join(" "));
+    if (!take.length) { refresh(); return; }
+    adding.pendingImages += take.length;
+    refresh();
+    for (const file of take) {
+      let result;
+      try { result = await shrink(file); } catch { result = { ok: false, reason: "unreadable" }; }
+      if (current !== adding || adding.done) return;
+      adding.pendingImages -= 1;
+      if (result?.ok) adding.images.push({ blob: result.blob, url: createObjectUrl(result.blob) });
+      else errors.push(imageErrorMessage(result?.reason, file?.name));
+      renderThumbs();
+      refresh();
+    }
+    showImageError(errors.join(" "));
+  }
+  function removeImage(index) {
+    const [image] = current.images.splice(index, 1);
+    if (!image) return;
+    try { revokeObjectUrl(image.url); } catch { /* already released */ }
+    renderThumbs();
+    showImageError("");
+    refresh();
+    dialog.querySelector("[data-feedback-add-image]")?.focus({ preventScroll: true });
+  }
+
   function close() {
     persist();
     current?.controller?.abort();
+    releaseImages(current);
     current = null;
     if (dialog.open) dialog.close();
   }
@@ -150,9 +212,11 @@ export function createFeedbackDialog({ dialog, toast = () => {}, openWindow = (u
     if (submission.copyText) { try { await writeClipboard(submission.copyText); } catch { copied = false; } }
     openWindow(submission.url);
     clearDraft(storage, sending.draftKey);
+    const hadImages = sending.images.length > 0;
+    releaseImages(sending);
     current = null;
     if (dialog.open) dialog.close();
-    toast(sendToast(submission.copyKind, copied));
+    toast(hadImages ? `${sendToast(submission.copyKind, copied)}. ${t(IMAGES_ON_GITHUB_NOTE)}` : sendToast(submission.copyKind, copied));
   }
   async function sendDirect(sending, formValues, sendOptions) {
     showStatus("");
@@ -162,14 +226,23 @@ export function createFeedbackDialog({ dialog, toast = () => {}, openWindow = (u
     const payload = directReportPayload(sending.formKey, formValues, { ...sendOptions, compactCode: compact, context: sending.context, installId: reportInstallId(storage, cryptoObject), plannerVersion: sending.context.version });
     const controller = new AbortController();
     sending.controller = controller;
-    const result = await sendDirectReport(endpoint, payload, { fetchImpl, signal: controller.signal, ...(timeoutMs ? { timeoutMs } : {}) });
+    const images = sending.images.map((image) => image.blob);
+    const wait = timeoutMs || (images.length ? DIRECT_SEND_IMAGES_TIMEOUT_MS : DIRECT_SEND_TIMEOUT_MS);
+    let result = await sendDirectReport(endpoint, payload, { fetchImpl, signal: controller.signal, timeoutMs: wait, images });
+    // The helper refused only the images (no image storage, or its daily image cap): nothing was posted, so send the text.
+    let imagesDropped = false;
+    if (images.length && !result.ok && IMAGE_REFUSALS.includes(result.error) && current === sending) {
+      imagesDropped = true;
+      result = await sendDirectReport(endpoint, payload, { fetchImpl, signal: controller.signal, ...(timeoutMs ? { timeoutMs } : {}) });
+    }
     sending.controller = null;
     if (current !== sending || result.kind === "aborted") return;
     if (result.ok) {
       clearDraft(storage, sending.draftKey);
       sending.done = true;
       sending.sending = false;
-      dialog.innerHTML = feedbackSentMarkup(sending.heading, result.url);
+      releaseImages(sending);
+      dialog.innerHTML = feedbackSentMarkup(sending.heading, result.url, { imagesDropped });
       (dialog.querySelector(".feedback-sent-link") || dialog.querySelector("[data-feedback-cancel]"))?.focus({ preventScroll: true });
       return;
     }
@@ -177,7 +250,9 @@ export function createFeedbackDialog({ dialog, toast = () => {}, openWindow = (u
     // "Open on GitHub", so the flow (tab and clipboard) runs from the player's own click. The draft is kept until then.
     sending.fallback = true;
     setBusy(false);
-    showStatus(directFailureMessage(result));
+    // The 15 s wording unless the send with images (60 s) was the one that timed out.
+    const message = directFailureMessage(result, { timeoutMs: images.length && !imagesDropped && !timeoutMs ? DIRECT_SEND_IMAGES_TIMEOUT_MS : DIRECT_SEND_TIMEOUT_MS });
+    showStatus(sending.images.length ? `${message} ${t(IMAGES_ON_GITHUB_NOTE)}` : message);
   }
   async function send(mode = "github") {
     if (!current || current.done || current.sending) return;
@@ -197,6 +272,10 @@ export function createFeedbackDialog({ dialog, toast = () => {}, openWindow = (u
     if (current.done) return;
     if (event.target.closest("[data-feedback-send]")) { send(endpoint && !current.fallback ? "direct" : "github"); return; }
     if (event.target.closest("[data-feedback-github]")) { send("github"); return; }
+    if (current.sending) return;
+    if (event.target.closest("[data-feedback-add-image]")) { dialog.querySelector("[data-feedback-image-input]")?.click?.(); return; }
+    const remove = event.target.closest("[data-feedback-remove-image]");
+    if (remove) { removeImage(Number(remove.dataset.feedbackRemoveImage)); return; }
     const copy = event.target.closest("[data-feedback-copy-code]");
     if (copy) {
       // The toast sits under the modal dialog, so the button itself says what happened (as "Copy questions" does).
@@ -233,6 +312,12 @@ export function createFeedbackDialog({ dialog, toast = () => {}, openWindow = (u
   });
   dialog.addEventListener("change", (event) => {
     if (!current || current.done) return;
+    if (event.target.matches?.("[data-feedback-image-input]")) {
+      const files = [...(event.target.files || [])];
+      try { event.target.value = ""; } catch { /* read-only in some browsers */ }
+      addImages(files);
+      return;
+    }
     if (event.target.matches?.("[data-feedback-include-code]")) current.codeChoice = true;
     const id = event.target.dataset?.feedbackInput;
     if (id) syncTitle(id);
@@ -257,6 +342,34 @@ export function createFeedbackDialog({ dialog, toast = () => {}, openWindow = (u
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
   });
+  // Ctrl+V of an image anywhere in the dialog attaches it; a text paste is left alone.
+  dialog.addEventListener("paste", (event) => {
+    if (!current || current.done || !endpoint) return;
+    const files = imageFilesFrom(event.clipboardData);
+    if (!files.length) return;
+    // A paste that also carries text (a spreadsheet or notes app) into a text field keeps its text and attaches nothing.
+    const text = [...(event.clipboardData?.types || [])].includes("text/plain");
+    if (text && event.target?.matches?.("input, textarea")) return;
+    event.preventDefault();
+    addImages(files);
+  });
+  // Dropping files anywhere on the dialog attaches them (dragover must be cancelled, or the browser opens the file).
+  const dragsFiles = (event) => [...(event.dataTransfer?.types || [])].includes("Files");
+  dialog.addEventListener("dragover", (event) => {
+    if (!current || current.done || !endpoint || !dragsFiles(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    dialog.classList?.add("feedback-dropping");
+  });
+  dialog.addEventListener("dragleave", (event) => {
+    if (event.target === dialog) dialog.classList?.remove("feedback-dropping");
+  });
+  dialog.addEventListener("drop", (event) => {
+    dialog.classList?.remove("feedback-dropping");
+    if (!current || current.done || !endpoint || !dragsFiles(event)) return;
+    event.preventDefault();
+    addImages(imageFilesFrom(event.dataTransfer));
+  });
   // Esc (the dialog's cancel event) closes and keeps the draft.
   dialog.addEventListener("cancel", (event) => { event.preventDefault(); close(); });
 
@@ -270,9 +383,10 @@ export function createFeedbackDialog({ dialog, toast = () => {}, openWindow = (u
     // The compact code (src/build-code-compact.js) is prepared now so Send opens the tab without waiting on it.
     const compact = buildCode ? Promise.resolve().then(() => compactCode(buildCode)).catch(() => "") : Promise.resolve("");
     current?.controller?.abort();
+    releaseImages(current);
     const heading = dialogHeading(formKey, context);
     const includeBuildCode = initialIncludeBuildCode(formKey, buildCode, draft);
-    current = { formKey, context, prefilled, draftKey, buildCode, compactCode: compact, heading, codeChoice: Boolean(draft?.codeChoice), legacyInclude: Boolean(draft?.includeBuildCode), titleEdited: Boolean(draft?.values?.[TITLE_FIELD]), shownErrors: new Set(), touched: new Set(), sendAttempted: false };
+    current = { formKey, context, prefilled, draftKey, buildCode, compactCode: compact, heading, codeChoice: Boolean(draft?.codeChoice), legacyInclude: Boolean(draft?.includeBuildCode), titleEdited: Boolean(draft?.values?.[TITLE_FIELD]), shownErrors: new Set(), touched: new Set(), sendAttempted: false, images: [], pendingImages: 0 };
     dialog.innerHTML = feedbackDialogMarkup(formKey, { heading, values: { ...prefilled, ...(draft?.values || {}) }, buildCode, includeBuildCode, direct: Boolean(endpoint), codeIncluded: buildCodeIncluded(formKey, { buildCode, includeBuildCode }) });
     // The read-only build code box shows the compact code once it is ready.
     const opened = current;

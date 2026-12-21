@@ -74,6 +74,82 @@ export function areaLayerSchedule({ checkIntervalSeconds, layerSeconds, areaSeco
 }
 
 /**
+ * What an area's layered record reads of an attacker value that moves with the frames since the last cast (Stab In The Back's Blur cycle,
+ * src/stab-blur-cycle.js `recordAt`), weighted by the layer-ticks the record settles. The layers are one record (buff 11760, subtype 3), so it
+ * reads one snapshot for every held layer, taken when the record is rebuilt (tick-ailment-snapshot, R1.7, proven: a layer added; a layer ending
+ * while another is held, a recast's cut included), the tick engine's rules (src/tick-engine.js addStacks, the Buff stage's expiry): a cast's
+ * creation layer reads `table[0]`, a later rebuild the table at its own offset from the area's start.
+ * @param {{ checkIntervalSeconds, layerSeconds, areaSeconds, step? }} area
+ * @param {number} usesPerSecond the recasts a second
+ * @param {number[]} table the value at each frame offset since the cast (the last entry past its end)
+ * @param {number} [removalTicks]
+ * @returns {number|null} the settled-tick-weighted value, null without recasts or a table
+ */
+export function areaLayerRecordShare(area, usesPerSecond, table, removalTicks = RECAST_REMOVAL_TICKS) {
+  if (!(usesPerSecond > 0) || !table?.length) return null;
+  const schedule = areaLayerSchedule(area);
+  const gap = FRAMES_PER_SECOND / usesPerSecond, cycles = 300;
+  const recast = (k) => Math.floor(k * gap + EPS);
+  const at = (offset) => table[Math.max(0, Math.min(table.length - 1, offset))];
+  // Every layer: its add frame and the last frame it settles (its own end, or the next recast's cut).
+  const layers = [];
+  for (let k = 0; k < cycles; k += 1) {
+    const start = recast(k), next = recast(k + 1), alive = Math.min(next - start, schedule.lifeFrames);
+    const cut = next - start <= schedule.lifeFrames ? next + removalTicks : Infinity;
+    for (const offset of areaLayerAdds(schedule.checks, alive, schedule.layerFrames)) layers.push({ start, add: start + offset, last: Math.min(start + offset + schedule.layerFrames, cut) });
+  }
+  const end = recast(cycles), from = recast(1) + 1;
+  let snap = 0, sum = 0, weight = 0, areaStart = 0, next = 0;
+  const live = [];
+  for (let frame = 0; frame <= end; frame += 1) {
+    // Skill stage: a recast's creation layer (and the area's start).
+    while (next < layers.length && layers[next].add === frame && layers[next].add === layers[next].start) { areaStart = frame; live.push(layers[next]); next += 1; snap = at(0); }
+    // Buff stage: a layer ending this frame while another is held rebuilds the record before the settlement; then the held layers settle.
+    const ending = live.filter((layer) => layer.last === frame), lasting = live.filter((layer) => layer.last > frame && layer.add < frame);
+    if (ending.length && lasting.length) snap = at(frame - areaStart);
+    const settling = live.filter((layer) => layer.add < frame && layer.last >= frame).length;
+    if (frame >= from) { sum += settling * snap; weight += settling; }
+    for (let index = live.length - 1; index >= 0; index -= 1) if (live[index].last <= frame) live.splice(index, 1);
+    // The checks at the end of the Buff stage: a layer the area adds again.
+    while (next < layers.length && layers[next].add === frame) { live.push(layers[next]); next += 1; snap = at(frame - areaStart); }
+  }
+  return weight > 0 ? sum / weight : null;
+}
+
+/**
+ * A persistent buff area's re-add after its layer was removed (user decision 2026-12-19, "yes apply F1"; research/frost-terra-area-readd-2026-12-19.md,
+ * SS14 client, proven but for small links): an area whose entry is persistent (bPersistentlyBuffLayer 1) and not hit-once (bHitOnce 0) prunes the
+ * layer ids it recorded on a target at each of its checks by membership in the target's buff list (0x141f01500 → 0x141ef4300 → 0x141d60920) and
+ * adds limit − alive layers then. A removal (Approaching Nightfall's node 345, 0x141c3fe50 → 0x141d6c0a0 → 0x141d27710) takes the layer's id off
+ * that list, so the area adds a fresh layer at its next check while it lives; the add is a new buff instance that builds a new DoT record (R4).
+ * The DoT profiles carrying such an area (`dot.buffArea`, src/skill-damage-profiles.js and src/skill-hit-profiles.js; Split bytes read 2026-12-19:
+ * Frost Terra 290371, Thornfield 411245, Nether Grasp 606837, Flame Jet 869450, Shadow Swamp 571080, Permafrost's 619202; not Black Hole 430451, whose
+ * 6 s layer outlives the fixed 4 s area the planner reads as its DoT) get
+ * this schedule; the closed form (src/approaching-nightfall.js) and the tick engine (src/tick-engine.js) re-add there.
+ * @param {{ checkIntervalSeconds: number, seconds: number, durationScaled?: boolean, split?: number, buff?: number, source?: string }} buffArea
+ * @param {number} [skillEffectDurationPercent] the area's life is seconds × (1 + Skill Effect Duration) where its calculator reads it (634254)
+ */
+export function areaReaddSchedule(buffArea, skillEffectDurationPercent = 0) {
+  if (!(buffArea?.checkIntervalSeconds > 0) || !(buffArea.seconds > 0)) return null;
+  const areaSeconds = buffArea.seconds * (buffArea.durationScaled === false ? 1 : Math.max(0, 1 + (Number(skillEffectDurationPercent) || 0) / 100));
+  const lifeFrames = Math.max(1, framesAtOrAfter(areaSeconds));
+  return { checkIntervalSeconds: buffArea.checkIntervalSeconds, areaSeconds, lifeFrames, checks: areaCheckOffsets(buffArea.checkIntervalSeconds, lifeFrames), ...(buffArea.split ? { split: buffArea.split } : {}), ...(buffArea.buff ? { buff: buffArea.buff } : {}), ...(buffArea.source ? { source: buffArea.source } : {}) };
+}
+
+/**
+ * The frame of the area's first check after `afterFrame` (a removal on frame f: f, its check already ran; a removal before that frame's check:
+ * f − 1), for an area created on `startFrame` (its last application by a cast); null when the area has no check left in its life.
+ * Frame order read here (inferred, open question nightfall-area-readd): the check runs after the DoT pass and its expiries and before the Reap
+ * flush, so a Reap of the flush waits for the next check (1 to 4 frames, 5 after the first gap) and a full-Affliction Reap fired before the DoT
+ * pass is answered on its own frame.
+ */
+export function nextAreaCheckFrame(schedule, startFrame, afterFrame) {
+  if (!schedule || !Number.isFinite(startFrame)) return null;
+  for (const offset of schedule.checks) if (startFrame + offset > afterFrame) return offset < schedule.lifeFrames ? startFrame + offset : null;
+  return null;
+}
+
+/**
  * Long-run layers held for recasts every 1 / usesPerSecond s, each replacing the previous area. The recasts land on whole frames, so the gaps
  * are the two whole numbers around 30 ÷ usesPerSecond in their long-run shares (floor(k × R) placing). Each layer settles up to layerFrames
  * ticks (a 2 s layer: 60); a replaced area's live layer stops after the recast frame + removalTicks (2026-12-07), a layer of an area that ends

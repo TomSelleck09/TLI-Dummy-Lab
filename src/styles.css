@@ -1215,9 +1215,8 @@ body.unified-planner #equipment-view #equipment-grid .equipment-item>.curse-off-
 /* The same OVER LIMIT badge on the Overview gear tile and the equipped copy in the Gear inventory (user request 2026-12-01). */
 body.unified-planner #overview-gear .equipment-item.curse-limit-item{position:relative}
 body.unified-planner #overview-gear .equipment-item>.curse-off-badge{position:absolute;z-index:4;top:auto;bottom:6px;left:50%;transform:translateX(-50%);pointer-events:auto}
-/* In the inventory the name fills the tile's foot, so the badge sits on the icon's lower edge. */
-#equipment-inventory .inventory-item.curse-limit-item .inventory-item-icon{position:relative}
-#equipment-inventory .inventory-item-icon>.curse-off-badge{position:absolute;z-index:4;bottom:0;left:50%;transform:translateX(-50%);pointer-events:auto}
+/* In the inventory the badge is a red pill under the EQUIPPED tag, in the tile's top-left corner (user report 2026-12-19: on the icon it looked odd). */
+#equipment-inventory .inventory-item>em.curse-off-badge{position:absolute;z-index:3;top:24px;right:auto;bottom:auto;left:5px;padding:3px 5px;border:1px solid #e33349;border-radius:3px;color:#fff;background:#e33349;font-size:.52rem;font-weight:800;letter-spacing:.04em;line-height:1;text-transform:none;pointer-events:auto}
 .overview-skill.curse-limit-item{border-radius:50%}
 .curse-limit-note{margin:0 0 6px;padding:5px 10px;color:#ff7d7d;font-size:.74rem;line-height:1.35}
 .planner-tooltip .trait-grant-note{margin:8px 0 0;padding:5px 8px;border-left:2px solid #75d8f6;color:#d8eaf0;background:#12232b;font-size:.68rem;line-height:1.4}
@@ -3651,6 +3650,19 @@ body.unified-planner #equipment-view .inventory-item .inventory-item-icon img[sr
 .reset-build-confirm .feedback-github-link:focus-visible{outline:2px solid #f9ca65;outline-offset:2px}
 .feedback-sent{align-content:start}
 .feedback-sent-link{color:#f0c77e}
+/* Attached images (src/feedback-images.js, 2026-12-20): Add image, the hint, 64 px thumbnails with a × each. */
+.feedback-attach{display:grid;gap:8px;margin-top:2px}
+.feedback-attach-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0}
+.reset-build-confirm .feedback-attach-add{min-height:32px;padding:5px 12px}
+.reset-build-confirm .feedback-attach-add:disabled{opacity:.45;cursor:default;filter:none}
+.feedback-attach-row .feedback-help{flex:1 1 220px;min-width:0}
+.feedback-thumbs{display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:0;list-style:none}
+.feedback-thumbs:empty{display:none}
+.feedback-thumb{position:relative;width:64px;height:64px;flex:none;border:1px solid #806341;border-radius:5px;background:#111922;overflow:hidden}
+.feedback-thumb img{display:block;width:100%;height:100%;object-fit:cover}
+.reset-build-confirm .feedback-thumb-remove{position:absolute;top:2px;right:2px;display:grid;place-items:center;width:20px;height:20px;min-height:0;padding:0;border:1px solid #a67736;border-radius:50%;color:#ffe0a0;background:#191d22e6;font-size:.82rem;line-height:1}
+.feedback-dialog.feedback-dropping{outline:2px dashed #f9ca65;outline-offset:-6px}
+.reset-build-confirm .feedback-images-dropped{color:#ffbd8b;font-size:.78rem}
 @media(max-width:480px){.feedback-dialog{padding:16px}.feedback-code-row{flex-direction:column;align-items:stretch}}
 
 /* Keep the slate workspace tied to the panel, regardless of parked slate count. */
@@ -6077,3 +6089,5 @@ body.unified-planner #pacts-view .talent-action-kismet:hover{
 #pactspirits.kismet-placing .pact-tree-node.kismet-placement-target{z-index:2;opacity:1;box-shadow:0 0 0 3px #ffa646,0 0 0 6px #ff9b3338,0 0 22px #ff9b3355;cursor:crosshair}
 #pactspirits.kismet-placing .pact-tree-node.kismet-placement-target:hover,#pactspirits.kismet-placing .pact-tree-node.kismet-placement-target:focus-visible{box-shadow:0 0 0 3px #ffc27a,0 0 0 8px #ff9b3360,0 0 27px #ff9b3380}
 #pactspirits.kismet-placing .pact-tree-node.kismet-placement-target.kismet-placement-blocked{opacity:.72;filter:grayscale(.7);box-shadow:0 0 0 2px #8a7458,0 0 8px #8a745844;cursor:not-allowed}
+/* Scent Bottle: the calculation status shows only in the slot's hover tooltip (user request 2026-12-19). */
+.sage-tooltip-status{display:flex;gap:6px;align-items:baseline}

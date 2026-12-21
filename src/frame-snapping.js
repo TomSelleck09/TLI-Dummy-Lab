@@ -15,6 +15,10 @@
 // Nothing here is confirmed in game. The Config toggle "Snap Reap recovery to 1/30 s frames" (2026-10-23) was removed in chunk 15
 // (2026-11-01): the tick engine (src/tick-recount.js, chunk 15) runs the Reaps on whole 1/30 s frames on the recount and the windows; the Reap toggle of 2026-10-23 is gone. The optional frameSnap
 // parameters of the Reap models stay for the internal condition frameSnapCooldowns (no control, off) and for research.
+// From 2026-12-19 (user decision, "Yes to the reap frames") to 2026-12-20 every Reap's recovery was whole frames in the sustained figure too.
+// Since 2026-12-20 (user decision, "lets do continuous", observed in game: research/reap-frames-ab-test-2026-12-20.md) a Reap's recovery is
+// continuous in the closed form and on the loop (the engine carries the remainder: src/tick-frames.js reapGateReady / reapGateRestart);
+// frameSnap on a Reap model rounds the recovery up again (research only).
 
 /** One server frame (the ~30 Hz tick; equals REAP_TICK_SECONDS in src/reaping-model.js). */
 export const SERVER_FRAME_SECONDS = 1 / 30;

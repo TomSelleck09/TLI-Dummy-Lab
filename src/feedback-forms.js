@@ -4,16 +4,19 @@
 //     tests/feedback-forms.test.js checks the committed YAML equals that output, so the dialog and GitHub cannot drift.
 // Field ids and labels are what scripts/collect-submissions.mjs (FIELD_LABELS) and the pre-filled URLs read: keep them.
 // Each field: id, type (input / textarea / dropdown), label, description, placeholder, options, required, and render
-// (GitHub's code-block rendering for a textarea).
+// (GitHub's code-block rendering for a textarea), and dialogLabel: the dialog's own label when it differs from GitHub's (the
+// Screenshots field: on GitHub images can be pasted into the field; in the dialog they are attached below it, 2026-12-20).
 // Dropdowns are dropdowns in the dialog only. On GitHub they are written as `input` fields (same id and label, the
 // allowed values listed in the description, githubDescription): a URL query parameter fills GitHub's text fields but not
 // its dropdowns (docs.github.com "Creating an issue" > "Creating an issue from a URL query": "custom text fields"; a
 // dropdown pre-filled that way showed "None" in a 2026-10-18 test), so the dialog's choice would otherwise be lost.
 
-const field = (id, type, label, { description = "", placeholder = "", options = [], required = false, render = "" } = {}) =>
-  Object.freeze({ id, type, label, description, placeholder, options: Object.freeze([...options]), required, render });
+const field = (id, type, label, { description = "", placeholder = "", options = [], required = false, render = "", dialogLabel = "" } = {}) =>
+  Object.freeze({ id, type, label, description, placeholder, options: Object.freeze([...options]), required, render, dialogLabel });
 
+// GitHub's label (the issue forms, the worker's issue body and scripts/collect-submissions.mjs key on it) and the dialog's.
 const SCREENSHOTS_LABEL = "Screenshot or video links (you can also paste images here)";
+const SCREENSHOTS_DIALOG_LABEL = "Screenshot or video links";
 
 export const FEEDBACK_FORMS = Object.freeze({
   calculation: Object.freeze({
@@ -34,7 +37,7 @@ export const FEEDBACK_FORMS = Object.freeze({
       field("test_setup", "textarea", "Test setup", { description: "Run duration, dummy level, conditions (standing still or moving, buffs, distance)." }),
       field("suspect", "textarea", "What you think is wrong"),
       field("build_code", "textarea", "Build code", { description: "Filled in automatically when it fits; otherwise it's on your clipboard: paste it here.", required: true, render: "text" }),
-      field("screenshots", "textarea", SCREENSHOTS_LABEL),
+      field("screenshots", "textarea", SCREENSHOTS_LABEL, { dialogLabel: SCREENSHOTS_DIALOG_LABEL }),
       field("app_version", "input", "Planner version", { description: "Filled in by the planner." }),
       field("platform", "input", "Platform", { description: "Filled in by the planner (web or desktop)." })
     ])
@@ -53,7 +56,7 @@ export const FEEDBACK_FORMS = Object.freeze({
       field("what_happened", "textarea", "What happened", { required: true }),
       field("expected", "textarea", "What you expected"),
       field("steps", "textarea", "Steps to reproduce"),
-      field("screenshots", "textarea", SCREENSHOTS_LABEL),
+      field("screenshots", "textarea", SCREENSHOTS_LABEL, { dialogLabel: SCREENSHOTS_DIALOG_LABEL }),
       field("build_code", "textarea", "Build code", { description: "Optional. Use Export in the planner and paste the code here.", render: "text" }),
       field("app_version", "input", "Planner version", { description: "Filled in by the planner." }),
       field("platform", "input", "Platform", { description: "Filled in by the planner (web or desktop)." })
@@ -75,7 +78,7 @@ export const FEEDBACK_FORMS = Object.freeze({
       field("answer", "textarea", "Your answer", { description: "What happens in game, in your own words.", required: true }),
       field("how_tested", "dropdown", "How did you find out?", { options: ["In-game dummy test", "In-game tooltip or panel", "Game data", "Patch notes or developer statement", "Other"], required: true }),
       field("test_details", "textarea", "Test details", { description: "Setup, numbers and durations (for example skill level, supports, dummy level, run length, average and last-5 s figures)." }),
-      field("screenshots", "textarea", SCREENSHOTS_LABEL),
+      field("screenshots", "textarea", SCREENSHOTS_LABEL, { dialogLabel: SCREENSHOTS_DIALOG_LABEL }),
       field("build_code", "textarea", "Planner build code used, if any", { render: "text" }),
       field("app_version", "input", "Planner version", { description: "Filled in by the planner." })
     ])

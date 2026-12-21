@@ -100,6 +100,11 @@ function parseBlessingModifierUncached(text) {
   // "Gains 1 stack(s) of all Blessings when casting an Elixir Skill" (Belt base affix; gear affix batch D): every Blessing.
   match = clean.match(/^Gains (\d+) stack\(s\) of all Blessings when casting an Elixir Skill$/i);
   if (match) return { kind: "gain", name: blessingNames[0], names: [...blessingNames], text: clean };
+  // Dual Kismet: Unholy Grail "When casting an Elixir Skill, gains 4 stacks of a random Blessing" (game record 11275053: trigger 1000069, every
+  // cast instance of an Elixir Skill, tag 6000420; node 301 adds P1 stacks of Tenacity 340, Agility 320 or Focus 380, one of them with equal odds:
+  // Probability bAverage): a gain of each Blessing at one third of the Elixir casts (30 T Serpent Beam audit G3, 2026-12-18; it read nothing).
+  match = clean.match(/^(?:When casting an Elixir Skill, gains (\d+) stacks?(?:\(s\))? of a random Blessing|Gains (\d+) stacks?(?:\(s\))? of a random Blessing when casting an Elixir Skill)$/i);
+  if (match) return { kind: "gain", name: blessingNames[0], names: [...blessingNames], share: 1 / blessingNames.length, text: clean };
   match = raw.match(new RegExp(`\\b(?:gain(?:s)?|grant(?:s)?) (?:max stacks of |\\d+ stacks?(?:\\(s\\))? of |a stack(?: of)? )?${NAME_LIST}`, "i"));
   if (match && !/Nearby enemies|Minions/i.test(raw)) {
     const names = namesIn(match[1]);
@@ -176,7 +181,7 @@ function gainCondition(line, context, ownUse = null) {
   if (ownUse) return [ownUse.available, ownUse.text];
   // Gear affix batches A / D (2026-10-22): Minion damage and Elixir casts as gain events.
   if (/when Minions deal damage/i.test(line)) return context.minionsDealDamage ? [true, "A modeled Minion hits the dummy far more often than a Blessing lasts (provisional)"] : [false, "No modeled Minion"];
-  if (/when casting an Elixir Skill/i.test(line)) return context.elixirCasts ? [true, "An Elixir Skill on the skill board is cast during the fight (src/elixir-model.js; provisional)"] : [false, "No Elixir Skill on the skill board"];
+  if (/when casting an Elixir Skill/i.test(line)) return context.elixirCasts ? [true, context.elixirCastsPerSecond > 0 ? `${Math.round(context.elixirCastsPerSecond * 10000) / 10000} Elixir casts per second (src/elixir-model.js), every cast instance (trigger 1000069)${/random Blessing/i.test(line) ? ": one of the three Blessings each cast, with equal odds (record 11275053, Probability bAverage)" : ""}; provisional` : "An Elixir Skill on the skill board is cast during the fight (src/elixir-model.js; provisional)"] : [false, "No Elixir Skill on the skill board"];
   if (/Barrier/i.test(line)) { const available = barrierSources.some(source => source.available); return [available, available ? barrierSources.map(source => source.source).join(", ") : "No verified Barrier source"]; }
   if (/Reap/i.test(line)) return hasReaping ? [true, "Active Reaping source"] : [false, "No active Reaping source"];
   // Gains after being hit ("After taking a hit, gains … every 0.25 s"): the training dummy never attacks, but by the user's
@@ -207,10 +212,10 @@ const statusKeys = (text) => {
   return [...new Set([clean, clean.replace(/^\[[^\]]+\]\s*/, ""), colon > 0 ? clean.slice(colon + 2) : clean])];
 };
 
-export function calculateBlessings({ ownUseOf = null, spellBurstConsumptionsPerSecond = null, dealsDot = false, mobilityUsed = false, tangleCasts = false, nightFeatherMax = false, minionsDealDamage = false, elixirCasts = false, pactState = {}, equipment, talents = [], slates = [], talentState = {}, barrierSources = [], hasReaping = false, block, canHit = false, canCrit = false, moving = false, enemyAilments = [], enemyBuffs = null, igniteOnTarget = false, spellHitActive = true, extraLines = [], hitRecently = true, stackUsers = new Set(), stackUserTexts = [], stackOverrides = {} , fillShare = 0, fillSource = null, capRules = null, consumptionCycle = null, durationSeconds = {} } = {}) {
+export function calculateBlessings({ ownUseOf = null, spellBurstConsumptionsPerSecond = null, elixirCastsPerSecond = null, dealsDot = false, mobilityUsed = false, tangleCasts = false, nightFeatherMax = false, minionsDealDamage = false, elixirCasts = false, pactState = {}, equipment, talents = [], slates = [], talentState = {}, barrierSources = [], hasReaping = false, block, canHit = false, canCrit = false, moving = false, enemyAilments = [], enemyBuffs = null, igniteOnTarget = false, spellHitActive = true, extraLines = [], hitRecently = true, stackUsers = new Set(), stackUserTexts = [], stackOverrides = {} , fillShare = 0, fillSource = null, capRules = null, consumptionCycle = null, durationSeconds = {} } = {}) {
   const result = Object.fromEntries(blessingNames.map(name => [name, { name, baseMax: 4, maxStacks: 4, stacks: 0, ownStacks: 0, ownSources: [], capSources: [], gainSources: [], effectSources: [], unsupported: [] }]));
   const replacements = [], eachMaxSources = [], perStackLines = [], capShares = [];
-  const context = { spellBurstConsumptionsPerSecond, dealsDot, barrierSources, hasReaping, block, canCrit, canHit, moving, enemyAilments, enemyBuffs, igniteOnTarget, hitRecently, mobilityUsed, tangleCasts, nightFeatherMax, minionsDealDamage, elixirCasts };
+  const context = { spellBurstConsumptionsPerSecond, elixirCastsPerSecond, dealsDot, barrierSources, hasReaping, block, canCrit, canHit, moving, enemyAilments, enemyBuffs, igniteOnTarget, hitRecently, mobilityUsed, tangleCasts, nightFeatherMax, minionsDealDamage, elixirCasts };
   const add = (text, source, multiplier = 1, phaseSeconds = undefined) => {
     if (multiplier <= 0) return;
     // Arminius Guillotine's catalog row joins its two lines ("… +8% additional damage Own 1 additional stacks of Tenacity Blessing").
@@ -249,7 +254,10 @@ export function calculateBlessings({ ownUseOf = null, spellBurstConsumptionsPerS
       if (chance && Number(chance[1]) === 0) available = false;
       // A gain on each Spell Burst activation carries its measured rate (the layers' periodic stream, src/blessing-layers.js periodicGainStream).
       // So does a gain only a use at a known interval makes (Holy Domain's recasts under Desperation).
-      const ratePerSecond = !available ? null : /when consuming Spell Burst/i.test(parsed.text) && spellBurstConsumptionsPerSecond > 0 ? spellBurstConsumptionsPerSecond : ownUse?.everySeconds > 0 ? 1 / ownUse.everySeconds : null;
+      // A gain on each Elixir cast (trigger 1000069 on the Elixir tag: "all Blessings" 7550597, Unholy Grail's random one 11275053) carries the
+      // Elixir model's cast rate (src/elixir-model.js, the planner's late pass), × the line's share for a random Blessing; held before it is known.
+      const elixirRate = /when casting an Elixir Skill/i.test(parsed.text) && elixirCastsPerSecond > 0 ? elixirCastsPerSecond * (parsed.share ?? 1) : null;
+      const ratePerSecond = !available ? null : /when consuming Spell Burst/i.test(parsed.text) && spellBurstConsumptionsPerSecond > 0 ? spellBurstConsumptionsPerSecond : elixirRate ? elixirRate : ownUse?.everySeconds > 0 ? 1 / ownUse.everySeconds : null;
       for (const name of parsed.names) result[name].gainSources.push({ source, text: clause, available, condition, movement: movementGainPattern.test(parsed.text), ...(Number.isFinite(phaseSeconds) ? { phaseSeconds } : {}), ...(ratePerSecond ? { ratePerSecond } : {}) });
     }
   };

@@ -1067,7 +1067,7 @@ export function compileTriggerBus(planner, { mode = undefined, blessingSeconds =
       const free = unheard.filter((source) => !BLUR_TARGET_TRIGGER.test(String(source.trigger || "")));
       if (free.length) return `a gain that needs no target keeps Blur pre-built (${[...new Set(free.map((source) => source.trigger))].join(", ")}; user decisions 2026-11-02 and 2026-11-04)`;
       if (unheard.length) return `its gain on ${[...new Set(unheard.map((source) => source.trigger))].join(", ")} is not on the bus, so Blur stays as the planner holds it`;
-      if ((blurEffects.heldShare ?? 1) < 1) return "Stab In The Back takes Blur on each Main Skill cast (src/consumption-procs.js), which the loop does not run";
+      if ((blurEffects.heldShare ?? 1) < 1 || blurEffects.stabCycle) return "Stab In The Back takes Blur on each Main Skill cast (src/consumption-procs.js, src/stab-blur-cycle.js), which the loop does not run";
       if (blurUnread.length) return `read by ${blurUnread.join("; ")}, which the loop does not read yet`;
       if (!blurListeners.some(listenerFires)) return "none of its gains can fire on this build's loop";
       return null;

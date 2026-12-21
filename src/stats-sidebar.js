@@ -108,7 +108,8 @@ function sidebarTotalsModel(planner, model, format) {
   try { summary = timeline ? summarizeRecount(timeline, { span: SIDEBAR_RECOUNT_SECONDS }) : null; } catch { summary = null; }
   // The four rows always show; without modeled damage each reads 0 (user request 2026-10-30), and a chosen but unmodeled
   // skill is named in the Damage heading's tooltip (`notModeled`).
-  const value = (figure) => (modeled ? figure : 0);
+  // A modeled build whose total is exactly 0 (its Main Skill set to Never with nothing triggering it) has no recount run: its rows read 0 too.
+  const value = (figure) => (modeled ? figure ?? (model.totalDps === 0 ? 0 : null) : 0);
   // The rows read like the in-game training dummy recount (user request 2026-12-01): Sustained, then over one 60 s run starting clean
   // the average ("Average DPS in a span of time"), the best 5 s ("Highest DPS in 5s") and the last 5 s ("Average DPS in 5s"). The first
   // 5 s / 20 s windows are no longer rows; they stay in `figures` (and on the planner, the Calculations page's damage paths).

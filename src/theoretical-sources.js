@@ -12,7 +12,7 @@ import { collectReapingSources, reapingRecoveryFixedShare } from "./reaping-sour
 import { averagedResistanceFactor, maxAfflictionUptime, windowMaxAfflictionFraction } from "./max-affliction-resistance.js";
 import { trueDamageSettleScale } from "./true-damage.js";
 import { mergeDamageToLifeLines } from "./damage-to-life.js";
-import { frameSnap as snapToFrames } from "./frame-snapping.js";
+import { fullAfflictionReapRead, reapRecoverySeconds } from "./tick-frames.js";
 
 const value = (ledger, stat, type) => ledger[`${stat}:${type}`] || 0;
 // The beam's held Ignite at one rank (user decision 2026-11-02; src/held-ailment-store.js): the expected held amount (lapses included) on
@@ -357,15 +357,16 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
   const calculation = calculateTheoreticalIgnite({ ...commonInput, afflictionRating: 0, targetResistancePercent: 0, penetrationPercents: [] });
   const totalAfflictionEffectPercent = afflictionEffectSources.reduce((sum, item) => sum + item.value, 0);
   const gearAfflictionFromEffect = value(gear, "afflictionPerSecondPerAfflictionEffectPercent", "ratio") * totalAfflictionEffectPercent;
-  // A negative line (Magmaskull's "-6 Affliction Per Second for every +10% Affliction Effect") can push the summed rate
-  // below zero on builds with high Affliction Effect. The build then inflicts no Affliction per second; the rate is never
-  // negative (provisional: whether the game lets it drain an existing rating is open).
+  // A negative line (Magmaskull's "-6 Affliction Per Second for every +10% Affliction Effect", record 7989645 into char field 2006467) can push
+  // the summed rate below zero on builds with high Affliction Effect. The client sums the field signed and drains the rating by it each frame,
+  // clamped at 0 (user-approved 2026-12-19; research/affliction-negative-rate-2026-12-19.md; open question affliction-negative-rate), so the
+  // passive rate stays signed; only the town tooltip's projection floors it.
   const rawPassiveAfflictionPerSecond = (talent.afflictionPerSecond || 0) + (slate.afflictionPerSecond || 0)
     + value(gear, "afflictionPerSecond", "flat") + (pact.totals.afflictionPerSecond || 0)
     + [...auraEntries.values()].reduce((sum, item) => sum + (item.effectiveEffects.afflictionPerSecond || 0), 0)
     + gearAfflictionFromEffect + coreAfflictionRateSources.reduce((sum, line) => sum + line.value, 0);
-  const passiveAfflictionPerSecond = Math.max(0, rawPassiveAfflictionPerSecond);
-  const projectedTooltipAffliction = projectTooltipAfflictionRating(passiveAfflictionPerSecond);
+  const passiveAfflictionPerSecond = rawPassiveAfflictionPerSecond;
+  const projectedTooltipAffliction = projectTooltipAfflictionRating(Math.max(0, passiveAfflictionPerSecond));
   const townTooltip = calculateTheoreticalIgnite({ ...commonInput, afflictionRating: projectedTooltipAffliction, targetResistancePercent: 0, penetrationPercents: [] });
   const active = (id) => conditions[id] !== false;
   const tideActive = heroId === "selena-sing-with-the-tide" && active("tideContact");
@@ -450,9 +451,9 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
   const maxAfflictionReductionSources = fireResistanceFixed ? [] : allMaxAfflictionReductionSources;
   const maxAfflictionReductionPercent = maxAfflictionReductionSources.reduce((sum, item) => sum + item.value, 0);
   const afflictionRemovers = reapingSources.filter((source) => source.trigger === "full Affliction" && source.afflictionRemovedPercent > 0)
-    // The Recovery Time, continuous (the tick engine, src/tick-recount.js, runs the Reaps on whole 1/30 s frames since chunk 15):
-    // Time and the Reap's max(recovery, refill) interval round up to whole 1/30 s frames.
-    .map((source) => ({ source: source.source, afflictionRemovedPercent: source.afflictionRemovedPercent, recoverySeconds: snapToFrames(source.baseRecoverySeconds / ((1 + reapingRecoverySpeedPercent / 100) * reapingAdditionalRecoverySpeedPercents.reduce((factor, value) => factor * (1 + value / 100), 1)), false) }));
+    // The Recovery Time, continuous (user decision 2026-12-20; src/tick-frames.js reapRecoverySeconds), the same recovery the Reap fires at
+    // (src/theoretical-damage.js calculateReaping), so the rating's saw-tooth and the Reap rate agree; the refill-bound wait is whole frames (src/tick-frames.js afflictionRefillFrames), the rating's own fill stays continuous.
+    .map((source) => ({ source: source.source, afflictionRemovedPercent: source.afflictionRemovedPercent, recoverySeconds: reapRecoverySeconds(source.baseRecoverySeconds, Math.max(0.0001, (1 + reapingRecoverySpeedPercent / 100) * reapingAdditionalRecoverySpeedPercents.reduce((factor, value) => factor * (1 + value / 100), 1))) }));
   // The reduction is a flat 5101 write, so Sun's Embrace's multiplier (combat.ignitedFireResistance, src/ignited-fire-resistance.js)
   // scales it with the rest of the flat sum: the applied change is the multiplied sum's change.
   const maxAffliction = maxAfflictionReductionPercent && active("affliction") ? {
@@ -553,7 +554,7 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
   const activeDotDps = strongestOneStack
     ? { min: strongestOneStack.reapBasisDps, max: strongestOneStack.reapBasisDps }
     : expectedActiveIgnite?.dpsRange || sustained.sustainedDps;
-  // A Reap that triggers on full Affliction settles the DoT while the target is at 100 rating.
+  // A Reap that triggers on full Affliction settles the DoT while the target is at 100 rating (but for a removing Reap's short share: shortSettleOf below).
   const fullAfflictionScale = active("affliction") && sustained.factors?.afflictionTaken > 0
     ? calculateTheoreticalIgnite(combatInput(100, aimAverage)).factors.afflictionTaken / sustained.factors.afflictionTaken : 1;
   // Affliction damage taken is 1 + rating × perPoint (the dummy recount rescales DoTs with it over time).
@@ -562,6 +563,10 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
   // reduction holds in full at that moment (steady-state DoT uses its time share).
   const fullAfflictionResistanceScale = maxAffliction && sustained.factors?.resistance > 0
     ? calculateTheoreticalIgnite(combatInput(100, aimAverage, 1)).factors.resistance / sustained.factors.resistance : 1;
+  // The resistance factor with no max-Affliction term ÷ the steady one, for a removing full-Affliction Reap that settles a DoT pass below 100 on the
+  // damage paths (src/reaping-model.js fullAfflictionSettle): only with such a remover.
+  const fullAfflictionNoneResistanceScale = maxAffliction && sustained.factors?.resistance > 0 && afflictionRemovers.length
+    ? calculateTheoreticalIgnite(combatInput(100, aimAverage, 0)).factors.resistance / sustained.factors.resistance : null;
   // A Reap is True Damage: the Ignite it settles drops its "damage applied to Life" lines (patch notes 2026-10-15;
   // src/true-damage.js). Ignite's own ticks keep them.
   const trueDamage = trueDamageSettleScale(additionalSources);
@@ -570,11 +575,29 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
   // Vile's per-ailment-type additional Reaping Duration (record 8931637; src/planner.js beamReapAilmentType, per-path badge check F4, 2026-11-30):
   // one factor per line on every Reap this path settles.
   const reapingAilmentType = extraSources.reapingAilmentType?.factor > 0 && extraSources.reapingAilmentType.factor !== 1 ? extraSources.reapingAilmentType : null;
+  // A full-Affliction Reap that removes the rating and fires on the first frame the rating reads 100 settles the DoT pass of the frame before: the
+  // refill's last step below 100 and no max-Affliction term (src/tick-frames.js fullAfflictionReapRead; research/reap-settle-short-gap-2026-12-20.md;
+  // open question tick-reap-settle). `shortShare` of its fires are that short; the rest wait a frame and settle at 100 with the term in full. The
+  // derived rating only: manual mode keeps its configured average and the settle at 100. `settledAfflictionScale` / `settledResistanceScale` stay
+  // the at-100 scales the continuous recount reads (src/dummy-recount-inputs.js); `shortSettle.settleScale` is the mix the Reap here deals.
+  const reapRecoveryFactor = Math.max(0.0001, (1 + reapingRecoverySpeedPercent / 100) * reapingAdditionalRecoverySpeedPercents.reduce((factor, value) => factor * (1 + value / 100), 1));
+  const shortSettleOf = (source) => {
+    if (source.trigger !== "full Affliction" || combat.conditionMode === "manual") return null;
+    const read = fullAfflictionReapRead(source.afflictionRemovedPercent, passiveAfflictionPerSecond, reapRecoverySeconds(source.baseRecoverySeconds, reapRecoveryFactor));
+    if (!(read.shortShare > 0)) return null;
+    // Affliction damage taken is linear in the rating (1 + rating × perPoint), so the short read is the at-100 scale × (1 + r × p) ÷ (1 + 100 × p):
+    // the same form the damage paths take (src/reaping-model.js fullAfflictionSettle), so both paths settle one Ignite alike.
+    const afflictionScale = fullAfflictionScale > 1 ? fullAfflictionScale * (1 + read.rating * afflictionPerPoint) / (1 + 100 * afflictionPerPoint) : fullAfflictionScale;
+    const resistanceScale = fullAfflictionNoneResistanceScale ?? 1;
+    return { ...read, afflictionScale, resistanceScale, settleScale: (1 - read.shortShare) * fullAfflictionScale * fullAfflictionResistanceScale + read.shortShare * afflictionScale * resistanceScale };
+  };
   const modeledReapingSources = reapingSources.map((source) => {
     const settledScale = source.trigger === "full Affliction" ? fullAfflictionScale : 1;
     const settledResistanceScale = source.trigger === "full Affliction" ? fullAfflictionResistanceScale : 1;
+    const shortSettle = shortSettleOf(source);
+    const settled = (dps) => shortSettle ? dps * shortSettle.settleScale * trueDamage.scale : dps * settledScale * settledResistanceScale * trueDamage.scale;
     const calculate = (damageOverTimeDps) => calculateReaping({ damageOverTimeDps, baseReapingDurationSeconds: source.baseDurationSeconds, baseRecoverySeconds: source.baseRecoverySeconds, reapingDurationPercent, ...(reapingAilmentType ? { additionalDurationFactor: reapingAilmentType.factor } : {}), reapingRecoverySpeedPercent, additionalRecoverySpeedPercents: reapingAdditionalRecoverySpeedPercents, afflictionPerSecond: passiveAfflictionPerSecond, trigger: source.trigger, afflictionRemovedPercent: source.afflictionRemovedPercent, successfulApplicationsPerSecond: reapIgnitesPerSecond });
-    return { ...source, successfulApplicationsPerSecond: ["inflicting Ignite", "inflicting an ailment"].includes(source.trigger) ? reapIgnitesPerSecond : null, settledAfflictionScale: settledScale, settledResistanceScale, trueDamageScale: trueDamage.scale, minimum: calculate(activeDotDps.min * settledScale * settledResistanceScale * trueDamage.scale), maximum: calculate(activeDotDps.max * settledScale * settledResistanceScale * trueDamage.scale) };
+    return { ...source, successfulApplicationsPerSecond: ["inflicting Ignite", "inflicting an ailment"].includes(source.trigger) ? reapIgnitesPerSecond : null, settledAfflictionScale: settledScale, settledResistanceScale, ...(shortSettle ? { shortSettle } : {}), trueDamageScale: trueDamage.scale, minimum: calculate(settled(activeDotDps.min)), maximum: calculate(settled(activeDotDps.max)) };
   });
   const primaryReapingSource = modeledReapingSources[0];
   const totalReaping = (bound) => ({ ...primaryReapingSource[bound], reapingDps: modeledReapingSources.reduce((sum, source) => sum + source[bound].reapingDps, 0) });
@@ -616,6 +639,6 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
   if (equipment.unrecognized.length) warnings.push(`${equipment.unrecognized.length} equipped modifier line(s) are not translated into the theoretical calculation.`);
   warnings.push("The standard Ignite path assumes equal-damage stacks. The separate target-Ignite estimate retains strongest rolls up to the stack limit and is experimental; multiple stacks from one application are assumed to share a roll.");
   warnings.push("Aura base effects use selected skill-level records; Aura Amplification and equipped Aura Effect are recalculated from selected sources.");
-  if (rawPassiveAfflictionPerSecond < 0) warnings.push(`Affliction per second sums to ${Math.round(rawPassiveAfflictionPerSecond * 100) / 100} (a negative line such as "Affliction Per Second for every +X% Affliction Effect"); the build inflicts no Affliction per second (provisional floor at 0).`);
-  return { recipeLists, calculation, townTooltip: { ...townTooltip, passiveAfflictionPerSecond, rawPassiveAfflictionPerSecond, projectedAfflictionRating: projectedTooltipAffliction }, combat: { sustained, peak, strongestOneStack, expectedActiveIgnite, reaping, fullAfflictionScale, fullAfflictionResistanceScale, afflictionPerPoint, maxAffliction, maxAfflictionAllResistance: { sources: allMaxAfflictionReductionSources, reductionPercent: allMaxAfflictionReductionSources.reduce((sum, item) => sum + item.value, 0), fireResistanceFixed }, afflictionRemovers, ledger: combatLedger }, ledger, inactiveSources, totals: { baseIgniteDamage: baseRange, increasedDamagePercent: increasedSources.reduce((sum, item) => sum + item.value, 0), additionalInflictedStacks: Math.max(0, flatAdditionalStacks), applicationChancePercent: commonInput.applicationChancePercent, shownApplicationChancePercent, notIgnitedApplicationChancePercent, igniteDurationSeconds: durationSeconds, supportedSkillAfflictionPerSecond: cataclysmEffect?.afflictionPerSecond || 0 }, warnings };
+  if (rawPassiveAfflictionPerSecond < 0) warnings.push(`Affliction per second sums to ${Math.round(rawPassiveAfflictionPerSecond * 100) / 100} (a negative line such as "Affliction Per Second for every +X% Affliction Effect"); the rating drains by it each frame toward 0 (open question affliction-negative-rate).`);
+  return { recipeLists, calculation, townTooltip: { ...townTooltip, passiveAfflictionPerSecond, rawPassiveAfflictionPerSecond, projectedAfflictionRating: projectedTooltipAffliction }, combat: { sustained, peak, strongestOneStack, expectedActiveIgnite, reaping, fullAfflictionScale, fullAfflictionResistanceScale, ...(fullAfflictionNoneResistanceScale !== null ? { fullAfflictionNoneResistanceScale } : {}), afflictionPerPoint, maxAffliction, maxAfflictionAllResistance: { sources: allMaxAfflictionReductionSources, reductionPercent: allMaxAfflictionReductionSources.reduce((sum, item) => sum + item.value, 0), fireResistanceFixed }, afflictionRemovers, ledger: combatLedger }, ledger, inactiveSources, totals: { baseIgniteDamage: baseRange, increasedDamagePercent: increasedSources.reduce((sum, item) => sum + item.value, 0), additionalInflictedStacks: Math.max(0, flatAdditionalStacks), applicationChancePercent: commonInput.applicationChancePercent, shownApplicationChancePercent, notIgnitedApplicationChancePercent, igniteDurationSeconds: durationSeconds, supportedSkillAfflictionPerSecond: cataclysmEffect?.afflictionPerSecond || 0 }, warnings };
 }

@@ -960,7 +960,7 @@ function resolveKey(condition, state) {
       if (value === undefined) return state.moving !== false ? on("moving (movement group; user rule: movement is constant, movement buffs fully stacked)") : off("standing still (movement group)");
       // Rhythm: "+3% for every 1m of movement made during the trigger interval, up to +X%": at its cap while moving
       // (user rule: movement buffs fully stacked; provisional for the per-interval distance).
-      if (condition.triggeredOnly) return state.moving !== false ? on(`moving (movement group): at its +${value}% cap on triggered uses (provisional)`, { appliedValue: value, provisional: true }) : off("standing still (movement group): no movement during the trigger interval", { appliedValue: 0 });
+      if (condition.triggeredOnly) return state.moving !== false ? on(`moving (movement group): at its +${value}% cap on triggered uses: the triggered cast's hits, its own DoT and the ailments it inflicts (node 624 on the cast instance; provisional, open question rhythm-per-metre-ailments)`, { appliedValue: value, provisional: true }) : off("standing still (movement group): no movement during the trigger interval", { appliedValue: 0 });
       const cap = condition.cap || 1;
       return state.moving !== false ? on(`moving (movement group): ${cap} stacks, fully stacked (user rule), multiplied`, { appliedValue: round(((1 + value / 100) ** cap - 1) * 100) }) : off("standing still (movement group)", { appliedValue: 0 });
     }
@@ -1221,7 +1221,7 @@ function resolveKey(condition, state) {
       // Stab In The Back (game record 112064: node 624 aFL 57191, bOnlyNextLoopAction / bOnceToSkill; user decision 2026-11-13, 8 T
       // Thornfield audit G7): the bonus belongs to that cast's own skill instance, so the Main Skill's own damage reads it (its hits and
       // its damage over time, src/planner.js stabInTheBackLines), not every skill: no build-wide derived line (`ownSkillOnly`).
-      if (key === "consumeBlurPerCast") return on(`${item.reason}; that Main Skill cast's own damage (its hits, and a Terra's damage over time for that area's life, so the Reaps settling it) deals the bonus, so ×${round(item.share)} of the value (share = min(1, Blur gain rate ÷ Main Skill casts): Q5, user-confirmed 2026-10-18; reaching the cast's DoT: user-supplied AI answer 2026-11-13, provisional, open question stab-in-the-back-terra-dot)${pending}`, { factor: item.share, timeShare: true, ownSkillOnly: true, provisional: true });
+      if (key === "consumeBlurPerCast") return on(`${item.reason}; that Main Skill cast's own damage (its hits, and a Terra's damage over time for that area's life, so the Reaps settling it) deals the bonus, so ×${round(item.share)} of the value (${item.cycle ? "the share of casts that find Blur in the frame-by-frame cycle, src/stab-blur-cycle.js" : "share = min(1, Blur gain rate ÷ Main Skill casts): Q5, user-confirmed 2026-10-18"}; reaching the cast's DoT: user-supplied AI answer 2026-11-13, provisional, open question stab-in-the-back-terra-dot)${pending}`, { factor: item.share, timeShare: true, ownSkillOnly: true, provisional: true });
       return on(`${item.reason}; the cast that consumes it deals the bonus, so ×${round(item.share)} of the value (share = min(1, gain rate ÷ cast rate): Q5, user-confirmed 2026-10-18)${pending}`, { factor: item.share, timeShare: true });
     }
     case "consumeAllAgility": {

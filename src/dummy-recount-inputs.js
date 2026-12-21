@@ -10,7 +10,7 @@
 // - Reaping: the Ignite ledger's sources (Ignite-only builds) or calculateMultiSourceReaping's
 //   20 s sources (damage-path builds), with their recovery, settled seconds and settle scales.
 import { retainedAilmentBaseSumForSuccesses } from "./theoretical-damage.js";
-import { expectedStrongestStacks } from "./ailment-model.js";
+import { expectedStrongestStacks, pooledAilmentStacksPerSuccess } from "./ailment-model.js";
 import { averagedResistanceFactor } from "./max-affliction-resistance.js";
 import { normalizeRecountOptions, RECOUNT_STEP_SECONDS } from "./dummy-recount.js";
 
@@ -134,9 +134,12 @@ function pooledNotActiveChancePercent(ailment, rate, explosionsPerUse = 0) {
 // A skill DoT's Max Affliction lines (Pain Amplification, src/skill-dot-model.js maxAfflictionAdditional) are in its steady
 // combat factor; before the dummy first reaches 100 Affliction the DoT runs at 1 / factor of it (same ratio form as the
 // max-Affliction resistance reduction above; frost-terra audit 2026-10-13). Nothing removes Affliction for a skill DoT here.
+// Held at the share of time at Max Affliction (`share`, `fullFactor`; F2 of the SS20 Frost Terra audit, 2026-12-19): ×1 ÷ factor below 100 and
+// × fullFactor ÷ factor at it, so the steady share gives the held factor back.
 function maxAfflictionAdditionalRatios(ailment, afflictionPerSecond) {
   const factor = ailment.maxAfflictionAdditional?.factor ?? 1;
-  const additional = factor > 1 ? { firstMaxSeconds: afflictionPerSecond > 0 ? 100 / afflictionPerSecond : Infinity, steadyFraction: 1, ratioAtNone: 1 / factor, ratioAtFull: 1 } : null;
+  const share = ailment.maxAfflictionAdditional?.share ?? 1, fullFactor = ailment.maxAfflictionAdditional?.fullFactor ?? factor;
+  const additional = factor > 1 ? { firstMaxSeconds: afflictionPerSecond > 0 ? 100 / afflictionPerSecond : Infinity, steadyFraction: share, ratioAtNone: 1 / factor, ratioAtFull: fullFactor / factor } : null;
   // "−X% All Resistance when the enemy has max Affliction" on this DoT (user decision 2026-10-21; src/ailment-shared.js): its ratios
   // to the steady time share, as the Ignite chain's (maxAfflictionRatios). With Pain Amplification as well the two multiply; the
   // reduction's uptime (first max, removers' steady share) is used.
@@ -172,6 +175,12 @@ function otherAilment({ ailment, retention, count: mainCount, critChancePercent,
     // A skill DoT its link keeps on the target (Mind Control: src/skill-damage-profiles.js `linked`): the tick engine adds it again the frame after a
     // removal (Approaching Nightfall). The recount does not read it.
     ...(ailment.profile?.linked ? { relink: true } : {}),
+    // A skill DoT a persistent buff area holds (src/area-dot-layers.js areaReaddSchedule): after a removal its area adds a fresh layer at its next
+    // check while it lives (the tick engine; an area-layer DoT through its area effect). The recount does not read it.
+    ...(ailment.areaReadd ? { areaReadd: { checks: ailment.areaReadd.checks, lifeFrames: ailment.areaReadd.lifeFrames } } : {}),
+    // Stab In The Back's Blur cycle (src/planner.js stabBlurRecordDot, src/stab-blur-cycle.js): a record the area adds after its cast reads Blur as it
+    // stands at that frame (the tick engine, src/tick-ailments.js). The recount does not read it.
+    ...(ailment.stabBlurRecords?.varies ? { blurRecords: { values: ailment.stabBlurRecords.values, base: ailment.stabBlurRecords.base } } : {}),
     chance: clampChance(chancePercent), notActiveChance: clampChance(pooledNotActiveChancePercent(ailment, rate, explosionsPerUse)),
     duration: ailment.durationSeconds,
     ...(uses ? { uses } : {}),
@@ -201,7 +210,9 @@ function otherAilment({ ailment, retention, count: mainCount, critChancePercent,
   // A limit above 1 (Trauma with Open Wounds, generic Ignite): the run keeps its strongest stacks, as the beam's Ignite chain does
   // (user-confirmed 2026-10-19: a weaker application refreshes them without overwriting them; src/ailment-model.js expectedStrongestStacks).
   const limit = Math.max(1, Number(ailment.stackLimit) || 1);
-  const stacks = Math.max(1, Number(ailment.stacksPerApplication) || 1);
+  // Stacks per success as the steady chain reads them (src/ailment-model.js pooledAilmentStacksPerSuccess): the ailment's own and each applier's
+  // expected extra stacks (a support's on its own skill), pooled by success rate. With no applier's extra stack it is stacksPerApplication.
+  const stacks = Math.max(1, pooledAilmentStacksPerSuccess(Number(ailment.stacksPerApplication) || 1, ailment.appliers));
   const multi = limit > 1;
   const doubleChancePercent = ailment.combat.doubleChancePercent || 0;
   const roll = { min, max, critChancePercent, critFactor, doubleChancePercent, chancePercent: 100 };
@@ -246,7 +257,9 @@ function multiReapDuration(source, reaping) {
  * @param {object|null} p.multiReaping damagePaths.twentySeconds.reaping (damage-path builds)
  * @param {object|null} p.channel mechanics.channel; ramps from the minimum (skill-built buffs start at 0, user rule 2026-12-17)
  * @param {number} p.castsPerSecond main-skill uses (application attempts) per second
- * @param {number} p.afflictionPerSecond the build's passive Affliction per second
+ * @param {number} p.afflictionPerSecond the build's Affliction per second, signed (research/affliction-negative-rate-2026-12-19.md: a net-negative
+ *   continuous sum drains the rating; the tick engine takes it as is, the continuous recount floors it at 0)
+ * @param {object[]} [p.afflictionLumps] node 627 adds (Cataclysm) placed apart from a continuous sum below 0: { source, amount, frames }
  * @param {object|null} [p.initialAffliction] Magmaskull's first infliction { value, source } (src/initial-affliction.js), or null
  * @param {object[]} [p.afflictionClears] the follower's Affliction clears (src/affliction-rating.js afflictionClearCycle), left out when empty
  * @param {number} p.critChancePercent beam critical strike chance (ailment crit mixture)
@@ -260,7 +273,7 @@ export function collectDummyRecountInputs({
   delivery = null, nativeCycle = null, ignite = null, igniteReaping = null, igniteFullAfflictionScale = 1, igniteAfflictionRating = 0, igniteAfflictionPerPoint,
   ailments = [], multiReaping = null, channel = null, castsPerSecond = 0, afflictionPerSecond = 0, critChancePercent = 0,
   options = {}, seconds = 60, timedDotLayers = [], skillHits = [], scheduledHits = [], firstUseSeconds = null, timedEffects = null,
-  initialAffliction = null, afflictionClears = [], afflictionLate = []
+  initialAffliction = null, afflictionClears = [], afflictionLate = [], afflictionLumps = []
 } = {}) {
   const rate = Number(castsPerSecond) || 0;
   if (!(rate > 0)) return null;
@@ -318,7 +331,9 @@ export function collectDummyRecountInputs({
       const full = source.trigger === "full Affliction";
       // A max-channeled-stacks Reap (skill built-in) fires while the DoT is active at its steady interval
       // (max of cooldown and uses-to-max ÷ rate), like a DoT-triggered source with that recovery.
-      const maxStacks = source.trigger === "max channeled stacks" || source.trigger === "skill use";
+      // A skill a line casts on your Reaps (src/reap-triggered-casts.js, trigger "Reaping"): the recount deals its Reap at the planner's rate as
+      // these; the tick engine fires it from your Reaps through its chance and gate (`reapCast`, src/tick-ailments.js trigger "reaps").
+      const maxStacks = source.trigger === "max channeled stacks" || source.trigger === "skill use" || source.trigger === "Reaping";
       reaping.push({
         key: `reap:${index}`, source: source.source, trigger: maxStacks ? "dealing damage over time" : source.trigger, triggerLabel: source.trigger,
         // The follower's Reap (src/follower-model.js followerReapSources) is its own unit's: the tick engine's trigger bus raises its events on the
@@ -334,7 +349,9 @@ export function collectDummyRecountInputs({
         // `trueDamage`: the Reap's settle scale (src/true-damage.js), 1 since the client keeps the "damage applied to Life" term on Reaps.
         settle: Object.fromEntries(source.perDot.map((dot) => [dot.key, { affliction: full ? settleAffliction[dot.key] ?? 1 : null, resistance: full && dot.key === "ignite" ? igniteFullResistance : null, trueDamage: dot.trueDamageScale ?? 1 }])),
         // The tick engine's read (src/tick-ailments.js): the base time and the speed, not the resolved seconds. The recount does not read it.
-        timing: { baseSeconds: source.baseRecoverySeconds, speedFactor: source.fixedRecovery ? 1 : Math.max(0.0001, (1 + multiReaping.recoveryPercent / 100) * multiReaping.additionalRecoveryFactor * (source.additionalRecoveryFactor || 1)), usesPerSecond: source.usesPerSecond ?? null, usesPerTrigger: source.usesPerTrigger ?? null, skipFirstUse: Boolean(source.cycleResist), ...(Number.isFinite(source.firstReapSeconds) ? { firstSeconds: source.firstReapSeconds } : {}) },
+        timing: { baseSeconds: source.reapCast ? source.reapCast.gateSeconds : source.baseRecoverySeconds, speedFactor: source.fixedRecovery ? 1 : Math.max(0.0001, (1 + multiReaping.recoveryPercent / 100) * multiReaping.additionalRecoveryFactor * (source.additionalRecoveryFactor || 1)), usesPerSecond: source.usesPerSecond ?? null, usesPerTrigger: source.usesPerTrigger ?? null, skipFirstUse: Boolean(source.cycleResist), ...(Number.isFinite(source.firstReapSeconds) ? { firstSeconds: source.firstReapSeconds } : {}) },
+        // The cast's chance and gate (the tick engine's read; the recount does not read it).
+        ...(source.reapCast ? { reapCast: { chance: Math.max(0, Math.min(100, source.reapCast.chancePercent)) / 100, gateSeconds: source.reapCast.gateSeconds, skill: source.reapCast.skill } } : {}),
         // The trigger bus's read (W10 step 3a, src/trigger-bus.js): the Reaping Duration these seconds were built from. The recount does not read it.
         duration: multiReapDuration(source, multiReaping)
       });
@@ -357,7 +374,7 @@ export function collectDummyRecountInputs({
         duration: source.baseDurationSeconds > 0 && source.minimum.effectiveDurationSeconds > 0 ? { basisPercent: { ignite: 100 * source.minimum.effectiveDurationSeconds / source.baseDurationSeconds }, recentPercent: 0, recent: [], terms: (igniteReaping.durationSources || []).map(({ source: from, text, value }) => ({ source: from, text: text ?? null, value })) } : null
       });
     });
-    if (igniteReaping.sources.length) assumptions.push({ id: "reapTickFloor", value: "multi-source only", text: "The 1/30 s Reap floor applies to multi-source Reaping only (parity with today's Ignite Reaping)." });
+    if (igniteReaping.sources.length) assumptions.push({ id: "reapTickFloor", value: "continuous", text: "The Ignite path's Reap recovery is continuous, base ÷ Reaping Recovery Speed, at most one Reap a 1/30 s frame (user decision 2026-12-20; the tick engine carries the remainder, src/tick-frames.js), as on the multi-source Reaping." });
   }
 
   // Channeled stacks need a skill use, so they ramp from the minimum (skill-built buffs start at 0, user rule 2026-12-17).
@@ -392,7 +409,8 @@ export function collectDummyRecountInputs({
     ...(timedParts.length ? { timedEffects: { parts: timedParts.map((part) => ({ type: part.type || null, reach: part.reach || "all", ...(part.eventCast ? { eventCast: part.eventCast, percent: part.percent, sustained: part.sustained } : {}), ...(part.target === "self" || part.target === "enemy" ? { target: part.target } : {}), ...(Array.isArray(part.keys) ? { keys: [...part.keys] } : {}), edges: [...part.edges], factors: [...part.factors] })), shares: timedShares } } : {}),
     channel: ramp ? { minStacks: channel.minStacks, maxStacks: channel.maxStacks, perStackSupercharge: channel.perStackSupercharge, superchargeFlat: channel.superchargeFlat } : null,
     ailments: recountAilments,
-    afflictionPerSecond: Math.max(0, Number(afflictionPerSecond) || 0),
+    afflictionPerSecond: Number(afflictionPerSecond) || 0,
+    ...((afflictionLumps || []).length ? { afflictionLumps: afflictionLumps.map(({ source, amount, frames }) => ({ source, amount, frames })) } : {}),
     // Magmaskull: the first infliction's amount (src/initial-affliction.js); left out without the line.
     ...(Number.isFinite(initialAffliction?.value) ? { initialAffliction: { value: Math.max(0, Math.min(100, initialAffliction.value)), source: initialAffliction.source || "Magmaskull" } } : {}),
     // The follower's Affliction clears (Pain Amplification; one resource on the dummy): left out without one.

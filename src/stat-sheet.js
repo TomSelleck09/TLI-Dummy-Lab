@@ -15,6 +15,7 @@ import { MAX_RESISTANCE_HARD_CAP_PERCENT } from "./game-attribute-defaults.js";
 import { townResistanceEntries } from "./resistance-model.js";
 import { sustainedBeamDps } from "./scorching-beam-delivery.js";
 import { displayGameText, t, tParts } from "./i18n.js";
+import { reapRecoveryLabel } from "./tick-frames.js";
 const number = (value) => Number.isFinite(value) ? value : null;
 
 // "Report calculation" (src/app.js reportCalculation): right after the Active skill select here, and alone in the Damage
@@ -69,8 +70,11 @@ export function statSheetModel(planner, selectedKey, resources = {}) {
   const options = statSheetSkillOptions(planner);
   // Without a saved choice, open on the skill that deals the build's modeled damage (not simply the first setup).
   const modeledNames = new Set((planner.damageSources || []).filter((source) => source.status === "modeled").map((source) => source.name));
+  // A modeled source whose own hit or damage over time deals nothing (no uses: a Main Skill set to Never with nothing triggering it, or one not
+  // pressed while another skill is held, Config tab Skill use) yields to the next one that deals damage.
+  const dealsDamage = (setup) => setup?.name === "Scorching Beam" || (planner.skillHits || []).some((hit) => hit.modeled && hit.setupKey === setup?.setupKey) || (planner.skillDots || []).some((dot) => dot.modeled && dot.setupKey === setup?.setupKey) || (planner.minions || []).some((item) => item.modeled && item.setupKeys?.includes(setup?.setupKey));
   const skill = options.find((setup) => setup.setupKey === selectedKey || setup.name === selectedKey)
-    || options.find((setup) => modeledNames.has(setup.name)) || options[0];
+    || options.find((setup) => modeledNames.has(setup.name) && dealsDamage(setup)) || options.find((setup) => modeledNames.has(setup.name)) || options[0];
   const active = Boolean(skill && planner.activation.activeNames.has(skill.name));
   const beam = active && skill?.name === "Scorching Beam";
   // A main skill whose own damage over time is modeled (src/skill-dot-model.js, e.g. Wilting Beam).
@@ -95,7 +99,9 @@ export function statSheetModel(planner, selectedKey, resources = {}) {
     ? planner.recountFiveSeconds.totalDpsApproximation * 5 : null;
   // Builds with Trauma or Wilt use the combined damage paths (all ailments and
   // independent Reaping sources); Ignite-only builds keep the calibrated recount.
-  const paths = beam || skillDot || skillHit || minion ? planner.damagePaths : null;
+  // No saved choice and no skill that deals damage of its own (a Main Skill set to Never with nothing triggering it, Config tab Skill use): the
+  // build's damage paths still give its total (another skill's hits, the follower).
+  const paths = beam || skillDot || skillHit || minion || (!selectedKey && planner.damagePaths && !options.some(dealsDamage)) ? planner.damagePaths : null;
   const pathDummyDps = paths ? paths.twentySeconds.totalDps : dummyDps;
   const pathFiveSecondDamage = paths ? paths.fiveSeconds.totalDamage : dummyFiveSecondDamage;
   const dummyFiveSecondEquivalentFromTwentySecondDps = pathDummyDps === null ? null : pathDummyDps * 5;
@@ -197,7 +203,7 @@ export function statSheetModel(planner, selectedKey, resources = {}) {
         { label: `${source.source} · trigger`, value: source.trigger },
         { label: `${source.source} · successful Ignites/s`, value: Number.isFinite(source.successfulApplicationsPerSecond) ? source.successfulApplicationsPerSecond : null },
         { label: `${source.source} · between Reaps`, value: Number.isFinite(source.minimum.triggerIntervalSeconds) ? `${source.minimum.triggerIntervalSeconds}s` : "Depends on application rate" },
-        { label: `${source.source} · recovery`, value: `${source.minimum.recoverySeconds}s` },
+        { label: `${source.source} · recovery`, value: reapRecoveryLabel(source.minimum.recoverySeconds) },
         { label: `${source.source} · duration`, value: `${source.minimum.effectiveDurationSeconds}s` },
         { label: `${source.source} · DPS`, value: Number.isFinite(source.minimum.triggerIntervalSeconds) ? `${source.minimum.reapingDps.toFixed(0)}–${source.maximum.reapingDps.toFixed(0)}` : "Not modeled" }
       ]) || []),

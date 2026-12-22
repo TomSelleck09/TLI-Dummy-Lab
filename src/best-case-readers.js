@@ -8,6 +8,8 @@ import { DEFLECTION_SOURCES } from "./carino-traits.js";
 import { LUCKY_DAMAGE_PATTERNS } from "./lucky-damage.js";
 import { PARALYSIS_ON_BLOCK_LINE } from "./combat-states.js";
 import { normalizePercentageText } from "./percentage-text.js";
+import { shortSourceName } from "./config-chips.js";
+import { RECENTLY_SECONDS } from "./mobility-use.js";
 
 const clausesOf = (line) => String(line.text ?? "").split(/\s*\|\s*|\s+·\s+|\r?\n/).map((text) => normalizePercentageText(text).replace(/\s+/g, " ").trim()).filter(Boolean);
 const ownClauses = (planner) => (planner.modifierTexts || []).filter((line) => line && line.origin !== "derived" && !line.lineEffect).flatMap((line) => clausesOf(line).map((text) => ({ source: line.source, text })));
@@ -48,6 +50,17 @@ export function consumesCurrentLife(planner) {
 
 /** Moved recently: "if you have recently moved …" lines and Big Stride's window after moving. */
 export const movedReaders = (planner) => unique([...resolverLines(planner, "movedRecently"), ...namedClauses(supportClauses(planner).filter((clause) => clause.kind === "guaranteedAfterMoving"))]);
+
+/** The Moved recently row's note: the distance those lines need (each with its own only when they differ) and what the switch controls. */
+export function movedNote(planner) {
+  const items = [
+    ...(planner.lineEffects?.lines || []).filter((line) => line.condition === "movedRecently").map((line) => ({ name: shortSourceName(line.source), meters: Number(line.params?.meters) || 0, seconds: RECENTLY_SECONDS })),
+    ...supportClauses(planner).filter((clause) => clause.kind === "guaranteedAfterMoving").map((clause) => ({ name: clause.support, meters: Number(clause.meters) || 0, seconds: Number(clause.seconds) || RECENTLY_SECONDS }))
+  ].filter((item, index, list) => list.findIndex((other) => other.name === item.name && other.meters === item.meters) === index);
+  const distances = unique(items.map((item) => item.meters)), windows = unique(items.map((item) => item.seconds)), seconds = windows.length === 1 ? windows[0] : RECENTLY_SECONDS;
+  if (distances.length === 1 && distances[0] > 0) return { key: "Needs {meters} m moved in {seconds} s. Controls: {names}", params: { meters: distances[0], seconds }, names: unique(items.map((item) => item.name)) };
+  return { key: "Needs movement in the last {seconds} s. Controls: {names}", params: { seconds }, names: distances.length > 1 ? items.map(({ name, meters }) => ({ name, meters })) : unique(items.map((item) => item.name)) };
+}
 
 const MOBILITY_USE_LINES = [/^Creates an Arena after using a Mobility Skill\b/i, /^Triggers Lv\. ?\d+ .+ when using an? (?:Attack )?Mobility Skill\b/i, /\bfor every Mobility Skill cast recently\b/i];
 /** Mobility Skill used recently: "after using Mobility Skills" lines, Blessings and Pure Heart gained on the use, the Arena and item triggers on it, Periodic Burst and Psychic Surge. */

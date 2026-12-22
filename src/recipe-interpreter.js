@@ -290,7 +290,7 @@ export const NODE_TYPES = Object.freeze({
   346: N("perStatusType", "per type of status with tags `tg` the bearer has (Aura, crowd control), activate row `affix`"),
   350: N("resource", "gain `num` Steep Strike attempt(s)"), 351: N("extraStacks", "inflict `layerNum` additional stacks with `probability`% on targets with the filter tags (Wilt)"),
   355: N("attrPer", "write attribute `a` (bucket `m`) per `everyXBounceLeft` Jump(s) remaining"),
-  357: N("perAilmentType", "per Ailment type on the enemy, add `toLowerValue` to `to` (toMod, toTags), up to `limit`"),
+  357: N("perAilmentType", "per Ailment type on the enemy (Ignite, Frostbite, Shock, Numbed, Trauma, Wilt; Freeze is no type of its own, user decision 2026-12-21), add `toLowerValue` to `to` (toMod, toTags), up to `limit`"),
   361: N("perCount", "per `everyX` Minion(s), activate row `affix`"), 371: N("buffDuration", "extend buff `buff` by `duration` s"),
   375: N("spreadAilment", "spread `stackNum` ailment stack(s) (buffCfgId / the event's) to enemies within `radius` / 100 m"),
   380: N("knockback", "(reverse) knock back the filter targets by `knockbackDist` / 100 m"),

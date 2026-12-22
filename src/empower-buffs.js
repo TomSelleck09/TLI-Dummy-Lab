@@ -235,14 +235,14 @@ export const EMPOWER_BUFF_SPECS = Object.freeze({
     const reached = rate * 6, stacks = reached <= cap ? reached / 2 : cap * (1 - cap / (2 * reached));
     return { lines: [{ kind: "minion", value: round(per * stacks), text: (v) => `+${v}% additional Minion Damage`, scope: `Minion damage: +${per}% × ${round(stacks)} mean stacks over the buff (${round(rate)} Summon casts/s, up to ${cap}; game recipe 758568064; provisional)` }] };
   }),
-  // Machine Army "This skill +100% additional Status Effect for every 1 Minion owned, stacking up to 7 time(s)." (census batch 6, game recipe
-  // 638203072: attr 3401 additional, l0 × 100%, on this skill): its buff's value × (1 + 100% × the Minions owned, up to 7), one more
-  // multiplier on top of the build's Empower Effect (provisional: "Minion owned" read as the Minions on the field the stacks count).
+  // Machine Army (F1 of research/build-15t-rock-magus-audit-2026-12-21.md; replaces the census batch 6 reading, which multiplied by the Minions
+  // twice): buff 10661 (cap 1) hands every Minion buff 10660 (cap 1), whose one write 954191744 is its value × GetEffectScale, and record
+  // 638203072 adds an additional Effect on this skill of 100% × min(p0 − 1, the Synthetic Troops + Spirit Magi out − 1) (its l0 row). So the
+  // "+X% for every stack of buff" and "+100% additional Status Effect for every 1 Minion owned" texts are one count: X × min(7, Minions).
   "Machine Army": spec(6, "skill text: Lasts 6s", (level, ctx) => {
     const per = skillBuffValue("Machine Army", 954191744, level), stacks = Math.min(7, Math.max(0, Math.floor(ctx.minionCount || 0)));
-    const status = 1 + stacks;
-    return stacks > 0 ? { lines: [{ kind: "minion", value: round(per * stacks * status), text: (v) => `+${v}% additional Minion Damage`, scope: `Minion damage: +${per}% × ${stacks} Minions on the field (up to 7), × ${status} from "+100% additional Status Effect for every 1 Minion owned" (game recipe 638203072; provisional)` }],
-      notes: [`This skill +100% additional Status Effect for every 1 Minion owned, stacking up to 7 time(s): × ${status} (${stacks} Minions owned)`] } : { lines: [], inactive: "no modeled Minion on the field" };
+    return stacks > 0 ? { lines: [{ kind: "minion", value: round(per * stacks), text: (v) => `+${v}% additional Minion Damage`, scope: `Minion damage: +${per}% × ${stacks} from "+100% additional Status Effect for every 1 Minion owned", up to 7 (buff 10660 one stack; game records 954191744, 638203072)` }],
+      notes: [`This skill +100% additional Status Effect for every 1 Minion owned, stacking up to 7 time(s): × ${stacks} (${stacks} Minions counted, the first at the buff's own value)`] } : { lines: [], inactive: "no modeled Minion on the field" };
   }),
   // Dazzling Bloom "While the skill lasts, Spirit Magi deal higher damage to rarer enemies, up to +22 additional damage" (game affix 392194:
   // the full value against a Boss (5002000), a quarter per rarity step below): the dummy is a Boss, so the Spirit Magi take the full value.
@@ -374,11 +374,11 @@ export function empowerBuffEntry({ name, level, levels = null, clauses = [], eff
   const onEvents = castOnEvents({ cast: eventCast, events: ctx.demolisherEvents, timing: ownTiming });
   const timing = onEvents ? onEvents.timing : ownTiming;
   const uptime = timing?.uptime ?? 0;
-  // Growth sets the Spirit Magus Stage, a step (Stage = ⌊Growth ÷ 100⌋): a part-time Growth gain is not averaged as Growth; it is
-  // applied only when the buff is always up (open question empower-buff-nourishment).
-  const steppedOut = (read.lines || []).filter((line) => line.kind === "growth" && uptime < 1 - 1e-9);
-  if (steppedOut.length) read.unmodeled = [...(read.unmodeled || []), ...steppedOut.map((line) => `${line.text(round(line.value * factor))} only ${uptime} of the time: Growth sets the Stage in steps, so a time share is not averaged (applied when the buff is always up; open question empower-buff-nourishment)`)];
-  const lines = (read.lines || []).filter((line) => Number.isFinite(line.value) && !steppedOut.includes(line)).map((line) => {
+  // A part-time Growth gain (F8 of the 15 T Rock Magus audit, user-approved 2026-12-22; open question empower-buff-nourishment): Growth joins the
+  // per-Growth lines, which are linear, at its time average; the Stage is a step (⌊Growth ÷ 100⌋), so a Magus keeps the Stage it has without the
+  // buff (`partTimeGrowth`, read by src/minion-damage-model.js spiritMagusState). Until then it was read only when the buff was always up.
+  const partGrowth = uptime < 1 - 1e-9 ? { partTimeGrowth: true } : {};
+  const lines = (read.lines || []).filter((line) => Number.isFinite(line.value)).map((line) => {
     const scale = line.empower === false ? 1 : factor;
     const full = round(line.value * scale);
     // A per-cast gain (Dark Gate's Command) averages over the period, not the uptime.
@@ -390,7 +390,7 @@ export function empowerBuffEntry({ name, level, levels = null, clauses = [], eff
   const sourceOf = (line) => `${label(line)} (${line.kind === "lucky" ? "uptime 1" : `${round(line.value)}${line.kind === "growth" || line.kind === "command" ? "" : "%"}${line.empower === false ? "" : ` × ${round(factor)} Empower Effect`} × ${uptime} uptime`}${item ? `; ${item.source}` : ""})`;
   const lucky = lines.find((line) => line.kind === "lucky");
   if (lucky) lucky.active = uptime >= 1 - 1e-9;
-  const derived = lines.filter((line) => ["damage", "speed", "minion", "growth", "mark", "command"].includes(line.kind) && line.average !== 0).map((line) => ({ text: line.text, source: sourceOf(line), origin: "buff", multiplier: 1, empower: true, empowerBuff: name, kind: line.kind, derivedFrom: sourceOf(line), lineEffect: { conditional: true, key: "empowerBuff", conditionText: `${name} up ${uptime} of the time (time-averaged; provisional)`, provisional: true } }));
+  const derived = lines.filter((line) => ["damage", "speed", "minion", "growth", "mark", "command"].includes(line.kind) && line.average !== 0).map((line) => ({ text: line.text, source: sourceOf(line), origin: "buff", multiplier: 1, empower: true, empowerBuff: name, ...(line.kind === "growth" ? partGrowth : {}), kind: line.kind, derivedFrom: sourceOf(line), lineEffect: { conditional: true, key: "empowerBuff", conditionText: `${name} up ${uptime} of the time (time-averaged; provisional)`, provisional: true } }));
   const bank = storedChargeSchedule({ charges, timing, item, clauses });
   const baseSchedule = timing ? bank?.schedule || { kind: "periodic", durationSeconds: timing.durationSeconds, periodSeconds: timing.periodSeconds, startSeconds: timing.firstUseSeconds } : null;
   // Well-Fought Battle's stacks build cast by cast in the windows (skill-built buffs start at 0, user rule 2026-12-17): the Empower-scaled lines.

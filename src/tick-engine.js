@@ -39,7 +39,8 @@
 //   (Ignite, Trauma): the survival state of the chain, newChain: a success restarts the timer, expiry clears all, and the mass that survives
 //   reads the retained table at its own success count. A held store (spec.store; Ignite and Trauma at a one-rank limit, user decision 2026-11-02
 //   following the client's mode 6) replaces the chain: the probability of each (application tick, amount level), an application at least as
-//   strong replaces the held stack, a weaker one does nothing, and each stack expires its duration after its own application. Independent stacks
+//   strong replaces the held stack, a weaker one does nothing, and each stack expires its duration after its own application. Your Ignite while it is
+//   Scorch is a held store of several stacks on their own timers (`layered`, src/scorch-store.js, user decision 2026-12-22). Independent stacks
 //   (Wilt): each attempt adds an expected stack (the chance) on its own timer, the DPS the sum, at the limit the shortest remaining goes.
 //   Fractional attempts on one hit are one attempt at that share of the chance.
 // - Affliction: a scalar on the dummy. A DoT reads the rating at the start of the tick. A full-Affliction Reap is a continuous affix node, so it
@@ -483,7 +484,7 @@ function newChain(spec) {
 }
 // A held store (spec.store: mode 6 at a one-rank limit, src/held-ailment-store.js handed in through the spec) holds the DoT; a chain beside it
 // only when a modifier reads its success counts (Scorch's share of the Ignite run, keepChain).
-const newAilmentRun = (spec) => ({ chain: spec.stacking === "independent" || (spec.store && !spec.keepChain) ? null : newChain(spec), store: spec.store ? spec.store.create() : null, total: 0, lapses: 0, ended: 0 });
+const newAilmentRun = (spec) => ({ chain: spec.stacking === "independent" || (spec.store && !spec.keepChain) ? null : newChain(spec), store: spec.store ? spec.store.create(Math.max(1, framesAtOrAfter(spec.seconds))) : null, total: 0, lapses: 0, ended: 0 });
 // `initial`: Magmaskull's "Changes the initially inflicted Affliction to N" (src/initial-affliction.js), the first infliction's amount; `inflictedFrame`
 // the tick it landed on (0 before).
 // `late`: another attacker's share of the rate that starts at its own first DoT record ([{ perSecond, fromSeconds }]: the follower's Catalyst,
@@ -721,8 +722,10 @@ function expireChain(world, key, chain, run, ownsDot = true) {
 }
 
 // A held store's stacks whose timer ends on this tick (a stack lasts its duration from its own application: nothing weaker refreshes it).
+// Scorch's stacks (`layered`) each run out alone: one ending while others are held rebuilds the record (R1.7), so the rest read the attacker now.
 function expireHeld(world, key, state, run) {
-  run.ended += world.ailmentSpecs.get(key).store.expire(state, world.frame);
+  const spec = world.ailmentSpecs.get(key);
+  run.ended += state.layered ? spec.store.expire(state, world.frame, snapshotAt(world, spec.path)) : spec.store.expire(state, world.frame);
   if (!state.groups.length) world.dots.delete(key);
 }
 
@@ -859,7 +862,8 @@ function applyAilment(world, effect, origin) {
     state.fires += success;
     successReaches(world, spec.key, success, successBase);
     // The trigger bus (W10 step 4b): the application landed in this share of the attempt, so it raises 1000150 and 1000160 (per layer) on you.
-    if (world.bus) world.bus.emitInflict(world, spec, effect, success, (effects) => fireEffects(world, effects, origin));
+    // A Scorch application's layers are the stacks that landed (a weak one fills only free slots).
+    if (world.bus) world.bus.emitInflict(world, spec, effect, success, (effects) => fireEffects(world, effects, origin), run.store?.layered ? run.store.successStacks / success : undefined);
   }
   note(world, "ailment", { ailment: spec.key, successes: run.total, by: origin });
   for (const key of effect.reapUses || []) countReapUse(world, key);
@@ -888,7 +892,7 @@ function snapshotAt(world, pathKey) {
 // 1). Returns the base and held mass the expiring layers lose on this tick and the share each one keeps; null when nothing expires or the duration
 // is a whole number of ticks.
 function expiringLayers(world, spec, dot) {
-  if (!spec || !(dot.chain || dot.stacks)) return null;
+  if (!spec || !(dot.chain || dot.stacks) || dot.layered) return null;
   const remainder = lastTickRemainder(spec.seconds);
   if (remainder >= 1) return null;
   if (dot.chain) {
@@ -1039,8 +1043,9 @@ function removeOnReap(world, key, mass) {
 export const NIGHTFALL_SERIES = "reap:nightfall";
 // The base × seconds a DoT record still holds after this tick's pass (a Reap of the buff stage runs before it: one tick more on a record that settled
 // before).
-function remainingBaseSeconds(world, dot, beforePass) {
+function remainingBaseSeconds(world, key, dot, beforePass) {
   const left = (expiryFrame, fresh = false) => Math.max(0, expiryFrame - world.frame + (beforePass && !fresh ? 1 : 0)) * FRAME_SECONDS;
+  if (dot.layered) return world.ailmentSpecs.get(key).store.remaining(dot, (expiryFrame, landedFrame) => left(expiryFrame, landedFrame === world.frame));
   if (dot.groups) return dot.groups.reduce((sum, group) => sum + group.base * (group.scale ?? 1) * left(group.expiryFrame, group.frame === world.frame), 0);
   if (dot.stacks) { let sum = 0; for (let at = dot.head; at < dot.stacks.length; at += 1) sum += dot.stacks[at].weight * dot.stacks[at].value * left(dot.stacks[at].expiryFrame); return sum; }
   return dotBase(dot) * left(dot.expiryFrame, world.frame < dot.firstSettleFrame);
@@ -1099,7 +1104,7 @@ function nightfallOnReap(world, reapSpec, mass) {
   for (const [key, dot] of world.dots) {
     const dotSpec = world.dotSpecs.get(key);
     if (!dotSpec?.path || world.otherOrigins.has(dot.by)) continue;
-    total += remainingBaseSeconds(world, dot, beforePass) * reapPathValue(world, world.paths.get(dotSpec.path), dot);
+    total += remainingBaseSeconds(world, key, dot, beforePass) * reapPathValue(world, world.paths.get(dotSpec.path), dot);
   }
   total *= state.percent / 100 * mass;
   state.fires += mass;
@@ -1291,6 +1296,10 @@ function fireEffects(world, effects = [], origin) {
         // A skill use of yours for the trigger bus (W10 step 3b, src/trigger-bus.js emitUse): its listeners' effects land here, at the use. Nothing
         // on the layers (no bus, no use effect is compiled).
         if (world.bus) world.bus.emitUse(world, effect, (effects) => fireEffects(world, effects, origin));
+        break;
+      case "run":
+        // A layer's own state fed by a use (src/tick-mercury.js: Mercury Pts), at the use's place in the frame.
+        effect.run(world);
         break;
       case "busGrant":
         // A grant of a bus listener's own buff (src/trigger-bus.js section 12, the follower's Fervor): nothing without a bus.
@@ -1536,18 +1545,20 @@ const STAGES = {
       // the attacker's multipliers for every held stack.
       if (dot.stacks && dot.head < dot.stacks.length && world.frame >= dot.stacks[dot.head].expiryFrame && world.frame < dot.stacks[dot.stacks.length - 1].expiryFrame) dot.snap = snapshotAt(world, spec.path);
       const expiring = expiringLayers(world, world.ailmentSpecs.get(key), dot);
+      // Scorch's store settles its own stacks: one that ends while others are held deals nothing on this tick, the last ones the remainder.
+      const layered = dot.layered ? world.ailmentSpecs.get(key).store.settle(dot, world.frame, lastTickRemainder(world.ailmentSpecs.get(key).seconds), snapshotAt(world, spec.path)) : null;
       const freshLayers = dot.stacks ? freshStacks(world, dot) : null;
-      const base = dotBase(dot) - (fresh ? dot.freshBase : 0) - (freshLayers?.base ?? 0) - (expiring?.lostBase ?? 0), heldNow = (dot.chain ? dot.held - (fresh ? dot.freshHeld : 0) : dot.stacks ? dot.weight - freshLayers.weight : 1) - (expiring?.lostHeld ?? 0);
+      const base = layered ? layered.base : dotBase(dot) - (fresh ? dot.freshBase : 0) - (freshLayers?.base ?? 0) - (expiring?.lostBase ?? 0), heldNow = layered ? layered.held : (dot.chain ? dot.held - (fresh ? dot.freshHeld : 0) : dot.stacks ? dot.weight - freshLayers.weight : 1) - (expiring?.lostHeld ?? 0);
       if (spec.path && base > 0) {
         const path = world.paths.get(spec.path);
         // tick-ailment-snapshot (chunk 0 finding, live since chunk 15 session 3): the attacker's time-varying multipliers are fixed at each
         // application, so a modifier flagged `attacker` reads the amounts its application snapshotted (per success group, per stack, per
         // record); the target-side ones (Affliction, the dummy's debuffs) read the tick.
-        const amount = snapshotIndexes(world, path).length ? snapshotDotAmount(world, path, dot, fresh, expiring) : base * currentPathValue(world, path) * FRAME_SECONDS;
+        const amount = snapshotIndexes(world, path).length ? snapshotDotAmount(world, path, layered ? { chain: true, groups: layered.groups } : dot, layered ? false : fresh, expiring) : base * currentPathValue(world, path) * FRAME_SECONDS;
         const record = { source: seriesKey(path), amount, dot: key, by: dot.by };
         // The trigger bus (W10 step 2a): the record is a 1000030 event in the share of the tick it is on the dummy (a chain's or a held store's
         // held mass, an expiring last layer included since it settles part of this tick; P(any stack) for independent stacks; a plain DoT 1).
-        if (world.bus) record.presence = dot.chain ? Math.min(1, Math.max(0, dot.held - (fresh ? dot.freshHeld : 0))) : dot.stacks ? stackPresence(dot, freshLayers.from) : 1;
+        if (world.bus) record.presence = layered ? Math.min(1, layered.held) : dot.chain ? Math.min(1, Math.max(0, dot.held - (fresh ? dot.freshHeld : 0))) : dot.stacks ? stackPresence(dot, freshLayers.from) : 1;
         // With a trace each settlement keeps what it read, so a DoT series can be taken apart (src/tick-parity.js dotBudget).
         if (world.trace) { record.base = base; record.held = heldNow; record.amounts = (path.modifiers || []).map((modifier) => modifierAmount(world, modifier)); }
         world.dotRecords.push(record);
@@ -1759,7 +1770,7 @@ export const firstHitTimeline = (run) => ({ ...run, firstDamageSeconds: Number.i
  * @param {object[]} [spec.ailments] { key, path (null: no damage of its own, a chain another path reads), stacking ("shared" | "independent"),
  *   seconds; shared: retainedBase (n successes → the run's base), or retainedOf(counts per stream) with topCount, or store (a held store:
  *   { create, attempt, group, expire } from src/held-ailment-store.js, variantBuff, variantCount; an attempt's kind is stream × variantCount +
- *   variant) with keepChain (a chain beside it for ailmentShare); independent: limit, value } (DPS = base × path)
+ *   variant; Scorch's, src/scorch-store.js, also { settle, remaining }, its state `layered`) with keepChain (a chain beside it for ailmentShare); independent: limit, value } (DPS = base × path)
  * @param {object} [spec.affliction] { perSecond, removers: [{ key, baseSeconds, speedFactor (or recoverySeconds), removedPercent, settle ("lastDot" reads
  *   the last DoT pass's rating) }], removalStage ("beforeDot" | "reap"), accrual ("whileDot", default: only while one of your DoT records is held | "fromStart"), initial (the first infliction's amount:
  *   Magmaskull, src/initial-affliction.js; absent, the first tick gains its share like any other) }
@@ -1781,7 +1792,7 @@ export const firstHitTimeline = (run) => ({ ...run, firstDamageSeconds: Number.i
  * Effects: { kind: "hit", path, count, weight (a use's share, for the trace), onHit, landings (a Minion hit's landings for the trigger bus, W10 step 3c) } | { kind: "event", effects } | { kind: "buff", buff, seconds, stacks, maxStacks, refresh (a gain renews every stack held: the Blessings; share, its probability), layered (each gain its own layers and timers, the oldest out at the cap), replace (the stacks set, not added), event (raised when the buff was not held) } |
  * { kind: "dot", dot, seconds } | { kind: "collect", collector, value, seconds (an entry's own life; default the collector's window) } | { kind: "delay", seconds, effects } |
  * { kind: "chance", key, probability, gate: { fixedSeconds }, requiresAny: [buff], unlessCollector, requiresCollector, effects } | { kind: "reduceCooldowns", seconds } |
- * { kind: "use", event, units } (a skill use for the trigger bus, W10 step 3b) | { kind: "consume", buff, stacks } | { kind: "whenBuff", buff, effects } (only while the buff is held) | { kind: "ailment", ailment, key, chance, notActiveChance, attempts, stream, stacks, value, reapUses: [reap key] } |
+ * { kind: "run", run: (world) => void, ownUse } (a layer's own state fed by a use; `ownUse`: not by a triggered cast) | { kind: "use", event, units } (a skill use for the trigger bus, W10 step 3b) | { kind: "consume", buff, stacks } | { kind: "whenBuff", buff, effects } (only while the buff is held) | { kind: "ailment", ailment, key, chance, notActiveChance, attempts, stream, stacks, value, reapUses: [reap key] } |
  * { kind: "reapUse", reap } | { kind: "area", area, checks: [frame offsets], lifeFrames, layerFrames, effects, readd, removalTicks } (a buff area replacing the previous
  *   one of its key: `effects` at its creation, `readd` at each later check once its last layer has ended, the replaced area's live layer removed
  *   `removalTicks` ticks after the recast frame (Infinity or absent: it ticks to its end); src/area-dot-layers.js).

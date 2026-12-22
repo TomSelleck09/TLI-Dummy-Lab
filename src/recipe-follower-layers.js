@@ -7,7 +7,7 @@
 //
 // Which follower lines have a template (2026-10-25: 35 of 152 skill lines, 33 of 198 support affix lines, 6 of 24 special-effect lines):
 // e.g. Black Hole 5881309 (attr 57241 Affliction effect mod 4, a 4 s buff on allies, targets 9), Lightning Beam 19669 (attr 57201 damage
-// taken mod 4 against Spell-tagged damage, mode 3, 4 s, 3 stacks), Blazing Meteor 1033360328 (attr 3401 mod 3 on Fire Infiltration),
+// taken mod 4 against Spell-tagged damage, mode 3, 4 s, 2 stacks), Blazing Meteor 1033360328 (attr 3401 mod 3 on Fire Infiltration),
 // Scorching Pulse 4300117 (node 631, 1 s, no reapFromSelf), "+X% Attack and Cast Speed for this skill" 5661845 (6001 / 6002 mod 3),
 // "+X% additional Cooldown Recovery Speed for this skill" 101010429 (6007 mod 4), "+X% additional Duration for this skill" 247963
 // (3402 mod 4), Chant of Conquest's "+25% Cast Speed" 15840173 (6002 mod 3).

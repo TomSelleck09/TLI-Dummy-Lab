@@ -86,8 +86,8 @@ function compileMinion(minion, scheduled, timedEffects, { seconds, readings, tim
     };
   }
   // A hit's landings for the trigger bus (W10 step 3c; only with a bus): the skill's hits per use (one per Minion for a persistent tick) × the Minions
-  // the event counts (all of them on the actor's ramp, which the bus scales by the Minions out) × its weight.
-  const landingsOf = (event) => (event.tick !== undefined ? 1 : Number(skills.get(event.skill)?.hitsPerUse) || 1) * (ramp ? count : event.minionsOut > 0 ? event.minionsOut : count) * (event.weight ?? 1);
+  // the event counts (all of them on the actor's ramp, which the bus scales by the Minions out) × its weight. A strike event is its share of the use's hits.
+  const landingsOf = (event) => (event.strike ? (Number(skills.get(event.skill)?.hitsPerUse) || 1) / (Number(skills.get(event.skill)?.strikes?.count) || 1) : event.tick !== undefined ? 1 : Number(skills.get(event.skill)?.hitsPerUse) || 1) * (ramp ? count : event.minionsOut > 0 ? event.minionsOut : count) * (event.weight ?? 1);
   const hitOf = (event) => ({ kind: "hit", path: `${key}:${event.skill}`, count: event.value / bases.get(event.skill), ...((event.weight ?? 1) !== 1 ? { weight: event.weight } : {}), ...(bus?.minionEventFor && paths[`${key}:${event.skill}`]?.busEvent ? { landings: landingsOf(event) } : {}) });
   const timelineOf = (list) => {
     const frames = new Map();

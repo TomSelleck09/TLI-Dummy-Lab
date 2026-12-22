@@ -48,6 +48,7 @@ export const TICK_LAYERS = Object.freeze([
   general("ignitedPenetration"),
   general("ignitedInfiltration"),
   general("consumedRecently"),
+  general("mercury"),
   general("timed")
 ]);
 export const TICK_LAYER_KEYS = Object.freeze(TICK_LAYERS.map((layer) => layer.key));

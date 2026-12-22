@@ -1,6 +1,9 @@
 export const MAX_TALENT_POINTS = 115;
 export const TALENT_THRESHOLDS = [0, 3, 6, 9, 12, 15, 18];
 
+/** How many columns of a tree its spent points open (each column's threshold, 0 to 18): 1 at 0 points, all 7 from 18. */
+export const openTalentColumns = (panelPoints) => TALENT_THRESHOLDS.filter((threshold) => (Number(panelPoints) || 0) >= threshold).length;
+
 const key = (panel, coordinate) => `${panel}:${Array.isArray(coordinate) ? coordinate.join(",") : coordinate}`;
 const rank = (ranks, panel, coordinate) => Number(ranks[key(panel, coordinate)] || 0);
 

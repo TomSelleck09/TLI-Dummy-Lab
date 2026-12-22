@@ -169,7 +169,10 @@ export function skillAilmentDuration(setup, ailmentKey) {
 // triage L1, 2026-11-18): the chance an attempt adds while the dummy is not Ignited. Each non-beam applier then carries a second chance,
 // `notActiveChancePercent` (its regular chance plus these lines, one whole-percent roll), read by src/ailment-model.js and the tick engine on
 // the attempts that find the dummy not Ignited by anyone. The beam keeps its ledger's own not-Ignited chance.
-export function ailmentAppliersFor({ ailmentKey, candidates = [], modifierTexts = [], shared = {}, mainSetupKey = null, auraChancePercent = 0, maxAfflictionShare = 0, igniteStacks = 0, globalChanceSources = null, notActiveChanceSources = [], overlyModified = null, channeledAilmentLine = null, curseChance = null }) {
+// `scorch` (your Ignite is Scorch, src/scorch-label.js): each applier also carries `scorchScale`, the part of its `scale` written on "ailment damage"
+// (attribute 3604: Bard's −20% 311410880, "dealt by Area Skills", "dealt by Channeled Skills" 144600752, Shockwave Warcry's Finisher part 127872560). Scorch
+// compares applications by the base roll × those lines alone (src/scorch-store.js); a skill's supports, level and main stats are attribute 5719.
+export function ailmentAppliersFor({ ailmentKey, candidates = [], modifierTexts = [], shared = {}, mainSetupKey = null, auraChancePercent = 0, maxAfflictionShare = 0, igniteStacks = 0, globalChanceSources = null, notActiveChanceSources = [], overlyModified = null, channeledAilmentLine = null, curseChance = null, scorch = false }) {
   const globalChance = globalChanceSources || textGlobalChanceSources(ailmentKey, modifierTexts, auraChancePercent);
   const mainScopedFactor = shared.mainScopedFactor || 1;
   return candidates.map((candidate) => {
@@ -177,7 +180,7 @@ export function ailmentAppliersFor({ ailmentKey, candidates = [], modifierTexts 
     const blocked = ailmentBlockFor(candidate.setup, ailmentKey) || buildWideAilmentBlock(modifierTexts, ailmentDefinitions[ailmentKey]?.name);
     const tags = new Set((candidate.tags || []).map((tag) => String(tag).toLowerCase()));
     const scaleSources = [];
-    let scale = 1;
+    let scale = 1, scorchScale = 1;
     if (!candidate.beam) {
       // The skill's own scoped layers (its supports' "additional damage for the supported skill" and star bonuses,
       // its level bonus past Lv.20) replace the main skill's, which the shared layers carry.
@@ -217,9 +220,9 @@ export function ailmentAppliersFor({ ailmentKey, candidates = [], modifierTexts 
     for (const line of candidate.hit?.ownAilmentScale || []) { if (line.ailments && !line.ailments.includes(ailmentKey)) continue; scale *= line.factor; scaleSources.push({ source: line.source, text: line.text, factor: line.factor, ...(line.selfDebuff ? { selfDebuff: true } : {}) }); }
     // Bard's −20% (src/selena-tide.js channeledLine, Sing with the Tide only): game affix 311410880 attr 3604 on [Channeled, Ignite / Trauma / Wilt,
     // Bard], so only the ailments a Channeled skill inflicts. The beam's Ignite takes it in its ledger (src/theoretical-sources.js).
-    if (channeledAilmentLine && tags.has("channeled") && !(candidate.beam && ailmentKey === "ignite")) { const factor = 1 + channeledAilmentLine.value / 100; scale *= factor; scaleSources.push({ source: channeledAilmentLine.source, text: `${channeledAilmentLine.text}, on the ailments a Channeled skill inflicts (game affix 311410880)`, factor }); }
-    for (const line of shared.tagGated || []) if (!tags.has(String(line.requiresSkillTag).toLowerCase())) { scale /= 1 + line.value / 100; scaleSources.push({ source: line.source, text: `needs an ${line.requiresSkillTag} skill; ${candidate.name} is not one`, factor: 1 / (1 + line.value / 100) }); }
-    for (const line of shared.inactiveTagLines || []) if (tags.has(String(line.requiresSkillTag).toLowerCase())) { scale *= 1 + line.value / 100; scaleSources.push({ source: line.source, text: `needs an ${line.requiresSkillTag} skill; ${candidate.name} is one`, factor: 1 + line.value / 100 }); }
+    if (channeledAilmentLine && tags.has("channeled") && !(candidate.beam && ailmentKey === "ignite")) { const factor = 1 + channeledAilmentLine.value / 100; scale *= factor; scorchScale *= factor; scaleSources.push({ source: channeledAilmentLine.source, text: `${channeledAilmentLine.text}, on the ailments a Channeled skill inflicts (game affix 311410880)`, factor }); }
+    for (const line of shared.tagGated || []) if (!tags.has(String(line.requiresSkillTag).toLowerCase())) { scale /= 1 + line.value / 100; scorchScale /= 1 + line.value / 100; scaleSources.push({ source: line.source, text: `needs an ${line.requiresSkillTag} skill; ${candidate.name} is not one`, factor: 1 / (1 + line.value / 100) }); }
+    for (const line of shared.inactiveTagLines || []) if (tags.has(String(line.requiresSkillTag).toLowerCase())) { scale *= 1 + line.value / 100; scorchScale *= 1 + line.value / 100; scaleSources.push({ source: line.source, text: `needs an ${line.requiresSkillTag} skill; ${candidate.name} is one`, factor: 1 + line.value / 100 }); }
     // "+X% additional Ailment Damage dealt by Combo Finishers" (Shockwave Warcry's buff, game affix 127872560: attr 3604 mod 4 on the
     // Combo Finisher tag with Ignite / Trauma / Wilt; census item #9): a Combo skill's applications carry it on the share made by its
     // Finisher hits (src/skill-hit-model.js combo.finisherHitShare), averaged over its applications (provisional, open question
@@ -228,13 +231,14 @@ export function ailmentAppliersFor({ ailmentKey, candidates = [], modifierTexts 
     // beam's Ignite takes it in its ledger (src/build-mechanics.js).
     if (tags.has("channeled") && !(candidate.beam && ailmentKey === "ignite")) for (const line of modifierTexts) {
       const value = Number(String(line.text ?? "").match(/^\+(\d+(?:\.\d+)?)% additional Ailment Damage dealt by Channeled Skills$/i)?.[1]);
-      if (value > 0) { const factor = 1 + value / 100; scale *= factor; scaleSources.push({ source: line.source, text: line.text, factor }); }
+      if (value > 0) { const factor = 1 + value / 100; scale *= factor; scorchScale *= factor; scaleSources.push({ source: line.source, text: line.text, factor }); }
     }
     const finisherShare = Number(candidate.hit?.combo?.finisherHitShare) || 0;
     for (const line of finisherAilmentLines(modifierTexts)) {
       if (!(finisherShare > 0)) continue;
       const factor = 1 + line.value * finisherShare / 100;
       scale *= factor;
+      scorchScale *= factor;
       scaleSources.push({ source: line.source, text: `${line.text} × ${Math.round(finisherShare * 10000) / 100}% of ${candidate.name}'s applications made by its Combo Finisher hits (provisional)`, factor });
     }
     // Crescent Slash: Rising's "+X% additional damage for the Combo Finisher … for every 1 Combo Point consumed" (game recipe 468001344:
@@ -273,7 +277,7 @@ export function ailmentAppliersFor({ ailmentKey, candidates = [], modifierTexts 
     // B8: the skill's own scoped base and its supports' extra stacks belong to its applications only.
     const ownBase = skillScopedAilmentBase(candidate.setup, ailmentKey);
     const extraStacks = skillExtraAilmentStacks(candidate.setup, ailmentKey);
-    return { key: candidate.key, name: candidate.name, setupKey: candidate.setupKey, main: isMain, beam: candidate.beam, tags: candidate.tags || [], level: candidate.level, ownDuration: skillAilmentDuration(candidate.setup, ailmentKey), applicationsPerSecond: candidate.applicationsPerSecond, critChancePercent: candidate.critChancePercent, chancePercent, shownChancePercent, rawChancePercent, chanceSources, ...(cursed ? { cursedChance: { ...cursed, ...(cursedFresh ? { onFresh: cursedFresh.on, offFresh: cursedFresh.off } : {}) } } : {}), ...(notActive && notActivePercent > (chancePercent ?? 0) ? { notActiveChancePercent: notActivePercent, notActiveChanceSources: notActive.sources } : {}), blocked, scale, scaleSources, baseExtra: ownBase, extraStacks: extraStacks.value, extraStackSources: extraStacks.sources };
+    return { key: candidate.key, name: candidate.name, setupKey: candidate.setupKey, main: isMain, beam: candidate.beam, tags: candidate.tags || [], level: candidate.level, ownDuration: skillAilmentDuration(candidate.setup, ailmentKey), applicationsPerSecond: candidate.applicationsPerSecond, critChancePercent: candidate.critChancePercent, chancePercent, shownChancePercent, rawChancePercent, chanceSources, ...(cursed ? { cursedChance: { ...cursed, ...(cursedFresh ? { onFresh: cursedFresh.on, offFresh: cursedFresh.off } : {}) } } : {}), ...(notActive && notActivePercent > (chancePercent ?? 0) ? { notActiveChancePercent: notActivePercent, notActiveChanceSources: notActive.sources } : {}), blocked, scale, ...(scorch ? { scorchScale } : {}), scaleSources, baseExtra: ownBase, extraStacks: extraStacks.value, extraStackSources: extraStacks.sources };
   });
 }
 

@@ -1,15 +1,16 @@
 // Who reads which planner while the planner Web Worker calculates a newer state (coordinator decision 2026-12-15; src/app.js,
 // src/planner-worker-client.js). Nothing calculates on the main thread meanwhile:
-//   (b) display readers (tooltips, hovers, searches, the display parts of handlers) read the result on screen;
+//   (b) display readers (tooltips, hovers, searches, the immediate render of the open tab) read the stand-in for the new state: its structure
+//       with the figures on screen (src/stand-in-planner.js; 2026-12-22; until then the result on screen itself);
 //   (a) an edit that needs only state-derived data computes it from the state (the equipped items: stateEquipmentItems);
-//   (c) an edit whose new state depends on the current state's planner waits for its result (createEditQueue), then runs, in order,
+//   (c) an edit whose new state depends on a calculated value waits for the current state's result (createEditQueue), then runs, in order,
 //       as a click during a synchronous calculation used to run after it.
 import { applyEquipmentOverrides } from "./engine.js";
 import { normalizePlannerState } from "./planner-state.js";
 
 /**
  * The planner a reader outside a render pass gets: the render pass's; else, while the worker calculates, the kept result of the current
- * state or the one on screen (never a new calculation); else the cache's (which calculates on a miss, as before the worker).
+ * state (`peek`, which answers with the stand-in when none is kept) or the one on screen (never a new calculation); else the cache's (which calculates on a miss, as before the worker).
  */
 export function readerPlanner({ renderPass = null, calculating = false, shown = null, peek, calculate }) {
   if (renderPass) return renderPass;

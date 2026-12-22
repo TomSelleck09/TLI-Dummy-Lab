@@ -2,6 +2,7 @@ import { minionSkillDamageSs13 } from "./data/skills/minion-skill-damage-ss13.ge
 import { skillTimingSs13 } from "./data/skills/skill-timing-ss13.generated.js";
 import { refdataSkillCatalogSs13 } from "./data/catalogs/refdata-ss13.js";
 import { allSkillEffectsSs13 } from "./data/skills/all-skill-effects-ss13.generated.js";
+import { BOSS_ENEMY_COUNT } from "./dummy-target.js";
 
 // Minion sources (2026-10-11): which Minion each "% of Base Damage" skill belongs to, what that Minion does on a single
 // training dummy, and the summon-skill text that shapes it. One source per Minion type; a catalog setup of any of the
@@ -54,6 +55,8 @@ const provisional = (note) => ({ basis: "provisional", note });
 
 // A hit skill of the Minion: `hitsPerUse` on a single dummy (1 unless the text says the extra hits can land on the same
 // enemy), `role` basic (no cooldown; filler) or special (cooldown-bound; used when ready).
+// `strikeTiming` { count, intervalSeconds, firstSeconds } spreads those hits over time: the first firstSeconds after the use lands (one interval
+// after it when left out), each later one an interval on (src/minion-damage-model.js land).
 const skill = (name, role, extra = {}) => ({ name, role, hitsPerUse: 1, ...text("one hit per use on the single dummy"), ...extra });
 
 const MODULE_SUMMON = { summonCastSeconds: 1.25, summonCastSource: "module tooltip Cast Speed 1.25 (user, 2026-10-11)", summonCooldownSeconds: 4, summonCooldownSource: "the summon's own cooldown: 4 s on all 20 module summon Splits, the tooltip's Cooldown 4.0" };
@@ -79,15 +82,14 @@ const SPIRIT_MAGI = [
     skill("Blazing Incineration", "enhanced", { ...ENHANCED_NOTE("Blazing Incineration"), ...magusTiming("Blazing Incineration", 0.8, "cast-speed"), stageBonus: (stage) => stage >= 3 ? { additionalPercent: 30, text: "+30% additional damage for this skill at Stage 3 or higher" } : null }),
     skill("Blazing Spin", "special", { ...EMPOWER_NOTE("Blazing Spin", "+435% Critical Strike Rating; its own Persistent Fire row ticks every second for the 6 s"), ...magusTiming("Blazing Spin", 0.6, "cast-speed", EMPOWER_COOLDOWN), persistentSeconds: 6, selfBuff: { critRatingPercent: 435, durationSeconds: 6, source: "Blazing Spin: +435% Critical Strike Rating while the skill lasts (6 s)" } }),
     skill("Molten Rising", "ultimate", { ...ULTIMATE_NOTE("Molten Rising"), ...magusTiming("Molten Rising", 1.5, "cast-speed") })
-  ], ["Blazing Spin: the Stage 4 \"+14% Critical Strike Damage per hit on an affected enemy, up to 15 stacks for 2 s\" is not modeled.", "Blazing Incineration: the \"+10% additional Damage if the skill has dealt a Critical Strike recently\" and the Stage 3 Skill Area stacks are not applied."]),
+  ], ["Blazing Incineration: the Stage 3 Skill Area stacks are not applied (no reader)."]),
   magus("frost-magus", "Frost Magus", "Summon Frost Magus", "cast-speed", null, [
     skill("Glacier Ripples", "basic", magusTiming("Glacier Ripples", 0.8, "cast-speed")),
     skill("Permafrost Cast", "enhanced", { ...ENHANCED_NOTE("Permafrost Cast"), ...magusTiming("Permafrost Cast", 0.8, "cast-speed") }),
     skill("Frost Release", "special", { ...EMPOWER_NOTE("Frost Release", "the next 5 uses of other skills deal +81% additional Hit Damage, −15 points per cast: 81 / 66 / 51 / 36 / 21; its own Cold hit lands on cast"), ...magusTiming("Frost Release", 0.6, "cast-speed", EMPOWER_COOLDOWN), selfBuff: { nextUses: [81, 66, 51, 36, 21], durationSeconds: 6, source: "Frost Release: the next 5 uses of other non-Channeled Skills deal +81% additional Hit Damage while the skill lasts (6 s), −15% to this bonus after casting another skill (read as percentage points)" } }),
     skill("Ice Earthshaker", "ultimate", { ...ULTIMATE_NOTE("Ice Earthshaker"), ...magusTiming("Ice Earthshaker", 1.5, "cast-speed") })
   ], ["Permafrost Cast / Ice Earthshaker \"Inflicts Frostbite when this skill deals Hit Cold Damage\" (game affix 4826069: 100% Frostbite chance on their own hits): the dummy holds the Frost Magus's Frostbite from its landings, 4 s each (field 2006804), at its field 2007015 rating (your Frostbite Rating through the summon's 11905909, + Nature's Party's 5 per Nourishment stack), measured on the hit pass and put on the dummy on the second (src/minion-frostbite.js; provisional, open question minion-frostbite).",
-    "Permafrost Cast's Stage 3 \"+1% additional damage for every 3 Frostbite Rating the enemy has\" (game affix 477675712) is not applied.",
-    "Frost Release \"+15% Cold Resistance Penetration while this skill lasts\": not applied: Frost Release's game buff record (config_char_buff 10520) holds only the next-use affix 32117, so the reference data line has no game value (open question minion-batch6-unread)."]),
+    "Frost Release \"+15% Cold Resistance Penetration while this skill lasts\" (game record 14488101: attr 5106 +15 on the Magus while its buff 10520 holds) is not applied (open question minion-batch6-unread)."]),
   magus("thunder-magus", "Thunder Magus", "Summon Thunder Magus", "attack-speed", conv("Physical", "Lightning", "Summon Thunder Magus: Converts 100% of Spirit Magi's Physical Damage to Lightning Damage"), [
     skill("Lightning Star", "basic", magusTiming("Lightning Star", 0.8, "attack-speed")),
     skill("Thunderlight Arrow", "enhanced", { ...ENHANCED_NOTE("Thunderlight Arrow", "; at Stage 3+ its extra projectile can hit the same enemy with a 70% Shotgun falloff, the share lost, so the second keeps 30% (1.3 hits; client repeat multiplier, user decision 2026-11-05) and adds +5% additional damage"), ...magusTiming("Thunderlight Arrow", 0.8, "attack-speed"), stageBonus: (stage) => stage >= 3 ? { additionalPercent: 5, hitsPerUse: 1 + 0.3, text: "+1 Base Projectile Quantity at Stage 3 or higher: +5% additional damage per +1 Projectile Quantity, and the projectiles can hit the same enemy (70% Shotgun falloff, the share lost: the second keeps 30% → 1.3 hits per cast)" } : null }),
@@ -111,9 +113,15 @@ const SPIRIT_MAGI = [
   ]),
   magus("rock-magus", "Rock Magus", "Summon Rock Magus", "attack-speed", null, [
     skill("Shattered Stone", "basic", magusTiming("Shattered Stone", 0.8, "attack-speed")),
-    skill("Rock Blast", "enhanced", { ...ENHANCED_NOTE("Rock Blast", "; every use launches 3 strikes, all read as landing on the single dummy"), ...magusTiming("Rock Blast", 0.4, "attack-speed"), hitsPerUse: 3, stageBonus: (stage) => stage >= 3 ? { additionalPercent: 3.5, text: "+3.5% additional damage for each enemy within 8 m at Stage 3 or higher (one enemy: the dummy)" } : null }),
+    skill("Rock Blast", "enhanced", { ...ENHANCED_NOTE("Rock Blast", "; every use launches 3 strikes, all read as landing on the single dummy"), ...magusTiming("Rock Blast", 0.4, "attack-speed"), hitsPerUse: 3, stageBonus: (stage) => stage >= 3 ? { additionalPercent: 3.5 * BOSS_ENEMY_COUNT, text: `+3.5% additional damage for each enemy within 8 m at Stage 3 or higher (the Boss dummy counts as ${BOSS_ENEMY_COUNT}: game record 296334720 weighs an enemy 1 / 1 / 2 / 5 by rarity)` } : null }),
     skill("Gold Rush", "special", { ...EMPOWER_NOTE("Gold Rush", "+6% additional damage per enemy affected (the dummy); at Stage 4 or higher +120% additional Empower Effect with a Boss within 10 m, the dummy being a Boss"), ...magusTiming("Gold Rush", 0.6, "attack-speed", EMPOWER_COOLDOWN), buffOnly: true, selfBuff: (stage) => ({ additionalPercent: 6 * (stage >= 4 ? 2.2 : 1), durationSeconds: 6, source: "Gold Rush: +6% additional damage for each enemy affected (6 s); Stage 4+: +120% additional Empower Effect with a boss within 10 m" }) }),
-    skill("Towering Mountains", "ultimate", { ...ULTIMATE_NOTE("Towering Mountains"), ...magusTiming("Towering Mountains", 1.5, "attack-speed") })
+    // One landing hits a standing target twice (2026-12-22, user-approved; research/towering-mountains-second-hit-2026-12-22.md, SS14 client, the
+    // count read link by link; two dummy videos agree): Split 542185's landing area stands dangerDuration 0.21 s, is tested on every frame (0 to 7),
+    // refuses a target for hitTimeLimit 0.2 s after a hit and has bHitOnce 0, so it hits at the landing and once more 6 (or 7) frames later, never
+    // a third time. Its falloff table is empty (group −1): both at 100%, each its own hit event. The Critical Strike roll is the cast's (crit
+    // cache; inferred), Double Damage rolls per hit. The only Split of the catalog's skills where that rule gives more than one hit.
+    skill("Towering Mountains", "ultimate", { ...text(`${ULTIMATE_NOTE("Towering Mountains").note}; each landing hits the dummy twice, 0.2 s apart, both at 100% (Split 542185: the landing area stands 0.21 s and can hit a target again after 0.2 s; one Critical Strike roll for both, open question towering-mountains-second-hit)`), ...magusTiming("Towering Mountains", 1.5, "attack-speed"),
+      hitsPerUse: 2, strikeTiming: Object.freeze({ split: 542185, count: 2, firstSeconds: 0, intervalSeconds: 0.2, critRolls: 1 }) })
   ], ["Gold Rush: the build's own Empower Effect lines are not applied to the Magus's Euphoria."]),
   magus("erosion-magus", "Erosion Magus", "Summon Erosion Magus", "cast-speed", conv("Physical", "Erosion", "Summon Erosion Magus: Converts 100% of Physical Damage to Erosion Damage for Spirit Magi"), [
     skill("Scattered Mud", "basic", magusTiming("Scattered Mud", 0.8, "cast-speed")),
@@ -127,7 +135,7 @@ const SPIRIT_MAGI = [
     // repeats over targets (10, shrunk to the targets found, at least 3), hit rule bHitBrother 1 in brother group 1 with table (1, 5), so by
     // the client repeat multiplier (user decision 2026-11-05) the first deals 100% and each later one 5%: 1 + 0.05 × 2.
     skill("World of Thorns", "ultimate", { ...text(`${ULTIMATE_NOTE("World of Thorns").note}; Split 818170: at least 3 thorns (repeat over targets 10, shrunk to the targets found, minimum 3), bHitBrother 1, hit rule table 5: the first deals 100%, each later one keeps 5% (client repeat multiplier, user decision 2026-11-05) → 1 + 0.05 × 2 = 1.1 hits per cast`), ...magusTiming("World of Thorns", 1.5, "cast-speed"), hitsPerUse: 1 + 0.05 * 2 })
-  ], ["Bleak Grass: the Stage 3 \"+4% additional Erosion Damage taken\" stacks and the Stage 4 extra spike are not applied."])
+  ])
 ];
 
 const DEFINITIONS = [
@@ -206,7 +214,7 @@ function buildProfile(definition) {
     const row = entry.noDamageRow ? null : minionSkillDamageSs13[entry.name] || null;
     const timing = skillTimingSs13[entry.name] || null;
     // The stone's Split (chunk 10). `cycle` holds a cadence the tree sets from elsewhere (Grim Phantom's cannon).
-    const useTiming = timing?.stoneId ? { useTime: timing.useTime, speedType: timing.speedType, cooldown: entry.cycle?.cooldownSeconds ?? timing.cooldown ?? 0, fixedTime: timing.fixedTime || 0, source: `SkillEditor Split ${timing.splitId} (stone ${timing.stoneId})` } : entry.timingFallback || null;
+    const useTiming = timing?.stoneId ? { useTime: timing.useTime, speedType: timing.speedType, cooldown: entry.cycle?.cooldownSeconds ?? timing.cooldown ?? 0, fixedTime: timing.fixedTime || 0, ...(timing.extraSpeed || (timing.speedMoreEffect ?? 1) !== 1 ? { extraSpeed: timing.extraSpeed ?? 0, speedMoreEffect: timing.speedMoreEffect ?? 1 } : {}), source: `SkillEditor Split ${timing.splitId} (stone ${timing.stoneId})` } : entry.timingFallback || null;
     const conversion = (definition.conversion || []).find((rule) => rule.from === row?.type && (!rule.skills || rule.skills.includes(entry.name))) || null;
     // Role from the decoded timing: a skill without a cooldown is the filler ("basic"), one with a cooldown is used whenever ready ("special"), as the
     // trees pick (the NPC lists put the cooldown skill first). The declared role is kept for reference. `aiGate`: the tree keeps it out of the dummy's cycle.

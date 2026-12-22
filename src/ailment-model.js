@@ -10,9 +10,12 @@
 // one does nothing (no refresh), and the held stack ends its duration after its own application (src/held-ailment-store.js, the steady figure
 // and the windows below). A limit that holds several applications keeps the 2026-10-19 reading: the held stacks are the strongest applications
 // of the run (expectedStrongestStacks), each success restarting the shared timer.
+// While your Ignite is Scorch (label 3001435, src/scorch-label.js: `overrides.scorch`), a limit above one application follows Scorch's own rule instead
+// (user decision 2026-12-22; src/scorch-store.js): own timers, each application compared with the last one that landed.
 
 import { cursedChanceRoll, wholePercentRoll } from "./whole-percent-roll.js";
 import { heldStoreLevels, heldStoreRun } from "./held-ailment-store.js";
+import { scorchStoreRun } from "./scorch-store.js";
 import { AFFLICTION_DAMAGE_PER_POINT, BASE_CRITICAL_DAMAGE_PERCENT } from "./game-attribute-defaults.js";
 import { maxAfflictionLayerWindowScale } from "./max-affliction-resistance.js";
 import { damageTypeRestriction, restrictionLine } from "./damage-type-restriction.js";
@@ -631,10 +634,17 @@ export function calculateAilment({ ailmentKey, modifierTexts = [], shared, crit 
   // 2026-11-02), with the conditional buffs at their averages, as everywhere on this path. The steady figure is the expected held amount, lapses
   // included; the windows start from a clean dummy.
   const heldWeights = !independent && HELD_STORE_AILMENTS.has(ailmentKey) && streams.length && streams.every((applier) => stacksOf(applier) >= stackLimit - 1e-9) ? streams.map((applier) => Math.min(stacksOf(applier), stackLimit)) : null;
-  const heldRun = heldWeights ? heldStoreRun(heldStoreLevels(streams.map((applier, index) => {
+  // Scorch (label 3001435; src/scorch-store.js): every stack its own amount and timer, an application compared by its base roll × the "ailment damage"
+  // lines (`scorchScale`) with the last one that landed; what a stack deals takes the skill's other layers. At one rank with the same other layers on
+  // every stream it is the held store above, which then stays. As there, the conditional buffs (Aim's ailment line) are at their averages here.
+  const scorchDamage = streams.map((applier) => applier.scale / (applier.scorchScale || 1));
+  const scorchRun = overrides.scorch && ailmentKey === "ignite" && !independent && streams.length && anyBase && !(heldWeights && scorchDamage.every((value) => Math.abs(value - scorchDamage[0]) <= 1e-9 * Math.abs(scorchDamage[0]))) ? scorchStoreRun(streams.map((applier, index) => ({
+    ...baseFor(applier), critChance: applier.critChancePercent / 100, critFactor: critOnlyFactor, doubleChance: doubleChancePercent / 100, factor: applier.scorchScale || 1, damage: scorchDamage[index], stacks: stacksOf(applier)
+  })), { limit: stackLimit, streams: streams.map((applier, index) => ({ kind: index, rate: applier.applicationsPerSecond, chance: applier.chancePercent / 100, ...(applier.steadyNotActiveChancePercent !== undefined ? { notActiveChance: applier.steadyNotActiveChancePercent / 100 } : {}) })), durationSeconds, windows: [5, 20] }) : null;
+  const heldRun = scorchRun ?? (heldWeights ? heldStoreRun(heldStoreLevels(streams.map((applier, index) => {
     const roll = rollFor(applier);
     return { min: roll.min, max: roll.max, critChance: roll.critChancePercent / 100, critFactor: roll.critFactor, doubleChance: roll.doubleChancePercent / 100, weight: heldWeights[index] };
-  })), { streams: streams.map((applier, index) => ({ kind: index, rate: applier.applicationsPerSecond, chance: applier.chancePercent / 100, ...(applier.steadyNotActiveChancePercent !== undefined ? { notActiveChance: applier.steadyNotActiveChancePercent / 100 } : {}) })), durationSeconds, windows: [5, 20] }) : null;
+  })), { streams: streams.map((applier, index) => ({ kind: index, rate: applier.applicationsPerSecond, chance: applier.chancePercent / 100, ...(applier.steadyNotActiveChancePercent !== undefined ? { notActiveChance: applier.steadyNotActiveChancePercent / 100 } : {}) })), durationSeconds, windows: [5, 20] }) : null);
   // combat.landedPerSecond: the applications that land (fill or replace the held stack); a strictly weaker one raises no success event (SS14
   // client, research/oq-r1-r2-rea-2026-11-04.md R1.2), so "when inflicting" Reaps read it (bug B1, 2026-11-04). successesPerSecond stays the
   // attempts × chance (the chance readers).
@@ -673,7 +683,7 @@ export function calculateAilment({ ailmentKey, modifierTexts = [], shared, crit 
     applicationsPerSecond: applier.applicationsPerSecond, chancePercent: applier.chancePercent, ...(applier.cursedChance ? { cursedChance: applier.cursedChance } : {}), shownChancePercent: applier.shownChancePercent, successesPerSecond: applier.successesPerSecond,
     ...(applier.notActiveChancePercent !== undefined ? { notActiveChancePercent: applier.notActiveChancePercent, steadyNotActiveChancePercent: applier.steadyNotActiveChancePercent, notActiveChanceSources: applier.notActiveChanceSources || null } : {}),
     share: successesPerSecond > 0 ? applier.successesPerSecond / successesPerSecond : 0,
-    scale: applier.scale, scaleSources: applier.scaleSources || [], chanceSources: applier.chanceSources || null, blocked: applier.blocked || null, critChancePercent: applier.critChancePercent,
+    scale: applier.scale, ...(applier.scorchScale !== undefined ? { scorchScale: applier.scorchScale } : {}), scaleSources: applier.scaleSources || [], chanceSources: applier.chanceSources || null, blocked: applier.blocked || null, critChancePercent: applier.critChancePercent,
     averageApplication: averageApplicationFor(applier), baseExtra: applier.baseExtra || null, extraStacks: applier.extraStacks || 0
   }));
   return {
@@ -692,7 +702,7 @@ export function calculateAilment({ ailmentKey, modifierTexts = [], shared, crit 
     maxAfflictionResistance: maxAfflictionResistance ? { reductionPercent: maxAfflictionResistance.reductionPercent, steadyFraction: maxAfflictionResistance.steadyFraction, firstMaxSeconds: maxAfflictionResistance.firstMaxSeconds, recount: maxAfflictionResistance.recount, sources: shared.maxAfflictionResistanceSources || [] } : null,
     // Affliction damage taken is 1 + rating × afflictionPerPoint (the dummy recount rescales DoTs over time).
     afflictionPerPoint: (afflictionFactor(100) - 1) / 100,
-    combat: { factor: combatFactor, steadyDps: steadyStrongest * combatFactor, steadyStrongestBase: steadyStrongest, stacking, steadyActiveStacks, stackRate, averageApplication, successesPerSecond, landedPerSecond: heldRun ? heldRun.landedPerSecond : successesPerSecond, doubleChancePercent, fiveSecondAverageDps: window(5), twentySecondAverageDps: window(20), settledDurationSeconds: settledSeconds, reapBasisDps: { 0: reapBasis(0), 5: reapBasis(5), 20: reapBasis(20) }, critOnlyFactor, recentCritStacks: perRecentCrit, heldStore: heldRun ? { rule: "a weaker application does nothing", steadyHeldProbability: heldRun.steadyHeld } : null },
+    combat: { factor: combatFactor, steadyDps: steadyStrongest * combatFactor, steadyStrongestBase: steadyStrongest, stacking, steadyActiveStacks: scorchRun ? scorchRun.steadyStacks : steadyActiveStacks, stackRate, averageApplication, successesPerSecond, landedPerSecond: heldRun ? heldRun.landedPerSecond : successesPerSecond, doubleChancePercent, fiveSecondAverageDps: window(5), twentySecondAverageDps: window(20), settledDurationSeconds: settledSeconds, reapBasisDps: { 0: reapBasis(0), 5: reapBasis(5), 20: reapBasis(20) }, critOnlyFactor, recentCritStacks: perRecentCrit, heldStore: scorchRun ? { rule: "Scorch: an application below the last one that landed fills only free slots", steadyHeldProbability: scorchRun.steadyHeld, scorch: { steadyStacks: scorchRun.steadyStacks, stacksPerSecond: scorchRun.stacksPerSecond } } : heldRun ? { rule: "a weaker application does nothing", steadyHeldProbability: heldRun.steadyHeld, ...(overrides.scorch ? { scorch: { steadyStacks: heldRun.steadyHeld * stackLimit, stacksPerSecond: heldRun.landedPerSecond * stackLimit } } : {}) } : null },
     // Step factors in application order; their product equals combat.factor.
     steps: {
       increasedFactor: 1 + increasedPercent / 100,

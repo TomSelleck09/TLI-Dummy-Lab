@@ -1624,13 +1624,13 @@ export function createTriggerBusRuntime(compiled, { buffExpiryFrame, fixedInterv
     /**
      * One application of yours (step 4b; src/tick-engine.js applyAilment, after its success): 1000150 once and 1000160 per layer it added, in the
      * share of the attempt that landed (`success`, at most 1). `spec` is the engine's ailment spec (an independent stack's layers are the effect's
-     * stacks), `effect` the engine's ailment effect (its key names the applier).
+     * stacks), `effect` the engine's ailment effect (its key names the applier). `landed`: the layers a Scorch application added (its store counts them).
      */
-    emitInflict(world, spec, effect, success, fire) {
+    emitInflict(world, spec, effect, success, fire, landed = undefined) {
       const pair = typeof compiled.inflictEventFor === "function" ? compiled.inflictEventFor(spec?.key, effect?.key ?? null) : null;
       const presence = clamp01(success);
       if (!pair || !(presence > 0)) return;
-      const layers = spec?.stacking === "independent" ? Math.max(0, Number(effect?.stacks ?? 1) || 0) : pair.layersPerApplication;
+      const layers = landed !== undefined ? landed : spec?.stacking === "independent" ? Math.max(0, Number(effect?.stacks ?? 1) || 0) : pair.layersPerApplication;
       const tally = inflictTally[spec.key] ||= { applications: 0, layers: 0 };
       tally.applications += presence;
       tally.layers += presence * layers;

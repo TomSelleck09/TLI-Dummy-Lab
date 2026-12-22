@@ -19,6 +19,7 @@ import { BOSS_ENEMY_COUNT, recordCountsBossAsFive } from "./boss-enemy-count.js"
 import { skillBuffValue, supportStone, gameLevelValue } from "./game-skill-data.js";
 import { MINION_PROFILES } from "./minion-profiles.js";
 import { inheritedSentryMultistrike } from "./sentry-multistrike.js";
+import { minionArmor } from "./minion-armor.js";
 
 // Summons whose Minion has a skill that strikes on an interval while its projectile flies (src/minion-profiles.js `strikes`: Lightning Surge).
 const STRIKE_SUMMONS = new Set(Object.values(MINION_PROFILES).filter((profile) => profile.skills.some((entry) => entry.strikes)).map((profile) => profile.summon));
@@ -108,6 +109,9 @@ export const BATCH6_SUPPORT_RULES = [
   // Modularization: Superconductivity (recipe 12460589: attr 6007 additional on the Minions).
   minion(new RegExp(`^${N}% additional Cooldown Recovery Speed for Minions summoned by the supported skill$`, "i"), (m) => ({ kind: "minionCdr", value: num(m[1]), recipe: 12460589 })),
   // ---- Spirit Magus supports ----
+  // Summon Rock Magus: Stone Refinement (Noble) (F4, 2026-12-22): your Armor bonus on the Magus and its additional damage per Armor (src/minion-armor.js).
+  minion(new RegExp(`^${N}% of the bonus and additional bonus to the Summoner's Armor is also applied to Minions summoned by the supported skill$`, "i"), (m) => ({ kind: "summonerArmorShare", value: num(m[1]), recipe: 353892640 })),
+  minion(new RegExp(`^${N}% additional damage for Minions summoned by the supported skill for every (\\d+(?:\\.\\d+)?) Armor they have, up to ${N}%$`, "i"), (m) => ({ kind: "damagePerArmor", value: num(m[1]), per: num(m[2]), cap: num(m[3]), recipe: 273384800 })),
   // Savage Growth (recipe 689779: after P1 Minion casts (trigger 1000069) buff 10970 for P2 s, none while it holds; buff 10970 = game affix
   // 308909 "+150 initial Growth, reducing to +60 in 5 s").
   minion(new RegExp(`^Gains a buff when Minions summoned by the supported skill cast skills (\\d+) time\\(s\\)\\. Lasts ${N}\\s*s\\. You will not receive another buff while the buff is active$`, "i"), (m) => ({ kind: "savageGrowth", casts: num(m[1]), seconds: num(m[2]), recipe: 689779 })),
@@ -221,6 +225,8 @@ const MINION_READINGS = {
   commandGain: ["Provisional", "a Command source while the Minions deal damage (src/minion-cores.js commandState; full Command, switch fullCommand)"],
   clusterMinion: ["Provisional", "+X% additional Minion Damage on every Minion of the build × the Minions this module keeps out (src/planner.js derived line)"],
   severSummoner: ["Provisional", "+X% additional damage for the player while this module's Minions are out (src/planner.js derived line)"],
+  summonerArmorShare: ["In calc", "your increased and additional Armor bonuses on the Minion's own Armor, which its per-Armor damage reads (src/minion-armor.js)"],
+  damagePerArmor: ["In calc", "additional damage from the Minion's own final Armor (its base by summon level × your shared Armor bonus), linear, up to the cap (src/minion-armor.js)"],
   minionCdr: ["In calc", "additional Cooldown Recovery Speed on the Minions' cooldowns"],
   savageGrowth: ["Provisional", "Savage Growth's buff (+150 initial Growth falling to +60 over 5 s) every 8 Minion casts, time-averaged into the Magus's Growth"],
   prepareEmpower: ["Provisional", "triggers the Empower Skill every N s when the Magus cannot use it by itself (Vengeance); otherwise the Magus already casts it on cooldown"],
@@ -394,8 +400,24 @@ export const MINION_SKILL_MECHANICS = {
   // skills' hits inside the 4 s (src/minion-damage-model.js cycle), and the Punisher module's Skill Area line.
   "Impaling Thrust": { kind: "areaBuff", additionalPercent: 40, skillAreaPercent: 60, seconds: 4, text: "Gains a buff when casting this skill: +60% Skill Area and +40% additional Area Damage for 4 s, read on the Punisher's Area hits inside it" },
   // Towering Mountains "When this skill deals damage, +5% additional damage for each enemy in the area of effect. Stacks up to 8
-  // time(s)": one enemy (the dummy), +5% on the Rock Magus's Ultimate.
-  "Towering Mountains": { kind: "perEnemy", percent: 5, text: "When this skill deals damage, +5% additional damage for each enemy in the area of effect, read with one enemy (the dummy)" },
+  // time(s)" (record 880428480: 0.05 × min(8, GetAroundHitNum)): the text links the game's Enemy Count, where a Boss is 5, so the dummy is 5 enemies,
+  // +25% on the Rock Magus's Ultimate (F10 of the 15 T Rock Magus audit, 2026-12-22; that GetAroundHitNum weighs a Boss is inferred: open question
+  // towering-mountains-enemy-count).
+  // Its second line (F5, 2026-12-22): "0.2% additional damage for this skill for every +1% Attack Speed" (record 1691341 on stone 2465: node 114 from
+  // attr 6001 at fromMod 3, the increased Attack Speed on the Magus, ÷ p0 × p1 into 57191 mod 4 on this skill, no GetFloorInt and no limit), Bond's
+  // share at the stacks held (src/minion-damage-model.js bondDamageRatio).
+  "Towering Mountains": [
+    { kind: "perEnemy", percent: 5, cap: 8, recipe: 880428480, text: "When this skill deals damage, +5% additional damage for each enemy in the area of effect, up to 8, read with the Boss dummy as 5 enemies (provisional)" },
+    { kind: "attackSpeedShare", per: 1, percent: 0.2, recipe: 1691341, text: "0.2% additional damage for this skill for every +1% Attack Speed, read from the Magus's increased Attack Speed" }
+  ],
+  // Blazing Incineration "+10% additional Damage if the skill has dealt a Critical Strike recently" (record 15260: gate 611 on a Critical Strike of this
+  // skill in the last 4 s, attr 5719 mod 4 on it): the chance that one of its hits of the last 4 s was one, at its Critical Strike chance without
+  // Blazing Spin's buff. Its Stage 3 Skill Area stacks have no reader.
+  "Blazing Incineration": { kind: "critRecently", percent: 10, seconds: 4, recipe: 15260, text: "+10% additional Damage if the skill has dealt a Critical Strike recently, read at the chance that one of its hits of the last 4 s crit" },
+  // Permafrost Cast "When at Stage 3 or higher, the skill deals +1% additional damage for every 3 Frostbite Rating the enemy has" (record 477675712: node 632
+  // from the target's Frostbite Rating, stat 47, ÷ 3 × 1 into 57191 mod 4, linear): the Magus's own field rating (yours, which it shares: 11905909) while the
+  // dummy is Frostbitten, by you all the time, else by its own Enhanced casts of the last 4 s.
+  "Permafrost Cast": { kind: "frostbiteRating", per: 3, percent: 1, stage: 3, seconds: 4, recipe: 477675712, text: "When at Stage 3 or higher, the skill deals +1% additional damage for every 3 Frostbite Rating the enemy has, read at the Magus's Frostbite Rating while the dummy is Frostbitten" },
   // Withering Payback "While the skill lasts, when at Stage 4 or higher, +1 spike(s) launched by the Enhanced Skill" (game affix 67262800,
   // recipe 67262800: field 2600333): Bleak Grass +1 spike and its Spike Explosion (2 more hits) while the buff lasts.
   "Withering Payback": { kind: "extraSpike", affix: 67262800, hitsPerSpike: 2, stage: 4, text: "While the skill lasts, when at Stage 4 or higher, +1 spike(s) launched by the Enhanced Skill, read as Bleak Grass's extra spike and Spike Explosion" }
@@ -440,7 +462,7 @@ function summonerSum(modifierTexts = [], pattern) {
  * The planner's inputs for batch 6 (src/planner.js): the summoner's stats the module lines read and the build-wide Spirit Magus effects.
  * @returns {{ summoner, darkGate, commandPoints, enemyAilments, minionsOwned, wicked, troopHalved, prebuilt }}
  */
-export function batch6MinionContext({ setups = [], activeNames = new Set(), modifierTexts = [], stats = {}, blessings = null, darkGate = null, commandPoints = 0, enemyAilments = [], minionsOwned = 0, prebuilt = true, wicked = null } = {}) {
+export function batch6MinionContext({ setups = [], activeNames = new Set(), modifierTexts = [], stats = {}, blessings = null, darkGate = null, commandPoints = 0, enemyAilments = [], minionsOwned = 0, prebuilt = true, wicked = null, armor = null, allyArmor = null } = {}) {
   const active = setups.filter((setup) => setup.enabled !== false && activeNames.has(setup.name));
   const has = (setup, name) => (setup.supports || []).some((support) => support.enabled !== false && support.name === name);
   const halving = active.find((setup) => has(setup, "Mechanical Modification")) || null;
@@ -453,12 +475,16 @@ export function batch6MinionContext({ setups = [], activeNames = new Set(), modi
       steepStrikeChancePercent: summonerSum(modifierTexts, /^\+?([+-]?\d+(?:\.\d+)?)% Steep Strike chance$/i),
       projectileSpeedPercent: summonerSum(modifierTexts, /^\+?([+-]?\d+(?:\.\d+)?)% Projectile Speed$/i),
       tenacityBlessing: { stacks: Number(tenacity?.stacks) || 0, source: tenacity ? `${tenacity.name} (Blessing model)` : null },
-      cooldownRecovery: { increasedPercent: cdrIncreased, additionalFactor: cdrAdditional }
+      cooldownRecovery: { increasedPercent: cdrIncreased, additionalFactor: cdrAdditional },
+      // Your combat Armor bonus { increasedPercent, additionalFactor }, only where a Stone Refinement line reads it.
+      ...(armor ? { armor } : {})
     },
     darkGate: darkGate ? { active: Boolean(darkGate.active), cooldownSeconds: darkGate.cooldownSeconds } : null,
     commandPoints: Math.max(0, Number(commandPoints) || 0), enemyAilments: [...enemyAilments], minionsOwned: Math.max(0, Number(minionsOwned) || 0), prebuilt,
     // Wicked's Origin effects for every Spirit Magus (batch6BuildLines: { conversion, perMinion }).
     wicked: wicked || null,
+    // An Aura's Armor buff on the Minions (src/aura-damage.js auraAllyMinionLines): { flat, additionalFactor, sources }.
+    ...(allyArmor ? { allyArmor } : {}),
     troopHalved: halving ? { source: `${halving.name}: Mechanical Modification` } : null
   };
 }
@@ -498,8 +524,9 @@ export function minionBatch6Early({ profile, clauses = [], basicUseSeconds = 0.8
  * @param {object[]} p.modifierTexts the build's lines
  * @param {number} p.stage the Spirit Magus Stage (1 for other Minions)
  * @param {boolean} p.magus Spirit Magus family
+ * @param {number} p.level the summon's effective level (its Armor row)
  */
-export function minionBatch6Plan({ profile, clauses = [], context = null, modifierTexts = [], stage = 1, magus = false } = {}) {
+export function minionBatch6Plan({ profile, clauses = [], context = null, modifierTexts = [], stage = 1, magus = false, level = 20 } = {}) {
   const plan = { lines: { additional: [], critRating: [], speed: [], cooldownRecovery: [] }, inactive: [], notes: [], assumptions: [], applied: [],
     enhancedChanceDelta: 0, enhancedChanceFixed: null, blockEmpower: null, blockUltimate: null, prepareEmpowerSeconds: null, empowerDurationFactor: 1, empowerBuffAdditional: [],
     skill: {}, afterSkillBuffs: [], quake: null, frostReleaseTrigger: null, ultimateStacks: null, conversionToErosion: null, troop: { halve: null, replenish: null },
@@ -528,6 +555,16 @@ export function minionBatch6Plan({ profile, clauses = [], context = null, modifi
         break;
       case "commandGain": on(clause, "a Command source (src/planner.js)"); break;
       case "clusterMinion": case "severSummoner": case "plagueSource": on(clause, "a derived build line (src/planner.js)"); break;
+      case "summonerArmorShare": break;
+      case "damagePerArmor": {
+        const shares = clauses.filter((item) => item.kind === "summonerArmorShare"), sharePercent = sum(shares.map((item) => item.value));
+        const armor = minionArmor({ level, sharePercent, summoner: summoner?.armor || null, ally: context?.allyArmor || null });
+        const value = round(Math.min(clause.cap, clause.value * armor.value / clause.per));
+        plan.minionArmor = armor;
+        plan.lines.additional.push({ kind: "additional", value, source: clause.source, text: `${clean(clause.text)}: Minion Armor ${armor.text} (game records 273384800${shares.length ? `, 353892640${summoner?.armor ? "" : "; your Armor bonus is read by the planner"}` : ""})` });
+        on(clause); for (const item of shares) on(item, "on the Minion's Armor");
+        break;
+      }
       case "minionCdr": plan.lines.cooldownRecovery.push({ kind: "cooldownRecovery", value: clause.value, additional: true, source: clause.source, text: `${clean(clause.text)} (game recipe 12460589)` }); on(clause); break;
       case "savageGrowth": on(clause, "time-averaged Growth"); break;
       case "prepareEmpower": plan.prepareEmpowerSeconds = Math.min(plan.prepareEmpowerSeconds ?? Infinity, clause.seconds); plan.prepareSource = clause.source; break;
@@ -657,7 +694,7 @@ export function minionBatch6Plan({ profile, clauses = [], context = null, modifi
   // The skills' own text (module summons, Minion skills).
   const own = MODULE_MECHANICS[profile?.summon];
   if (own) plan.skillMechanics.push({ summon: profile.summon, ...own });
-  for (const entry of profile?.skills || []) if (MINION_SKILL_MECHANICS[entry.name]) plan.skillMechanics.push({ skill: entry.name, ...MINION_SKILL_MECHANICS[entry.name] });
+  for (const entry of profile?.skills || []) for (const mechanic of [MINION_SKILL_MECHANICS[entry.name] || []].flat()) plan.skillMechanics.push({ skill: entry.name, ...mechanic });
   return plan;
 }
 
@@ -699,7 +736,7 @@ export function estimateMinionRates({ entries = [], attackSpeedFactor = 1, castS
  * Blow's next-punch share, Heavy Arrow, Withering Payback's spike, Steamroll's Pulse).
  * @returns {{ entries, additional, inactive, notes, rates }} entries: edited copies (the profile's are frozen)
  */
-export function applyBatch6SkillMechanics({ plan, profile, entries: rawEntries = [], context = null, modifierTexts = [], stage = 1, enhancedShare = 0, critChance = 0.05, attackSpeedFactor = 1, castSpeedFactor = 1, attackSpeedIncreasedPercent = 0, cooldownFactor = 1, skillArea = [] }) {
+export function applyBatch6SkillMechanics({ plan, profile, entries: rawEntries = [], context = null, modifierTexts = [], stage = 1, enhancedShare = 0, critChance = 0.05, attackSpeedFactor = 1, castSpeedFactor = 1, attackSpeedIncreasedPercent = 0, cooldownFactor = 1, skillArea = [], frostbiteRating = 10, projectileSpeedPercent = 0 }) {
   const out = { additional: [], inactive: [], notes: [], entries: rawEntries, rates: null };
   if (!plan) return out;
   const entries = rawEntries.map((raw) => {
@@ -775,7 +812,7 @@ export function applyBatch6SkillMechanics({ plan, profile, entries: rawEntries =
         break;
       }
       case "projectileSpeedShare": {
-        const own = summonerSumMinion(modifierTexts, /^\+?([+-]?\d+(?:\.\d+)?)% (?:Projectile Speed for Minions|Minion Projectile Speed)$/i);
+        const own = summonerSumMinion(modifierTexts, /^\+?([+-]?\d+(?:\.\d+)?)% (?:Projectile Speed for Minions|Minion Projectile Speed)$/i) + projectileSpeedPercent; // (an Aura's buff on the Minion: src/aura-damage.js)
         const fromSummoner = context?.summoner?.projectileSpeedPercent || 0;
         const speed = own + fromSummoner;
         const projectile = skills.some((item) => (item.tags || []).includes("Projectile") && deals(item));
@@ -875,7 +912,33 @@ export function applyBatch6SkillMechanics({ plan, profile, entries: rawEntries =
       }
       case "perEnemy": {
         const skill = find(mech.skill);
-        if (skill) extra(skill, mech.percent, `${mech.skill}: enemies in its area`, `+${mech.percent}% additional damage × 1 enemy in its area (the dummy)`);
+        const enemies = Math.min(mech.cap ?? Infinity, BOSS_ENEMY_COUNT);
+        if (skill) extra(skill, mech.percent * enemies, `${mech.skill}: enemies in its area`, `+${mech.percent}% additional damage × ${enemies} enemies in its area (the Boss dummy counts as ${BOSS_ENEMY_COUNT}: Enemy Count; game record ${mech.recipe}; provisional)`);
+        break;
+      }
+      case "attackSpeedShare": {
+        const skill = find(mech.skill);
+        if (!skill) break;
+        const rate = mech.percent / mech.per;
+        skill.attackSpeedShareRate = rate;
+        extra(skill, Math.max(-100, attackSpeedIncreasedPercent * rate), `${mech.skill}: Attack Speed`, `+${mech.percent}% additional damage per +${mech.per}% Attack Speed: ${round(attackSpeedIncreasedPercent)}% increased Attack Speed on the Magus (game record ${mech.recipe}, linear)`);
+        break;
+      }
+      case "critRecently": {
+        const skill = find(mech.skill);
+        if (!skill) break;
+        const hits = rates.usesPerSecond(mech.skill) * (skill.hitsPerUse ?? 1) * mech.seconds, share = 1 - (1 - Math.min(1, critChance)) ** hits;
+        if (share > 0) extra(skill, mech.percent * share, `${mech.skill}: Critical Strike recently`, `+${mech.percent}% additional damage × ${round(share)} (${round(hits)} of its hits in ${mech.seconds} s at ${round(critChance * 100)}% Critical Strike chance; game record ${mech.recipe}; provisional)`);
+        else inactive(mech.skill, "Blazing Incineration: +10% additional Damage if the skill has dealt a Critical Strike recently", "it is never used (0% Enhanced-skill chance)");
+        break;
+      }
+      case "frostbiteRating": {
+        const skill = find(mech.skill);
+        if (!skill) break;
+        if (stage < mech.stage) { inactive(mech.skill, "Permafrost Cast: +1% additional damage for every 3 Frostbite Rating the enemy has", `the Magus is at Stage ${stage} < ${mech.stage}`); break; }
+        const held = (context?.enemyAilments || []).includes("Frostbite") ? 1 : 1 - (1 - enhancedShare) ** (rates.slotUsesPerSecond * mech.seconds);
+        if (held > 0) extra(skill, mech.percent * frostbiteRating / mech.per * held, `${mech.skill}: Frostbite Rating (Stage ${mech.stage})`, `+${mech.percent}% additional damage per ${mech.per} Frostbite Rating: ${round(frostbiteRating)} × ${round(held)} of the time (game record ${mech.recipe}; provisional)`);
+        else inactive(mech.skill, "Permafrost Cast: +1% additional damage for every 3 Frostbite Rating the enemy has", "it is never used (0% Enhanced-skill chance)");
         break;
       }
       case "areaBuff": {

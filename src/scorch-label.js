@@ -57,5 +57,8 @@ export function scorchLabelSources(modifierTexts = [], { core = false, tenacityS
   return { active: sources.some((item) => item.held), sources };
 }
 
+/** Whether the label is held in a planner result: Fire's Allure's core, or a line whose gate holds (planner.firesAllure, src/fires-allure.js). */
+export const scorchLabelHeld = (planner) => Boolean(planner?.firesAllure?.active || planner?.firesAllure?.scorch?.sources?.some((item) => item.held));
+
 /** Whether a line's text is a label 3001435 grant (badges). */
 export const isScorchLabelLine = (text) => Boolean(scorchLabelGrant({ text }));

@@ -228,6 +228,25 @@ export const banishmentEffectName = (value) => {
   return Object.keys(BANISHMENT_EFFECTS).find((key) => key.toLowerCase() === name.toLowerCase()) || null;
 };
 
+/**
+ * What a Nether King's Divinity's own tooltip shows (2026-12-22), by the calculation's rules above: is it on the board, its Brand slots
+ * filled, within Max Active 1; for Banishment the adjacent and non-adjacent slates counted and whether its Bonus Effect is in force. Null for
+ * any other slate.
+ */
+export function authorityState(slate, slates, placements, equippedIds) {
+  const authority = authorityOf(slate);
+  if (!authority) return null;
+  const placed = [...equippedIds].includes(slate.id) && Boolean(placements?.[slate.id]);
+  const withinLimit = placed && effectiveSlateIds(slates, placements, equippedIds).includes(slate.id);
+  const active = withinLimit && isAuthorityActive(slate);
+  const state = { authority, placed, brands: brandList(slate).length, withinLimit, limit: MAX_ACTIVE_DIVINITY_SLATES["Nether King's Divinity"], active };
+  if (authority !== "Banishment") return state;
+  const kinds = active ? [...authorityMarkedSlates(slates, placements, equippedIds).values()].map((mark) => mark.kind) : [];
+  const adjacent = kinds.filter((kind) => kind === "adjacent").length, nonAdjacent = kinds.filter((kind) => kind === "non-adjacent").length;
+  const effect = banishmentEffectName(slate.authorityEffect), countsMet = adjacent >= BANISHMENT_MIN_SLATES && nonAdjacent >= BANISHMENT_MIN_SLATES;
+  return { ...state, effect, adjacent, nonAdjacent, countsMet, effectActive: active && countsMet && Boolean(effect) };
+}
+
 // ---- Conditional Ultimate lines -------------------------------------------------------------------------------------------------------
 // "When Judgment is active, for every 1 Divinity Slate along the connecting line, gain: · <effect>" and "When Banishment is active, for
 // every 1 (non-)adjacent Divinity Slate, gains: · <effect>": the effect × the count while that Authority is active, nothing otherwise.

@@ -989,21 +989,27 @@ const followerTimeShare = (derived, item) => (item?.text === derived?.text && de
 // skill (Raging Warcry: Attack skills only). No modifier line of its own: `skillArea` carries the value, its tags and its schedule from the
 // follower's first cast on the ring (src/tick-layers.js reads it on the loop). Open question follower-ally-skill-area.
 const skillAreaReaderFits = (state, tags) => (state?.skillAreaReaderTags || []).some((setupTags) => !tags?.length || tags.every((tag) => setupTags.includes(tag)));
-function followerSkillAreaReading({ full, uptime, schedule, tags = null, record, label, summary }) {
+function followerSkillAreaReading({ full, uptime, schedule, tags = null, record, label, summary, texts = null }) {
   const value = round(full * uptime);
   const scope = tags?.length ? `${tags.join(" ")} ` : "";
-  return { displayText: `+${value}% ${scope}Skill Area`, summary, skillArea: { value, full, tags: tags?.length ? [...tags] : null, schedule, record, label } };
+  return { displayText: `+${value}% ${scope}Skill Area`, ...(texts ? { texts } : {}), summary, skillArea: { value, full, tags: tags?.length ? [...tags] : null, schedule, record, label } };
 }
 const skillAreaStatus = (state, derived) => skillAreaReaderFits(state, derived.skillArea.tags)
   ? { status: "In calc", note: `joins your combat Skill Area pool, read by your Skill Area readers (Rampage's rows, Ignition Point)${derived.skillArea.tags ? ` on ${derived.skillArea.tags.join(" ")} skills` : ""} (provisional: follower-ally-skill-area)` }
   : { status: "No DPS effect", note: `no Skill Area reader${derived.skillArea.tags ? ` on a ${derived.skillArea.tags.join(" ")} skill` : ""} on the build (Rampage, Ignition Point), so the Skill Area moves no damage` };
-const warcry = (label, keyword) => ({ match, ctx, value, text }) => {
+// The follower's ally buffs on your Minions (F7 of research/build-15t-rock-magus-audit-2026-12-21.md, 2026-12-22; Periodic Burst's rule, G6): a Tartarus
+// warcry's Split finds its targets with one search, a range shape and attitude "friendly" with no character, label, tag or owner filter, and adds its
+// buff to every unit found; Tactical Synergy's record 9555221 writes on targets [1, 20]. So each Minion holds the buff itself and takes it by its
+// tags, at the same time average (that "friendly" and target 20 include your Minions is inferred: open question follower-ally-buff-minions). A line
+// only where a Minion is out. Your own Warcries reach no Minion: their component 798477 fills your list alone.
+const minionTexts = (ctx, text) => Number(ctx?.state?.minionCount) > 0 ? { texts: [{ text, origin: "buff" }] } : {};
+const warcry = (label, keyword) => ({ match, ctx, value, text, minion = null }) => {
   const entry = ctxEntry(ctx);
   const duration = (durationLine(ctx?.skill) || 3) * (entry?.durationFactor || 1);
   const effect = warcryEffectFactor(ctx?.selection) + ownWarcryEffectPercent(entry) / 100;
   const uptime = uptimeOf(duration, entry);
   const applied = round(value * effect * uptime);
-  return { text: text(applied), origin: "buff", timeShare: uptime, reason: warcryReason(entry, duration), summary: `${label}: +${round(value * effect)}%${effect !== 1 ? ` (×${round(effect)} Warcry Skill Effect)` : ""} for ${duration} s, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime, +${applied}% time-averaged (${keyword})` };
+  return { text: text(applied), ...(minion ? minionTexts(ctx, minion(applied)) : {}), origin: "buff", timeShare: uptime, reason: warcryReason(entry, duration), summary: `${label}: +${round(value * effect)}%${effect !== 1 ? ` (×${round(effect)} Warcry Skill Effect)` : ""} for ${duration} s, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime, +${applied}% time-averaged (${keyword})` };
 };
 
 const SPEED_PHANTOM_DEBUFF_SECONDS = 4;
@@ -1145,7 +1151,8 @@ export const FOLLOWER_BUFFS = [
   {
     id: "followerLightningBeam", skill: "Tartarus: Lightning Beam", label: "Lightning Beam: Spell Damage taken", target: "enemy", needsNear: false, engine: "spellTaken",
     pattern: /^\+?(\d+(?:\.\d+)?)% additional Spell Damage taken by enemies \(multiplies\) for each time this skill hits recently\. Stacks up to (\d+) time\(s\)$/i,
-    // Game affix 19669: attr 57201 (damage taken, buff layer) mod 4 against Spell-tagged damage, a timed buff (mode 3, 4 s, count P2).
+    // Game affix 19669: attr 57201 (damage taken, buff layer) mod 4 against Spell-tagged damage, a timed buff (mode 3, 4 s, count P2);
+    // its skill stone 90065 holds [5, 2] on all three tiers (the patch notes say +6% up to 3: the table wins, 2026-12-21).
     recipe: { 1: { concept: "damageTaken", bucket: "additional" }, 2: { concept: "damageTaken", field: "count" } },
     // R1 remainder (2026-11-22): the layers come from the beam's own hits (OWN_HITS_PER_USE: 3 a cast), so they build from its first cast on the ring
     // (castSteps) to the cap the planner holds, then stay (renewed by the next hits: the held reading).
@@ -1303,21 +1310,21 @@ export const FOLLOWER_BUFFS = [
     reason: "the follower casts it back to back"
   },
   {
-    id: "followerChargingWarcry", skill: "Tartarus: Charging Warcry", label: "Charging Warcry: Attack Speed", target: "self", positionInferred: true, engine: "attack",
+    id: "followerChargingWarcry", minions: "Attack", skill: "Tartarus: Charging Warcry", label: "Charging Warcry: Attack Speed", target: "self", positionInferred: true, engine: "attack",
     pattern: /^\+(\d+(?:\.\d+)?)% Attack Speed for allies$/i,
-    derive: (match, ctx) => warcry("Attack Speed", "time-averaged: Attack Speed scales hits per second linearly")({ match, ctx, value: Number(match[1]), text: (value) => `+${value}% Attack Speed` }),
+    derive: (match, ctx) => warcry("Attack Speed", "time-averaged: Attack Speed scales hits per second linearly")({ match, ctx, value: Number(match[1]), text: (value) => `+${value}% Attack Speed`, minion: (value) => `+${value}% Attack Speed for Minions` }),
     reason: warcryReason(null, 3)
   },
   {
-    id: "followerShockwaveWarcry", skill: "Tartarus: Shockwave Warcry", label: "Shockwave Warcry: Double Damage", target: "self", positionInferred: true, engine: "attack",
+    id: "followerShockwaveWarcry", minions: "Attack", skill: "Tartarus: Shockwave Warcry", label: "Shockwave Warcry: Double Damage", target: "self", positionInferred: true, engine: "attack",
     pattern: /^\+(\d+(?:\.\d+)?)% chance for allies' Attack Skills to deal Double Damage$/i,
-    derive: (match, ctx) => { const derived = warcry("Double Damage chance for Attack Skills", "time-averaged: the expected Double Damage is linear in the chance below 100%")({ match, ctx, value: Number(match[1]), text: (value) => `+${value}% chance for Attack Skills to deal Double Damage` }); return { ...derived, reason: `${derived.reason}; Double Damage reaches hits only (src/double-damage.js)` }; },
+    derive: (match, ctx) => { const derived = warcry("Double Damage chance for Attack Skills", "time-averaged: the expected Double Damage is linear in the chance below 100%")({ match, ctx, value: Number(match[1]), text: (value) => `+${value}% chance for Attack Skills to deal Double Damage`, minion: (value) => `+${value}% chance for Minions' Attack Skills to deal Double Damage` }); return { ...derived, reason: `${derived.reason}; Double Damage reaches hits only (src/double-damage.js)` }; },
     reason: `${warcryReason(null, 3)}; Double Damage reaches hits only (src/double-damage.js)`
   },
   {
     // Buff 12030 (Split 582365 adds it for 3 s): affix 2278685, attr 6201 mod 3 = p0 × GetEffectScale on the Attack tag 6001090 on the holder:
     // your Attack skills' Skill Area, × the Warcry Skill Effect (warcry's reading), up for its duration of every cast period on the ring.
-    id: "followerRagingWarcry", skill: "Tartarus: Raging Warcry", label: "Raging Warcry: Attack Skill Area", target: "self", positionInferred: true, engine: "skillArea",
+    id: "followerRagingWarcry", minions: "Attack", skill: "Tartarus: Raging Warcry", label: "Raging Warcry: Attack Skill Area", target: "self", positionInferred: true, engine: "skillArea",
     pattern: /^\+(\d+(?:\.\d+)?)% Attack Skill Area for allies$/i,
     derive: (match, ctx) => {
       const entry = ctxEntry(ctx), duration = (durationLine(ctx?.skill) || 3) * (entry?.durationFactor || 1);
@@ -1325,15 +1332,15 @@ export const FOLLOWER_BUFFS = [
       const full = Number(match[1]) * effect, uptime = uptimeOf(duration, entry);
       if (!(uptime > 0)) return { inactive: "the follower never casts it" };
       const timed = periodicTimed(entry, duration, full);
-      return followerSkillAreaReading({ full, uptime, tags: ["Attack"], record: 2278685, label: "Raging Warcry", schedule: { kind: "periodic", durationSeconds: timed.durationSeconds, periodSeconds: timed.periodSeconds, startSeconds: timed.startSeconds },
+      return followerSkillAreaReading({ ...minionTexts(ctx, `+${round(full * uptime)}% Attack Skill Area for Minions`), full, uptime, tags: ["Attack"], record: 2278685, label: "Raging Warcry", schedule: { kind: "periodic", durationSeconds: timed.durationSeconds, periodSeconds: timed.periodSeconds, startSeconds: timed.startSeconds },
         summary: `Attack Skill Area: +${round(full)}%${effect !== 1 ? ` (×${round(effect)} Warcry Skill Effect)` : ""} for ${duration} s (buff 12030, affix 2278685 on the Attack tag), ${cadenceText(entry)}: ${round(uptime * 100)}% uptime, +${round(full * uptime)}% time-averaged` });
     },
     reason: `${WARCRY_AREA_REACH}; your Attack skills' Skill Area, time-averaged over the follower ring's cast period`
   },
   {
-    id: "followerFearlessWarcry", skill: "Tartarus: Fearless Warcry", label: "Fearless Warcry: Attack Critical Strike Rating", target: "self", positionInferred: true, engine: "attack",
+    id: "followerFearlessWarcry", minions: "Attack", skill: "Tartarus: Fearless Warcry", label: "Fearless Warcry: Attack Critical Strike Rating", target: "self", positionInferred: true, engine: "attack",
     pattern: /^\+(\d+(?:\.\d+)?)% Attack Critical Strike Rating for allies$/i,
-    derive: (match, ctx) => warcry("Attack Critical Strike Rating", "time-averaged: crit chance is linear in the rating below its cap; provisional")({ match, ctx, value: Number(match[1]), text: (value) => `+${value}% Attack Critical Strike Rating` }),
+    derive: (match, ctx) => warcry("Attack Critical Strike Rating", "time-averaged: crit chance is linear in the rating below its cap; provisional")({ match, ctx, value: Number(match[1]), text: (value) => `+${value}% Attack Critical Strike Rating`, minion: (value) => `+${value}% Attack Critical Strike Rating for Minions` }),
     reason: warcryReason(null, 3)
   },
   {
@@ -1441,7 +1448,7 @@ export const FOLLOWER_BUFFS = [
     // an Origin Fearless cast (5 s × Duration), and reads the follower's counter 11991 live (+1 per follower Warcry, each renewing it for 5.3 s, cap 6);
     // so the value is the ring's time average of stacks × held (originFearlessTimeline), not min(6, rate × duration) at uptime 1, and the windows
     // and the loop read that level on the ring's own cast times. The attack-Ailment half is not read.
-    id: "followerFearlessWarcryOrigin", skill: "Origin Tartarus: Fearless Warcry", label: "Origin Fearless Warcry: Attack Damage", target: "self", positionInferred: true, engine: "attack",
+    id: "followerFearlessWarcryOrigin", minions: "Attack", skill: "Origin Tartarus: Fearless Warcry", label: "Origin Fearless Warcry: Attack Damage", target: "self", positionInferred: true, engine: "attack",
     pattern: /^Casts this skill to unleash a Warcry: \+(\d+(?:\.\d+)?)% additional Attack Damage and Ailment Damage dealt by attacks for allies for each Warcry Skill cast\. Stacks up to (\d+) times$/i,
     derive: (match, ctx) => {
       const effect = warcryEffectFactor(ctx?.selection) + ownWarcryEffectPercent(ctxEntry(ctx)) / 100;
@@ -1452,7 +1459,7 @@ export const FOLLOWER_BUFFS = [
       const perStack = Number(match[1]) * effect, value = round(perStack * stacks);
       const schedule = { kind: "steps", points: timeline.steps((t) => perStack * timeline.ownStacksAt(t) / 100), sustained: value / 100 };
       const uptime = timeline.timeAverage(timeline.heldAt);
-      return { stepParts: [stepsPart(schedule)].filter(Boolean), text: `+${value}% additional Attack Damage`, origin: "buff", summary: `buff 11990 up ${round(uptime * 100)}% of the time (${round(timeline.buffSeconds)} s from each Origin Fearless Warcry cast, ${cadenceText(timeline.entry)}), reading the follower's Warcries on counter 11991 (each renews it for ${timeline.counterSeconds} s, up to ${timeline.cap}): ${round(stacks)} stacks × held on average × ${round(perStack)}% = +${value}% additional Attack Damage; its attack Ailment Damage half is not read` };
+      return { stepParts: [stepsPart(schedule)].filter(Boolean), text: `+${value}% additional Attack Damage`, ...minionTexts(ctx, `+${value}% additional Attack Damage for Minions`), origin: "buff", summary: `buff 11990 up ${round(uptime * 100)}% of the time (${round(timeline.buffSeconds)} s from each Origin Fearless Warcry cast, ${cadenceText(timeline.entry)}), reading the follower's Warcries on counter 11991 (each renews it for ${timeline.counterSeconds} s, up to ${timeline.cap}): ${round(stacks)} stacks × held on average × ${round(perStack)}% = +${value}% additional Attack Damage; its attack Ailment Damage half is not read` };
     },
     reason: `${WARCRY_AREA_REACH}; buff 11990 only from the follower's Origin Fearless casts, its counter 11991 from the follower's Warcries (5.3 s each, record literal; provisional, open question follower-fearless-warcry-counter)`
   },
@@ -1849,6 +1856,7 @@ export const AFFIX_BUFFS = [
   // (as for Coercion), so it holds at either distance (positionInferred: open question follower-ally-buff-geometry).
   { id: "followerAffixTacticalSynergy", label: "Tactical Synergy: Damage", target: "self", positionInferred: true, engine: "all", hits: false,
     pattern: /^\+(\d+(?:\.\d+)?)% Damage for this unit and nearby allies for (\d+(?:\.\d+)?) ?s when this skill is used$/i, body: (value) => `+${value}% damage`,
+    minionBody: (value) => `+${value}% damage for Minions`, minionsOnlyOut: true,
     reason: "best case: you stand next to the follower, which casts the skill at its cadence; the buff is time-averaged" },
   { id: "followerAffixPeriodicBurst", label: "Periodic Burst: Attack and Cast Speed", target: "self", needsNear: false, engine: "speed", hits: false,
     pattern: /^\+(\d+(?:\.\d+)?)% Attack and Cast Speed for this unit and allies for (\d+(?:\.\d+)?) ?s when casting this skill$/i, body: (value) => `+${value}% Attack and Cast Speed`,
@@ -1880,7 +1888,7 @@ function affixBuffReading(buff, match, ctx) {
   const own = share(ctx.entry);
   if (!(own > 0)) return { inactive: buff.hits ? NO_DAMAGE : "the follower never casts it" };
   const uptime = Math.min(1, total) * own / total;
-  return { text: buff.body(round(value * uptime)), origin: "buff", ...(buff.minionBody ? { texts: [{ text: buff.minionBody(round(value * uptime)), origin: "buff" }] } : {}), summary: `+${value}% for ${seconds} s per ${buff.hits ? "hit" : "cast"}, ${cadenceText(cadenceOf(ctx))}: ${round(uptime * 100)}% uptime${carriers.length > 1 ? ` (its share of ${round(Math.min(1, total) * 100)}% across ${carriers.length} skills)` : ""}, +${round(value * uptime)}% time-averaged` };
+  return { text: buff.body(round(value * uptime)), origin: "buff", ...(buff.minionBody && (!buff.minionsOnlyOut || Number(ctx.state?.minionCount) > 0) ? { texts: [{ text: buff.minionBody(round(value * uptime)), origin: "buff" }] } : {}), summary: `+${value}% for ${seconds} s per ${buff.hits ? "hit" : "cast"}, ${cadenceText(cadenceOf(ctx))}: ${round(uptime * 100)}% uptime${carriers.length > 1 ? ` (its share of ${round(Math.min(1, total) * 100)}% across ${carriers.length} skills)` : ""}, +${round(value * uptime)}% time-averaged` };
 }
 
 // ---- Follower debuffs on the dummy and buffs for you (census item #10, 2026-10-27) ----------------------------------------
@@ -2690,7 +2698,7 @@ function applyAffixEffect(result, reading, base, { selection, near, on }) {
   const active = on && followerBuffInside(effect, near, reading.ctx?.state);
   const reason = !on ? `the "${effect.label}" best-case switch is off: left out` : !active ? followerBuffOutsideReason(effect, reading.ctx?.state) : derived.reason || effect.reason;
   const texts = [{ text: derived.text, origin: derived.origin }, ...(derived.texts || [])].filter((item) => item.text);
-  const derivedText = texts.map((item) => item.text).join("; ") || derived.displayText || derived.summary;
+  const derivedText = [derived.skillArea ? derived.displayText : null, ...texts.map((item) => item.text)].filter(Boolean).join("; ") || derived.displayText || derived.summary;
   // A follower ally Skill Area buff (followerSkillAreaReading): In calc where a Skill Area reader of yours takes it, else No DPS effect.
   const area = active && derived.skillArea ? skillAreaStatus(reading.ctx?.state, derived) : null;
   result.lines.push({ ...base, status: active ? area?.status || "In calc" : "Inactive", reason: area ? `${reason}; ${area.note}` : reason, toggle: effect.id, derivedText, active, summary: derived.summary });
@@ -2786,7 +2794,7 @@ export function resolveFollowerEffects(selection, state = {}, { infiltrationHeld
       const area = active && derived.skillArea ? skillAreaStatus(state, derived) : null;
       const status = active ? (area ? area.status : buff.noDps ? "No DPS effect" : "In calc") : "Inactive";
       // `displayText`: a reading the planner applies itself (Ill Will on the dummy's resistances), with no modifier line of its own.
-      const shown = texts.map((item) => item.text).join("; ") || derived.displayText || "";
+      const shown = [derived.skillArea ? derived.displayText : null, ...texts.map((item) => item.text)].filter(Boolean).join("; ") || derived.displayText || "";
       result.lines.push({ text: line.text, source: line.source, skill: line.skill?.name || null, status, reason: area ? `${reason}; ${area.note}; ${derived.summary}` : buff.noDps && active ? `${buff.noDps}; ${derived.summary}` : reason, toggle: buff.id, derivedText: shown, active, summary: derived.summary });
       if (area?.status === "In calc") (result.skillArea ||= []).push({ ...derived.skillArea, source: `${line.source}: ${buff.label}`, text: derived.displayText, summary: derived.summary });
       result.buffs.push({ id: buff.id, label: buff.label, source: line.source, active, on, text: shown, summary: derived.summary, reason });
@@ -2873,8 +2881,10 @@ export function staticFollowerAffixReading(text, skill, affix, follower = null) 
 }
 
 /** What a modeled buff needs that the build lacks ("" when the build has it): `engines` is src/line-coverage.js plannerEngines. */
-export function missingFollowerEngine(engine, planner, engines) {
+export function missingFollowerEngine(engine, planner, engines, { minions = null } = {}) {
   if (!engines) return "";
+  // A buff your Minions hold too (`minions`: the skill tag its write needs) has its reader in a Minion skill with the tag.
+  if (minions && minionTagHit(planner, minions)) return "";
   const spellDot = (engines.dots || []).some((dot) => (planner?.activation?.setups?.find((setup) => setup.setupKey === dot.setupKey)?.tags || []).includes("Spell"));
   if (engine === "dot" && !engines.anyDot) return "no damage over time on the dummy in this build";
   if (engine === "affliction" && !engines.anyDot) return "no damage over time (so no Affliction damage) on the dummy in this build";
@@ -2892,6 +2902,9 @@ export function missingFollowerEngine(engine, planner, engines) {
 // A modeled Minion that deals Spell hits (a Spirit Magus's skills carry Spell): an enemy "Spell Damage taken" debuff reaches them (G7,
 // 2026-11-12, src/minion-damage-model.js takenLines), and Tidewell's Spell Double Damage for allies in the Water Area (G9, src/planner.js
 // followerTidewellMinionLines).
+function minionTagHit(planner, tag) {
+  return (planner?.minions || []).some((minion) => minion?.modeled && (minion.skills || []).some((skill) => (skill.tags || []).includes(tag) && skill.steadyDps > 0));
+}
 function minionSpellHit(planner) {
   return (planner?.minions || []).some((minion) => minion?.modeled && (minion.skills || []).some((skill) => (skill.tags || []).includes("Spell") && skill.steadyDps > 0));
 }
@@ -2915,7 +2928,10 @@ export function settleFollowerBuffs(planner, engines) {
   const follower = planner?.follower;
   if (!follower || !engines) return;
   for (const buff of [...FOLLOWER_BUFFS, ...AFFIX_EFFECTS]) {
-    const missing = missingFollowerEngine(buff.engine, planner, engines);
+    // A Skill Area buff with no reader of yours, on a Minion whose damage reads it (Module: Punisher, whose result lists the lines it took).
+    const areaOn = buff.engine === "skillArea" && buff.minions ? (planner.minions || []).filter((minion) => minion?.modeled && (minion.lines?.skillArea || []).some((line) => String(line.source || "").endsWith(`: ${buff.label}`))) : [];
+    if (areaOn.length) for (const line of follower.lines.filter((item) => item.toggle === buff.id && item.active && item.status === "No DPS effect")) { line.status = "In calc"; line.reason = `${line.reason}; on your Minions it feeds ${areaOn.map((minion) => minion.name).join(", ")}'s own per-Skill-Area damage`; }
+    const missing = missingFollowerEngine(buff.engine, planner, engines, { minions: buff.minions });
     if (!missing) continue;
     for (const effect of (planner.lineEffects?.combat?.timedEffects || []).filter((item) => item.id === buff.id && item.active)) { effect.active = false; effect.reason = missing; }
     for (const line of follower.lines.filter((item) => item.toggle === buff.id && item.active)) { line.active = false; line.status = "Inactive"; line.reason = missing; }

@@ -55,7 +55,7 @@ const MINION_AILMENT_LINE = /^(?:Adds [\d.]+ ?[-–] ?[\d.]+ Base (?:Ailment|Ign
 import { markLineKind } from "./mark-effect.js";
 import { pureHeartLineStatus } from "./pure-heart.js";
 import { REGAIN_ENABLERS } from "./regain-model.js";
-import { ONLY_DAMAGE_TYPE_LINE } from "./damage-type-restriction.js";
+import { AILMENT_DAMAGE_TYPES, ONLY_DAMAGE_TYPE_LINE, removesType } from "./damage-type-restriction.js";
 import { WEAPON_TO_SPELLS_LINE, WEAPON_CRIT_TO_SPELLS_LINE } from "./towering-presence.js";
 import { isTangleAttachLine, isTangleDurationLine, isTangleEnhancementLine, tangleAttachStatus, tangleDurationStatus, tangleCastCritMain } from "./tangle-model.js";
 import { EMPOWER_DEFENSIVE_EFFECT_LINE } from "./storm-command.js";
@@ -2372,6 +2372,35 @@ function maxChargesLineRead(text, planner) {
   return Boolean(aimReads || empowerReads);
 }
 
+// Your own defence written by a plain line, on every origin (Rosa Frost Spike re-review §7, 2026-12-21: a pact node's "+5% Elemental Resistance" and
+// "-5% additional damage taken", and a kismet's "+9% Fire Resistance", read In calc because the pact totals hold the stat, while gear read the same
+// words Counted in stats). In calc where a line of the build turns that defence into damage, else Counted in stats. null for any other line.
+const OWN_RESISTANCE_LINE = /^[+-]?[\d.]+% (?:Fire|Cold|Lightning|Erosion|Elemental) Resistance$/i;
+const OWN_DAMAGE_TAKEN_LINE = /^-[\d.]+% additional (?:damage taken|Physical Damage taken when there (?:is|are) only 1 enem(?:y|ies) Nearby)$/i;
+const OWN_AVOID_LINE = /^\+?[\d.]+% chance to avoid damage$/i;
+const cleanLine = (text) => normalizePercentageText(String(text ?? "")).replace(/\s+/g, " ").trim();
+export function ownDefenceLineStatus(text, planner = context) {
+  const clean = cleanLine(text);
+  // The reader of your own resistance totals (Trinity's penetration, Double Rainbow, "For every 1% Fire Resistance, …"): src/legendary-line-status.js.
+  if (OWN_RESISTANCE_LINE.test(clean)) return legendaryLineStatus(clean, planner, plannerEngines(planner)) === "In calc" ? "In calc" : "Counted in stats";
+  return OWN_DAMAGE_TAKEN_LINE.test(clean) || OWN_AVOID_LINE.test(clean) ? "Counted in stats" : null;
+}
+
+/**
+ * A line that only raises damage over time ("+9% Fire Damage Over Time", "+12% Trauma Damage") where every damage over time it reaches on the dummy is of a
+ * type the build cannot deal ("You can only deal Cold Damage", Trinity; src/damage-type-restriction.js): the ailment is still held, but it deals 0, so
+ * the line reads No DPS effect. null otherwise (the line's own reading stands; a build with no such damage over time at all keeps Inactive).
+ */
+export function removedDotLineStatus(text, planner = context) {
+  const restriction = planner?.mechanics?.typeRestriction;
+  if (!restriction) return null;
+  const line = classifyDamageLine(cleanLine(text));
+  if (line?.kind !== "damage" || line.flow !== "dot" || line.minion) return null;
+  const reached = [...plannerEngines(planner).dotTypes].filter((type) => (!line.damageTypes || line.damageTypes.has(type)) && (!line.ailments || [...line.ailments].some((key) => AILMENT_DAMAGE_TYPES[key] === type)));
+  return reached.length && reached.every((type) => removesType(restriction, type)) ? "No DPS effect" : null;
+}
+const defenceOrRemovedDot = (text, planner) => ownDefenceLineStatus(text, planner) ?? removedDotLineStatus(text, planner);
+
 export function refineCoverage(status, text, planner = context, baseForClause = null) {
   // A plain "+X% Attack Speed" with no reader on the board (15 T Homing Frost Bolt audit B12: Fallen Starlight's on a Spell-only board read In
   // calc, ×1 on leave-one-out): no modeled attack-speed use, Sentry, Spell Burst Attack Speed share, Vendetta or Rehan; it does not reach
@@ -2379,6 +2408,7 @@ export function refineCoverage(status, text, planner = context, baseForClause = 
   if (status === "In calc" && /^\+?[\d.]+% Attack Speed$/i.test(String(text || "").trim()) && planner?.activation && !plainAttackSpeedReader(planner)) return "Counted in stats";
   if (["Counted in stats", "No DPS effect", "Not modeled", "Partly modeled"].includes(status)) { const block = blockLineStatus(text, planner); if (block) return block; }
   if (["In calc", "Counted in stats", "No DPS effect", "Not modeled", "Partly modeled"].includes(status)) { const blur = blurLineStatus(text, planner); if (blur) return blur; }
+  if (["In calc", "Counted in stats", "No DPS effect", "Not modeled", "Partly modeled"].includes(status)) { const own = defenceOrRemovedDot(text, planner); if (own) return own; }
   if (settled.includes(status)) return status;
   // A skill a line casts on your Reaps (src/reap-triggered-casts.js; the Contamination Brand's Scorching Pulse, record 96616504): the planner's entry
   // decides (Provisional where its cast Reaps a DoT of yours, Inactive with no Reap or DoT of yours, Not modeled where the cast is not read).
@@ -2441,6 +2471,8 @@ export function refineCoverage(status, text, planner = context, baseForClause = 
   if (!clauses.length) return status;
   const statuses = clauses.map((clause) => {
     const base = baseForClause && clauses.length > 1 ? baseForClause(clause) : null;
+    const own = clauses.length > 1 ? defenceOrRemovedDot(clause, planner) : null;
+    if (own) return own;
     if (base === "In calc") return "In calc";
     // Rosa – Unsullied Blade (src/spell-to-attack.js): a Spell Damage line also reaches Attack skills as a copy (batch 7, 2026-10-28: the
     // trait's own "+20% additional Spell Damage" read Inactive on an Attack build while its copy moved the Attack hit).

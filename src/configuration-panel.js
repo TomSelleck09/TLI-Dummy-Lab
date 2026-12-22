@@ -10,6 +10,7 @@ import { aimUptimeControl } from "./aim-controls.js";
 import { PRESS_SWITCH, PRESS_SWITCH_LABEL, PRESS_SWITCH_HELP, SKILL_USE_MIN_SECONDS, SKILL_USE_MAX_SECONDS, skillUseChoice, skillUseEntryEligible } from "./press-schedule.js";
 import { mobilityTriggeredDamage, holdHintApplies } from "./skill-use-hints.js";
 import { boardSkillToggleRows } from "./config-board-skills.js";
+import { nameList, noteFrom } from "./config-chips.js";
 
 // Manual mode lists only the conditions this build has a source for (read from the automatic-mode probe planner).
 const manualConditionLabels = [
@@ -109,6 +110,8 @@ function projectileHitsHtml(rows, combat, icon) {
 // reads the rotation's cadence (`auto` on a set entry keeps it). While a skill is held, the other rows read "Not pressed: you hold X" (their
 // saved choice kept). A Mobility row whose triggered effects deal more than half the sustained damage shows a hint to choose Hold (never applied
 // by itself; src/skill-use-hints.js). The Main Skill has its own row first, Auto / Never (skillUseMainRow).
+// A text the planner has not calculated yet: its line stays, empty (a no-break space).
+const BLANK = "\u00a0";
 const roundSeconds = (value) => Math.round(value * 10) / 10;
 const roundUse = (value) => Math.round(value * 10000) / 10000;
 export function skillUseRows(planner) {
@@ -171,9 +174,9 @@ function skillUseHtml(rows, combat, icon) {
     const heldText = row.held ? `${t("Set: held: every {seconds} s", { seconds: roundUse(row.held.intervalSeconds) })} (${t("{frames} frames a use, A = {use} s", { frames: row.held.frames, use: roundUse(row.held.useSeconds) })}${row.held.bound === "cooldown" ? `; ${t("held to its cooldown")}` : ""})` : t("Set: held down");
     const note = row.heldOff ? t("Not pressed: you hold {skill}", { skill: displayGameText("skill", row.heldOff) })
       : mode === "hold" ? heldText
-      : mode === "auto" ? t("Auto: {auto}", { auto: t(row.autoText || "not pressed") })
+      : mode === "auto" ? row.pending ? BLANK : t("Auto: {auto}", { auto: t(row.autoText || "not pressed") })
       : mode === "never" ? t("Set: never pressed; its windows lapse unless another skill renews them")
-      : `${t("Set: every {seconds} s", { seconds: saved.seconds })}${row.intervalSeconds > saved.seconds + 1e-9 ? ` (${t("held to {seconds} s by its cooldown or press time", { seconds: roundSeconds(row.intervalSeconds) })})` : ""}`;
+      : `${t("Set: every {seconds} s", { seconds: saved.seconds })}${!row.pending && row.intervalSeconds > saved.seconds + 1e-9 ? ` (${t("held to {seconds} s by its cooldown or press time", { seconds: roundSeconds(row.intervalSeconds) })})` : ""}`;
     const hint = row.holdHint ? `<small class="config-skill-use-hint">${escapeHtml(t("Played by holding {skill}? Choose Hold.", { skill: displayGameText("skill", row.name) }))} <span class="config-segmented"><button type="button" data-skill-use-mode="hold" data-skill-use-key="${escapeHtml(row.setupKey)}">${t("Hold")}</button></span></small>` : "";
     const label = `How often ${row.name} is used`;
     const button = (value, text) => `<button type="button" class="${mode === value ? "active" : ""}" aria-pressed="${mode === value}" data-skill-use-mode="${value}" data-skill-use-key="${escapeHtml(row.setupKey)}">${t(text)}</button>`;
@@ -217,41 +220,43 @@ const CHOICE_ICONS = {
   "nearTarget:false": svg('<circle cx="3.5" cy="12" r="1.8"/><path d="M7 12h6" stroke-dasharray="1.5 2"/><circle cx="18.5" cy="12" r="4"/><circle cx="18.5" cy="12" r="1"/>')
 };
 
-// Pictures for the switch rows whose source has no picture of its own (user request 2026-12-21), drawn inside the round placeholder in the
-// choice icons' line style. Keyed by the row's condition key (its data-best-case toggle), never by its label; a key not listed takes its
+// Pictures for the switch rows whose source has no picture of its own (user request 2026-12-21). Keyed by the row's condition key (its data-best-case toggle), never by its label; a key not listed takes its
 // family's motif (followers, stacks), else the training dummy, so no row stays empty. Board rows with no skill art take the skill spark.
-const rowSvg = glyph("config-row-glyph");
-const HEART = "M12 20s-7.5-4.6-7.5-10.2A4.2 4.2 0 0 1 12 7.2a4.2 4.2 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20z";
-const SHIELD = "M12 3l7 2.8V11c0 4.6-3 8-7 10-4-2-7-5.4-7-10V5.8z";
+// Round pictures in the look of the game's skill icons, one per idea (user request 2026-12-22; our own generated art, src/assets/tli/config/).
+const rowPicture = (file) => `<img class="config-row-picture" src="./src/assets/tli/config/${file}.webp" alt="" width="32" height="32" draggable="false">`;
 const ROW_GLYPHS = {
-  dummy: rowSvg('<circle cx="12" cy="5" r="2.4"/><path d="M12 7.4V20M6.5 11h11M8 20.5h8"/><circle cx="12" cy="13.5" r="1.4"/>'),
-  heartCrack: rowSvg(`<path d="${HEART}"/><path d="M12.6 7.6l-1.8 3.2 2.4 1.6-1.6 3.2"/>`),
-  heartPlus: rowSvg(`<path d="${HEART}"/><path d="M12 10.5v5M9.5 13h5"/>`),
-  heartLevel: rowSvg(`<path d="${HEART}"/><path d="M6 12.5c2 1.2 4-1.2 6 0s4 1.2 6 0"/>`),
-  shieldHit: rowSvg('<path d="M14 3.5l6 2.4V11c0 4-2.6 7-6 8.8-3.4-1.8-6-4.8-6-8.8V5.9z"/><path d="M1.5 6l3 2M1 11h3.5M1.5 16l3-2"/>'),
-  shieldFlame: rowSvg(`<path d="${SHIELD}"/><path d="M12 8.5c1.8 2.2 2.4 4 0 6.5-2.4-2.5-1.8-4.3 0-6.5z"/>`),
-  shieldBounce: rowSvg(`<path d="${SHIELD}"/><path d="M2 3.5l4.5 4.5M6.5 8H3.8M6.5 8v-2.7"/>`),
-  running: rowSvg(RUNNING),
-  dash: rowSvg('<path d="M9 12h11M16 7.5l4.5 4.5-4.5 4.5"/><path d="M3 8h4M2 12h4M3 16h4"/>'),
-  crosshair: rowSvg('<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>'),
-  rings: rowSvg('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>'),
-  stacks: rowSvg('<path d="M6 18l6-3.8 6 3.8M6 13l6-3.8 6 3.8M6 8l6-3.8 6 3.8"/>'),
-  companion: rowSvg('<circle cx="8.5" cy="6.5" r="2.6"/><path d="M3.5 20.5v-2.8a5 5 0 0 1 10 0v2.8"/><circle cx="17.5" cy="11" r="2"/><path d="M14.5 20.5v-1.8a3 3 0 0 1 6 0v1.8"/>'),
-  returnArrow: rowSvg('<path d="M4 7h11a4.5 4.5 0 0 1 0 9H7"/><path d="M10 13l-3 3 3 3"/>'),
-  snowflake: rowSvg('<path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/><path d="M9.8 4.5L12 6.5l2.2-2M9.8 19.5L12 17.5l2.2 2"/>'),
-  minions: rowSvg('<rect x="3" y="12" width="5" height="6" rx="1.2"/><rect x="9.5" y="8" width="5" height="10" rx="1.2"/><rect x="16" y="12" width="5" height="6" rx="1.2"/><path d="M12 5.5v2.5M3 21h18"/>'),
-  tangle: rowSvg('<path d="M12 12c-1.8-3.2-7-3.2-7 0s5.2 3.2 7 0 7-3.2 7 0-5.2 3.2-7 0z"/>'),
-  gear: rowSvg('<circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/><circle cx="12" cy="12" r="6.5"/>'),
-  clock: rowSvg('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>'),
-  noEntry: rowSvg('<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>'),
-  field: rowSvg('<circle cx="12" cy="12" r="8.5" stroke-dasharray="2 2.4"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3.5v3M12 17.5v3"/>'),
-  eye: rowSvg('<path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/>'),
-  flask: rowSvg('<path d="M9 3h6M10 3v6.2l-5.2 8.6A2 2 0 0 0 6.5 21h11a2 2 0 0 0 1.7-3.2L14 9.2V3"/><path d="M7.4 15h9.2"/>'),
-  note: rowSvg('<path d="M9 18V5.5l10-2.2v12.4"/><circle cx="6.8" cy="18" r="2.2"/><circle cx="16.8" cy="15.7" r="2.2"/>'),
-  flag: rowSvg('<path d="M5.5 21V3.5M5.5 4h12l-3 4.2 3 4.3h-12"/>'),
-  skull: rowSvg('<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5h-2.5V20h-7v-3.5z"/><circle cx="9.5" cy="11.5" r="1.4"/><circle cx="14.5" cy="11.5" r="1.4"/>'),
-  boss: rowSvg('<path d="M4 18h16M5 18l-1-9 4.5 3.5L12 6l3.5 6.5L20 9l-1 9"/><path d="M8 21h8"/>'),
-  spark: rowSvg('<path d="M12 3l2.1 6.4 6.4 2.6-6.4 2.6L12 21l-2.1-6.4L3.5 12l6.4-2.6z"/>')
+  dummy: rowPicture("dummy"),
+  heartCrack: rowPicture("heart-crack"),
+  heartPlus: rowPicture("heart-plus"),
+  heartLevel: rowPicture("heart-level"),
+  shieldHit: rowPicture("shield-hit"),
+  shieldFlame: rowPicture("shield-flame"),
+  shieldBounce: rowPicture("shield-bounce"),
+  running: rowPicture("running"),
+  dash: rowPicture("dash"),
+  crosshair: rowPicture("crosshair"),
+  rings: rowPicture("rings"),
+  stacks: rowPicture("stacks"),
+  companion: rowPicture("companion"),
+  returnArrow: rowPicture("return-arrow"),
+  snowflake: rowPicture("snowflake"),
+  minions: rowPicture("minions"),
+  tangle: rowPicture("tangle"),
+  gear: rowPicture("gear"),
+  clock: rowPicture("clock"),
+  noEntry: rowPicture("no-entry"),
+  field: rowPicture("field"),
+  eye: rowPicture("eye"),
+  flask: rowPicture("flask"),
+  note: rowPicture("note"),
+  flag: rowPicture("flag"),
+  skull: rowPicture("skull"),
+  boss: rowPicture("boss"),
+  spark: rowPicture("spark"),
+  overload: rowPicture("overload"),
+  recall: rowPicture("recall"),
+  warcry: rowPicture("warcry"),
+  paw: rowPicture("paw")
 };
 const ROW_ICONS = {
   aegisOfFire: ROW_GLYPHS.shieldFlame,
@@ -265,7 +270,7 @@ const ROW_ICONS = {
   clockworkTangles: ROW_GLYPHS.gear,
   crueltyStacks: ROW_GLYPHS.stacks,
   erikaIncisiveClose: ROW_GLYPHS.rings,
-  felineStimulant: ROW_GLYPHS.stacks,
+  felineStimulant: ROW_GLYPHS.paw,
   fullCommand: ROW_GLYPHS.flag,
   icePrison: ROW_GLYPHS.snowflake,
   illOmen: ROW_GLYPHS.skull,
@@ -273,7 +278,7 @@ const ROW_ICONS = {
   lifeBalance: ROW_GLYPHS.heartLevel,
   lostLifeRecently: ROW_GLYPHS.heartCrack,
   mobilitySkillUsed: ROW_GLYPHS.dash,
-  motoOverload: ROW_GLYPHS.clock,
+  motoOverload: ROW_GLYPHS.overload,
   movedRecently: ROW_GLYPHS.running,
   regainEvents: ROW_GLYPHS.heartPlus,
   rehanTunnelVision: ROW_GLYPHS.noEntry,
@@ -285,8 +290,8 @@ const ROW_ICONS = {
   traitSkillOnCooldown: ROW_GLYPHS.clock,
   troopMaxMinions: ROW_GLYPHS.minions,
   valkyrieHymn: ROW_GLYPHS.note,
-  warcriesOnCooldown: ROW_GLYPHS.clock,
-  yougaRecall: ROW_GLYPHS.returnArrow
+  warcriesOnCooldown: ROW_GLYPHS.warcry,
+  yougaRecall: ROW_GLYPHS.recall
 };
 export const rowGlyph = (key) => ROW_ICONS[key]
   || (/^follower/.test(key || "") ? ROW_GLYPHS.companion : /stacks?$|Stacks/i.test(key || "") ? ROW_GLYPHS.stacks : /Return|Recall/.test(key || "") ? ROW_GLYPHS.returnArrow : ROW_GLYPHS.dummy);
@@ -296,6 +301,9 @@ const choiceIcon = (option) => {
   return entries.length === 1 ? CHOICE_ICONS[`${entries[0][0]}:${entries[0][1]}`] || "" : "";
 };
 
+// What choosing an option turns off (src/choice-effects.js; user request 2026-12-21), in the shown language.
+const shownName = (name) => displayGameText("core", name);
+const turnsOffText = (option) => option.turnsOff?.length ? t("Turns off: {names}", { names: nameList(option.turnsOff, { translate: t, name: shownName }) }) : "";
 function choiceGroupsHtml(assumptions, format) {
   return assumptions.map((item) => {
     const best = item.best ?? item.chosen;
@@ -305,7 +313,7 @@ function choiceGroupsHtml(assumptions, format) {
       const selected = option.label === item.chosen;
       return `<button type="button" class="${selected ? "active" : ""}" aria-pressed="${selected}" data-config-choice="${escapeHtml(item.group)}" data-choice-index="${index}">${choiceIcon(option)}${escapeHtml(t(option.label))}${option.label === best ? `<em>${t("best")}</em>` : ""}</button>`;
     }).join("");
-    return `<div class="config-choice config-choice-group" title="${escapeHtml(title)}"><span><strong>${escapeHtml(t(item.group))}</strong><small>${escapeHtml(t("Best: {option}", { option: t(best) }))}</small></span><div class="config-segmented" role="group" aria-label="${escapeHtml(item.group)}">${buttons}</div></div>`;
+    return `<div class="config-choice config-choice-group" title="${escapeHtml(title)}"><span><strong>${escapeHtml(t(item.group))}</strong><small>${escapeHtml(t("Best: {option}", { option: t(best) }))}</small>${item.compared.filter((option) => option.turnsOff?.length).map((option) => `<small>${escapeHtml(`${t(option.label)} · ${turnsOffText(option)}`)}</small>`).join("")}</span><div class="config-segmented" role="group" aria-label="${escapeHtml(item.group)}">${buttons}</div></div>`;
   }).join("");
 }
 
@@ -349,21 +357,25 @@ function timeBarHtml(bar, icon) {
 }
 
 const rowLabel = (item) => t(item.rowLabel || item.label);
-const switchInput = (item) => `<input type="checkbox" data-best-case="${escapeHtml(item.toggle)}"${item.on !== false ? " checked" : ""}>`;
+// A note made of parts (`noteText`) shows in the shown language; any other is its own text.
+const noteOf = (item) => item.noteText ? noteFrom(item.noteText, { translate: t, name: (name) => displayGameText(name === item.noteText.params?.skill ? "skill" : "core", name) }) : item.note;
+// A `fixed` row is on by another choice of the user's: no switch, its note says which.
+const switchInput = (item) => item.fixed ? "" : `<input type="checkbox" data-best-case="${escapeHtml(item.toggle)}"${item.on !== false ? " checked" : ""}>`;
 const uptimeHtml = (uptime) => Number.isFinite(uptime) ? `<span class="config-uptime" title="${escapeHtml(t("Up {share} of the time", { share: pct(uptime) }))}"><span class="config-uptime-track"><span style="width:${(uptime * 100).toFixed(1)}%"></span></span><small>${pct(uptime)}</small></span>` : "";
 
 function switchRowHtml(item, picture) {
   const off = item.on === false;
-  const sub = off ? item.note : item.sourceText || item.note || "";
+  const sub = item.pendingNote ? BLANK : off ? noteOf(item) : item.sourceText || noteOf(item) || "";
+  const tag = item.fixed ? "div" : "label";
   const chips = [
-    item.effect && !off ? `<span class="config-chip config-chip-effect">${escapeHtml(item.effect)}</span>` : "",
+    item.effect && !off && !item.pendingNote ? `<span class="config-chip config-chip-effect">${escapeHtml(item.effect)}</span>` : "",
     item.notOnDummy ? `<span class="config-chip config-chip-warn">${t("not on the dummy")}</span>` : "",
-    off ? "" : uptimeHtml(item.uptime)
+    off || item.pendingNote ? "" : uptimeHtml(item.uptime)
   ].join("");
-  return `<label class="toggle-row config-switch-row${off ? " is-off" : ""}" title="${escapeHtml(item.text)}">${picture(item.source) || placeholder(item.toggle)}<span class="config-row-text"><strong>${escapeHtml(rowLabel(item))}</strong>${sub ? `<small>${escapeHtml(sub)}</small>` : ""}${chips ? `<span class="config-row-meta">${chips}</span>` : ""}</span>${switchInput(item)}</label>`;
+  return `<${tag} class="toggle-row config-switch-row${off ? " is-off" : ""}" title="${escapeHtml(item.text)}">${picture(item.source) || placeholder(item.toggle)}<span class="config-row-text"><strong>${escapeHtml(rowLabel(item))}</strong>${sub ? `<small>${escapeHtml(sub)}</small>` : ""}${chips ? `<span class="config-row-meta">${chips}</span>` : ""}</span>${switchInput(item)}</${tag}>`;
 }
 
-const subSwitchesHtml = (items) => items.length ? `<div class="config-sub-switches"><span class="config-sub-label">${t("Keeps:")}</span>${items.map((item) => `<label class="config-sub-switch${item.on === false ? " is-off" : ""}" title="${escapeHtml(item.text)}">${switchInput(item)}<span>${escapeHtml(rowLabel(item))}</span></label>`).join("")}</div>` : "";
+const subSwitchesHtml = (items) => items.length ? `<div class="config-sub-switches"><span class="config-sub-label">${t("Keeps:")}</span>${items.map((item) => `<${item.fixed ? "span" : "label"} class="config-sub-switch${item.on === false ? " is-off" : ""}" title="${escapeHtml(item.text)}">${switchInput(item)}<span>${escapeHtml(rowLabel(item))}</span></${item.fixed ? "span" : "label"}>${item.noteText ? `<span class="config-sub-label">${escapeHtml(noteOf(item))}</span>` : ""}`).join("")}</div>` : "";
 
 // "Skills on the board" (user request 2026-12-20; user decision 2026-12-21; src/config-board-skills.js): the active-slot skills (the Main Skill
 // first and tagged), each with a "Used by you" switch (the Skill use Never choice: off, you don't press it, it stays on the skill bar and
@@ -421,7 +433,9 @@ export function configurationPanelMarkup({ planner, combat, probe = null, active
   const groups = automatic ? planner.assumptions || [] : [];
   const bestCase = (planner.bestCaseAssumptions || []).filter((item) => item?.toggle);
   const categoryOf = (item) => ["choice", "derived", "assumed"].includes(item.category) ? item.category : "assumed";
-  const skillUse = skillUseRows(planner);
+  // While a newer build calculates (src/stand-in-planner.js), a row whose choice changed since the result has no calculated text yet.
+  const lastSkillUse = planner.standIn?.lastSkillUse;
+  const skillUse = skillUseRows(planner).map((row) => planner.standIn && JSON.stringify(lastSkillUse?.[row.setupKey] ?? null) !== JSON.stringify(combat.skillUse?.[row.setupKey] ?? null) ? { ...row, pending: true } : row);
   const skillUseKeys = new Set(skillUse.map((row) => row.setupKey));
   const nested = new Map();
   const plainChoices = [];
@@ -437,7 +451,7 @@ export function configurationPanelMarkup({ planner, combat, probe = null, active
   const choiceCount = groups.length + skillUse.length + (mainRow ? 1 : 0) + plainChoices.length;
   const bar = timeBarSegments(planner);
   const advanced = advancedHtml(planner, combat, probe);
-  const projectileRows = projectileLandingRows(planner);
+  const projectileRows = projectileLandingRows(planner).map((row) => planner.standIn && combat.projectileHits?.[row.setupKey] >= 1 ? { ...row, landed: Math.min(combat.projectileHits[row.setupKey], row.fired) } : row);
   const board = skills ? boardSkillsSectionBody(planner, skills, { combat, icon, level }) : null;
   const sections = [
     section({ key: "scenario", title: "The fight", open: open.scenario !== false, body: scenario }),

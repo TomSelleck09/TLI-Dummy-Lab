@@ -496,10 +496,10 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "minion-once-fixed-time",
     title: "Does a Minion skill's fixed time add to its use time?",
-    question: "24 Minion skills carry a header onceFixedTime beside their use time (Searing Crush 2.4 s and 1.7 s, Burst Hammer 1.2 s and 2.63 s, Thunderfall 1.2 s and 1.66 s). The client's reader was not traced. Does the skill end at the use time, at the longer of the two, or at their sum?",
-    evidence: "provisional",
-    current: "Provisional: the use time alone. For the player's skills the client's reader is traced (2026-11-29, SS14 CAtkSpeedUtils.cpp 0x141f50e60 / SkillTimer 0x1423dc810): onceFixedTime only rescales the montage, the use time is (T0 + extraSpeed × I / 100) ÷ ((1 + I / 100) × Π(1 + m × a / 100)) (src/skill-hit-model.js clientUseTimeRatio; open question press-rotation-leap-time). The same functions are skill-generic in the client, but the Minion model computes its own use times and is unchanged: Towering Mountains, Flickering Shadow and High Court Covenant carry extraSpeed in the timing data (0.25 / 0.1 / 0.25 s), not read. Huge Ember's run supports it: 945 damage in the highest 5 s = one Searing Crush, three buffed and three plain Overstrikes, which a 4.1 s Searing Crush cannot hold (research/minions-chunk10-2026-11-01.md §4).",
-    alternatives: [{ reading: "The skill lasts the longer of the two", effect: "a filler with a long fixed time slows: Ratlin Stormer Captain ×0.505, Aember Winged Beast ×0.556, Sand Giant ×0.527" }, { reading: "It lasts the sum", effect: "Ratlin Stormer Captain ×0.35, Aember Winged Beast ×0.306, Sand Giant ×0.345, Huge Ember ×0.80" }],
+    question: "24 Minion skills carry a header onceFixedTime beside their use time (Searing Crush 2.4 s and 1.7 s, Burst Hammer 1.2 s and 2.63 s, Thunderfall 1.2 s and 1.66 s). Does the skill end at the use time, at the longer of the two, or at their sum?",
+    evidence: "game code (not tested)",
+    current: "Game code, not tested in game: the use time alone. The client's reader is traced (2026-11-29, SS14 CAtkSpeedUtils.cpp 0x141f50e60 / SkillTimer 0x1423dc810): onceFixedTime only rescales the montage, the use time is (T0 + extraSpeed × I / 100) ÷ ((1 + I / 100) × Π(1 + m × a / 100)) (src/skill-hit-model.js clientUseTimeRatio; open question press-rotation-leap-time). A Minion runs the same routine and action timer, with no unit-type branch, on its own Attack Speed and the skill's own base time (traced 2026-12-22, research/magus-leap-timing-2026-12-22.md), so the three Minion skills whose header carries extraSpeed (Towering Mountains 0.25 with a More effectiveness of 0.8, Flickering Shadow 0.1, High Court Covenant 0.25) take that form since 2026-12-22 (F3 of the 15 T Rock Magus audit, user-approved); every other Minion skill is plain and keeps T0 ÷ speed. The merged Magus's held Ultimate is timed by its action row, fixed time included (open question held-key-interval). Huge Ember's run supports it: 945 damage in the highest 5 s = one Searing Crush, three buffed and three plain Overstrikes, which a 4.1 s Searing Crush cannot hold (research/minions-chunk10-2026-11-01.md §4).",
+    alternatives: [{ reading: "The skill lasts the longer of the two", effect: "a filler with a long fixed time slows: Ratlin Stormer Captain ×0.505, Aember Winged Beast ×0.556, Sand Giant ×0.527" }, { reading: "It lasts the sum", effect: "Ratlin Stormer Captain ×0.35, Aember Winged Beast ×0.306, Sand Giant ×0.345, Huge Ember ×0.80" }, { reading: "A Minion's use time is plain, T0 ÷ speed, extraSpeed unread (the planner until 2026-12-22)", effect: "15 T Rock Magus ×1.81 (3.83 leaps a second for 2.12); 10 T and 5 T Iris Erosion Magus ×1.003" }],
     test: "One Ratlin Stormer Captain Lv.20 on the dummy, no gear, 30 s: Burst Hammers every 1.2 s, 2.63 s or 3.83 s.",
     source: "SkillEditor Split headers (scripts/skill-split-lib.mjs readSplitHeader); tests/huge-ember-dummy-reference.test.js",
     appliesWhen: (ctx) => ctx.minions.some((minion) => minion?.modeled && (minion.skills || []).some((skill) => skill.timing?.fixedTime > 0))
@@ -989,13 +989,53 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "empower-buff-nourishment",
     title: "Nourishment of Life: Growth for part of the time",
-    question: "Nourishment of Life adds initial Growth for 6 s of its 10 s cooldown: how should a part-time Growth gain count, since Growth sets the Spirit Magus Stage in steps?",
-    evidence: "provisional",
-    current: "Applied only when the buff is always up (2026-10-27); otherwise Not modeled.",
-    alternatives: [{ reading: "Average the Stage bonuses over the uptime", effect: "a Stage 2+ bonus for 60% of the time" }],
-    test: "Watch a Spirit Magus's Stage inside and outside the Nourishment area.",
-    source: "src/empower-buffs.js (Nourishment of Life)",
+    question: "Nourishment of Life adds initial Growth (record 980559, field 2012080, × the Empower Effect) while the Spirit Magi stand in its area. Does a Magus's Growth follow it at once (up and down), and what does a part-time gain do to the Stage, which moves in steps of 100 Growth?",
+    evidence: "game data (partial)",
+    current: "Provisional (F8 of the 15 T Rock Magus audit, user-approved 2026-12-22): the Growth counts at its time average in every per-Growth line (they are linear), and the Magus keeps the Stage it has without the buff; a buff that is always up counts in full, Stage included. Held at its average in the 5 s / 20 s windows. A community guide for this kind of build (\"Iris 2 Instinct\", nick instinct, edited 2026-12-21: sourced, not a test) counts about 150 Growth from Nourishment of Life toward its 500 Growth, so it reads it as live Growth on the Magus.",
+    alternatives: [
+      { reading: "Growth is only read when the Magus is summoned, so the buff adds nothing to a Magus already out (the planner until 2026-12-22 whenever the buff was not always up)", effect: "15 T Rock Magus ×0.740 (860 → 680 Growth)" },
+      { reading: "The Stage rises too while the buff is up", effect: "no change at Stage 5; a Magus just below a Stage gains it for the buff's share of the time" }
+    ],
+    test: "Watch a Spirit Magus's Growth and Stage (its tooltip) inside and outside the Nourishment area.",
+    source: "game affix 980559; src/empower-buffs.js (Nourishment of Life, partTimeGrowth); src/minion-damage-model.js spiritMagusState; research/build-15t-rock-magus-audit-2026-12-21.md F8 and its \"Creator's guide\"",
     appliesWhen: (ctx) => ctx.setupNames.has("Nourishment of Life")
+  },
+  {
+    id: "grudge-summon-paralysis",
+    title: "Grudge on a summon: do its Minions' hits Paralyze the dummy?",
+    question: "Grudge (record 369609664: trigger 1000030 on damage of \"this skill\" against a Cursed target, gate 188 at P1%, buff 230 Paralysis) fits a module by the game's support filter. Does the row run on the hits of the Minions that module summons?",
+    evidence: "provisional",
+    current: "Yes (F9 of the 15 T Rock Magus audit, user-approved 2026-12-22): one Paralysis (+15% damage taken, 4 s) at 1 − (1 − chance)^(the summoned Minions' hits in 4 s) while the dummy is Cursed, built from their first hit in the windows; the Minions are its inflicter, so your Paralysis Effect does not scale it. Precedent: a summon's supports reach its Minions (summon-support-minion-tags) and Elemental Protocol's chances run on their hits.",
+    alternatives: [{ reading: "The row stays on the summoner, who deals no damage of that skill", effect: "×1/1.15 on every damage source where nothing else Paralyzes the dummy (15 T Rock Magus)" }],
+    test: "With only Grudge on a Synthetic Troop module and a Curse on the dummy, look for the Paralysis icon on the dummy.",
+    source: "game affix 369609664; src/planner.js chanceParalysis; src/combat-states.js; research/build-15t-rock-magus-audit-2026-12-21.md F9",
+    appliesWhen: (ctx) => (ctx.planner?.lineEffects?.combat?.chanceParalysis?.sources || []).some((item) => item.minion && item.setupKey)
+  },
+  {
+    id: "towering-mountains-enemy-count",
+    title: "Towering Mountains: how many enemies is the Boss dummy?",
+    question: "\"When this skill deals damage, +5% additional damage for each enemy in the area of effect. Stacks up to 8 time(s)\" (record 880428480: 5% × min(8, GetAroundHitNum)). The text links the game's Enemy Count, where each Boss counts as 5. Does GetAroundHitNum weigh a Boss so?",
+    evidence: "game data (partial)",
+    current: "Provisional (F10 of the 15 T Rock Magus audit, user-approved 2026-12-22): the Boss dummy counts as 5, +25%. Rock Blast's sister line (record 296334720) spells the weights out, 1 / 1 / 2 / 5 by rarity, so it reads 5 whatever this one does. Gold Rush's \"+6% additional damage for each enemy affected\" (776024640) counts buff stacks and names no weight: it keeps one enemy.",
+    alternatives: [{ reading: "The function counts units, so the dummy is one enemy (+5%, the planner until 2026-12-22)", effect: "Towering Mountains ×1/1.1905" }],
+    test: "On one dummy with a Rock Magus and no other changing bonus, compare one Towering Mountains number with the skill's tooltip value: +25% or +5%.",
+    source: "game affixes 880428480, 296334720, 776024640; src/minion-sentry-batch6.js perEnemy; research/build-15t-rock-magus-audit-2026-12-21.md F10",
+    appliesWhen: (ctx) => ctx.minions.some((minion) => minion?.modeled && (minion.skills || []).some((skill) => skill.name === "Towering Mountains" && skill.steadyDps > 0))
+  },
+  {
+    id: "towering-mountains-second-hit",
+    title: "Towering Mountains: the second hit of each landing",
+    question: "One landing of Towering Mountains hits a standing target twice (Split 542185: the area stands 0.21 s, is tested every frame and can hit a target again after 0.2 s). Do the two hits come 6 or 7 server frames apart, and do they share one Critical Strike roll?",
+    evidence: "game code (not tested)",
+    current: "Two hits per landing at 100% each, two hit events (user-approved 2026-12-22): the count is read from the SS14 client link by link and two dummy videos agree. The second hit lands 6 frames (0.2 s) after the first; one Critical Strike roll for both (the cast's crit cache; the writer of its key was not traced), Double Damage rolled per hit. The average does not depend on the gap or on the shared roll.",
+    alternatives: [
+      { reading: "7 frames apart: the stored 0.2 s limit runs out a frame later (the video's mean gap is 6.2)", effect: "sustained ×1; the 5 s and 20 s windows by at most the one hit at their end" },
+      { reading: "Each hit rolls its own Critical Strike", effect: "×1 on average; the damage swings less from leap to leap" },
+      { reading: "One hit per landing, the second one seen in the video being another Rock Magus landing halfway between (unlikely: it follows the very first landing, one leaping body is visible, and the pairs' crits agree)", effect: "Towering Mountains ×0.5" }
+    ],
+    test: "Merge with the Rock Magus, leap once onto the dummy and count the large damage numbers: two, both Critical Strikes or both not.",
+    source: "SkillEditor Split 542185; SS14 client 0x141ee5590, 0x1423e4d80, 0x142403af0, 0x1423e3d40; research/towering-mountains-second-hit-2026-12-22.md; research/rock-magus-leap-rate-videos-2026-12-22.md; src/minion-profiles.js strikeTiming",
+    appliesWhen: (ctx) => ctx.minions.some((minion) => minion?.modeled && (minion.skills || []).some((skill) => skill.name === "Towering Mountains" && skill.steadyDps > 0))
   },
   // Chunk 9 (2026-11-01, research/buff-skills-chunk9-2026-11-01.md). `named-aura-effect-precise-version` closed: all 20 Aura pairs carry the same family tag in their buff records.
   {
@@ -1236,10 +1276,10 @@ export const OPEN_QUESTIONS = Object.freeze([
     // enemy's 5720 with the DoT record's own tags, so the open link is only whether that record carries its skill's Spell tag.
     id: "follower-spell-taken-dot",
     title: "Enemy Spell Damage taken (Frail, Speed Phantom, Lightning Beam): does it reach a Spell skill's own damage over time?",
-    question: "Frail ('Additionally increases Spell Damage taken by 15%', record 665425600), the follower's Tartarus: Speed Phantom ('+12% additional Spell Damage taken', record 3578901) and Tartarus: Lightning Beam ('+6% additional Spell Damage taken by enemies (multiplies) for each time this skill hits recently', affix 19669) are written against Spell-tagged damage with no hit tag. Do they raise your Spell skill's own damage over time (a Terra's, Thornfield's, Wilting Beam's), or only your Spell hits?",
+    question: "Frail ('Additionally increases Spell Damage taken by 15%', record 665425600), the follower's Tartarus: Speed Phantom ('+12% additional Spell Damage taken', record 3578901) and Tartarus: Lightning Beam ('+5% additional Spell Damage taken by enemies (multiplies) for each time this skill hits recently', affix 19669) are written against Spell-tagged damage with no hit tag. Do they raise your Spell skill's own damage over time (a Terra's, Thornfield's, Wilting Beam's), or only your Spell hits?",
     evidence: "user-supplied",
     current: "User decision 2026-11-13 (\"Yes\" after a user-pasted Google AI Mode answer that agrees with the records; not an in-game test; 8 T Thornfield audit G8), superseding the 2026-10-18 user-supplied hit-only reading for a Spell skill's own DoT: enemy 'Spell Damage taken' debuffs reach your Spell hits and a Spell skill's own damage over time (a skill DoT whose skill carries the Spell tag: a Terra's, Thornfield's, Mind Control's, Wilting Beam's) and the Reaps that settle it; never Ignite, Trauma or Wilt (an ailment's DoT record keeps only whitelisted tags, no Spell: src/ailment-record-tags.js). Each debuff applies only where the build holds it on the dummy (Frail by its trigger 1000030 on Spell damage, the follower's debuffs by its hits: src/combat-states.js, src/follower-model.js). Wings of Light's Intimidated is not one of them: record 611468864 writes its Spell half on {Spell, hit} (hits only; a DoT takes its DoT half). Game records: each of these writes attribute 5720 / 57201 (damage taken) mod 4 with only the Spell tag 6001100 on the damage side and no Hit tag 5000003. SS14 client (2026-11-13): the damage pass (0x141fba9b0 → 0x141f97150) reads the enemy's 5720 with the damage record's tags in both the DoT branch (0x141fc2bf0, × 5813 Damage Over Time taken) and the hit branch (0x141fc1950), so a DoT tick takes these debuffs exactly when its record carries the Spell tag; the DoT record's tags are the attacking unit's (component 0x8e) plus the application request's (0x141f9bdf0; SkillUtils 0x1423e1320 adds Persistent 6000140, then component 0x85's list at +0x168), and whether one holds the skill's Spell tag was not read: that is the link the decision settles.",
-    alternatives: [{ reading: "Spell hits only (the 2026-10-18 reading): a Spell skill's own DoT and its Reaps do not take them", effect: "Frail ÷1.15 and Speed Phantom ÷1.12 on a Spell skill's DoT and its Reaps (8 T Thornfield and 20 T Mind Control ×0.7764; Frost Terra builds ×0.8696); Lightning Beam ÷1.19 (1.06³)" }],
+    alternatives: [{ reading: "Spell hits only (the 2026-10-18 reading): a Spell skill's own DoT and its Reaps do not take them", effect: "Frail ÷1.15 and Speed Phantom ÷1.12 on a Spell skill's DoT and its Reaps (8 T Thornfield and 20 T Mind Control ×0.7764; Frost Terra builds ×0.8696); Lightning Beam ÷1.1025 (1.05²)" }],
     test: "Dummy run with a Spell DoT skill (Wilting Beam, a Terra): with and without a Frail source (Eternal Sun, or the follower's Speed Phantom / Lightning Beam), comparing the DoT number, not the hits.",
     source: "research/recipe-interpreter-step1-2026-10-25.md §16; research/build-8t-thornfield-audit-2026-11-13.md G8",
     appliesWhen: (ctx) => (ctx.planner.skillDots || []).some((dot) => dot?.modeled && (dot.profile?.tags || []).includes("Spell"))
@@ -2207,7 +2247,7 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Unsullied Blade: the Mystic Mercury / Realm of Mercury cycle",
     question: "Mystic Mercury's Pts, Mana cost and the Realm's Mana come from the game records on trigger 1000074, a skill use. Does a Multistrike repeat count as a use? Does Utmost Devotion's Mana count Mystic Mercury's own cost?",
     evidence: "game data (partial)",
-    current: "Game data (research/hero-rosa-chunk1-2026-11-01.md), rows of 408551264, 413434240, 581621760: 10% Unsealed Mana for 10 Pts a use, below 10% 1% for 5 Pts (also at 0 Mana), all Mana sealed 10 Pts free; with Born to Cleanse, Mystic Mercury stays in the Realm at 40%: 4% Mana for 4 Pts a use. The Realm drains 30/s, restores 15% Mana a use (× 70% with Born to Cleanse), gives +0.2% additional Attack Speed and Elemental Damage per 1% Unsealed Mana, a flat +20% with all Mana sealed. Provisional: player uses only (triggered and Multistrike repeats do not count); Utmost Devotion counts Mystic Mercury's own Mana, skill Mana costs are left out. Every bonus is time-averaged over the cycle (the 5 s / 20 s windows too); the rate is measured without the Realm's own Attack Speed.",
+    current: "Game data (research/hero-rosa-chunk1-2026-11-01.md), rows of 408551264, 413434240, 581621760: 10% Unsealed Mana for 10 Pts a use, below 10% 1% for 5 Pts (also at 0 Mana), all Mana sealed 10 Pts free; with Born to Cleanse, Mystic Mercury stays in the Realm at 40%: 4% Mana for 4 Pts a use. The Realm drains 30/s, restores 15% Mana a use (× 70% with Born to Cleanse), gives +0.2% additional Attack Speed and Elemental Damage per 1% Unsealed Mana, a flat +20% with all Mana sealed. Provisional: player uses only (triggered uses, a Focus skill's strikes and Multistrike repeats do not count); Utmost Devotion counts Mystic Mercury's own Mana and the Mana consumed by other methods. The sustained figure time-averages every bonus over the cycle, at the rate measured without the Realm's own Attack Speed; the 5 s / 20 s windows and the recount run the same rules from 0 Mercury Pts on the loop's own uses (open question rosa-realm-opening).",
     alternatives: [
       { reading: "Multistrike repeats count as uses", effect: "the cycle runs at uses × (1 + repeats): a longer Realm, faster Pts" },
       { reading: "Utmost Devotion counts only other Mana costs", effect: "slower fill with Devotion" }
@@ -2215,6 +2255,20 @@ export const OPEN_QUESTIONS = Object.freeze([
     test: "With Unsullied Blade, one non-Channeled Attack skill and Multistrike on the dummy, time the fill from 0 to the Realm and count your attacks: 10 first attacks, or 10 attacks with repeats.",
     source: "research/hero-rosa-chunk1-2026-11-01.md §6",
     appliesWhen: (ctx) => ctx.heroId === "rosa-unsullied-blade" && Boolean(ctx.lineState.rosa?.mercury?.active)
+  },
+  {
+    // 2026-12-21 (user-approved: the Realm from 0; research/rosa-frost-spike-rereview-2026-12-21.md F4; src/tick-mercury.js).
+    id: "rosa-realm-opening",
+    title: "Unsullied Blade: do the Mercury Pts start at 0 on the dummy?",
+    question: "The 5 s / 20 s windows and the recount start at 0 Mercury Pts, so your first uses fill them before the Realm of Mercury opens. How many Pts do you have when you start on the dummy?",
+    evidence: "game data (partial)",
+    current: "0 (user-approved 2026-12-21, with the rule that buffs built by skill use start at 0). A player's video of a dummy run shows it: the counter reads 0, steps +10 a leap and the Realm opens on the tenth. Until then there is no Realm bonus, Boundless Sanctuary, Mercury Baptism or Infiltration, and Mystic Mercury's own bonus is in full. The fill spends the Unsealed Mana (10% a use), so the Realm's bonus of +0.2% per 1% Mana starts near 0 and builds as each use restores Mana. The sustained figure does not move.",
+    alternatives: [
+      { reading: "99 of 100 Pts: the game sets them to the maximum less 1 half a second after a zone loads (record 797692800; the same video shows the counter jump to 99 after a load), and they stay until you attack", effect: "the first use opens the Realm; Rosa Frost Spike with Groundshaker held (tests/fixtures/build-rosa-800b-2026-12-21.tlb): 5 s ×1.164, 20 s ×1.023, 60 s ×1.007; a build whose Utmost Devotion fills the Pts within about 0.3 s: 5 s ×0.99" }
+    ],
+    test: "Enter the training ground, look at the Mercury Pts counter before your first hit, and hit the dummy at once: 99 opens the Realm on the first use, 0 on the tenth.",
+    source: "src/tick-mercury.js; record 797692800 (node 627, a 0.5 s Wait); research/yazuki-rosa2-video-2026-12-20.md §2; research/rosa-frost-spike-rereview-2026-12-21.md F4",
+    appliesWhen: (ctx) => ctx.heroId === "rosa-unsullied-blade" && Boolean(ctx.lineState.rosa?.mercury?.measured) && ctx.lineState.rosa.mercury.realmShare > 0
   },
   {
     id: "rosa-mercury-purged",
@@ -2277,28 +2331,58 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "How often a held skill is used (Config tab, Skill use: Hold)",
     question: "While a key is held, how many server frames pass between one use of the held skill and the next (Groundshaker with Wrathful Vault: one leap after another)?",
     evidence: "user-supplied",
-    current: "User-supplied measurements against a rule derived from the client's timers (not tested in game by us beyond them): derived from the client's timers (research/held-jump-rule-2026-12-20.md §1–§3; src/press-schedule.js heldPressInterval / heldActionFrames) and tested against the user's 60 fps recordings (2026-12-20, Groundshaker + Wrathful Vault held: 7 → 6 ticks a jump at 6.881–6.924/s, 6 → 5 at 7.135–7.176/s, 5 → 4 at 10.702–10.755/s; all six reproduced). A held skill whose action has a once segment and no loop repeats every fire + ceil(30 × O) + ceil(30 × (T1 + T2)) frames, fire = max(1, ceil(30 × P − the carried leftover)): O, T1, T2, P the action row's once, tails and precast × T ÷ (precast + tail1 + tail2 + onceFixedTime when bOnceDelay); the __auto_once Wait ignores its first tick and drops its overshoot, tail1 starts on a frame boundary. Rows from src/data/skills/held-action-rows-ss14.generated.js (scripts/build-held-action-rows.mjs). A skill with no once segment keeps ceil(30 × A) (about continuous, inferred). Bounded by its effective cooldown; the press takes all your time. Still inferred: the x-axis, T = the held skill's final client use time A (reading 1 of the note's §4; on the issue 4 Rosa A = 0.0970 s gives 1 + 3 + 1 = 5 frames, 6 leaps a second); which action row a character uses (the Split's most common row: Wrathful Vault's precast-0.030 group, 38 of 48, the one the recordings select); the rule on held skills other than Groundshaker (Leap Attack, Spiral Strike, Thunder Spike: Rumbling Thunder: not measured).",
+    current: "User-supplied measurements against a rule derived from the client's timers (not tested in game by us beyond them): derived from the client's timers (research/held-jump-rule-2026-12-20.md §1–§3; src/press-schedule.js heldPressInterval / heldActionFrames) and tested against the user's 60 fps recordings (2026-12-20, Groundshaker + Wrathful Vault held: 7 → 6 ticks a jump at 6.881–6.924/s, 6 → 5 at 7.135–7.176/s, 5 → 4 at 10.702–10.755/s; all six reproduced). A held skill whose action has a once segment and no loop repeats every fire + ceil(30 × O) + ceil(30 × (T1 + T2)) frames, fire = max(1, ceil(30 × P − the carried leftover)): O, T1, T2, P the action row's once, tails and precast × T ÷ (precast + tail1 + tail2 + onceFixedTime when bOnceDelay); the __auto_once Wait ignores its first tick and drops its overshoot, tail1 starts on a frame boundary. Rows from src/data/skills/held-action-rows-ss14.generated.js (scripts/build-held-action-rows.mjs). A skill with no once segment keeps ceil(30 × A) (about continuous, inferred). Bounded by its effective cooldown; the press takes all your time. Still inferred: the x-axis, T = the held skill's final client use time A (reading 1 of the note's §4; on the issue 4 Rosa A = 0.0970 s gives 1 + 3 + 1 = 5 frames, 6 leaps a second); which action row a character uses (the Split's most common row: Wrathful Vault's precast-0.030 group, 38 of 48, the one the recordings select); the rule on held skills other than Groundshaker (Leap Attack, Spiral Strike, Thunder Spike: Rumbling Thunder: not measured). Since 2026-12-22 the rule also times a merged Spirit Magus's Ultimate with no cooldown (Whirlwind Tango), the key you hold (user statement 2026-12-22, observed on the Rock Magus: you just hold down the leap), where its Split has a row: Towering Mountains only (Split 542185: 0.1 / 0.3 / 0.1, fixed 0.3 s), 14 frames at its 0.430 s use time on the 15 T Rock Magus; the merged Magus runs the same action timer and held-key branch at its own Attack Speed (client traced 2026-12-22, research/magus-leap-timing-2026-12-22.md; the rule itself was measured on Groundshaker, not on a Magus). World of Thorns and the other Ultimates have no row and stay continuous; an unmerged Magus and a troop act on their own.",
     alternatives: [
       { reading: "T = 1 ÷ the skill's plain rate (its supports, no extraSpeed / m; reading 3 of the note's §4)", effect: "issue 4 Rosa held: 1 + 1 + 1 = 3 frames, 10 leaps a second for 6 (about ×1.67 on its figures)" },
       { reading: "T = 1 ÷ the character's attack speed (reading 2)", effect: "issue 4 Rosa held: 5 frames as now, 0.28% from 4 frames (7.5 a second, about ×1.25)" },
-      { reading: "The precast-0.033 rows of Wrathful Vault (10 of 48)", effect: "boundaries at 7.127 / 10.690 or 7.002 / 6.985 / 10.477, outside the recordings' windows; the issue 4 Rosa 5 frames" }
+      { reading: "The precast-0.033 rows of Wrathful Vault (10 of 48)", effect: "boundaries at 7.127 / 10.690 or 7.002 / 6.985 / 10.477, outside the recordings' windows; the issue 4 Rosa 5 frames" },
+      { reading: "The merged Magus's leaps follow its use time alone, not whole frames of a held key", effect: "15 T Rock Magus ×1.08" },
+      { reading: "A merged Magus leaps faster than this rule: two Rock Magus dummy videos measure one leap every 12 frames (panel: Minion Attack Speed 287%, additional 21%; the rule gives 14 to 15) and every 6 frames (737%, 36%; the rule gives 9 to 10), both slower than the plain use time", effect: "not explained and not applied: no cause was found in the client's code or the records (research/rock-magus-leap-rate-videos-2026-12-22.md; research/towering-mountains-second-hit-2026-12-22.md part B)" }
     ],
-    test: "Hold Groundshaker with Wrathful Vault and count server ticks between jumps on a 60 fps recording: the rule predicts 8 → 7 ticks at 5.374/s and 4 → 3 at 21.494/s (same units as the 2026-12-20 recordings); one leap count on the issue 4 Rosa (6 a second, or 10 under reading 3) settles the x-axis.",
+    test: "On a merged Rock Magus with Whirlwind Tango, hold Towering Mountains for 10 s on the dummy and count the leaps (15 T Rock Magus: about 21 by this rule, about 23 without whole frames, about 38 at the plain use time). Or hold Groundshaker with Wrathful Vault and count server ticks between jumps on a 60 fps recording: the rule predicts 8 → 7 ticks at 5.374/s and 4 → 3 at 21.494/s (same units as the 2026-12-20 recordings); one leap count on the issue 4 Rosa (6 a second, or 10 under reading 3) settles the x-axis.",
     source: "research/held-jump-rule-2026-12-20.md; research/groundshaker-leap-rate-2026-12-20.md; the user's 60 fps recordings (2026-12-20); src/press-schedule.js heldPressInterval",
-    appliesWhen: (ctx) => Boolean(ctx.planner?.hitRateFacts?.pressInputs?.held)
+    appliesWhen: (ctx) => Boolean(ctx.planner?.hitRateFacts?.pressInputs?.held) || ctx.minions.some((minion) => minion?.modeled && (minion.skills || []).some((skill) => skill.heldInterval))
   },
   {
     id: "node-2320-main-tag",
     title: "Is a skill cast by Banishment's Steep Strike or Shadow Strike trigger the Main Skill?",
     question: "Does a skill cast by a node-2320 trigger (Banishment's Steep Strike or Shadow Strike casting the slot-1 skill) count as the Main Skill (tag 6020000) in game?",
     evidence: "game code (not tested)",
-    current: "Game code (cached decompiles, not re-read live): the planner gives the cast the Main tag. For: the skill-stone component init 0x141e043e0 tags the slot-1 skill Main. Against: the instance init 0x142405310 keys Main on request +0x40, which the trigger routine 0x14207dc10 zeroes for node-2320 casts. Settled: the cast raises 1000060 (a triggered use), not 1000074.",
+    current: "Yes, with high confidence (client trace, 2026-12-21). The Main tag belongs to the skill in Active slot 1, not to the way it is cast: that skill carries 6020000 on its own tag list, every cast instance copies the whole list, and the cast events (1000069, and 1000060 for a triggered use) carry the copy. Node 2320 picks its skill from the same slot 1. Two links are inferred: one virtual call inside the event bus (the same call for every event), and that the 9 cast instance classes found are all of them. The cast raises 1000060, not 1000074.",
     alternatives: [
-      { reading: "Non-Main: the triggered cast carries no Main tag", effect: "issue 4 Rosa Frost Spike (tests/fixtures/build-issue4-rosa-frost-spike-2026-12-20.tlb): only Memory of Progress's Main Attack counter (guaranteed Double Damage) moves, ×0.841 on its figures" }
+      { reading: "Non-Main: the triggered cast carries no Main tag (nothing left in the code supports it)", effect: "issue 4 Rosa Frost Spike (tests/fixtures/build-issue4-rosa-frost-spike-2026-12-20.tlb): only Memory of Progress's Main Attack counter (guaranteed Double Damage) moves, ×0.847 with Groundshaker held" }
     ],
     test: "Hold only Groundshaker (Frost Spike never pressed) and watch Memory of Progress's stack count: 6 means the triggered casts are Main, 0 means they are not.",
-    source: "research/triggered-frost-spike-checks-2026-12-20.md (Q1)",
+    source: "research/node-2320-main-tag-trace-2026-12-21.md; research/triggered-frost-spike-checks-2026-12-20.md (Q1)",
     appliesWhen: (ctx) => (ctx.planner?.skillHits || []).some((hit) => hit?.rate?.steepRetrigger?.usesPerSecond > 0) || ctx.texts.some((entry) => /^Triggers the Main Shadow Strike Skill \d+ times?/i.test(String(entry.text || "")))
+  },
+  {
+    // 2026-12-21, the Rosa Frost Spike re-review F3 (src/support-effects.js condition ailmentTypes; the count is the enemy-ailment model's).
+    id: "ailment-termination-freeze",
+    title: "Ailment Termination: does Freeze count as an ailment type?",
+    question: "Ailment Termination gives additional damage \"for every type of Ailment on enemy\". Does Freeze count as its own type beside Frostbite?",
+    evidence: "game data (partial)",
+    current: "Freeze is not counted (user decision 2026-12-21: \"lets remove it from counting\"): the types are the six of the records' ailment-type field (Ignite, Frostbite, Shock, Numbed, Trauma, Wilt), so a Frozen dummy counts once, as Frostbitten. Game data: record 567675 is node 357 (per ailment type), the only record with it; the field has no value for Freeze; the line does not use the game's \"count buffs with this tag\" expression; second-hand dummy runs report no extra type from Freeze. Against: buff 110 (Freeze) carries the Ailment tag 5100001, and the support's tooltip lists Freeze. Which types node 357 counts is client code, not traced; Google AI Mode found no confirmed source (2026-12-21). Every other per-type counter (Dirty Tricks, Warlock (6,3), Passing of Time, Ailment Protocol) keeps Freeze.",
+    alternatives: [
+      { reading: "Freeze counts as a type of its own (the planner until 2026-12-21)", effect: "one type more on a Frozen dummy: × (1 + the support's value) on the supported skill; 15 T Youga Homing Frost Bolt ×1.0910, 20 T Bing Psionic Missile ×1.0870, 30 T Bing ×1.0860, the issue 4 and 800 B Rosa Frost Spike builds ×1.0860" }
+    ],
+    test: "Hit the dummy with one Cold skill with Ailment Termination at Frostbite Rating 95 and again at 105, with no \"Frozen\" lines on the build: the Cold Damage taken alone gives ×1.05, with Freeze counted ×1.14.",
+    source: "research/rosa-frost-spike-rereview-2026-12-21.md F3; src/unit-buff-set.js recordAilmentTypes; research/google-ai-mode-answers-2026-12-21-ailment-termination.md",
+    appliesWhen: (ctx) => ctx.enemyAilments.has("Frozen") && ctx.supports.has("Ailment Termination")
+  },
+  {
+    // 2026-12-21, the Rosa Frost Spike re-review F1 (src/line-conditions.js movedRecently; user rule 2026-10-14).
+    id: "moved-recently-distance",
+    title: "Moved recently: do leaps or steps on one spot cover the distance?",
+    question: "Lines such as Rushed (\"+30% additional damage if you have recently moved more than 5 m\") need real distance. Does the way you play on the dummy, for example leaping on one spot, cover it?",
+    evidence: "game code (not tested)",
+    current: "Held by the user's rule of 2026-10-14 (you are always moving in real play), a best case with its own switch, \"Moved recently\". The game counts distance: Rushed's record 522019 needs more than 5 m in 4 s, and the client adds up each unit's real displacement every frame. Groundshaker: Wrathful Vault leaps to the target position, up to 7 m, and its data holds no minimum distance; at 6 leaps a second, 5 m in 4 s is 0.21 m a leap.",
+    alternatives: [
+      { reading: "Leaping on one spot covers no distance, so the lines lapse", effect: "switch \"Moved recently\" off: issue 4 Rosa Frost Spike (Rushed) ×0.769" }
+    ],
+    test: "Hold the Mobility skill on one spot for 30 s, then between two spots about 1 m apart, otherwise the same: about ×1.30 more damage when moving means Rushed lapses on one spot.",
+    source: "research/rosa-frost-spike-rereview-2026-12-21.md F1; research/ring-barrier-movement-2026-11-10.md; src/line-conditions.js movedRecently",
+    appliesWhen: (ctx) => (ctx.planner.lineEffects?.lines || []).some((line) => line.condition === "movedRecently" && line.active && line.params?.meters > 0 && !line.params?.who)
   },
   {
     id: "follower-thunder-slash-steep-stacks",
@@ -4718,19 +4802,6 @@ export const OPEN_QUESTIONS = Object.freeze([
     appliesWhen: (ctx) => ctx.hasText(/Any hit dealing Elemental Damage is guaranteed to deal \d+x Elemental Damage/i)
   },
   {
-    id: "legendary-solar-ring",
-    title: "Broken Sun Ring: Solar Ring / Corona on the dummy",
-    question: "Can the player stand so the dummy is inside the Solar Ring (+40% / Corona +60% additional damage taken), and what are the ring's inner and outer radii?",
-    evidence: "provisional",
-    current: "Provisional: best case (the user's best-case distance rule), the dummy is inside the ring all the time. Buffs 35107 / 35108 are readable: +48% Skill Area and affix 909512640, a cast of stone 210170, whose ring has no readable radius (chunk 12).",
-    alternatives: [
-      { reading: "The ring excludes point blank and the player stands close", effect: "no bonus in the near case" }
-    ],
-    test: "Equip Broken Sun Ring and hit the dummy from several distances; note where the numbers jump.",
-    source: "research/legendary-items-audit-2026-10-22.md §9; src/combat-states.js solarRingTaken",
-    appliesWhen: (ctx) => ctx.hasText(/Enemies within the (?:Solar Ring|Corona) take/i)
-  },
-  {
     id: "legendary-ailment-flat-base",
     title: "Evil Heart Armor / Confusion Elemental Belt: base ailment damage from \"the added Flat Damage's value\"",
     question: "Which added flat damage counts (the skill's added flat damage after added damage effectiveness, all types?), is the lower percent applied to its minimum and the upper percent to its maximum, and does \"Adds -99% additional Base Ailment Damage\" also reduce the part gained from the flat damage?",
@@ -4891,13 +4962,17 @@ export const OPEN_QUESTIONS = Object.freeze([
   },
   {
     id: "legendary-ignite-replaced-scorch",
-    title: "Scorch from label 3001435 (Mask of Infernal Iron, the Warlord talent)",
-    question: "With Mask of Infernal Iron's \"The Ignite inflicted is replaced with Scorch\" and an Ignite source, does the dummy show the Scorch debuff (buff 131), and does a True Flame or \"against Ignited enemies\" build's hit number rise as on an Ignited dummy?",
+    title: "Scorch in place of Ignite (Fire's Allure, Mask of Infernal Iron, the Warlord talent): the debuff and how its stacks replace each other",
+    question: "With Mask of Infernal Iron's \"The Ignite inflicted is replaced with Scorch\" and an Ignite source, does the dummy show the Scorch debuff (buff 131), and does a True Flame or \"against Ignited enemies\" build's hit number rise as on an Ignited dummy? And when the Scorch stacks are full, does a weaker application leave them alone?",
     evidence: "game code (not tested)",
-    current: "Applied 2026-12-21 (user-approved P1 of the Death's Touch audit; src/scorch-label.js): label 3001435, whatever grants it (records 15137181, 775109120, 63061 at its Tenacity gate), turns your Ignite into Scorch (buff 131: a special Ignite status with the Ignited state 4000130 and the Ignite tag, Fire Damage over time). Your Ignite stays, the dummy is Ignited (True Flame, the Affliction, \"Ignited enemies\" lines) and Scorch's own record 167394032 writes −20 on Fire, Cold, Lightning and Erosion Resistance. Fire's Allure's \"−10% Fire Resistance per Scorch stack within 10 m\" (6775109) and its stack count stay the core's own. Inferred: the label's Scorch is buff 131 (buffs 132–134 are other Scorch variants), the −20's GetEffectScale held at 1, Scorch's damage over time is the Ignite's.",
-    alternatives: [{ reading: "The label blocks Ignite (the reading until 2026-12-21)", effect: "×0.226 / ×0.264 / ×0.233 / ×0.228 (sustained / 5 s / 20 s / 60 s) on the Bing Hammer of Ash Death's Touch build" }],
-    test: "Fire hit skill with Ignite chance and Mask of Infernal Iron's corroded line: the debuff row on the dummy, and a hit number with and without the line on a True Flame build.",
-    source: "research/build-bing-hammer-death-touch-audit-2026-12-21.md G1 / P1; research/legendaries-chunk12-2026-11-01.md §12; config_char_buff 131; game text 61005, manual 1002040120",
+    current: "Applied 2026-12-21 (user-approved P1 of the Death's Touch audit; src/scorch-label.js): label 3001435, whatever grants it (records 15137181, 775109120, 63061 at its Tenacity gate), turns your Ignite into Scorch (buff 131: a special Ignite status with the Ignited state 4000130 and the Ignite tag, Fire Damage over time). Your Ignite stays, the dummy is Ignited (True Flame, the Affliction, \"Ignited enemies\" lines) and Scorch's own record 167394032 writes −20 on Fire, Cold, Lightning and Erosion Resistance. Fire's Allure's \"−10% Fire Resistance per Scorch stack within 10 m\" (6775109) and its stack count stay the core's own. Inferred: the label's Scorch is buff 131 (buffs 132–134 are other Scorch variants), the −20's GetEffectScale held at 1, Scorch's damage over time is the Ignite's. How the stacks replace each other (user decision 2026-12-22, read in the client and proven there; src/scorch-store.js): every stack keeps its own amount and its own timer, and nothing renews it. A new application is compared with your last one that landed, by its roll and the \"ailment damage\" lines, Aim's included; your other damage lines, skill levels and supports do not count in that compare. If its stacks fit in the free slots they all land. If not, an application at least as strong lands in full and the oldest stacks go; a weaker one only fills the free slots, and with none free nothing lands and no \"when inflicting\" effect hears it. Whatever landed is the new amount to beat, so a weak application that fills a free slot lowers it. Before, the planner kept the strongest stacks of the whole run. Inferred: which stacks go (the code follows an internal order, read as the oldest), and that the label is looked up on you. The sustained figure reads Aim at its average in the compare; the 5 s, 20 s and 60 s figures read Aim's state at each application. Fire's Allure's resistance line still counts the full limit of stacks.",
+    alternatives: [{ reading: "The label blocks Ignite (the reading until 2026-12-21)", effect: "×0.226 / ×0.264 / ×0.233 / ×0.228 (sustained / 5 s / 20 s / 60 s) on the Bing Hammer of Ash Death's Touch build" },
+      { reading: "The strongest stacks of the run stay, one shared timer (the reading until 2026-12-22, still the one for true Ignite)", effect: "×1.137 / ×0.903 / ×1.041 / ×1.127 (sustained / 5 s / 20 s / 60 s) on the 30 T Serpent Beam build; the 5 s falls because Aim's state is then read at its average" },
+      { reading: "The latest stacks always replace the held ones", effect: "the held amount ×0.90 on that build (ruled out by the code)" },
+      { reading: "A random stack goes, not the oldest", effect: "the held amount ×1.002" },
+      { reading: "Fire's Allure's resistance line counts the stacks held on average (5.86 of 6)", effect: "about ×0.986 on the 30 T build, ×0.995 on the 9 T one (estimate, not run)" }],
+    test: "Fire hit skill with Ignite chance and Mask of Infernal Iron's corroded line: the debuff row on the dummy, and a hit number with and without the line on a True Flame build. For the stacks: Fire's Allure, one skill inflicting Ignite, a wide base roll; the Ignite number may go down only after a stack ran out, never on a weaker application while the stacks are full.",
+    source: "research/build-bing-hammer-death-touch-audit-2026-12-21.md G1 / P1; research/scorch-salt-client-trace-2026-12-22.md §2 and §5; tests/scorch-store.test.js; research/legendaries-chunk12-2026-11-01.md §12; config_char_buff 131; game text 61005, manual 1002040120",
     appliesWhen: (ctx) => ctx.hasText(/Ignite inflicted is replaced with Scorch|Inflicts Scorch instead of Ignite/i)
   },
   {
@@ -5441,13 +5516,13 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Which part of a Trauma or Ignite application decides whether it replaces the held stack?",
     question: "At the stack limit, is an application compared on its own amount (its roll and ailment-damage lines, the attacker's other buffs cancelling) or on its full value? Do an inflicting skill's own additional damage lines count in that amount? And does a limit that holds several applications time each stack on its own?",
     evidence: "game code (not tested)",
-    current: "Answered 2026-11-02 (user's in-game check, user decision following the client): a weaker application does nothing. The planner holds the client's rule at a one-rank limit (src/held-ailment-store.js): an application at least as strong replaces the held stack (an equal one too), a strictly weaker one neither replaces nor refreshes it, and the held stack ends its duration after its own application. Game code (SS14 client, research/oq-r1-r2-rea-2026-11-04.md R1.1): a weaker application adds nothing, touches no instance and raises no success event (the subtype-3 add returns false at 0x141d01d49: proven). The compare's ratio entry is kept per (caster, key), rewritten at each record build of that key, and the key is the inflicting skill (the request keeps its per-skill id: proven; the key field and the entity type 0x41 check inferred), so an inflicting skill's own layers (its supports' additional damage, its level) are in the compare: Nether Grasp's Trauma is compared at its own multiplier (the per-caster reading that gave ×0.33 is ruled out). Within one skill the held and the new read the same latest entry, so the attacker's timed buffs cancel and the compare is on the amount (the roll × attr 3604 lines, Aim's included): the planner's reading. Across skills each entry is as of that skill's last record build, so a timed buff enters each at its own last build; the planner's \"own layers in, other buffs cancel\" is right while both skills apply continuously. Still open: a limit that holds several applications (the selector replaces the weakest held instance; whether Open Wounds' 3 Trauma share a key and a timer, the user-confirmed 2026-10-19 reading, was not traced). The engine shows the mean level, not one run's swing: on the Selena Trauma build 50.02 / 53.78 / 48.62 B on the 60 s run (in game 53.50 / 68.53 / 56.02 B).",
+    current: "Answered 2026-11-02 (user's in-game check, user decision following the client): a weaker application does nothing. The planner holds the client's rule at a one-rank limit (src/held-ailment-store.js): an application at least as strong replaces the held stack (an equal one too), a strictly weaker one neither replaces nor refreshes it, and the held stack ends its duration after its own application. Game code (SS14 client, research/oq-r1-r2-rea-2026-11-04.md R1.1): a weaker application adds nothing, touches no instance and raises no success event (the subtype-3 add returns false at 0x141d01d49: proven). The compare's ratio entry is kept per (caster, key), rewritten at each record build of that key, and the key is the inflicting skill (the request keeps its per-skill id: proven; the key field and the entity type 0x41 check inferred), so an inflicting skill's own layers (its supports' additional damage, its level) are in the compare: Nether Grasp's Trauma is compared at its own multiplier (the per-caster reading that gave ×0.33 is ruled out). Within one skill the held and the new read the same latest entry, so the attacker's timed buffs cancel and the compare is on the amount (the roll × attr 3604 lines, Aim's included): the planner's reading. Across skills each entry is as of that skill's last record build, so a timed buff enters each at its own last build; the planner's \"own layers in, other buffs cancel\" is right while both skills apply continuously. While your Ignite is Scorch (Fire's Allure and the other sources of label 3001435) a limit that holds several applications follows Scorch's own rule since 2026-12-22 (user decision; question legendary-ignite-replaced-scorch), not this one. Still open: such a limit on true Ignite and on Trauma (Open Wounds' 3). The planner keeps the user-confirmed 2026-10-19 reading there: the strongest stacks of the run on one shared timer. The 2026-12-22 trace found otherwise in the code: a new application is compared with the last one that landed, and each stack has its own timer. Not applied; it needs the user and an in-game check. The engine shows the mean level, not one run's swing: on the Selena Trauma build 50.02 / 53.78 / 48.62 B on the 60 s run (in game 53.50 / 68.53 / 56.02 B).",
     alternatives: [
       { reading: "Each skill's ratio as of its own last application, a timed attacker buff entering at that build (the client's hybrid, kept per stream in src/held-ailment-store.js)", effect: "within ±1% on Selena Trauma SS14 (the note's estimate; not run)" },
-      { reading: "A limit that holds several applications on the client's selector, each instance on its own timer", effect: "no fixture holds one (Open Wounds' Trauma 3 would; against the user-confirmed shared timer of 2026-10-19 if so)" }
+      { reading: "True Ignite and Trauma at a limit above one application as the code reads: compared with the last application that landed, each stack on its own timer", effect: "about ×0.87 on a build like the Serpent Beam ones (5 stacks a success, limit 6); no current fixture has true Ignite there, Open Wounds' Trauma 3 would move" }
     ],
     test: "On a build with Open Wounds (Trauma limit 3): do the Trauma stacks end one by one or all together?",
-    source: "research/oq-r1-r2-rea-2026-11-04.md R1.1; research/core-formulas-chunk0-2026-10-31.md §5; scripts/held-ailment-readings.mjs; tests/selena-trauma-ss14-reference.test.js; research/master-validation-checklist-2026-10-31.md §6 test 166",
+    source: "research/oq-r1-r2-rea-2026-11-04.md R1.1; research/scorch-salt-client-trace-2026-12-22.md §6; research/core-formulas-chunk0-2026-10-31.md §5; scripts/held-ailment-readings.mjs; tests/selena-trauma-ss14-reference.test.js; research/master-validation-checklist-2026-10-31.md §6 test 166",
     appliesWhen: (ctx) => engineDrives(ctx) && recountAilments(ctx).some((ailment) => !ailment.silent && ["trauma", "ignite"].includes(ailment.key) && (ailment.limit ?? 1) <= 1)
   },
   // Tick engine session 6 (2026-10-31; src/tick-minions.js): shown when the engine drives the figure (chunk 15, 2026-11-01).
@@ -5965,14 +6040,14 @@ export const OPEN_QUESTIONS = Object.freeze([
   },
   {
     id: "minion-batch6-player-side",
-    title: "Census batch 6: player-side lines from Minion skills (Mind Control: Enthrall, Machine Army's Status Effect)",
-    question: "Do these readings match the game: (1) Mind Control: Enthrall links min(6, the build's Minions, its links − 1) Minions (one link kept on the dummy; 3 + 1 per channeled stack) for +17% each; (2) Machine Army's \"+100% additional Status Effect for every 1 Minion owned, up to 7\" multiplies its Euphoria by 1 + the Minions on the field (one more multiplier on top of Empower Effect)?",
+    title: "Census batch 6: player-side lines from Minion skills (Mind Control: Enthrall)",
+    question: "Does this reading match the game: Mind Control: Enthrall links min(6, the build's Minions, its links − 1) Minions (one link kept on the dummy; 3 + 1 per channeled stack) for +17% each?",
     evidence: "provisional",
-    current: "Provisional (2026-10-28): src/minion-sentry-batch6.js resolveBatch6Clause (planner condition minionsOwned); src/empower-buffs.js Machine Army (recipe 638203072).",
-    alternatives: [{ reading: "Enthrall links every link to a Minion first, none on the dummy", effect: "no Mind Control damage on the dummy with enough Minions" }, { reading: "Status Effect counts once (×2)", effect: "a smaller Machine Army buff with several Minions" }],
-    test: "Mind Control with 0 / 3 / 6 Minions out; Machine Army with 1 and 4 Minions: compare the Minion damage.",
-    source: "game recipes 381878112 / 638203072",
-    appliesWhen: (ctx) => ctx.setupNames.has("Mind Control") || ctx.setupNames.has("Machine Army")
+    current: "Provisional (2026-10-28): src/minion-sentry-batch6.js resolveBatch6Clause (planner condition minionsOwned). Machine Army's count left this question 2026-12-22: its records hold one write, value × min(7, Minions) × Empower Effect (638203072, 954191744; src/empower-buffs.js).",
+    alternatives: [{ reading: "Enthrall links every link to a Minion first, none on the dummy", effect: "no Mind Control damage on the dummy with enough Minions" }],
+    test: "Mind Control with 0 / 3 / 6 Minions out: compare the damage.",
+    source: "game recipe 381878112",
+    appliesWhen: (ctx) => ctx.setupNames.has("Mind Control")
   },
   {
     id: "wicked-per-minion-origin-scale",
@@ -6044,10 +6119,10 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "minion-batch6-unread",
     title: "Census batch 6: Minion mechanics left unmodeled (Volley, Melting Explosion, Engulfing Flames' Minion Reap, Minion Spell Burst, Flicker's Blink, Frost Release's Cold Penetration)",
-    question: "What do the game's own values say for: Shriek's Volley (its damage row), Melting Explosion (stone 1895), the Minion Reap on crits (whose DoTs it settles), Spirit Magus / Grim Phantom Spell Burst (charge time, which skills), the Blink distance, and Frost Release's \"+15% Cold Resistance Penetration while this skill lasts\" (its buff record 10520 holds only the next-use affix)? (The Frostbite a Minion hit inflicts is read since 2026-11-14: open question minion-frostbite.)",
+    question: "What do the game's own values say for: Shriek's Volley (its damage row), Melting Explosion (stone 1895), the Minion Reap on crits (whose DoTs it settles), Spirit Magus / Grim Phantom Spell Burst (charge time, which skills), the Blink distance, and is Frost Release's \"+15% Cold Resistance Penetration while this skill lasts\" live (record 14488101: attr 5106 +15, no tag, on the Magus while it holds buff 10520; the client's gate is read, whether the row sits on the Magus is not)? Destructive Light Cannon's \"For every 1 Beam(s), this skill +21.5% additional damage\" (record 785271744) reads the additional Beams field (2012061: the Beams beyond the first), which no line gives a Grim Phantom, so it adds nothing. (The Frostbite a Minion hit inflicts is read since 2026-11-14: open question minion-frostbite.)",
     evidence: "provisional",
-    current: "Not applied (2026-10-28): each clause reads Not modeled (decided in the census allowlist) or a documented profile note; src/minion-sentry-batch6.js lists the reasons.",
-    alternatives: [{ reading: "Frost Release's penetration is held while its buff lasts", effect: "Cold hits of the Frost Magus +15 points of penetration" }],
+    current: "Not applied (2026-10-28): each clause reads Not modeled (decided in the census allowlist) or a documented profile note; src/minion-sentry-batch6.js lists the reasons. Frost Release's penetration stays out because it would move the Frost Magus in-game reference runs (tests/frost-magus-dummy-reference.test.js), which read above the game at their recorded level already.",
+    alternatives: [{ reading: "Frost Release's penetration is held while its buff lasts (record 14488101)", effect: "Cold hits of the Frost Magus +15 points of penetration for 6 s of every 10 s: about ×1.13 on a no-gear Frost Magus (by hand: ×1.21 inside the buff)" }],
     test: "In-game tooltips and dummy runs with each support.",
     source: "Reference data texts; game stones 1895 / 862269952 / 113284704 / 942014784 / 835230592 / 824274432 / 243537712",
     appliesWhen: (ctx) => [...ctx.setupNames].some((name) => /^Summon (?:Fire|Frost|Thunder|Grim Phantom)/.test(name))
@@ -6144,13 +6219,14 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Your Auras on your Minions: full effect, no \"received\" penalty, one copy",
     question: "Every Aura gives its buff to \"you and allies within a certain area\", and your Minions are allies (Steel Vanguard's Reflection counts the Aura buffs each Minion holds). The planner gives each Minion the Aura at your Aura Effect, without Precise: Selfless's -90% \"Aura Effect received\" (it writes attr 3410 on you only), every Minion standing in the area, and an Aura's \"+X% additional Minion Damage\" (Precise: Radical Order) once. Is that how the Minion's copy works?",
     evidence: "provisional",
-    current: "Provisional (G1 2026-11-12, user-approved; src/aura-damage.js auraAllyMinionLines, src/engine.js allyEffects): a buff's scale is the caster's attr 3401 for its tags × the holder's attr 3410 (client 0x141d22dd0; research/build-25t-open-items-2026-11-09.md Q6, two links inferred), so a Minion's copy takes your Aura Effect (supports included) and none of Selfless's -90%; Precise: Selfishness keeps the Aura off every Minion. Read on Minions: typed, Area / Spell / Attack / Melee / Projectile and Minion damage, an added Attack / Cast Speed (Pantheon's Elegy on Precise: Swiftness), Radical Order's +10% Minion Max Life. Not read on Minions: Melee-scoped speed and crit, ailment / DoT / Affliction stats, defences. The 10 T Iris build reads ×9.18 from it (Precise: Erosion Amplification +139.3% Erosion, Precise: Domain Expansion +109.6% Area, Radical Order +92.1% Minion Damage).",
+    current: "Provisional (G1 2026-11-12, user-approved; src/aura-damage.js auraAllyMinionLines, src/engine.js allyEffects): a buff's scale is the caster's attr 3401 for its tags × the holder's attr 3410 (client 0x141d22dd0; research/build-25t-open-items-2026-11-09.md Q6, two links inferred), so a Minion's copy takes your Aura Effect (supports included) and none of Selfless's -90%; Precise: Selfishness keeps the Aura off every Minion. Read on Minions: typed, Area / Spell / Attack / Melee / Projectile and Minion damage, an added Attack / Cast Speed (Pantheon's Elegy on Precise: Swiftness), Radical Order's +10% Minion Max Life, and since 2026-12-22 (F6 of the 15 T Rock Magus audit) the rest of the same buff: Fearless's Melee Critical Strike Rating (538865344) and Precise: Fearless's Attack Speed (707968, no tag: every Attack), Precise Projectiles' Projectile Speed, Deep Pain on Persistent rows, Domain Expansion's crowd-gated Skill Area, Steadfast's Armor (each moves damage only where a Minion has a reader). Not read on Minions: ailment damage / chance / duration and Affliction stats, Energy Shield, other defences. The 10 T Iris build reads ×9.18 from it (Precise: Erosion Amplification +139.3% Erosion, Precise: Domain Expansion +109.6% Area, Radical Order +92.1% Minion Damage).",
     alternatives: [
       { reading: "Selfless's -90% also reaches the Minion's copy", effect: "an Aura with Selfless gives Minions a tenth of its value (Erosion Amplification ×1.14 instead of ×2.39 on the Iris build's World of Thorns)" },
       { reading: "Radical Order's \"+X% additional Minion Damage\" counts twice (your Minion-tagged write and each Minion's own copy)", effect: "×1.92 more on the Iris build" },
-      { reading: "Only Minions near you are in the area", effect: "Minions that fight away from you (the Spirit Magi at the target) lose the Aura buffs" }
+      { reading: "Only Minions near you are in the area", effect: "Minions that fight away from you (the Spirit Magi at the target) lose the Aura buffs" },
+      { reading: "The follower also counts as an ally for Precise: Safety in Numbers (it counts your Minions alone here, the Spirit Magi within the map cap)", effect: "the 15 T Rock Magus build: 7 allies for 6, about ×1.027 (2026-12-22)" }
     ],
-    test: "Summon the Erosion Magus and note one World of Thorns number with Precise: Erosion Amplification on and off (×2.39 expected), then with Precise: Selfless added to the Aura (unchanged expected).",
+    test: "On your own town panel, Minion Armor with Precise: Steadfast on and off, or Minion Attack Speed Bonus with Precise: Fearless on and off: a change shows the Minion holds the Aura (the viewed-player captures of the 10 T, 5 T and 15 T Iris builds show none, as they show no Precise: Rejuvenation regeneration: a viewed panel has no Minion in the area). Or summon the Erosion Magus and note one World of Thorns number with Precise: Erosion Amplification on and off (×2.39 expected), then with Precise: Selfless added to the Aura (unchanged expected).",
     source: "research/build-10t-iris2-erosion-magus-audit-2026-11-12.md G1; records 319376192, 871242, 749046, 247322000, 323252064 (Selfless), 79805904 (Reflection); client 0x141d22dd0 (research/build-25t-open-items-2026-11-09.md)",
     appliesWhen: (ctx) => ctx.minions.some((minion) => minion?.modeled && ((minion.skills || []).some((skill) => (skill.additional || []).some((line) => line.aura)) || (minion.lines?.speed || []).some((line) => line.aura)))
   },
@@ -6184,16 +6260,16 @@ export const OPEN_QUESTIONS = Object.freeze([
   },
   {
     id: "follower-ally-buff-minions",
-    title: "The follower's Periodic Burst: do your Minions take its \"+20% Attack and Cast Speed for this unit and allies\"?",
-    question: "The follower affix Periodic Burst (config_modifier 773000024, record 10201693) writes +20% increased Attack and Cast Speed (attr 60011 / 60021 mod 3) for 4 s on the follower and on its allies (filter targets [9], condition 324) whenever it casts the skill. The planner gives the same time-averaged speed to your Minions as to you. Do the Minions take it wherever they stand?",
+    title: "The follower's ally buffs (Periodic Burst, the warcries, Tactical Synergy): do your Minions take them?",
+    question: "The follower's Periodic Burst (config_modifier 773000024, record 10201693: +20% Attack and Cast Speed on filter targets [9]), its warcries (Charging 12040, Shockwave 12050, Raging 12030, Fearless 12020, Origin Fearless 11990: each Split's one search is a range shape with attitude \"friendly\", no character, label, tag or owner filter) and Tactical Synergy (9555221, targets [1, 20]) reach the follower's allies. The planner gives your Minions the same time-averaged buff as you, by its own tags. Do the Minions take them wherever they stand?",
     evidence: "game data (partial)",
-    current: "Provisional (G6 2026-11-30, user decision; src/follower-model.js AFFIX_BUFFS minionBody): every modeled Minion takes \"+X% Minion Attack and Cast Speed\" at the buff's time-averaged uptime (held from t = 0 in the windows, like your copy). The allies filter is the Blink precedent (12172341, A3); whether filter 9 reaches Minions and has a range is not traced (position best case).",
+    current: "Provisional (G6 2026-11-30 and F7 of the 15 T Rock Magus audit, user-approved 2026-12-22; src/follower-model.js minionBody, minionTexts): every modeled Minion takes \"+X% Attack Speed\", \"+X% Critical Strike Rating\" and \"chance to deal Double Damage\" on its Attack skills, Skill Area where its damage reads it (Module: Punisher), \"+X% damage\" (increased) and Periodic Burst's speed, at the buff's time-averaged uptime (held from t = 0 in the windows, like your copy). That \"friendly\" and targets 9 / 20 include your Minions, and the range (position best case), are inferred, on the Blink precedent (12172341, A3). A community guide for this kind of build (\"Iris 2 Instinct\", nick instinct, edited 2026-12-21: sourced, not a test) recommends a Fearless + Charging + Shockwave / Raging Warcry follower for the damage of a build whose player deals none, which supports it. Your own Warcries reach no Minion (their Splits' component 798477 fills your list alone: proven). The same rule would give the Minions Elemental Intensification (1033360264, targets [1] and [20]) and Repeated Roars: not read on them.",
     alternatives: [
-      { reading: "The Minions stand out of the follower's reach, or filter 9 leaves them out", effect: "22 T Iris: ×1/1.0107 sustained, ×1/1.039 on the 5 s window" }
+      { reading: "The Minions stand out of the follower's reach, or the filters leave them out", effect: "15 T Rock Magus: its warcries and Tactical Synergy off, ×1/1.269 (its leap 15 frames for 14); 22 T Iris's Periodic Burst: ×1/1.0107 sustained, ×1/1.039 on the 5 s window" }
     ],
-    test: "With a Periodic Burst follower out, compare a Spirit Magus's cast rate on the dummy (its floating numbers per second) with and without the follower.",
-    source: "config_modifier 773000024; record 10201693 (raw affix catalog); research/build-22t-iris-thunder-magus-audit-2026-11-30.md G6",
-    appliesWhen: (ctx) => ctx.minions.some((minion) => minion?.modeled && (minion.lines?.speed || []).some((line) => /Periodic Burst/.test(String(line.source || ""))))
+    test: "With a Charging Warcry (or Periodic Burst) follower out and no other speed source, compare a Spirit Magus's attack rate on the dummy (its floating numbers per second) with and without the follower.",
+    source: "config_modifier 773000024; records 10201693, 9555221; Splits 287909, 704917, 582365, 790981, 912661; research/build-22t-iris-thunder-magus-audit-2026-11-30.md G6; research/build-15t-rock-magus-audit-2026-12-21.md §5 and its \"Creator's guide\"",
+    appliesWhen: (ctx) => ctx.minions.some((minion) => minion?.modeled && ["speed", "critRating", "doubleDamage", "increased", "skillArea"].some((key) => (minion.lines?.[key] || []).some((line) => /^Follower: /.test(String(line.source || "")))))
   },
   {
     id: "module-protocols",

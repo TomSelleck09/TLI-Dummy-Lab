@@ -317,6 +317,22 @@ export class UnitBuffSet {
     return round6([...new Set(holders.map((entry) => entry.name))].reduce((total, name) => total + unionShare(holders.filter((entry) => entry.name === name)), 0));
   }
 
+  /**
+   * The ailment types a record's per-type node counts (node 357, only on Ailment Termination's 567675: "for every type of Ailment on enemy"),
+   * each with its share of time: [[label, share], �]. The types are the six of the records' ailment-type field (Ignite, Frostbite, Shock,
+   * Numbed, Trauma, Wilt): Freeze is none of its own (user decision 2026-12-21). A Frozen unit is Frostbitten (buff 110 carries state 4000112),
+   * so a Freeze counts as the Frostbite type, once. Every other per-type counter keeps Freeze (`types` / `count`).
+   */
+  recordAilmentTypes() {
+    const shares = new Map();
+    const holders = this.entries("Ailment");
+    for (const name of new Set(holders.map((entry) => entry.name))) {
+      const own = holders.filter((entry) => entry.name === name), type = name === "Frozen" ? "Frostbite" : name;
+      shares.set(type, { label: name === "Frozen" ? shares.get(type)?.label ?? "Frostbite" : own[0].label ?? name, share: Math.max(shares.get(type)?.share ?? 0, unionShare(own)) });
+    }
+    return [...shares.values()].map((item) => [item.label, item.share]);
+  }
+
   /** The first producer's entry of one buff by its name (the source the enemy-ailment model reported before). */
   primary(name, { by = null, stage = null, view = null } = {}) {
     const target = buffRecordOf(name)?.name ?? name, allowed = byList(by);

@@ -51,6 +51,11 @@ export function commanderGambitState(modifierTexts = [], blessings = null) {
 // one stays: the one with the highest steady DPS (best case; listed in the assumptions).
 const MAX_ONE_MAGUS = /^The number of Max Spirit Magi In Map is 1$/i;
 
+/** The Spirit Magi the map holds under "The number of Max Spirit Magi In Map is N" (node 336 sets field 2006100, so "+N" lines add nothing): N, else Infinity. */
+export function spiritMagiMapCap(modifierTexts = []) {
+  return sourceOf(modifierTexts, MAX_ONE_MAGUS) ? 1 : Infinity;
+}
+
 /** Applies the one-Magus limit to the Minion results (in place): { source, kept, dropped } or null when no line limits it. */
 export function applySpiritMagiLimit(minions = [], modifierTexts = []) {
   const line = sourceOf(modifierTexts, MAX_ONE_MAGUS);

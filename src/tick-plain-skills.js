@@ -385,7 +385,8 @@ export function compilePlainProgram(planner, hits, staticPaths, readings = {}, a
       const { batch, ...timing } = useTiming(own, speedKey);
       const ownCount = retrigger ? (hit.combat.dps - retrigger.usesPerSecond * retrigger.perUse) / (own.rate.usesPerSecond * hit.combat.perUse) : 1;
       // A use effect is the bus's (src/trigger-bus.js useEffectBySource): the other uses raise its other sources, the triggered casts its triggered one.
-      const bySource = (effect, triggered) => effect.kind === "use" && bus?.useEffectBySource ? bus.useEffectBySource(effect, triggered) : effect;
+      // A layer's effect of your own uses (`ownUse`) is left out of the triggered casts.
+      const bySource = (effect, triggered) => effect.kind === "use" && bus?.useEffectBySource ? bus.useEffectBySource(effect, triggered) : effect.ownUse && triggered ? null : effect;
       const ownOnUse = retrigger ? onUse.map((effect) => bySource(effect, false)).filter(Boolean) : onUse;
       const ownAction = { ...base, ...timing, effects: repeatEffects([...ownOnUse, retrigger ? { ...strike, count: ownCount } : strike, ...after, ...dotEffects], batch) };
       actions.push(ownAction);

@@ -176,7 +176,7 @@ export function statSheetModel(planner, selectedKey, resources = {}) {
         { label: "Panel-style DPS (no target, no recent crits)", value: `${Math.round(ailment.town.minimumDps).toLocaleString("en-US")}–${Math.round(ailment.town.maximumDps).toLocaleString("en-US")}` },
         { label: "Crit-only multiplier · \"dealt by Critical Strikes\"", value: number(ailment.combat.critOnlyFactor) },
         ...ailment.combat.recentCritStacks.map((line) => ({ label: `${line.source} · expected recent crits`, value: `${line.stacks.toFixed(2)} stacks · ×${line.factor.toFixed(3)}` })),
-        { label: "Strongest-application DPS · steady", value: ailment.combat.steadyDps },
+        { label: ailment.combat.heldStore?.scorch ? "Scorch stacks DPS · steady" : "Strongest-application DPS · steady", value: ailment.combat.steadyDps },
         { label: "Average DPS · first 5 s", value: ailment.combat.fiveSecondAverageDps },
         { label: "Average DPS · first 20 s", value: ailment.combat.twentySecondAverageDps }
       ], "dot");

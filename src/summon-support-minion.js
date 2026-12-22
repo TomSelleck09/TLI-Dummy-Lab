@@ -32,7 +32,7 @@ const ELEMENTAL = ["Fire", "Cold", "Lightning"];
 const DAMAGE_TYPES = new Set(["Physical", "Fire", "Cold", "Lightning", "Erosion"]);
 const SKILL_TAGS = new Set(["Spell", "Attack", "Area", "Melee", "Projectile"]);
 // Conditions on the dummy's state: they hold for the Minion's hits as for the player's (src/line-conditions.js keys).
-const TARGET_CONDITIONS = new Set(["cursed", "numbed", "ailmentTypes", "frozen", "singleEnemy"]);
+const TARGET_CONDITIONS = new Set(["cursed", "numbed", "ailmentTypes", "recordAilmentTypes", "frozen", "singleEnemy"]);
 const MINION_AILMENTS = "the Minion model deals the Minion skills' hits and persistent ticks only: Minion ailments, damage over time and Affliction are not modeled";
 
 const typeApplies = (lineType, types) => !lineType || (lineType === "Elemental" ? types.some((type) => ELEMENTAL.includes(type)) : types.includes(lineType));
@@ -262,13 +262,15 @@ export function summonSupportReading(clause, ctx = {}) {
     case "affliction":
       if (clause.kind === "recentDamage") return out("In calc", `+${clause.value} Affliction per second while the summon's Minions deal damage to the dummy (src/planner.js: a modeled damage source of the setup; joins the build's Affliction per second)`);
       return out("Not modeled", MINION_AILMENTS);
+    // Grudge (record 369609664, trigger 1000030 on "this skill"; F9 of the 15 T Rock Magus audit, 2026-12-22): the summoned Minions' hits.
+    case "paralysis":
+      return out("Provisional", "Paralysis (+15% damage taken, 4 s, 1 stack) on the Cursed dummy from the hits of the Minions this skill summons, at 1 − (1 − chance)^(their hits in 4 s) (src/combat-states.js; that they run the support's row is inferred: open question grudge-summon-paralysis)");
     case "ailmentAdditional":
     case "ailmentChance":
     case "ailmentExtraStacks":
     case "ailmentBase":
     case "dotAdditional":
     case "maxAfflictionDot":
-    case "paralysis":
     case "selfDebuff":
     case "reaping":
       return out("Not modeled", MINION_AILMENTS);

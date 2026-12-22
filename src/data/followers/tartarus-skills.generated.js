@@ -3,8 +3,8 @@
 // One entry per skill (tiers I / II / III share the text; a tier adds random support affix slots: tiers.N.randomSupports,
 // plus optionalSupports that may be empty). species: the followers that can equip it. lines: the skill text (reference data's
 // "Simple" block, the complete one); detailLines: the other block when it differs (the long form or only the affix lines).
-// Both carry the patch-note values where the release changed reference data's beta numbers (patchNoteEdits keeps the reference data line and
-// the source).
+// Both carry the patch-note values where the release changed reference data's beta numbers, but for a value the game's own table holds
+// otherwise (patchNoteEdits keeps the reference data line and the source).
 export const tartarusSkills = [
   {
     "id": "black-hole",
@@ -1153,23 +1153,23 @@ export const tartarusSkills = [
     "castTime": 1.54,
     "lines": [
       "Casts this skill to fire 3 Lightning Beams forward, striking enemies in their range and dealing 50-50 Spell Lightning Damage on hit",
-      "+6% additional Spell Damage taken by enemies (multiplies) for each time this skill hits recently. Stacks up to 3 time(s)"
+      "+5% additional Spell Damage taken by enemies (multiplies) for each time this skill hits recently. Stacks up to 2 time(s)"
     ],
     "detailLines": [
       "Lightning Beam:",
       "Deals 50-50 Spell Lightning Damage",
-      "+6% additional Spell Damage taken by enemies (multiplies) for each time this skill hits recently. Stacks up to 3 time(s)"
+      "+5% additional Spell Damage taken by enemies (multiplies) for each time this skill hits recently. Stacks up to 2 time(s)"
     ],
     "patchNoteEdits": [
       {
         "refdataLine": "5% additional Spell Damage taken by enemies (multiplies) for each time this skill hits recently. Stacks up to 2 time(s)",
-        "line": "+6% additional Spell Damage taken by enemies (multiplies) for each time this skill hits recently. Stacks up to 3 time(s)",
-        "source": "Patch notes (Tartarus Skills): \"Each recent hit makes enemies take +6% more Spell Damage, stacking multiplicatively up to 3 stacks.\""
+        "line": "+5% additional Spell Damage taken by enemies (multiplies) for each time this skill hits recently. Stacks up to 2 time(s)",
+        "source": "Game table over the patch notes (game-file rule, 2026-12-21): skill stone 90065 (tiers I, II and III) holds affix 19669 [5, 2] in the 2026-10-15 and 2026-10-31 extractions. Patch notes (Tartarus Skills): \"Each recent hit makes enemies take +6% more Spell Damage, stacking multiplicatively up to 3 stacks.\""
       },
       {
         "refdataLine": "+5% additional Spell Damage taken by enemies (multiplies) for each time this skill hits recently. Stacks up to 2 time(s)",
-        "line": "+6% additional Spell Damage taken by enemies (multiplies) for each time this skill hits recently. Stacks up to 3 time(s)",
-        "source": "Patch notes (Tartarus Skills): \"Each recent hit makes enemies take +6% more Spell Damage, stacking multiplicatively up to 3 stacks.\""
+        "line": "+5% additional Spell Damage taken by enemies (multiplies) for each time this skill hits recently. Stacks up to 2 time(s)",
+        "source": "Game table over the patch notes (game-file rule, 2026-12-21): skill stone 90065 (tiers I, II and III) holds affix 19669 [5, 2] in the 2026-10-15 and 2026-10-31 extractions. Patch notes (Tartarus Skills): \"Each recent hit makes enemies take +6% more Spell Damage, stacking multiplicatively up to 3 stacks.\""
       }
     ],
     "tiers": {

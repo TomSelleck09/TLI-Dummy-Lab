@@ -16,6 +16,7 @@ import { enemyBuffSet, playerBuffSet } from "./unit-buff-set.js";
 import { plainUseKind } from "./tick-plain-skills.js";
 import { blessingDurationSeconds, refreshLayerPattern } from "./blessing-layers.js";
 import { incisiveLayer } from "./tick-trigger-main.js";
+import { mercuryLayer } from "./tick-mercury.js";
 import { anyGainStartsFull } from "./gain-start.js";
 // Your buffs from your unit buff set (W9 step 2, planner.playerBuffs): the Blessings' entries in the Blessing model's shape (name "Focus",
 // stacks, maxStacks, gainSources, consumptionCycle …), and Aim's and Periodic Burst's series (the planner's own model objects); the
@@ -60,6 +61,7 @@ export const GENERAL_LAYERS = Object.freeze([
   { key: "ignitedInfiltration", label: "Fire Infiltration from your Fire damage to the Ignited dummy (record 885067264: the beam path's copy on your other Fire skills, or the copy off the beam path)" },
   { key: "incisive", label: "Incisive (Vendetta's casts)" },
   { key: "consumedRecently", label: "Resource consumed recently (from 0)" },
+  { key: "mercury", label: "Mystic Mercury and the Realm of Mercury (from 0)" },
   { key: "timed", label: "Timed effects (the recount's series)" }
 ]);
 
@@ -124,7 +126,7 @@ export function createLayerContext(planner, options) {
       cooldown: { increasedPercent: sumValues(cooldownLines.filter((line) => line.kind !== "additional")), additionalFactor: cooldownLines.filter((line) => line.kind === "additional").reduce((factor, line) => factor * (1 + line.value / 100), 1), modifiers: [] }
     },
     actions: [], triggers: [], periodics: [], collectors: [], initialBuffs: [], followerEvents: new Map(), followerCastEvents: new Map(), samplers: [],
-    paths: {}, report: new Map(), assumptions: [], once: new Set(),
+    paths: {}, report: new Map(), assumptions: [], once: new Set(), derived: [],
     // The trigger bus (src/trigger-bus.js, W10): null on the layers. Its listeners replace the layers' event-driven holds they own.
     bus: options.bus ?? null
   };
@@ -387,7 +389,8 @@ function driveDotState(ctx, liveKey, buff, pattern) {
   ctx.dotStateGates ??= [];
   if (!ctx.dotStateGates.some((gate) => gate.buff === buff)) ctx.dotStateGates.push({ liveKey, buff, pattern });
 }
-/** The DoT copies' states the layers drive (src/tick-ailments.js reads them): { liveKey, buff, pattern }. Called after every layer has run. */
+/** The DoT copies' states the layers drive (src/tick-ailments.js reads them): { liveKey, buff, pattern }, or a layer's own named lines at their level
+ *  at the application ({ liveKey, lines: [{ source, text }], level: (line) => (world) => percent }: src/tick-mercury.js). Called after every layer has run. */
 export function dotStateGates(ctx) {
   // An ailment state a layer placed events for (ailmentTypeLayer, a gated Blessing gain's state).
   for (const type of ctx.targetStateEvents || []) if (AILMENT_STATE_WORDS[type]) driveDotState(ctx, "ailmentTypes", `ailment:${type}`, new RegExp(String.raw`\b(?:against|to) ${AILMENT_STATE_WORDS[type]} enem(?:y|ies)\b`, "i"));
@@ -1749,7 +1752,7 @@ export function ignitedInfiltrationLayer(ctx) {
 }
 
 /** The general builders in their order; the Youga program interleaves its own among them (src/tick-youga-layers.js). */
-export const GENERAL_ORDER = Object.freeze([repentanceLayer, aimLayer, swiftBoltLayer, spellAggressionLayer, periodicBurstLayer, blessingLayer, theaGodsBoonLayer, triggerBusLayer, skillAreaScheduleLayer, trueFlameLayer, tidewellLayer, consumedRecentlyLayer, paralysisLayer, frailLayer, frostbiteLayer, numbedLayer, curseLayer, ailmentTypeLayer, markLayer, penetrationLayer, incisiveLayer, othersIgniteLayer, afflictionFireLayer, ignitedPenetrationLayer, ignitedInfiltrationLayer, timedLayer, followerProgram]);
+export const GENERAL_ORDER = Object.freeze([repentanceLayer, aimLayer, swiftBoltLayer, spellAggressionLayer, periodicBurstLayer, blessingLayer, theaGodsBoonLayer, triggerBusLayer, skillAreaScheduleLayer, trueFlameLayer, tidewellLayer, consumedRecentlyLayer, mercuryLayer, paralysisLayer, frailLayer, frostbiteLayer, numbedLayer, curseLayer, ailmentTypeLayer, markLayer, penetrationLayer, incisiveLayer, othersIgniteLayer, afflictionFireLayer, ignitedPenetrationLayer, ignitedInfiltrationLayer, timedLayer, followerProgram]);
 
 /** What stays held on purpose on any build, with why. */
 export function generalHeldLayers(ctx) {

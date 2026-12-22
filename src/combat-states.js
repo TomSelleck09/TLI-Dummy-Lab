@@ -1431,13 +1431,13 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     entry(line, active, active ? `a Sentry (${state.sentrySkills.join(", ")}) is deployed at the dummy: +${value}% additional damage taken (provisional)` : "no modeled Sentry Skill", { provisional: true, bodies: active ? [`+${value}% additional damage taken`] : [] });
     if (active) derive(`+${value}% additional damage taken`, line.source, "enemy in proximity to a Sentry (provisional)", true);
   }
-  // Broken Sun Ring's Solar Ring / Corona (keyword hovers 10166 / 10167; game buffs 35107 / 35108): the ring's radius is not
-  // published, so the best case (user rule 2026-10-09: best-case distance) stands the player so the dummy is inside it; the line
-  // "considered to be within 3m of you" then holds too (the near case already does). Provisional: open question legendary-solar-ring.
+  // Broken Sun Ring's Solar Ring / Corona (keyword hovers 10166 / 10167; game buffs 35107 / 35108): Split 482830 is one full disc of 10 m × Skill Area
+  // around you, no inner radius (game data; research/oq-rosa-build-2026-11-04.md §5), and the dummy stands within 10 m, so it is inside; the line
+  // "considered to be within 3m of you" then holds too (the near case already does). That the area follows you is inferred.
   for (const line of find(PATTERNS.solarRingTaken)) {
     const [, ring, percent] = line.clean.match(PATTERNS.solarRingTaken);
     const value = num(percent) * (line.multiplier ?? 1);
-    entry(line, true, `best case: the dummy stands inside the ${ring} (its radius is not published): +${value}% additional damage taken (provisional)`, { provisional: true, enemyDebuff: true, bodies: [`+${value}% additional damage taken`] });
+    entry(line, true, `the dummy stands inside the ${ring} (a full disc of 10 m around you, more with Skill Area): +${value}% additional damage taken (provisional)`, { provisional: true, enemyDebuff: true, bodies: [`+${value}% additional damage taken`] });
     derive(`+${value}% additional damage taken`, line.source, `the dummy inside the ${ring} (best case, provisional)`, true);
   }
   for (const line of find(PATTERNS.solarRingNear)) entry(line, state.nearTarget !== false, state.nearTarget !== false ? "the dummy counts as within 3 m (the near case holds anyway)" : "the Distant alternative: the ring's 3 m rule is not modeled there", { provisional: true });
@@ -1486,6 +1486,9 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // Elemental type, held for the Realm of Mercury's time share (provisional). A full share joins the held set; a partial one adds its
   // time-averaged value below unless another source already holds that type.
   const rosaInfiltration = state.rosa?.mercury?.infiltration || null;
+  // `rosaInfiltrationSole`: no other producer holds the type, so on the loop it waits for the first Baptism (`mercuryInfiltrationFull` on its line,
+  // src/tick-mercury.js; every other producer has run by now).
+  const rosaInfiltrationSole = Boolean(rosaInfiltration) && !debuffs.infiltration.has(rosaInfiltration.type);
   if (rosaInfiltration && rosaInfiltration.uptime >= 1 - 1e-9) debuffs.infiltration.add(rosaInfiltration.type);
   // Every Infiltration producer has run: the types on the pass's set (their inflicters are settled from the entries at the end).
   for (const type of debuffs.infiltration) passSet.add({ name: `${type} Infiltration`, label: type, stage: "debuff", tags: buffRecordOf(`${type} Infiltration`)?.tags?.includes(5200086) ? null : [5200086], source: "Infiltration (src/combat-states.js)" });
@@ -1507,6 +1510,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     entry(line, held, held ? (beamFire ? "scales the beam path's Fire Infiltration (13% × (1 + Effect), game buff 3441's GetEffectScale; held while the beam's Ignite keeps the dummy Ignited)" : `scales the ${word} Infiltration on the dummy`) : beamFire ? "no Fire Infiltration source on the beam path (Warlord (5,2) or its slate copy)" : followerOnly ? `the ${word} Infiltration on the dummy is the follower's: its caster's own Effect scales it, not yours (game buff GetEffectScale: the caster's attr 3401)` : `no ${word} Infiltration source`);
   }
   for (const type of infiltrationTypes) if (!(type === "Fire" && state.beamActive)) derive(`+${round(BUFF_VALUES.infiltration * (1 + (followerOnlyInfiltration(type) ? 0 : infiltrationEffect(type)) / 100))}% additional ${type} Damage taken`, `${type} Infiltration (keyword ${type === "Fire" ? "10000103" : type === "Cold" ? "10000104" : "10000105"})`, `${type} Infiltration on the dummy`, true);
+  if (rosaInfiltrationSole && rosaInfiltration.uptime >= 1 - 1e-9 && !(rosaInfiltration.type === "Fire" && state.beamActive)) { const line = derived.findLast((item) => String(item.source).startsWith(`${rosaInfiltration.type} Infiltration (keyword `)); if (line) line.mercuryInfiltrationFull = Number(String(line.text).match(/^\+([\d.]+)%/)?.[1]) || 0; }
   // The Fire Infiltration line when the Ignited producer (885067264) alone holds it (no other producer of yours, not the follower's): the tick engine
   // gates it on buff 3441's own 10 s past each of your Fire damage events to the Ignited dummy, from a clean dummy (`ignitedInfiltrationFull`, its
   // full value; src/planner.js planner.ignitedFireInfiltration, src/tick-layers.js ignitedInfiltrationLayer; reach census fourth follow-ups,
@@ -1520,6 +1524,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   }
   if (rosaInfiltration && rosaInfiltration.uptime < 1 - 1e-9 && !infiltrationHeld(rosaInfiltration.type) && !(rosaInfiltration.type === "Fire" && state.beamActive)) {
     derive(`+${round(BUFF_VALUES.infiltration * (1 + infiltrationEffect(rosaInfiltration.type) / 100) * rosaInfiltration.uptime)}% additional ${rosaInfiltration.type} Damage taken`, `${rosaInfiltration.type} Infiltration (Mercury Baptism)`, `Mercury Baptism's ${rosaInfiltration.type} Infiltration for the Realm's ${round(rosaInfiltration.uptime * 100)}% (provisional)`, true);
+    derived[derived.length - 1].mercuryInfiltrationFull = round(BUFF_VALUES.infiltration * (1 + infiltrationEffect(rosaInfiltration.type) / 100));
   }
   for (const line of find(PATTERNS.perInfiltrationType)) {
     const count = infiltrationTypes.length + (state.fireInfiltrationCondition && !infiltrationHeld("Fire") ? 1 : 0);
@@ -1703,8 +1708,8 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     // Trigger 1000030 (Grudge, record 369609664): the skill's hits and its own DoT's damage events, one per server tick while it ticks (8 T Thornfield
     // audit G4, 2026-11-13; provisional, open question dot-damage-trigger-events).
     const dotTicks = !item.fissure && Number(item.dotTicksPerSecond) > 0 ? Number(item.dotTicksPerSecond) : 0;
-    const target = item.fissure ? "fissure hit on the dummy" : dotTicks ? "damage event on the Cursed dummy" : "hit on the Cursed dummy";
-    const rateLabel = item.fissure ? "fissure hits/s (one per Demolisher Charge consumed; skill-hit model, provisional)" : dotTicks ? `damage events/s (trigger 1000030: the skill's hits, and its damage over time once per server tick, ${round(dotTicks)}/s)` : "hits/s (skill-hit model)";
+    const target = item.minion ? "hit of its Minions on the Cursed dummy" : item.fissure ? "fissure hit on the dummy" : dotTicks ? "damage event on the Cursed dummy" : "hit on the Cursed dummy";
+    const rateLabel = item.fissure ? "fissure hits/s (one per Demolisher Charge consumed; skill-hit model, provisional)" : dotTicks ? `damage events/s (trigger 1000030: the skill's hits, and its damage over time once per server tick, ${round(dotTicks)}/s)` : item.minion ? "hits/s (Minion model)" : "hits/s (skill-hit model)";
     const reason = !cursedOk ? "the dummy is not Cursed" : !(chancePercent > 0) ? "no Paralysis chance" : !active ? `${item.skill} deals no modeled ${item.fissure ? "fissure hits" : "hits or damage over time"}` : rateKnown && item.fissure
       ? `Paralysis on every ${target} at ${round(hitsPerSecond)} ${rateLabel}: ${BUFF_VALUES.paralysisDurationSeconds} s every ${round(1 / hitsPerSecond)} s = ${round(uptime * 100)}% uptime, from the first fissure on the clean dummy (provisional)`
       : rateKnown ? `${chancePercent}% chance per ${target} at ${round(hitsPerSecond)} ${rateLabel}: 1 − (1 − ${round(chancePercent / 100)})^(${round(hitsPerSecond)} × ${BUFF_VALUES.paralysisDurationSeconds} s) = ${round(uptime * 100)}% uptime; the 5 s / 20 s windows build it from zero, hit by hit (provisional)`
@@ -1747,8 +1752,8 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     ccRecipeParalysisHolds.set(source, { recipeId: id, row: row.row, trigger: row.trigger, event: "regain", runner: "you", triggerTags: [...(row.triggerTags || [])], source: line.source, text: line.clean, line, setupKey: null, chancePercent: 100, cooldownSeconds: null, buff: type.buff, durationSeconds: type.durationSeconds, requiresBuffs: [], consumesBuffs: [] });
   }
   const chanceParalysisActive = chanceParalysisSources.filter((item) => item.active);
-  // Your own Paralysis Effect scales only Paralysis your build inflicts (not the follower's).
-  const ownParalysis = paralysisHeld || chanceParalysisActive.some((item) => !item.follower);
+  // Your own Paralysis Effect scales only Paralysis your build inflicts (not the follower's, nor a Minion's from its summon's support).
+  const ownParalysis = paralysisHeld || chanceParalysisActive.some((item) => !item.follower && !(item.minion && item.setupKey));
   // Banishment: Demolisher's damage line (config_modifier 151200101 = affix 739519360 [P1]; not in the generated recipe table, read from the raw
   // row 2026-11-24): attr 5719 mod 4 on the Demolisher tag 6010010 against a Paralyzed target (others 4000180), value (GetAttr(3401, [5100111]) +
   // GetAttr(3401, [5100101]) − 1) × P1, so P1 × (1 + inflicted Paralysis Effect + Crowd Control Effect): your own Effect pools, as Paralysis's
@@ -1970,7 +1975,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // support clause on its setup's damage (Grudge: game record 369609664, trigger 1000030 on "this skill"), a recipe row (its holder), or another
   // clock (the follower's casts, Discord's turn, a fissure, your Minions, Witch Antelope's own turns). Null when an on-hit source holds it.
   const busParalysisSource = (item) => ccRecipeParalysisHolds.has(item) ? { owner: "recipe", schedule: item.schedule, holder: ccRecipeParalysisHolds.get(item) }
-    : item.setupKey && !item.fissure && !item.follower && !item.recipe ? { owner: "support", schedule: item.schedule, setupKey: item.setupKey, skill: item.skill, support: item.support, text: item.text, chancePercent: item.chancePercent, durationSeconds: BUFF_VALUES.paralysisDurationSeconds }
+    : item.setupKey && !item.fissure && !item.follower && !item.recipe && !item.minion ? { owner: "support", schedule: item.schedule, setupKey: item.setupKey, skill: item.skill, support: item.support, text: item.text, chancePercent: item.chancePercent, durationSeconds: BUFF_VALUES.paralysisDurationSeconds }
       : { owner: "other", schedule: item.schedule, skill: item.skill, support: item.support };
   const busParalysis = paralysisHeld || !chanceParalysisActive.length ? null
     : paralysisMergedInto === "witchAntelope" && antelopeParalysis ? { timedId: "witchAntelope", percent: antelopeParalysis.percent, schedule: antelopeParalysis.partSchedule, sources: [{ owner: "other", schedule: antelopeParalysis.schedule, skill: "Witch Antelope", support: "Paralysis" }, ...chanceParalysisActive.map(busParalysisSource)] }

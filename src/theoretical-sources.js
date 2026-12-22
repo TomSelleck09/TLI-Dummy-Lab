@@ -6,6 +6,7 @@ import { curseEffects } from "./curse-model.js";
 import { selenaSingWithTheTideSs13 } from "./data/heroes/selena-sing-with-the-tide-ss13.js";
 import { calculateReaping, calculateTheoreticalIgnite, expectedRetainedAilmentBaseSum, projectTooltipAfflictionRating } from "./theoretical-damage.js";
 import { heldStoreLevels, heldStoreRun } from "./held-ailment-store.js";
+import { scorchStoreRun } from "./scorch-store.js";
 import { supportEffect } from "./support-model.js";
 import { effectiveGearModifierTexts, skillLevelDamageMultiplier } from "./engine.js";
 import { collectReapingSources, reapingRecoveryFixedShare } from "./reaping-sources.js";
@@ -24,6 +25,13 @@ function heldIgniteBase({ min, max, weight, rate, chancePercent, notActiveChance
   if (!(rate > 0) || !(max > 0) || !(durationSeconds > 0)) return { settled: 0, held: 0, landed: 0 };
   const run = heldStoreRun(heldStoreLevels([{ min, max, weight }]), { streams: [{ kind: 0, rate, chance: chancePercent / 100, notActiveChance: notActiveChancePercent / 100 }], durationSeconds, windows: [] });
   return { settled: run.steadyBase, held: run.heldBase, landed: run.landedPerSecond };
+}
+// The beam's Scorch at a limit above one application (label 3001435, src/scorch-label.js; user decision 2026-12-22): Scorch's own rule
+// (src/scorch-store.js) on the same regular attempts, the same fields and the 5 s / 20 s windows. One rank keeps heldIgniteBase, which is that rule there.
+function scorchIgniteBase({ min, max, stacks, limit, rate, chancePercent, notActiveChancePercent = chancePercent, durationSeconds }) {
+  if (!(rate > 0) || !(max > 0) || !(durationSeconds > 0)) return { settled: 0, held: 0, landed: 0, stacks: 0, windows: {} };
+  const run = scorchStoreRun([{ min, max, stacks }], { limit, streams: [{ kind: 0, rate, chance: chancePercent / 100, notActiveChance: notActiveChancePercent / 100 }], durationSeconds, windows: [5, 20] });
+  return { settled: run.steadyBase, held: run.heldBase, landed: run.landedPerSecond, stacks: run.steadyStacks, windows: run.windows };
 }
 // `detail` carries what the line does (its tooltip text and/or stat key) so consumers such as
 // the shared ailment layers can tell Fire/Elemental-only effects from generic ones.
@@ -523,9 +531,10 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
     const modeled = calculateTheoreticalIgnite({ ...input, addedDamageEffectivenessPercent: 100, sourceCoefficientPercents: [], applicationsPerSecond: applicationRate });
     const applicationAttempts = sustainedRunSeconds * applicationRate;
     // An application that fills the limit (Selena's 13 stacks against 8 to 10) is one rank: the held store (2026-11-02), limit × the held roll.
-    // A limit that holds several applications keeps the whole-run strongest stacks.
-    const oneRank = input.stacksPerApplication >= igniteLimit;
-    const held = oneRank ? heldIgniteBase({ min: baseRange.min, max: baseRange.max, weight: igniteLimit, rate: applicationRate, chancePercent: input.applicationChancePercent, notActiveChancePercent: notIgnitedApplicationChancePercent, durationSeconds: input.durationSeconds }) : null;
+    // A limit that holds several applications keeps the whole-run strongest stacks; as Scorch (`combat.scorchRule`), its own rule.
+    const oneRank = input.stacksPerApplication >= igniteLimit, scorch = Boolean(combat.scorchRule) && !oneRank;
+    const held = oneRank ? heldIgniteBase({ min: baseRange.min, max: baseRange.max, weight: igniteLimit, rate: applicationRate, chancePercent: input.applicationChancePercent, notActiveChancePercent: notIgnitedApplicationChancePercent, durationSeconds: input.durationSeconds })
+      : scorch ? scorchIgniteBase({ min: baseRange.min, max: baseRange.max, stacks: input.stacksPerApplication, limit: igniteLimit, rate: applicationRate, chancePercent: input.applicationChancePercent, notActiveChancePercent: notIgnitedApplicationChancePercent, durationSeconds: input.durationSeconds }) : null;
     const expectedBaseSum = held ? held.settled
       : expectedRetainedAilmentBaseSum({ min: baseRange.min, max: baseRange.max, chancePercent: input.applicationChancePercent, attempts: applicationAttempts, stacksPerApplication: input.stacksPerApplication, maximumActiveStacks: igniteLimit });
     const damagePerBase = modeled.perStackDps.max / baseRange.max;
@@ -535,7 +544,7 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
       baseRange: { ...baseRange },
       expectedBaseSum,
       damagePerBase,
-      expectedActiveStacks: modeled.sustainedStacks,
+      expectedActiveStacks: scorch ? held.stacks : modeled.sustainedStacks,
       expectedDps,
       reapBasisDps,
       // The Reaps' basis (activeDotDps): the held stacks, with no expiry-tick remainder.
@@ -545,10 +554,12 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
       maxAffliction,
       applicationAttempts,
       ...(held ? { landedPerSecond: held.landed } : {}),
+      ...(scorch ? { scorchWindows: held.windows } : {}),
       durationSeconds: input.durationSeconds,
       maximumActiveStacks: igniteLimit,
       stacksPerApplication: input.stacksPerApplication,
-      confidence: "experimental multi-stack strongest-roll expectation; assumes stacks from one application share a base roll"
+      confidence: scorch ? "experimental multi-stack Scorch expectation: each application is compared with the last one that landed; assumes stacks from one application share a base roll"
+        : "experimental multi-stack strongest-roll expectation; assumes stacks from one application share a base roll"
     };
   })() : null);
   const activeDotDps = strongestOneStack
@@ -637,7 +648,7 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
   const warnings = [];
   for (const text of unmodeledBaseIgnite) warnings.push(`${text} — Base Ignite is not included; choose numeric rolls or resolve the condition.`);
   if (equipment.unrecognized.length) warnings.push(`${equipment.unrecognized.length} equipped modifier line(s) are not translated into the theoretical calculation.`);
-  warnings.push("The standard Ignite path assumes equal-damage stacks. The separate target-Ignite estimate retains strongest rolls up to the stack limit and is experimental; multiple stacks from one application are assumed to share a roll.");
+  warnings.push(`The standard Ignite path assumes equal-damage stacks. The separate target-Ignite estimate ${combat.scorchRule ? "follows Scorch's rule (an application below the last one that landed fills only free slots)" : "retains strongest rolls up to the stack limit"} and is experimental; multiple stacks from one application are assumed to share a roll.`);
   warnings.push("Aura base effects use selected skill-level records; Aura Amplification and equipped Aura Effect are recalculated from selected sources.");
   if (rawPassiveAfflictionPerSecond < 0) warnings.push(`Affliction per second sums to ${Math.round(rawPassiveAfflictionPerSecond * 100) / 100} (a negative line such as "Affliction Per Second for every +X% Affliction Effect"); the rating drains by it each frame toward 0 (open question affliction-negative-rate).`);
   return { recipeLists, calculation, townTooltip: { ...townTooltip, passiveAfflictionPerSecond, rawPassiveAfflictionPerSecond, projectedAfflictionRating: projectedTooltipAffliction }, combat: { sustained, peak, strongestOneStack, expectedActiveIgnite, reaping, fullAfflictionScale, fullAfflictionResistanceScale, ...(fullAfflictionNoneResistanceScale !== null ? { fullAfflictionNoneResistanceScale } : {}), afflictionPerPoint, maxAffliction, maxAfflictionAllResistance: { sources: allMaxAfflictionReductionSources, reductionPercent: allMaxAfflictionReductionSources.reduce((sum, item) => sum + item.value, 0), fireResistanceFixed }, afflictionRemovers, ledger: combatLedger }, ledger, inactiveSources, totals: { baseIgniteDamage: baseRange, increasedDamagePercent: increasedSources.reduce((sum, item) => sum + item.value, 0), additionalInflictedStacks: Math.max(0, flatAdditionalStacks), applicationChancePercent: commonInput.applicationChancePercent, shownApplicationChancePercent, notIgnitedApplicationChancePercent, igniteDurationSeconds: durationSeconds, supportedSkillAfflictionPerSecond: cataclysmEffect?.afflictionPerSecond || 0 }, warnings };

@@ -66,3 +66,29 @@ export function sourceKindOfOrigin(origin) {
     default: return "other";
   }
 }
+
+const interpolate = (key, params) => key.replace(/\{(\w+)\}/g, (match, name) => name in params ? String(params[name]) : match);
+/** At most three names, then "and N more". A name is a string, or { name, meters } shown with its distance. `translate` is src/i18n.js t. */
+export function nameList(names, { translate = interpolate, name = (text) => text } = {}) {
+  const shown = names.slice(0, 3).map((item) => typeof item === "string" ? name(item) : `${name(item.name)}${item.meters > 0 ? ` (${item.meters} m)` : ""}`).join(", ");
+  return names.length > 3 ? translate("{names} and {count} more", { names: shown, count: names.length - 3 }) : shown;
+}
+/** A row's note from { key, params, names? }: the English note, or with `translate` / `name` the shown language's (src/configuration-panel.js). */
+export function noteFrom({ key, params = {}, names = null }, { translate = interpolate, name = (text) => text } = {}) {
+  return translate(key, { ...params, ...(params.skill ? { skill: name(params.skill) } : {}), ...(names ? { names: nameList(names, { translate, name }) } : {}) });
+}
+
+/**
+ * A line's source as a short name for a note: a core or trait by its own name ("Bladerunner core: Hare's Agility (Ethereal Prism)" → "Hare's
+ * Agility", "Hero trait: Lightning Shadow (Lv 2)" → "Lightning Shadow"), a pact's kismet by the kismet's ("Swaying Bonnie · Kismet: Civet" →
+ * "Civet"), anything else as it stands (an item's name, "Bladerunner · talent (6,2)").
+ */
+export function shortSourceName(source) {
+  const text = String(source || "").replace(/\s+/g, " ").trim();
+  const core = text.match(/\bcore: (.+?)(?: \([^()]*\))?$/i);
+  if (core) return core[1];
+  const kismet = text.match(/\bKismet: (.+)$/);
+  if (kismet) return kismet[1];
+  if (/^Hero trait:/.test(text)) return traitNameOfSource(text);
+  return text.replace(/^(?:Hero memory|Support): /, "") || "a line";
+}

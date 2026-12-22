@@ -927,6 +927,15 @@ function resolveKey(condition, state) {
       if (value === undefined) return count > 0 ? on(`${count} ailment type${count === 1 ? "" : "s"} on the dummy (enemy-ailment model)${params.multiplies ? ", multiplied" : ""}`, { factor: params.multiplies ? null : count, power: params.multiplies ? count : null }) : off("no ailment on the dummy");
       return count > 0 ? on(`${count} ailment type${count === 1 ? "" : "s"} on the dummy (enemy-ailment model), multiplied`, { appliedValue: round(((1 + value / 100) ** count - 1) * 100) }) : off("no ailment on the dummy", { appliedValue: 0 });
     }
+    // Ailment Termination's node 357 (record 567675): the record's ailment types, Freeze none of its own (src/unit-buff-set.js
+    // recordAilmentTypes; user decision 2026-12-21; open question ailment-termination-freeze). The other per-type lines above keep Freeze.
+    case "recordAilmentTypes": {
+      const held = buffs ? buffs.recordAilmentTypes() : null, names = state.enemyAilments || [], frozen = buffs ? buffs.holds("Frozen") : names.includes("Frozen");
+      const count = held ? Math.round(held.reduce((sum, [, share]) => sum + share, 0) * 1e6) / 1e6 : (state.enemyAilmentTypeCount || 0) - (frozen && names.includes("Frostbite") ? 1 : 0);
+      if (!(count > 0)) return off("no ailment on the dummy", { appliedValue: 0 });
+      const listed = held ? held.map(([name, share]) => share >= 1 - 1e-9 ? name : `${name} ${round(share * 100)}%`).join(", ") : names.filter((name) => name !== "Frozen").join(", ");
+      return on(`${count} ailment type${count === 1 ? "" : "s"} on the dummy (${listed ? `${listed}; ` : ""}enemy-ailment model)${frozen ? ", Freeze not a type of its own" : ""}, multiplied`, { appliedValue: round(((1 + value / 100) ** count - 1) * 100) });
+    }
     case "singleEnemy": return on("the dummy is the only enemy nearby", { appliedValue: value });
     // Gear affix batch C (2026-10-22). Empowered Insight: the Empower Skills active on the skill board, their buffs read as up
     // (best case, own buffs pre-built; provisional).

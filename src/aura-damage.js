@@ -99,11 +99,23 @@ export function auraDamageModifierTexts(auraEntries = [], damageTypes = AILMENT_
 // the entry's `allyEffects` (src/engine.js: your Aura Effect without the "received" terms only you hold). Best case: every Minion stands
 // in the area. Each stat with a Minion reader becomes one line in the Minion model's wording (src/minion-damage-model.js PATTERNS), once
 // per Aura (the board / item copy the ledger kept); a module's Aura Overwrite of the same Aura is that one buff (src/module-protocols.js
-// gives it nothing while the board copy is active). Not read on Minions: Melee-scoped speed and crit (no Minion reader), ailment, DoT
-// and Affliction stats (Minion ailments are not modeled), defences and regeneration (no DPS effect).
+// gives it nothing while the board copy is active). The whole buff reaches a Minion, not its damage line alone (F6 of
+// research/build-15t-rock-magus-audit-2026-12-21.md, 2026-12-22): every write with a Minion reader is one, by its record's own tags (538865344 on
+// Melee, 707968 untagged, 382580 untagged, 200000403 on damage over time, 495834240's crowd-gated Skill Area with the Boss as 5). Its Armor
+// writes (Steadfast) join the Minion's own Armor (src/minion-armor.js). Not read on Minions: ailment damage, chance and duration and Affliction
+// stats (Minion ailment damage is not modeled), Energy Shield, other defences and regeneration.
 const MINION_TYPE_STATS = { additionalPhysicalDamagePercent: "Physical", additionalFireDamagePercent: "Fire", additionalColdDamagePercent: "Cold", additionalLightningDamagePercent: "Lightning", additionalErosionDamagePercent: "Erosion" };
 const MINION_TAG_STATS = { additionalAreaDamagePercent: "Area", additionalAreaDamageCrowdPercent: "Area", additionalSpellDamagePercent: "Spell", additionalAttackDamagePercent: "Attack", additionalMeleeSkillDamagePercent: "Melee", additionalProjectileDamagePercent: "Projectile" };
 const MINION_SPEED_STATS = { attackSpeedPercent: "Attack", castSpeedPercent: "Cast" };
+// The other writes, as the Minion model's own lines (no Minion-named game wording to read them by).
+const MINION_DIRECT_STATS = {
+  meleeCriticalStrikeRatingPercent: { text: "Melee Critical Strike Rating for Minions", line: { kind: "critRating", additional: false, skillTag: "Melee" } },
+  // "+X% Melee Attack Speed" (707968) writes attr 6001 with no tag, so a Minion's every Attack takes it.
+  meleeAttackSpeedPercent: { text: "Melee Attack Speed for Minions", line: { kind: "speed", additional: false, attack: true, cast: false } },
+  projectileSpeedPercent: { text: "Projectile Speed for Minions", line: { kind: "projectileSpeed" } },
+  additionalDamageOverTimePercent: { text: "additional Damage Over Time for Minions", line: { kind: "additional", rowKind: "persistent" } },
+  skillAreaCrowdPercent: { text: "Skill Area for Minions (at least 5 enemies within 10 m: the Boss dummy counts as 5)", line: { kind: "skillArea" } }
+};
 /** The Minion-model wording of one Aura buff stat on a Minion, or null when the Minion model has no reader for it. */
 export function auraMinionLineText(stat, value) {
   if (!Number.isFinite(value) || value === 0) return null;
@@ -112,15 +124,19 @@ export function auraMinionLineText(stat, value) {
   if (MINION_TAG_STATS[stat]) return `${amount} additional ${MINION_TAG_STATS[stat]} Damage for Minions`;
   if (stat === "additionalMinionDamagePercent") return `${amount} additional Minion Damage`;
   if (MINION_SPEED_STATS[stat]) return `${amount} Minion ${MINION_SPEED_STATS[stat]} Speed`;
+  if (MINION_DIRECT_STATS[stat]) return `${amount} ${MINION_DIRECT_STATS[stat].text}`;
   return null;
 }
 /**
  * The active Auras' buffs as Minion lines: { damage: [{ kind, …, source, text, aura, stat }] (for calculateMinion's extraLines),
- * life: [{ source, text, aura }] (Minion Max Life lines, src/minion-life.js), excluded: [{ aura, reason }] }. `classify` is the Minion
- * model's line reader (src/minion-damage-model.js classifyMinionLine), passed in to keep this module free of the Minion engine.
+ * life: [{ source, text, aura }] (Minion Max Life lines, src/minion-life.js), armor: { flat, additionalFactor }|null (the Minions' own
+ * Armor, src/minion-armor.js), excluded: [{ aura, reason }] }. `classify` is the Minion
+ * model's line reader (src/minion-damage-model.js classifyMinionLine), passed in to keep this module free of the Minion engine. `minionsOut`
+ * false (no modeled Minion on the build) lists no write of MINION_DIRECT_STATS or Armor: there is no holder to read it.
  */
-export function auraAllyMinionLines(auraEntries = [], { classify = null } = {}) {
+export function auraAllyMinionLines(auraEntries = [], { classify = null, minionsOut = true } = {}) {
   const damage = [], life = [], excluded = [];
+  let armor = null;
   for (const entry of auraEntries) {
     // An Aura's own buff record only (the 40 "Activates the Aura" skills): a Spirit Magus summon's buff is its Origin
     // (src/origin-of-spirit-magus.js) and a Focus skill's its Focus buff (src/focus-buffs.js).
@@ -129,12 +145,19 @@ export function auraAllyMinionLines(auraEntries = [], { classify = null } = {}) 
     const source = `Aura: ${entry.name} (its buff on your Minions, allies in the area)`;
     for (const [stat, value] of Object.entries(entry.allyEffects)) {
       if (stat === "additionalMinionMaxLifePercent" && Number.isFinite(value) && value !== 0) { life.push({ source, text: `${value > 0 ? "+" : ""}${round(value)}% additional Minion Max Life`, aura: entry.name, origin: "derived", multiplier: 1 }); continue; }
-      const text = auraMinionLineText(stat, value);
-      const parsed = text && classify ? classify(text) : null;
+      if (!minionsOut && (MINION_DIRECT_STATS[stat] || stat === "armor" || stat === "additionalArmorPercent")) continue;
+      if ((stat === "armor" || stat === "additionalArmorPercent") && Number.isFinite(value) && value !== 0) {
+        armor ??= { flat: 0, additionalFactor: 1, sources: [] };
+        if (stat === "armor") armor.flat += value; else armor.additionalFactor *= 1 + value / 100;
+        if (!armor.sources.includes(entry.name)) armor.sources.push(entry.name);
+        continue;
+      }
+      const text = auraMinionLineText(stat, value), direct = MINION_DIRECT_STATS[stat];
+      const parsed = text && direct ? { ...direct.line, value: round(value) } : text && classify ? classify(text) : null;
       if (parsed) damage.push({ ...parsed, source, text, aura: entry.name, stat });
     }
   }
-  return { damage, life, excluded };
+  return { damage, life, excluded, ...(armor ? { armor } : {}) };
 }
 /** Whether a Minion line's source is an Aura's buff on the Minions (auraAllyMinionLines). */
 export const isAuraMinionLineSource = (source) => /^Aura: .+ \(its buff on your Minions, allies in the area\)$/.test(String(source || ""));
@@ -143,7 +166,7 @@ export function auraMinionReachText(entry, planner) {
   const reach = new Map();
   for (const minion of planner?.minions || []) {
     if (!minion?.modeled) continue;
-    const lines = [...(minion.skills || []).flatMap((skill) => skill.additional || []), ...(minion.lines?.speed || [])];
+    const lines = [...(minion.skills || []).flatMap((skill) => skill.additional || []), ...(minion.lines?.speed || []), ...(minion.lines?.skillArea || []), ...(minion.lines?.critRating || []).filter((line) => !line.skillTag || (minion.skills || []).some((skill) => (skill.tags || []).includes(line.skillTag)))];
     for (const line of lines) if (line.aura === entry?.name && line.stat) { if (!reach.has(line.stat)) reach.set(line.stat, { value: line.value, minions: new Set() }); reach.get(line.stat).minions.add(minion.name); }
   }
   return [...reach].map(([stat, { value, minions }]) => `${signed(value)}% ${stat.replace(/Percent$/, "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase()} on your Minions (${[...minions].join(", ")}; allies in the area, provisional)`).join(", ");

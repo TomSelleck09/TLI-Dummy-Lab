@@ -11,6 +11,8 @@
 //   Any other shared timer (a limit holding several applications, a skill DoT, the "refresh" reading): the engine's survival state reads the
 //   retained table at each success count; several streams read expectedStrongestStacks over each stream's own count (never a new roll).
 //   Independent stacks: each attempt adds its expected stacks with the applying skill's own value.
+//   Your Ignite while it is Scorch (label 3001435; user decision 2026-12-22): Scorch's own store (src/scorch-store.js), each stack its own timer, an
+//   application compared with the last one that landed by its base roll × the "ailment damage" lines (Aim's state included).
 // - Scorching Beam: one action, a cycle whose last use carries the explosion, the Bard residual as a stream every tick, and Scorch's scale
 //   read from the chain's run (scorchFraction).
 // - A Reap: one per source, on its own timer, base time and Reaping Recovery Speed from the inputs; the recovery is continuous, fired on the first
@@ -18,6 +20,8 @@
 //   the loop stays averaged, whole. Ill Omen is a series made from the DoT and Reap series when the run ends.
 import { pooledAilmentStacksPerSuccess, strongestStacksEvaluator } from "./ailment-model.js";
 import { heldAttempt, heldExpire, heldGroup, heldRemove, heldStoreLevels, newHeldState } from "./held-ailment-store.js";
+import { newScorchState, scorchAttempt, scorchExpire, scorchRemaining, scorchRemove, scorchSettlement, scorchStoreLevels } from "./scorch-store.js";
+import { scorchLabelHeld } from "./scorch-label.js";
 import { wholePercentRoll } from "./whole-percent-roll.js";
 import { turbulenceSeries } from "./youga-spacetime.js";
 import { playerBuffSet } from "./unit-buff-set.js";
@@ -133,7 +137,7 @@ function dotIgnitedInfiltration(planner, key, gate) {
   if (!gate?.lines?.length || key === "ignite") return null;
   const dot = (planner.skillDots || []).find((item) => item.key === key);
   const held = (dot?.ledger?.taken || []).filter((line) => gate.lines.some((entry) => entry.source === line.source && entry.text === line.text)).map((line) => { const entry = gate.lines.find((item) => item.source === line.source && item.text === line.text), value = Number(line.value) || 0; return { source: line.source, text: line.text, value, full: Number.isFinite(entry?.full) && entry.value > 0 ? value * entry.full / entry.value : value }; }).filter((line) => line.value);
-  return held.length ? { entries: held, ignited: gate.ignited } : null;
+  return held.length ? { entries: held, ignited: gate.ignited, ...(gate.text ? { text: gate.text } : {}) } : null;
 }
 
 // R4 (research/remediation-held-buffs-2026-11-21.md, 2026-11-22): a DoT ledger's lines gated on a dummy state a layer drives on the loop
@@ -154,7 +158,7 @@ function dotStateLines(planner, key, gates) {
   for (const line of lists.flat().filter(Boolean)) {
     const value = Number(line.value);
     if (!(value > -100) || !value) continue;
-    const gate = gates.find((item) => item.pattern.test(String(line.text || "")));
+    const gate = gates.find((item) => item.lines ? item.lines.some((entry) => entry.source === line.source && entry.text === line.text) : item.pattern.test(String(line.text || "")));
     if (gate && !/^Frostbite \(keyword/.test(String(line.source || ""))) out.push({ ...line, value, gate, ...(gate.maxAffliction && own.has(`${line.source}\u0000${line.text}`) ? { maxAdditional: true } : {}) });
   }
   return out;
@@ -233,7 +237,7 @@ function dotPath(inputs, ailment, type, timedLayers, blessings = [], bus = null,
   let infiltrationBase = 1;
   for (const entry of ignitedInfiltration?.entries || []) {
     infiltrationBase *= 1 + entry.value / 100;
-    modifiers.push({ source: entry.source, text: `${entry.text} (the beam path's Fire Infiltration: the dummy Ignited now, read at each tick)`, amount: (world) => entry.full * ignitedInfiltration.ignited(world), layer: "additional", liveKey: "ignitedInfiltration", steadyAmount: entry.value });
+    modifiers.push({ source: entry.source, text: `${entry.text} (${ignitedInfiltration.text ?? "the beam path's Fire Infiltration: the dummy Ignited now, read at each tick"})`, amount: (world) => entry.full * ignitedInfiltration.ignited(world), layer: "additional", liveKey: "ignitedInfiltration", steadyAmount: entry.value });
   }
   // Lines gated on a dummy state (R4): out of the held value, back as the attacker's additional damage while the state's buff is held at the
   // DoT's application, fixed for the record's life.
@@ -242,8 +246,8 @@ function dotPath(inputs, ailment, type, timedLayers, blessings = [], bus = null,
     stateBase *= 1 + line.value / 100;
     // A Max Affliction gate (2026-11-22, Pain Amplification's "against enemies with Max Affliction"): the dummy's rating at the application.
     // A line held at its share of time at Max Affliction (src/skill-dot-model.js) puts back its full value at 100 (`fullValue`).
-    const gate = line.gate.maxAffliction ? { amount: (world) => (world.affliction?.rating ?? 0) >= 100 - 1e-9 ? line.fullValue ?? line.value : 0 } : { buff: line.gate.buff, percent: line.value };
-    modifiers.push({ source: line.source, text: `${line.text} (on the dummy's state at each application, fixed for the record)`, ...gate, layer: "additional", liveKey: line.gate.liveKey, steadyAmount: line.value, attacker: true });
+    const gate = line.gate.maxAffliction ? { amount: (world) => (world.affliction?.rating ?? 0) >= 100 - 1e-9 ? line.fullValue ?? line.value : 0 } : line.gate.level ? { amount: line.gate.level(line) } : { buff: line.gate.buff, percent: line.value };
+    modifiers.push({ source: line.source, text: `${line.text} (${line.gate.level ? "its level" : "on the dummy's state"} at each application, fixed for the record)`, ...gate, layer: "additional", liveKey: line.gate.liveKey, steadyAmount: line.value, attacker: true });
   }
   return {
     label: ailment.name, kind: "dot",
@@ -375,6 +379,33 @@ function heldStoreSpec(planner, ailment, streams, weights, aimBuff) {
   };
 }
 
+// Your Ignite as Scorch (label 3001435, src/scorch-label.js; user decision 2026-12-22): Scorch's own store, or null where the ailment keeps its rule: any
+// other ailment, no label, or one rank with the same other layers on every stream (the held store is Scorch's rule there). A kind's `factor` is what the
+// compare sees: the stream's "ailment damage" lines (`scorchScale`, relative to the beam's where the value is the beam ledger's) and Aim's state;
+// its `damage` the stream's other layers.
+function scorchStoreSpec(planner, ailment, streams, weights, aimBuff) {
+  if (ailment.key !== "ignite" || ailment.silent || ailment.stacking === "independent" || !streams.length || !scorchLabelHeld(planner)) return null;
+  const own = planner.ailments?.[ailment.key], ignite = own ? null : planner.theoretical?.combat?.expectedActiveIgnite;
+  if (!((own ? own.base : ignite?.baseRange)?.max > 0)) return null;
+  const rolls = streamRolls(planner, ailment, streams);
+  const beam = own ? null : streams.find((stream) => stream.key === "beam")?.applier;
+  const compared = streams.map(({ applier }) => (applier.scorchScale || 1) / (beam?.scorchScale || 1));
+  const damage = streams.map(({ applier }, index) => (applier.scale ?? 1) / (own ? 1 : beam?.scale || 1) / compared[index]);
+  if (weights && damage.every((value) => Math.abs(value - damage[0]) <= 1e-9 * Math.abs(damage[0]))) return null;
+  const variant = aimVariant(planner, ailment, aimBuff), factors = variant ? variant.factors : [1];
+  const limit = Math.max(1, Number(own ? own.stackLimit : ignite.maximumActiveStacks) || 1), per = Math.max(1, Number((own ?? ignite).stacksPerApplication) || 1);
+  const kinds = rolls.flatMap((roll, index) => {
+    const whole = compared[index] * damage[index];
+    return factors.map((factor) => ({ min: roll.min / whole, max: roll.max / whole, critChance: roll.critChancePercent / 100, critFactor: roll.critFactor, doubleChance: roll.doubleChancePercent / 100, factor: compared[index] * factor, damage: damage[index], stacks: own ? per + (streams[index].applier?.extraStacks || 0) : per }));
+  });
+  const levels = scorchStoreLevels(kinds, { limit });
+  return {
+    // The engine's surface of a held store (src/tick-engine.js), `group` handing the attacker's multipliers of this tick to the attempt.
+    store: { create: (life) => newScorchState(levels, life), group: (state, frame, expiryFrame, snap) => snap, attempt: (state, kind, chance, notActive, snap, frame) => scorchAttempt(state, kind, chance, notActive, frame, snap), expire: scorchExpire, remove: scorchRemove, settle: scorchSettlement, remaining: scorchRemaining, variantBuff: variant?.buff ?? null, variantCount: factors.length, levelCount: levels.values.length },
+    variant, scorch: { limit, stacks: kinds.map((kind) => kind.stacks) }
+  };
+}
+
 function compileAilment(planner, ailment, type, timedLayers, inputs, targetBlessings = [], { heldStrength = "dropped", aimBuff = null, bus = null, othersIgnite = null, penetrationStacks = [], stateGates = [], ignitedGate = null, infiltrationGate = null, curseOnDamage = null } = {}) {
   const streams = streamsOf(planner, ailment, othersIgnite, curseOnDamage), independent = ailment.stacking === "independent";
   // On the loop when its hit gains landed on a hit or Reaps can build it (with no Reap on the loop src/tick-ledger.js holds it full, the planner's value).
@@ -390,9 +421,10 @@ function compileAilment(planner, ailment, type, timedLayers, inputs, targetBless
   if (independent) return { spec: { ...shared, stacking: "independent", limit: ailment.limit, value: ailment.areaLayers ? ailment.areaLayers.layerValue : ailment.averageApplication }, streams, path: dotPath(inputs, ailment, type, timedLayers, blessings, bus, penetration, stateLines, ignitedPenetration, ignitedInfiltration) };
   const path = ailment.silent ? null : dotPath(inputs, ailment, type, timedLayers, blessings, bus, penetration, stateLines, ignitedPenetration, ignitedInfiltration);
   const weights = heldStrength === "refresh" ? null : heldWeights(planner, ailment, streams);
-  if (weights) {
-    const { store, variant } = heldStoreSpec(planner, ailment, streams, weights, aimBuff);
-    return { spec: { ...shared, stacking: "shared", retainedBase: ailment.retainedBase, store, ...(ailment.scorchFraction ? { keepChain: true } : {}) }, streams, path, held: { variant } };
+  const scorch = heldStrength === "refresh" ? null : scorchStoreSpec(planner, ailment, streams, weights, aimBuff);
+  if (weights || scorch) {
+    const { store, variant } = scorch ?? heldStoreSpec(planner, ailment, streams, weights, aimBuff);
+    return { spec: { ...shared, stacking: "shared", retainedBase: ailment.retainedBase, store, ...(ailment.scorchFraction ? { keepChain: true } : {}) }, streams, path, held: { variant, ...(scorch ? { scorch: scorch.scorch } : {}) } };
   }
   const several = streams.length > 1 ? { retainedOf: retainedOverStreams(planner, ailment, streams), topCount: Math.min(4096, (ailment.retainedBase.length - 1) * streams.length) } : {};
   return { spec: { ...shared, stacking: "shared", retainedBase: ailment.retainedBase, ...several }, streams, path };
@@ -589,7 +621,8 @@ export function compileAilmentProgram(planner, readings = {}, timerFields = {}, 
     }
     const reapEvents = ({ spec, source }) => spec.trigger === "reaps" ? `on each Reap of yours, ${Math.round(spec.chance * 10000) / 100}% of the Reap's share that fired casts ${spec.skill || "the skill"}, through a ${Math.round(spec.baseSeconds * 10000) / 10000} s gate (in expectation; its own Reap settles in the Reap flush)` : spec.trigger === "affliction" ? `at full Affliction, behind a recovery of ${spec.baseSeconds} s ÷ ${Math.round(spec.speedFactor * 1e4) / 1e4}` : spec.trigger === "success" ? `on a success of ${spec.ailment}, the ready share of it, recovery ${spec.baseSeconds} s ÷ ${Math.round(spec.speedFactor * 1e4) / 1e4}` : spec.trigger === "uses" ? `every ${spec.usesPerTrigger} use${spec.usesPerTrigger === 1 ? "" : "s"} of its skill${spec.baseSeconds ? `, recovery ${spec.baseSeconds} s ÷ ${Math.round(spec.speedFactor * 1e4) / 1e4}` : ""}${spec.startUses ? ", the first use skipped" : ""} (${source.triggerLabel})` : `on each tick a DoT is dealt, recovery ${spec.baseSeconds} s ÷ ${Math.round(spec.speedFactor * 1e4) / 1e4}`;
     const assumptions = reaps.map((item) => ({ id: `tick:reap:${item.spec.key}`, value: item.spec.trigger ?? "dot", text: `${item.spec.label}: ${reapEvents(item)}.` }));
-    const heldText = (ailment, held) => `one held stack: an application at least as strong on its own amount replaces it, a weaker one does nothing (no refresh), and it ends ${ailment.duration} s after its own application${held.variant ? `; Aim's +${Math.round(held.variant.fullPercent * 100) / 100}% enters each application's amount while Aim is up` : ""}`;
+    const scorchText = (ailment, held) => `your Ignite is Scorch: up to ${held.scorch.limit} stacks, each with its own amount and its own ${ailment.duration} s; ${[...new Set(held.scorch.stacks)].join(" or ")} a success, compared with your last application that landed (base roll and ailment damage lines): at least as strong lands in full and the oldest stacks go, weaker fills only free slots${held.variant ? `; Aim's +${Math.round(held.variant.fullPercent * 100) / 100}% enters each application's amount while Aim is up` : ""}`;
+    const heldText = (ailment, held) => held.scorch ? scorchText(ailment, held) : `one held stack: an application at least as strong on its own amount replaces it, a weaker one does nothing (no refresh), and it ends ${ailment.duration} s after its own application${held.variant ? `; Aim's +${Math.round(held.variant.fullPercent * 100) / 100}% enters each application's amount while Aim is up` : ""}`;
     assumptions.push(...kept.map(({ ailment, streams, held }) => ({ id: `tick:ailment:${ailment.key}`, value: held ? "held" : ailment.stacking, text: `${ailment.name}: ${ailment.stacking === "independent" ? `up to ${ailment.limit} stacks, each ${ailment.duration} s on its own timer` : held ? heldText(ailment, held) : `one shared ${ailment.duration} s timer, restarted by each success; the run's strongest applications are held`}${streams.length ? `, applied by ${streams.map((stream) => `${stream.name} (${Math.round(stream.chance * 100)}%)`).join(", ")}` : ""}.` })));
     // Approaching Nightfall answers the Reaps of yours on the loop (an averaged Reap is not on it, so it removes nothing there).
     const nightfall = nightfallOf(inputs) && reaps.some(({ spec }) => spec.holder !== "follower") ? nightfallOf(inputs) : null;
@@ -607,7 +640,7 @@ export function compileAilmentProgram(planner, readings = {}, timerFields = {}, 
         ...(inputs.turbulence?.intervalSeconds > 0 ? [{ key: "turbulence", label: inputs.turbulence.label || "Spacetime Turbulence", factor: 0, builders: builderKeys(inputs), build: (bySource, bins, stepSeconds) => turbulenceSeries(bySource, { ...inputs.turbulence, builders: builderKeys(inputs) }, bins, stepSeconds), reason: "each move re-deals the recorded share of the DoT and Reap series since the last move, on the engine's ticks" }] : [])
       ],
       layers: [
-        ...kept.map(({ ailment, streams, held }) => ({ key: `ailment:${ailment.key}`, label: ailment.name, lines: [], events: ailment.stacking === "independent" ? `each success a stack on its own ${ailment.duration} s timer, up to ${ailment.limit}` : held ? `the held amount and its application tick in expectation: replaced by an application at least as strong, a weaker one does nothing, each stack ends ${ailment.duration} s after its own application${streams.length > 1 ? `; ${streams.length} streams compared on their own amounts` : ""}${held.variant ? "; Aim's state read at each application" : ""}` : `a success restarts the ${ailment.duration} s timer; ${streams.length > 1 ? `${streams.length} streams on the model's strongest applications` : "n successes read the retained table"}` })),
+        ...kept.map(({ ailment, streams, held }) => ({ key: `ailment:${ailment.key}`, label: ailment.name, lines: [], events: ailment.stacking === "independent" ? `each success a stack on its own ${ailment.duration} s timer, up to ${ailment.limit}` : held?.scorch ? `the held Scorch stacks in expectation: each success compared with the last application that landed, each stack ends ${ailment.duration} s after it landed${held.variant ? "; Aim's state read at each application" : ""}` : held ? `the held amount and its application tick in expectation: replaced by an application at least as strong, a weaker one does nothing, each stack ends ${ailment.duration} s after its own application${streams.length > 1 ? `; ${streams.length} streams compared on their own amounts` : ""}${held.variant ? "; Aim's state read at each application" : ""}` : `a success restarts the ${ailment.duration} s timer; ${streams.length > 1 ? `${streams.length} streams on the model's strongest applications` : "n successes read the retained table"}` })),
         ...(affliction ? [{ key: "affliction", label: "Affliction", lines: [], events: `+${Math.round(affliction.perSecond / 30 * 1000) / 1000} per tick ${affliction.accrual === "fromStart" ? "from engagement" : "while one of your DoT records is held, after that tick's DoT pass"}${affliction.initial !== undefined ? ` (the first infliction ${affliction.initial}: ${inputs.initialAffliction.source || "Magmaskull"})` : ""}, 0 to 100, read by the next tick's DoT${affliction.clears?.length ? `; ${affliction.clears.map((item) => `${item.source || "a follower skill"} clears ${item.amount} on its damage at most every ${item.gateSeconds} s while the rating is at least ${item.minRating}`).join(", ")}` : ""}${removers.length ? `; ${removers.map((item) => item.label).join(", ")} removes ${removers[0].removedPercent} at 100, before that tick's DoT pass` : ""}` }] : []),
         ...reaps.map((item) => ({ key: item.spec.key, label: item.spec.label, lines: [], events: reapEvents(item) })),
         ...(inputs.hits ? [{ key: "beam", label: "Scorching Beam", lines: [], events: `${Math.round(inputs.rate * 1e4) / 1e4} uses/s${inputs.hits.cycleUses > 0 ? `, an explosion every ${inputs.hits.cycleUses}` : ""}, the Bard residual every tick${inputs.hits.resistance?.kind === "scorch" ? ", Scorch's scale from its chain" : ""}` }] : [])

@@ -246,7 +246,7 @@ export function compileTickLedger(planner, { seconds = 54, live = TICK_LAYER_KEY
   const targetBlessings = readings.reapBlessing === "held" ? [] : layerContext?.targetBlessings ?? [];
   if (readings.reapBlessing === "held" && layerContext?.prebuilt) for (const item of layerContext.targetBlessings || []) layerContext.initialBuffs.push({ buff: item.buff, stacks: item.stacks, seconds: item.seconds, refresh: true });
   // Aim's state on the loop (src/tick-layers.js aimLayer) enters a held Ignite or Trauma application's amount.
-  const ailmentProgram = live.length ? compileAilmentProgram(planner, { ...readings, targetBlessings }, timerField(readings), { aimBuff: layerContext?.once.has("aim") ? "aim" : null, bus, othersIgnite: layerContext?.othersIgnite ?? null, penetrationStacks: layerContext?.penetrationStacks ?? [], stateGates: layerContext ? dotStateGates(layerContext) : [], ignitedGate: layerContext?.ignitedPenetration ?? null, infiltrationGate: layerContext?.ignitedInfiltration ?? null, curseOnDamage: layerContext?.curseOnDamage?.buff ?? null }) : null;
+  const ailmentProgram = live.length ? compileAilmentProgram(planner, { ...readings, targetBlessings }, timerField(readings), { aimBuff: layerContext?.once.has("aim") ? "aim" : null, bus, othersIgnite: layerContext?.othersIgnite ?? null, penetrationStacks: layerContext?.penetrationStacks ?? [], stateGates: layerContext ? dotStateGates(layerContext) : [], ignitedGate: layerContext?.ignitedPenetration ?? null, infiltrationGate: layerContext?.ignitedInfiltration ?? layerContext?.mercuryInfiltration ?? null, curseOnDamage: layerContext?.curseOnDamage?.buff ?? null }) : null;
   const plain = live.length ? compilePlainProgram(planner, plainHits, paths, readings, ailmentProgram, layered, bus, hits.filter((hit) => hit !== core && !plainHits.includes(hit))) : null;
   if (plain) Object.assign(paths, plain.paths);
   // Main Skill triggers (Vendetta) as loop actions (src/tick-trigger-main.js; chunk 15 §10.4): the casts and the Main Skill's own uses on one
@@ -317,8 +317,10 @@ export function compileTickLedger(planner, { seconds = 54, live = TICK_LAYER_KEY
   // one casts it (2026-11-22).
   const curse = layerContext?.curseOnDamage;
   const { actions, periodics, triggers } = curse ? Object.fromEntries(["actions", "periodics", "triggers"].map((name) => [name, withCurseOnDamage(placed0[name], curse)])) : placed0;
-  const onLoop = ailments ? { ailments: ailments.ailments, reaps: ailments.reaps, derived: ailments.derived, ...(ailmentProgram.affliction ? { affliction: ailmentProgram.affliction } : {}), ...(ailments.nightfall ? { nightfall: ailments.nightfall } : {}) } : {};
-  const averaged = averagedSources(planner, paths, new Set([...[...(ailments?.reaps || []), ...(ailments?.derived || []), ...(minions?.minions || [])].map((item) => item.key), ...(triggerMain?.seriesKeys || [])]));
+  // Series a layer builds from the loop's own (Mercury Baptism from the hits it records, src/tick-mercury.js), beside the ailment program's.
+  const layerDerived = layerContext?.derived ?? [], derived = [...(ailments?.derived || []), ...layerDerived];
+  const onLoop = ailments ? { ailments: ailments.ailments, reaps: ailments.reaps, derived, ...(ailmentProgram.affliction ? { affliction: ailmentProgram.affliction } : {}), ...(ailments.nightfall ? { nightfall: ailments.nightfall } : {}) } : layerDerived.length ? { derived } : {};
+  const averaged = averagedSources(planner, paths, new Set([...[...(ailments?.reaps || []), ...derived, ...(minions?.minions || [])].map((item) => item.key), ...(triggerMain?.seriesKeys || [])]));
   assumptions.push(...averaged.map((item) => ({ id: `tick:averagedSource:${item.key}`, value: item.dps, text: `${item.label}: ${item.reason}.` })), ...(ailments?.assumptions || []));
   // The bus's event on every hit path of yours (its strike hits, crit share, event tags), and its run state through the spec.
   if (bus) {

@@ -247,11 +247,13 @@ export function estimateFiveSecondOpening({ delivery, nativeCycle, strongestOneS
   // "−X% All Resistance when the enemy has max Affliction": the steady-state Ignite figure uses the
   // steady share of time at max; this window (clean dummy) uses its own share (max-affliction-resistance.js).
   const maxAfflictionScale = maxAfflictionWindowScale(strongestOneStack.maxAffliction, seconds);
-  const igniteDamage = expectedSharedTimerIgniteBaseIntegral({
+  // Scorch at a limit above one application brings its own rule's window (src/scorch-store.js, a window average).
+  const scorchWindow = strongestOneStack.scorchWindows?.[seconds];
+  const igniteDamage = (Number.isFinite(scorchWindow) ? scorchWindow * seconds : expectedSharedTimerIgniteBaseIntegral({
     baseRange, chancePercent: strongestOneStack.applicationChancePercent, notIgnitedChancePercent: strongestOneStack.notIgnitedApplicationChancePercent ?? strongestOneStack.applicationChancePercent, castsPerSecond: rate,
     durationSeconds: duration, maximumActiveStacks: strongestOneStack.maximumActiveStacks,
     mode: strongestOneStack.mode, seconds, stacksPerApplication: strongestOneStack.stacksPerApplication
-  }) * damagePerBase * maxAfflictionScale;
+  })) * damagePerBase * maxAfflictionScale;
   let reapingDps = 0;
   let reapingTiming = "none";
   // Per source (same order as reaping.sources): the window figure, the steady figure and whether it is application-timed.

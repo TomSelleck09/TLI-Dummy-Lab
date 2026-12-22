@@ -11,6 +11,9 @@ import { APP_VERSION } from "./app-version.js";
 import { createPlannerCache, damagePathPlanner } from "./planner-cache.js";
 import { createPlannerWorkerClient } from "./planner-worker-client.js";
 import { createEditQueue, readerPlanner, stateEquipmentItems } from "./planner-readers.js";
+import { renderKeyedChildren } from "./keyed-children.js";
+import { pendingSubject, standInPlanner } from "./stand-in-planner.js";
+import { setHtml } from "./live-html.js";
 import { boostedKismetAffixHtml, microFateEffectScale, parseKismetEffect, starTrailNote } from "./kismet-effects.js";
 import { parseBlockModifier } from "./block-model.js";
 import { kismetAffixCoverage, pactEffectCoverage } from "./pact-coverage.js";
@@ -72,7 +75,9 @@ import { gameRuleDecides, supportCanSupportSkill, exclusiveSupportFits } from ".
 import { scaleJudgmentAffix, judgmentAffixTargetPercent, JUDGMENT_LINK_EFFECT_PERCENT } from "./slate-judgment.js";
 import { netherKingUltimateAffixesSs13 } from "./data/nether-king-ultimate-affixes-ss13.js";
 import { legendarySlateSlotTypesSs14 } from "./data/slates/legendary-slate-slot-types-ss14.js";
-import { BANISHMENT_EFFECTS, AUTHORITY_TEXTS, authorityMarkedSlates, judgmentDisplayState } from "./nether-king-authority.js";
+import { BANISHMENT_EFFECTS, AUTHORITY_TEXTS, authorityMarkedSlates, authorityState, judgmentDisplayState } from "./nether-king-authority.js";
+import { authoritySectionMarkup } from "./authority-tooltip.js";
+import { supportSpecialEffectLines, supportSpecialEffectsMarkup } from "./support-special-effects.js";
 import { netherKingLineNote } from "./nether-king-migration.js";
 import { pedigreeCoreAffixesSs13 } from "./data/pedigree-core-affixes-ss13.js";
 import { PEDIGREE_OF_GODS, pedigreeSlotTypes, normalizePedigreeAffixes } from "./pedigree-slots.js";
@@ -140,7 +145,7 @@ import { lunarPhaseRevivedAffixDetailsSs13 } from "./data/heroes/memory-revival-
 import { baseTraitDescriptionForLevel, withoutArtificialMoonLines, baseTraitLevelForMemory, slotTraitLevel, nonBaseTraitLevelExtras, artificialMoonGate, clampMemoryEnhancement, closestMemoryTier, memoryBaseStatLabel, memoryScaledBaseStat, rolledMemoryAffixText, memoryMaxEnhancementForRarity, memoryTierNumericValue, traitLevelBonusForEnhancement, memoryTraitLevelContribution, waxAndWaneLabel } from "./hero-memory-rules.js";
 import { baseTraitReducedLine, baseTraitReductionLabel, baseTraitSlotFit, baseTraitSlotNoteHtml, baseTraitSlotReduction } from "./base-trait-memory-preview.js";
 import { baseTraitBarMarkup, baseTraitRefusalReason } from "./hero-memory-base-bar.js";
-import { MAX_TALENT_POINTS, TALENT_THRESHOLDS, allocateTalentToMaxWithPrerequisites, allocateTalentWithPrerequisites, canAllocateTalent, pruneInvalidTalentRanks, removeTalentWithDependents, talentEffectText, talentPointTotals } from "./talent-rules.js";
+import { MAX_TALENT_POINTS, TALENT_THRESHOLDS, allocateTalentToMaxWithPrerequisites, allocateTalentWithPrerequisites, canAllocateTalent, pruneInvalidTalentRanks, removeTalentWithDependents, talentEffectText, talentPointTotals, openTalentColumns } from "./talent-rules.js";
 import { godTalentTreesSs13, talentFamiliesSs13, talentPickerGroups } from "./talent-selection-rules.js";
 import { SLATE_BOARD_ROWS, adjacentSlateIds, autoPlaceSlates, canPlaceSlate, isCopySlate, netherKingPreviewGrowth, repairSlatePlacements, slateArtTransform, slateGrownIndexes, slateOffsets, slateSize, slateThumbnail, slateTransformRules } from "./slate-board.js";
 import { downloadBackup, isSafeMode, setSafeMode } from "./recovery-core.js";
@@ -183,6 +188,8 @@ import { affixSearchMatches, affixSearchTokens, chooseTierForValue, rangeContain
 // stays in every value, data-* attribute, key and handler; only the shown text, titles and aria-labels take these.
 const gameName=(kind,text)=>escapeHtml(displayGameText(kind,text));
 const gameLineHtml=(kind,text)=>escapeHtml(displayGameLine(kind,text));
+// A Magnificent / Noble support's fixed effects as search text (both languages).
+const supportSpecialEffectSearch=(name)=>supportSpecialEffectLines(name).map((line)=>gameSearchText("support",line,{partial:true})).join(" ");
 // A decorated English line (number spans from highlightedSkillEffect / highlightedSupportEffect / highlightedAuraEffect, which
 // decide on the English) shown in the current language: the game's line, with each span carried over by its value (the
 // Chinese templates reuse the English numbers). English, or a line the table lacks, keeps the decorator's own HTML.
@@ -711,12 +718,13 @@ function updateStorageStatus() {
 const calculatePlanner = (state) => { noteSyncCalculation(); return calculatePlannerNow(state); };
 const cachedPlanner = createPlannerCache((state) => { if (calculationsPaused) throw new Error("Safe mode: calculations paused"); return calculatePlanner(state); });
 // While the planner worker calculates a newer state, every reader outside a render pass (tooltips, hovers, searches, the display parts of
-// handlers) reads the result on screen (shownPlanner) and nothing calculates on the main thread (coordinator decision 2026-12-15). An edit
-// whose new state depends on the current state's planner waits for it (deferWhileCalculating, class c); the gear edits read the equipped
-// items from the state (editEquipmentItems, class a).
+// handlers) reads the stand-in for it (standInFor below: the new state's structure, the last result's figures) and nothing calculates on the
+// main thread. An edit whose new state depends on a calculated value waits for the result (deferWhileCalculating, class c), an edit of the
+// skill board only where the board's grants may have changed (deferBoardEdit); the gear edits read the equipped items from the state
+// (editEquipmentItems, class a).
 function currentPlanner() {
   const state = renderPassPlanner ? null : capturePlannerState();
-  const planner = readerPlanner({ renderPass: renderPassPlanner, calculating: plannerCalculating(), shown: shownPlanner, peek: () => cachedPlanner.peek(state) ?? shownPlannerRead(), calculate: () => cachedPlanner(state) });
+  const planner = readerPlanner({ renderPass: renderPassPlanner, calculating: plannerCalculating(), shown: shownPlanner, peek: () => cachedPlanner.peek(state) ?? shownPlannerRead(state), calculate: () => cachedPlanner(state) });
   setCoverageContext(planner); return planner;
 }
 // The calculation in a Web Worker (planner performance 2026-12-15 option 4; src/planner-worker.js, src/planner-worker-client.js,
@@ -728,7 +736,7 @@ function currentPlanner() {
 // A currentPlanner() call outside a render, for a state with no kept result, still calculates here (counted in plannerWorker.stats).
 // "?debug" in the address exposes the counters as globalThis.__plannerWorkerStats: main-thread calculations while the worker runs (none
 // expected), reads of the shown result during an input event (each should be a display read or a class a / c edit), the client's own.
-const plannerWorker = { client: null, key: null, syncKeys: new Set(), chipTimer: null, buildSwitch: false, stats: { syncWhilePending: 0, syncOther: 0, syncCallers: [], shownReads: 0, shownReadsInInput: [] } };
+const plannerWorker = { client: null, key: null, syncKeys: new Set(), chipTimer: null, buildSwitch: false, switching: false, stats: { syncWhilePending: 0, syncOther: 0, syncCallers: [], shownReads: 0, shownReadsInInput: [] } };
 const plannerDebug = (() => { try { return new URLSearchParams(location.search).has("debug"); } catch { return false; } })();
 if (plannerDebug) globalThis.__plannerWorkerStats = plannerWorker.stats;
 let shownPlanner = null; // the result the views show: the last render pass's planner
@@ -745,10 +753,24 @@ function noteSyncCalculation() {
   if (pending) plannerWorker.stats.syncWhilePending++; else plannerWorker.stats.syncOther++;
   if (plannerDebug && plannerWorker.stats.syncCallers.length < 20) plannerWorker.stats.syncCallers.push({ pending, stack: String(new Error().stack || "").split("\n").slice(2, 9).join("\n") });
 }
-function shownPlannerRead() {
+function shownPlannerRead(state) {
   plannerWorker.stats.shownReads++;
   if (plannerDebug && plannerInputEvent && plannerWorker.stats.shownReadsInInput.length < 40) plannerWorker.stats.shownReadsInInput.push({ event: plannerInputEvent, stack: String(new Error().stack || "").split("\n").slice(3, 9).join("\n") });
-  return shownPlanner;
+  return standInFor(state) ?? shownPlanner;
+}
+// The stand-in while the worker calculates (src/stand-in-planner.js; 2026-12-22): the result on screen with the current state's gear, board,
+// slates, memories and Config choices in it, so every reader sees the edit at once and the figures stay the last calculated ones. Never in
+// cachedPlanner, never shownPlanner. None after an import or a build switch: the result on screen is another build's.
+let standIn = null; // { key, shown, planner }: the last one made
+function standInFor(state) {
+  if (!shownPlanner || plannerWorker.switching) return null;
+  const key = cachedPlanner.keysOf(state).key;
+  if (standIn?.key !== key || standIn.shown !== shownPlanner) {
+    let planner = null;
+    try { planner = standInPlanner(state, shownPlanner); } catch (error) { console.warn("The edit shows once it is calculated", error); }
+    standIn = { key, shown: shownPlanner, planner };
+  }
+  return standIn.planner;
 }
 /** Whether the worker is calculating the latest requested state (its result not kept yet): readers then get the shown result. */
 function plannerCalculating() { return Boolean(plannerWorker.client && !plannerWorker.client.broken && plannerWorker.key !== null); }
@@ -758,6 +780,15 @@ function plannerCalculating() { return Boolean(plannerWorker.client && !plannerW
  */
 const plannerEditQueue = createEditQueue(plannerCalculating);
 function deferWhileCalculating(action) { return plannerEditQueue.defer(action); }
+/**
+ * An edit of the skill board: its new state depends on the board's setups alone, and the stand-in's setups are the planner's as long as
+ * nothing changed since the last result that can grant a skill or a support (standIn.boardExact; tests/stand-in-planner.test.js), so it runs
+ * at once. After such a change (another hero, a granting trait or item, a follower) it waits for the result, as does one behind a waiting edit.
+ */
+function deferBoardEdit(action) {
+  if (!plannerCalculating() || (!plannerEditQueue.size && standInFor(capturePlannerState())?.standIn.boardExact)) return false;
+  return plannerEditQueue.defer(action);
+}
 function runPlannerQueue() { plannerEditQueue.run(); }
 /**
  * Class a: the equipped items an edit reads, from the state. src/planner.js's equipment.allItems is applyEquipmentOverrides(the captured
@@ -776,9 +807,10 @@ function startPlannerWorker() {
     onResult: ({ keys, result, stale }) => {
       cachedPlanner.put(keys, result);
       if (stale) return;
-      plannerWorker.key = null;
+      plannerWorker.key = null; plannerWorker.switching = false; standIn = null;
       setStatsCalculating(false);
-      renderCandidateViewsNow();
+      resultPass = true;
+      try { renderCandidateViewsNow(); } finally { resultPass = false; }
       runPlannerQueue();
     },
     onFailure: ({ keys, stale, error, phase }) => {
@@ -787,14 +819,14 @@ function startPlannerWorker() {
       // The main thread calculates this state as before (a calculation error shows its usual notice from there).
       if (plannerWorker.syncKeys.size > 8) plannerWorker.syncKeys.clear();
       plannerWorker.syncKeys.add(keys.key);
-      plannerWorker.key = null;
+      plannerWorker.key = null; plannerWorker.switching = false; standIn = null;
       setStatsCalculating(false);
       scheduleCandidateRender();
       runPlannerQueue();
     },
     onBroken: ({ error }) => {
       console.warn("Planner worker unavailable: calculating on the main thread", error);
-      plannerWorker.key = null;
+      plannerWorker.key = null; plannerWorker.switching = false; standIn = null;
       setStatsCalculating(false);
       scheduleCandidateRender();
       runPlannerQueue();
@@ -811,7 +843,7 @@ function requestWorkerRender() {
   const state = capturePlannerState();
   if (cachedPlanner.peek(state) !== undefined) {
     plannerWorker.buildSwitch = false;
-    if (plannerWorker.key !== null) { client.cancel(); plannerWorker.key = null; setStatsCalculating(false); if (plannerEditQueue.size) setTimeout(runPlannerQueue, 0); }
+    if (plannerWorker.key !== null) { client.cancel(); plannerWorker.key = null; plannerWorker.switching = false; standIn = null; setStatsCalculating(false); if (plannerEditQueue.size) setTimeout(runPlannerQueue, 0); }
     return false;
   }
   const keys = cachedPlanner.keysOf(state);
@@ -819,6 +851,7 @@ function requestWorkerRender() {
   if (plannerWorker.key !== keys.key) {
     if (client.request(state, keys) === null) return false;
     plannerWorker.key = keys.key;
+    if (plannerWorker.buildSwitch) plannerWorker.switching = true;
     setStatsCalculating(true, { content: plannerWorker.buildSwitch });
     plannerWorker.buildSwitch = false;
   }
@@ -865,8 +898,8 @@ let flushingDeferredRenders = false;
 const deferredRenders = new Map();
 function scheduleCandidateRender() {
   pendingCandidateRender = true;
-  // The planner worker takes it: the views render when its result arrives (requestWorkerRender).
-  if (requestWorkerRender()) return;
+  // The planner worker takes it: the views render when its result arrives (requestWorkerRender), the open tab with the edit at once.
+  if (requestWorkerRender()) { queueInstantViews(); return; }
   if (candidateRenderTimer !== null) return;
   const run = () => {
     candidateRenderTimer = null;
@@ -897,6 +930,39 @@ function deferredRender(name, renderView) {
     return renderView.apply(this, args);
   };
 }
+// The immediate pass (2026-12-22): while the worker calculates, the open tab renders the edit at once, from the state and the last figures
+// (the stand-in planner, src/stand-in-planner.js), before the browser paints the click. The result renders the same views again, into the
+// same elements (src/live-html.js), so what the user did stays put and only the figures move. The hidden tabs wait for the result; a tab
+// opened meanwhile renders then (its views are deferred, which queues this pass). It calculates nothing and keeps nothing.
+let instantPass = false, instantViewsQueued = false, resultPass = false;
+const INSTANT_VIEWS = {
+  overview: () => { renderSlates(); renderOverview(); }, hero: () => { renderHeroTraitTree(); renderHeroPanel(); }, skills: () => renderSkills(), gear: () => renderEquipment(),
+  talents: () => { if (talentSlateMode) renderSlates(); else renderTalentTree(); }, pacts: () => renderPacts(), config: () => renderConfiguration()
+};
+// Views a handler asked for by name: the two inventories in their dialogs, and the figures of another skill, read from the result on screen.
+const INSTANT_DIALOGS = ["renderHeroMemoryInventory", "renderSlateInventory"], INSTANT_FIGURES = ["renderStatsSidebar", "renderCharacter"];
+function queueInstantViews() {
+  if (instantViewsQueued) return;
+  instantViewsQueued = true;
+  queueMicrotask(() => { instantViewsQueued = false; renderInstantViews(); });
+}
+function renderInstantViews() {
+  if (!plannerCalculating() || renderPassPlanner || !shownPlanner || plannerWorker.switching) return;
+  const state = capturePlannerState();
+  if (cachedPlanner.peek(state) !== undefined) return; // its result is kept: the scheduled render shows it
+  const planner = standInFor(state);
+  const run = (view) => { try { view?.(); } catch (error) { console.warn("The edit shows once it is calculated", error); } };
+  const asked = (names) => names.filter((name) => deferredRenders.has(name) && (name !== "renderCharacter" || activeWorkspaceView === "character")).map((name) => deferredRenders.get(name));
+  instantPass = true;
+  try {
+    if (planner) { renderPassPlanner = planner; run(INSTANT_VIEWS[activeSectionTab]); asked(INSTANT_DIALOGS).forEach(run); }
+    renderPassPlanner = shownPlanner; asked(INSTANT_FIGURES).forEach(run);
+  } finally { renderPassPlanner = null; instantPass = false; }
+  refreshOpenTooltip();
+}
+// `liveView(selector).html = markup`: the markup into the page, keeping the elements that stay (src/live-html.js). A result's render leaves
+// the text being typed in the focused field alone.
+const liveView = (selector) => ({ set html(markup) { setHtml($(selector), markup, { keepTyping: resultPass }); } });
 function flushDeferredRenders() {
   if (!deferredRenders.size) return;
   const pending = [...deferredRenders].filter(([name]) => !renderPassNames?.has(name));
@@ -909,7 +975,10 @@ function flushDeferredRenders() {
 // The view renders that read the planner wait for the scheduled calculation (deferredRender above). The Config card is rendered
 // only while the Config view shows (activating it renders it): in manual mode its source probe is a second full calculation.
 render = deferredRender("render", render);
-renderTalents = deferredRender("renderTalents", renderTalents);
+// A handler may read the talent tree right after its edit (the hovered node's tooltip), so while the worker calculates the tree renders inside
+// the handler (refreshTalentTreeNow), before the immediate pass of the open tab.
+renderTalents = ((renderView) => function (...args) { refreshTalentTreeNow(); return renderView.apply(this, args); })(deferredRender("renderTalents", renderTalents));
+function refreshTalentTreeNow() { if (plannerCalculating() && renderWouldCalculate()) renderTalentTree(); }
 renderSkills = deferredRender("renderSkills", renderSkills);
 renderSlates = deferredRender("renderSlates", renderSlates);
 renderEquipment = deferredRender("renderEquipment", renderEquipment);
@@ -920,7 +989,6 @@ renderHeroTraitTree = deferredRender("renderHeroTraitTree", renderHeroTraitTree)
 renderHeroPanel = deferredRender("renderHeroPanel", renderHeroPanel);
 renderHeroMemoryInventory = deferredRender("renderHeroMemoryInventory", renderHeroMemoryInventory);
 renderSlateInventory = deferredRender("renderSlateInventory", renderSlateInventory);
-renderPrismInventory = deferredRender("renderPrismInventory", renderPrismInventory);
 renderCharacter = deferredRender("renderCharacter", renderCharacter);
 renderConfiguration = ((renderView) => function (...args) { return coalesceRenders && activeWorkspaceView !== "configuration" ? undefined : renderView.apply(this, args); })(deferredRender("renderConfiguration", renderConfiguration));
 const damagePathPlannerCache = createPlannerCache((state) => { if (calculationsPaused) throw new Error("Safe mode: calculations paused"); return calculatePlanner(state); });
@@ -960,7 +1028,31 @@ function maxActiveOffBadge(reason){ const label=escapeHtml(reason); return `<em 
 const sourceProbeCache = createPlannerCache((state) => { if (calculationsPaused) throw new Error("Safe mode: calculations paused"); return calculatePlanner(state); });
 const conditionProbeState = (state) => ({ ...state, combat: { ...state.combat, conditionMode: "auto", conditions: {}, bestCaseOverrides: {} } });
 let lastConditionProbe = null;
-function conditionSourceProbe() { const probeState = conditionProbeState(capturePlannerState()), probe = sourceProbeCache(probeState); lastConditionProbe = { key: JSON.stringify(probeState), probe }; return probe; }
+function conditionSourceProbe() {
+  const probeState = conditionProbeState(capturePlannerState()), key = JSON.stringify(probeState);
+  // The same build already calculated in automatic mode answers for itself; else its own worker does, and Config renders again with it.
+  const probe = sourceProbeCache.peek(probeState) ?? cachedPlanner.peek(probeState) ?? (requestConditionProbe(probeState) ? null : sourceProbeCache(probeState));
+  if (!probe) return lastConditionProbe?.probe ?? renderPassPlanner ?? shownPlanner;
+  lastConditionProbe = { key, probe };
+  return probe;
+}
+// The probe's own planner worker (2026-12-22), started the first time manual mode needs a probe: a second calculation the views do not wait
+// for, so it neither holds the page nor delays the build's own. False without a working worker: the probe calculates here, as before.
+const probeWorker = { client: null, key: null, off: false };
+function requestConditionProbe(probeState) {
+  if (!plannerWorker.client || plannerWorker.client.broken || !coalesceRenders || probeWorker.off) return false;
+  const settle = () => { probeWorker.key = null; if (plannerState.combat.conditionMode === "manual") renderConfiguration(); };
+  probeWorker.client ||= createPlannerWorkerClient({
+    createWorker: () => new Worker(new URL("./planner-worker.js", import.meta.url), { type: "module" }),
+    onResult: ({ keys, result, stale }) => { sourceProbeCache.put(keys, result); if (!stale) settle(); },
+    onFailure: ({ stale }) => { probeWorker.off = true; if (!stale) settle(); },
+    onBroken: () => { probeWorker.off = true; settle(); }
+  });
+  if (!probeWorker.client) return false;
+  const keys = sourceProbeCache.keysOf(probeState);
+  if (probeWorker.key !== keys.key) { if (probeWorker.client.request(probeState, keys) === null) return false; probeWorker.key = keys.key; }
+  return true;
+}
 // The probe of the last Config render when the build has not changed since; null otherwise (the planner search never calculates).
 function peekConditionProbe() { return lastConditionProbe && JSON.stringify(conditionProbeState(capturePlannerState())) === lastConditionProbe.key ? lastConditionProbe.probe : null; }
 function currentTalentSlateImpact() { return currentPlanner().talentSlate; }
@@ -1001,7 +1093,7 @@ function applyPlannerState(next) {
   upgradeExistingCorrodedItems(next);
   plannerState = next;
   pendingKismetPlacement = null; // a Kismet waiting for its node belongs to the build it was crafted on
-  if (plannerWorker.client) plannerWorker.buildSwitch = true; // the next calculation is a new build's: the content area dims too
+  if (plannerWorker.client) { plannerWorker.buildSwitch = true; lastConditionProbe = null; pendingConfigChoices.clear(); pendingManualMode = false; } // the next calculation is a new build's: the content area dims too
   activeTalentSlot=0;
   activeTalentPanel=next.talents?.selectedTrees?.[0] || "Goddess of Deception";
   disabledEquipmentSlots.clear(); next.disabledEquipmentSlots.forEach((value) => disabledEquipmentSlots.add(value));
@@ -1288,7 +1380,7 @@ function renderOverview() {
   if (!board) return;
   const planner = currentPlanner();
   // Gear fills the column's height on the left; to its right Skills, Pact beside Follower, Talent beside Hero Trait (user revision 2026-10-30).
-  board.innerHTML = `${overviewBlock("Gear", "gear", "Gear", overviewGearMarkup(), "overview-gear-block")}<div class="overview-middle">${overviewBlock("Skills", "skills", "Skills", overviewSkillsMarkup(planner))}<div class="overview-pair">${overviewBlock("Pact", "pacts", "Pacts", overviewPactsMarkup())}${overviewBlock("Follower", "hero", "Hero / Follower", followerOverviewMarkup({ state: plannerState, artwork }))}</div><div class="overview-pair">${overviewBlock("Talent", "talents", "Talents / Slates", `<div class="overview-talent-layout">${overviewTalentsMarkup()}<div class="overview-slates" role="group" aria-label="${t("Divinity Slates")}"><div class="overview-slates-scale"></div></div></div>`)}${overviewBlock("Hero Trait", "hero", "Hero / Follower", overviewHeroMarkup(), "overview-hero-block")}</div></div>`;
+  liveView("#overview-board").html = `${overviewBlock("Gear", "gear", "Gear", overviewGearMarkup(), "overview-gear-block")}<div class="overview-middle">${overviewBlock("Skills", "skills", "Skills", overviewSkillsMarkup(planner))}<div class="overview-pair">${overviewBlock("Pact", "pacts", "Pacts", overviewPactsMarkup())}${overviewBlock("Follower", "hero", "Hero / Follower", followerOverviewMarkup({ state: plannerState, artwork }))}</div><div class="overview-pair">${overviewBlock("Talent", "talents", "Talents / Slates", `<div class="overview-talent-layout">${overviewTalentsMarkup()}<div class="overview-slates" role="group" aria-label="${t("Divinity Slates")}"><div class="overview-slates-scale"></div></div></div>`)}${overviewBlock("Hero Trait", "hero", "Hero / Follower", overviewHeroMarkup(), "overview-hero-block")}</div></div>`;
   overviewSlateBoard(board.querySelector(".overview-slates-scale"));
   fitOverviewSlates();
 }
@@ -1315,6 +1407,7 @@ let sidebarDamageView = null;
 // them (renderSkills). The sidebar renders first; a view rendered without it builds the same model once, never a calculation.
 const poolMaximaByPlanner = new WeakMap();
 function buildPoolMaxima(planner) {
+  if (planner.standIn) return buildPoolMaxima(shownPlanner);
   if (!poolMaximaByPlanner.has(planner)) poolMaximaByPlanner.set(planner, statsSidebarModel(planner, selectedStatSheetSkill, characterResources(planner), format).poolMaxima);
   return poolMaximaByPlanner.get(planner);
 }
@@ -1387,9 +1480,9 @@ function closeSidebarSkillList({ focus = true } = {}) {
 // Skill slot); the Active skills board is shown if the Auras board was (user request 2026-10-30). Enter / Space reach it as a click.
 function openSidebarMainSkillSelector() {
   if (activeSkillBoardTab !== "skills") { activeSkillBoardTab = "skills"; document.querySelectorAll("[data-skill-board-tab]").forEach((button) => button.classList.toggle("active", button.dataset.skillBoardTab === "skills")); renderSkills(); }
-  // Class c, as a board socket's picker (the click listener's data-open-catalog): it opens on the current board.
+  // As a board socket's picker (the click listener's data-open-catalog): it opens on the current board (deferBoardEdit).
   const open = () => openCatalogSelector("skill", 0, null);
-  deferWhileCalculating(open) || open();
+  deferBoardEdit(open) || open();
 }
 function pickSidebarSkill(value) {
   if (!value) return;
@@ -1500,9 +1593,9 @@ function renderCandidateViews() {
 }
 function renderCandidateViewsNow() {
   // A state with no kept result goes to the planner worker; its result renders the views (requestWorkerRender).
-  if (requestWorkerRender()) { pendingCandidateRender = true; return; }
+  if (requestWorkerRender()) { pendingCandidateRender = true; queueInstantViews(); return; }
   renderPassNames = new Set();
-  try { renderCandidateViewsOnce(); flushDeferredRenders(); }
+  try { renderCandidateViewsOnce(); flushDeferredRenders(); refreshOpenTooltip(); }
   finally { renderPassNames = null; }
 }
 function renderCandidateViewsOnce() {
@@ -2036,7 +2129,11 @@ function talentDisplayNodes(panel = currentTalentPanel()) {
 function renderTalents() {
   renderHeroTraitTree();
   renderHeroPanel();
-  const panels = allTalentPanelsSs13;
+  renderTalentAudit(renderTalentTree());
+}
+// The tree, its list, cores and point totals: from the state alone (talentDisplayNodes reads the shown planner's Prophecy of Revelation flag
+// for Thea), so it can render while the planner worker calculates. Returns what the audit below it reads.
+function renderTalentTree() {
   const panel = currentTalentPanel();
   const displayNodes = talentDisplayNodes(panel);
   const rankFor = (node) => talentRanks.get(`${panel.name}:${node.coordinate}`) || 0;
@@ -2063,22 +2160,23 @@ function renderTalents() {
   if(placingPrism)$("#prism-placement-name").textContent=prismDisplayName((plannerState.talents.prismInventory||[]).find((item)=>item.id===pendingPrismPlacement.id));
   $(".talent-board-heading").className=`talent-board-heading ${noTreeSelected ? "" : talentFamilyClass(panel.name)}`;
   const slateGridIcon = `<span class="talent-slate-emblem" aria-hidden="true"><svg viewBox="0 0 64 64"><g>${[[24,4],[34,4],[14,14],[24,14],[34,14],[44,14],[4,24],[14,24],[24,24],[34,24],[44,24],[54,24],[4,34],[14,34],[24,34],[34,34],[44,34],[54,34],[14,44],[24,44],[34,44],[44,44],[24,54],[34,54]].map(([x,y])=>`<rect x="${x}" y="${y}" width="8" height="8" rx="1"/>`).join("")}</g></svg></span>`;
-  $("#talent-board-tabs").innerHTML = `<p class="eyebrow"><span>${t("Talent trees")}</span></p>${[0,1,2,3].map((slot) => { const name=selectedTrees[slot]; const item=allProfessionTalentCatalogueSs13[name]; const disabled=slot>0 && !selectedTrees[slot-1]; return `<button type="button" class="talent-tree-slot ${talentFamilyClass(name)} ${!talentSlateMode&&name===panel.name ? "active" : ""} ${!name ? "empty" : ""}" data-talent-slot="${slot}" ${disabled ? "disabled" : ""}>${name ? artwork(tliArt.talentPanels[name] || item?.emblem,name,"talent-panel-art") : '<span class="empty-tree-art">+</span>'}<span><strong>${name ? gameName("talent",name) : t(disabled ? "Select previous" : "Click to select")}</strong>${name ? `<em>${t("{points} pts", { points: pointTotals.panels[name] })}</em>` : ""}</span></button>`; }).join("")}<button type="button" class="talent-divinity-link ${talentSlateMode ? "active" : ""}" data-talent-slates>${slateGridIcon}<strong>${t("Slates")}</strong></button><div class="talent-slot-total"><small>${t("Total points")}</small><strong>${totalPoints} / ${MAX_TALENT_POINTS}</strong></div>`;
+  renderKeyedChildren($("#talent-board-tabs"), [{ key:"title", html:`<p class="eyebrow"><span>${t("Talent trees")}</span></p>` }, ...[0,1,2,3].map((slot) => { const name=selectedTrees[slot]; const item=allProfessionTalentCatalogueSs13[name]; const disabled=slot>0 && !selectedTrees[slot-1]; return { key:`slot${slot}`, html:`<button type="button" class="talent-tree-slot ${talentFamilyClass(name)} ${!talentSlateMode&&name===panel.name ? "active" : ""} ${!name ? "empty" : ""}" data-talent-slot="${slot}" ${disabled ? "disabled" : ""}>${name ? artwork(tliArt.talentPanels[name] || item?.emblem,name,"talent-panel-art") : '<span class="empty-tree-art">+</span>'}<span><strong>${name ? gameName("talent",name) : t(disabled ? "Select previous" : "Click to select")}</strong>${name ? `<em>${t("{points} pts", { points: pointTotals.panels[name] })}</em>` : ""}</span></button>` }; }), { key:"slates", html:`<button type="button" class="talent-divinity-link ${talentSlateMode ? "active" : ""}" data-talent-slates>${slateGridIcon}<strong>${t("Slates")}</strong></button>` }, { key:"total", html:`<div class="talent-slot-total"><small>${t("Total points")}</small><strong>${totalPoints} / ${MAX_TALENT_POINTS}</strong></div>` }]);
   const picker = talentPickerGroups(activeTalentSlot,selectedTrees);
   $("#talent-picker-title").textContent = activeTalentSlot===0 ? "Select a God tree" : activeTalentSlot===1 ? `Select a ${selectedTrees[0] || "God"} class tree` : `Select talent tree ${activeTalentSlot+1}`;
   // Trees grouped by their god, in the hero selector's look (user request 2026-12-12); a tree another slot holds stays in place, disabled.
   const pickerTile = ({ name, takenSlot }) => { const selected=selectedTrees[activeTalentSlot]===name; const note=takenSlot ? t("Tree {slot}", { slot: takenSlot }) : ""; return `<button type="button" class="talent-tree-tile ${picker.mode==="gods" ? talentFamilyClass(name) : ""}${selected ? " selected" : ""}" data-select-panel="${escapeHtml(name)}" aria-pressed="${selected}" aria-label="${gameName("talent",name)}${note ? ` (${escapeHtml(note)})` : ""}" ${takenSlot ? "disabled" : ""}>${artwork(tliArt.talentPanels[name] || allProfessionTalentCatalogueSs13[name].emblem,name,"talent-picker-art")}<strong>${gameName("talent",name)}</strong>${picker.mode==="gods" ? "" : `<small>${escapeHtml(note)}</small>`}</button>`; };
   $("#talent-panel-picker").dataset.pickerMode = picker.mode;
-  $("#talent-panel-picker-grid").innerHTML = picker.groups.map((group) => { const tiles=group.trees.map(pickerTile).join(""); return group.name ? `<section class="talent-tree-group ${talentFamilyClass(group.name)}" role="group" aria-label="${gameName("talent",group.name)}"><h3>${gameName("talent",group.name)}</h3><div class="talent-tree-tiles">${tiles}</div></section>` : tiles; }).join("");
+  renderKeyedChildren($("#talent-panel-picker-grid"), picker.groups.flatMap((group) => { const tiles=group.trees.map(pickerTile); return group.name ? [{ key:`group:${group.name}`, html:`<section class="talent-tree-group ${talentFamilyClass(group.name)}" role="group" aria-label="${gameName("talent",group.name)}"><h3>${gameName("talent",group.name)}</h3><div class="talent-tree-tiles">${tiles.join("")}</div></section>` }] : group.trees.map(({ name }, index) => ({ key:`tree:${name}`, html:tiles[index] })); }));
 
   const coreEntries=prismReplacesCore(installedPrism)?[{name:installedPrism.base,effects:{"Base affix":prismBaseEffect(installedPrism.type,installedPrism.base,installedPrism.legendaryAffix,installedPrism.baseAffix)},prism:true}]:panel.coreTalents;
   if (prismReplacesCore(installedPrism)) {
     const core=coreEntries[0]; const details=Object.values(core.effects || {}).join(" · ");
-    $("#core-talents").innerHTML=`<article class="core-talent prism">${artwork(prismIcon(installedPrism),core.name,"core-art")}<div><span>${t("Prism override")}</span><strong>${gameName("core",core.name)}</strong><small>${modifierTextMarkup(details)}</small></div></article>`;
+    renderKeyedChildren($("#core-talents"),[{key:"override",html:`<article class="core-talent prism">${artwork(prismIcon(installedPrism),core.name,"core-art")}<div><span>${t("Prism override")}</span><strong>${gameName("core",core.name)}</strong><small>${modifierTextMarkup(details)}</small></div></article>`}]);
   } else {
     const thresholds=[...new Set(coreEntries.map((core)=>core.unlockPoints))].sort((a,b)=>a-b);
-    $("#core-talents").innerHTML=thresholds.map((threshold)=>{ const selectedName=plannerState.talents.coreSelections[`${panel.name}:${threshold}`]; const core=coreEntries.find((item)=>item.name===selectedName); const locked=panelPoints<threshold; return `<button type="button" class="core-talent core-selector ${core ? "selected" : ""} ${locked ? "locked" : ""}" data-core-slot="${threshold}">${core ? artwork(tliArt.coreTalents[core.name] || core.icon,core.name,"core-art") : '<span class="empty-core-art">+</span>'}<div><span>${t("{threshold} point core", { threshold })}${locked ? ` · ${t("locked")}` : ""}</span><strong>${core?gameName("core",core.name):t("Select core talent")}</strong><small>${core?gameLineHtml("core",core.description):t("Choose one available core talent")}</small></div></button>`; }).join("");
-    if (installedPrism?.type === "ethereal") $("#core-talents").insertAdjacentHTML("beforeend",`<article class="core-talent prism">${artwork(prismIcon(installedPrism),installedPrism.base,"core-art")}<div><span>${t("Separate prism effect")}</span><strong>${gameName("core",installedPrism.base)}</strong><small>${modifierTextMarkup(prismBaseEffect(installedPrism.type,installedPrism.base,installedPrism.legendaryAffix,installedPrism.baseAffix))}</small></div></article>`);
+    const coreParts=thresholds.map((threshold)=>{ const selectedName=plannerState.talents.coreSelections[`${panel.name}:${threshold}`]; const core=coreEntries.find((item)=>item.name===selectedName); const locked=panelPoints<threshold; return {key:`core${threshold}`,html:`<button type="button" class="core-talent core-selector ${core ? "selected" : ""} ${locked ? "locked" : ""}" data-core-slot="${threshold}">${core ? artwork(tliArt.coreTalents[core.name] || core.icon,core.name,"core-art") : '<span class="empty-core-art">+</span>'}<div><span>${t("{threshold} point core", { threshold })}${locked ? ` · ${t("locked")}` : ""}</span><strong>${core?gameName("core",core.name):t("Select core talent")}</strong><small>${core?gameLineHtml("core",core.description):t("Choose one available core talent")}</small></div></button>`}; });
+    if (installedPrism?.type === "ethereal") coreParts.push({key:"prism",html:`<article class="core-talent prism">${artwork(prismIcon(installedPrism),installedPrism.base,"core-art")}<div><span>${t("Separate prism effect")}</span><strong>${gameName("core",installedPrism.base)}</strong><small>${modifierTextMarkup(prismBaseEffect(installedPrism.type,installedPrism.base,installedPrism.legendaryAffix,installedPrism.baseAffix))}</small></div></article>`});
+    renderKeyedChildren($("#core-talents"),coreParts);
   }
 
   const graph = layouts[panel.name];
@@ -2091,8 +2189,12 @@ function renderTalents() {
   const connections = '<svg class="talent-connections" viewBox="0 0 7 5" preserveAspectRatio="none" aria-hidden="true">' + graph.edges.filter(([x1,y1,x2,y2])=>!prerequisiteFreeCoordinates.has(`${x1},${y1}`)&&!prerequisiteFreeCoordinates.has(`${x2},${y2}`)).map((edge) => { const [x1,y1,x2,y2]=edge, trimmed=trimConnection(edge); const left = x1 <= x2 ? [x1,y1] : [x2,y2]; const right = x1 <= x2 ? [x2,y2] : [x1,y1]; const leftRank = (talentRanks.get(`${panel.name}:${left}`) || 0) || (hasInstalledPrism&&left.join(",")===installedPrismCoordinate); const rightRank = (talentRanks.get(`${panel.name}:${right}`) || 0) || (hasInstalledPrism&&right.join(",")===installedPrismCoordinate); const state = leftRank && rightRank ? "active" : leftRank ? "reachable" : "locked"; return '<line class="' + state + '" x1="' + trimmed.x1 + '" y1="' + trimmed.y1 + '" x2="' + trimmed.x2 + '" y2="' + trimmed.y2 + '"></line>'; }).join("") + "</svg>";
   const prismBounds=installedPrism&&installedPrismCoordinate?prismAreaBounds(installedPrism,installedPrismCoordinate):null;
   const reflectedBounds=inverseImageReflectedBounds(installedPrism,installedPrismCoordinate);
-  const prismAreaBox=prismBounds?`<div class="prism-area-box" style="grid-column:${prismBounds.left+1}/span ${prismBounds.width};grid-row:${prismBounds.top+1}/span ${prismBounds.height}" aria-hidden="true"></div>${reflectedBounds?`<div class="prism-area-box inverse-reflected-area" style="grid-column:${reflectedBounds.left+1}/span ${reflectedBounds.width};grid-row:${reflectedBounds.top+1}/span ${reflectedBounds.height}" aria-hidden="true"></div>`:""}`:"";
-  $("#talent-stage").innerHTML = connections + prismAreaBox + displayNodes.map((node) => {
+  const areaBox=(key,classes,bounds)=>({key,html:`<div class="${classes}" style="grid-column:${bounds.left+1}/span ${bounds.width};grid-row:${bounds.top+1}/span ${bounds.height}" aria-hidden="true"></div>`});
+  const prismAreaBoxes=prismBounds?[areaBox("area","prism-area-box",prismBounds),...(reflectedBounds?[areaBox("reflected-area","prism-area-box inverse-reflected-area",reflectedBounds)]:[])]:[];
+  // A faint vertical line right of the last column the tree's points open (user request 2026-12-21); none once every column is open.
+  const openColumns = openTalentColumns(panelPoints);
+  const openLine = openColumns < TALENT_THRESHOLDS.length ? [{ key:"open-line", html:`<div class="talent-open-line" style="grid-column:${openColumns}" aria-hidden="true"></div>` }] : [];
+  const stageParts = () => [{ key:"connections", html:connections }, ...openLine, ...prismAreaBoxes, ...displayNodes.flatMap((node) => {
     const rank = rankFor(node); const max = node.maxRank || (node.effectsPerRank ? 3 : 1); const coordinate = node.coordinate.join(",");
     const symbol = node.placeholder ? (node.type === "legendary" ? "✧" : node.type === "medium" ? "◇" : "·") : nodeIcon(node);
     const isPrismNode=hasInstalledPrism&&coordinate===installedPrismCoordinate;
@@ -2103,9 +2205,19 @@ function renderTalents() {
     const label = (node.placeholder ? "Unallocated " + node.type + " talent" : nodeTitle(node)) + (node.prophecyOfRevelation ? ": " + gameLineHtml("talent",node.description || "") + " (replaced by Prophecy of Revelation)" : "");
     const nodeStyle='--column:' + (node.coordinate[0] + 1) + ';--row:' + (node.coordinate[1] + 1);
     const talentButton='<button type="button" role="gridcell" class="talent-node ' + (rank ? "allocated " : "") + (node.placeholder && !rank ? "available " : "") + (!rank && !availability.allowed ? "locked " : "") + (node.type === "legendary" ? "legendary-node " : "") + (isAffected ? "prism-affected-node " : "") + (prismGlow ? "prism-affected " : "") + (node.reflectedFrom ? "inverse-reflected-node " : "") + (placingPrism&&nativeTalentCoordinates.has(coordinate) ? "prism-placement-target " : "") + (isPrismNode ? "prism-covered-node " : "") + '" style="' + nodeStyle + '" data-coordinate="' + coordinate + '" data-node-type="' + (node.type || "captured") + '" aria-label="' + label + ", rank " + rank + " of " + max + (availability.allowed ? '' : ', ' + availability.reason) + (isAffected?", within Inverse Image reflected area":"") + '">' + (icon ? '<img class="talent-node-art" src="' + icon + '" alt="">' : '<span class="node-symbol">' + symbol + '</span>') + '<span class="node-rank">' + rank + "/" + max + "</span></button>";
-    if(!isPrismNode)return talentButton;
-    return talentButton+'<button type="button" class="talent-node prism-node installed-prism-node" style="' + nodeStyle + '" data-coordinate="' + coordinate + '" data-node-type="' + (node.type || "captured") + '" aria-label="' + escapeHtml(prismDisplayName(installedPrism)) + ' installed here">' + (prismIcon(installedPrism) ? '<img class="talent-node-art" src="' + prismIcon(installedPrism) + '" alt="">' : '<span class="node-symbol">✦</span>') + '</button>';
-  }).join("");
+    if(!isPrismNode)return [{key:coordinate,html:talentButton}];
+    return [{key:coordinate,html:talentButton},{key:`prism:${coordinate}`,html:'<button type="button" class="talent-node prism-node installed-prism-node" style="' + nodeStyle + '" data-coordinate="' + coordinate + '" data-node-type="' + (node.type || "captured") + '" aria-label="' + escapeHtml(prismDisplayName(installedPrism)) + ' installed here">' + (prismIcon(installedPrism) ? '<img class="talent-node-art" src="' + prismIcon(installedPrism) + '" alt="">' : '<span class="node-symbol">✦</span>') + '</button>'}];
+  })];
+  // No tree in slot 1 yet: the panel is blank, no nodes, links or column numbers, only a prompt that opens the tree picker
+  // (user request 2026-12-16). activeTalentPanel's default is a UI fallback, not a selection, so its nodes are not drawn.
+  const noFirstTree=!selectedTrees[0];
+  $("#talents-view .talent-stage-wrap")?.classList.toggle("no-tree-selected",noFirstTree);
+  renderKeyedChildren($("#talent-stage"),noFirstTree?[{key:"empty",html:`<button type="button" class="talent-empty-state" data-talent-first-pick><span class="talent-empty-plus" aria-hidden="true">+</span><strong>${t("Select your first talent tree")}</strong><small>${t("Its talents appear here.")}</small></button>`}]:stageParts());
+  setTalentSlateMode(talentSlateMode);
+  return {displayNodes,rankFor,installedPrism,installedPrismCoordinate,prismBounds};
+}
+// Below the tree: the talents' and slates' summed effects, from the planner's result.
+function renderTalentAudit({displayNodes,rankFor,installedPrism,installedPrismCoordinate,prismBounds}) {
   const blockRatio=Number(installedPrism?.rareAffix?.match(/^All Legendary Medium Talent within the area also gain: \+(\d+)% Block Ratio$/)?.[1]||0);
   const activeLegendaryCount=prismBounds?displayNodes.filter((node)=>node.type==="legendary"&&node.coordinate.join(",")!==installedPrismCoordinate&&node.coordinate[0]>=prismBounds.left&&node.coordinate[0]<prismBounds.left+prismBounds.width&&node.coordinate[1]>=prismBounds.top&&node.coordinate[1]<prismBounds.top+prismBounds.height&&rankFor(node)>0).length:0;
   const prismAudit = blockRatio ? `<div class="audit-row prism-audit"><span><strong>${escapeHtml(prismDisplayName(installedPrism))} area bonus</strong><small>${prismArea(installedPrism)} area · ${activeLegendaryCount} allocated Legendary Medium Talents</small></span><span>+${blockRatio}% × ${activeLegendaryCount} = <strong>+${blockRatio*activeLegendaryCount}% Block Ratio</strong></span></div>` : "";
@@ -2113,14 +2225,6 @@ function renderTalents() {
   const changedTalentEffects = Object.entries(impact.talentDelta).filter(([,value]) => value !== 0);
   const candidateSummary = `<div class="candidate-effect-summary"><article><span>${t("Talent/slate damage multiplier")}</span><strong>×${impact.factors.damageMultiplier}</strong></article><article><span>${t("Sealed Mana Compensation")}</span><strong>+${impact.sealedManaCompensationPercent}%</strong></article><article><span>${t("Disintegrate additional stacks")}</span><strong>${impact.disintegrate.candidateAdditionalStacks}</strong></article></div>${changedTalentEffects.length ? `<div class="candidate-delta-list">${changedTalentEffects.map(([key,value]) => `<span>${effectLabel(key)} <strong>${formatEffect(key,value)}</strong></span>`).join("")}</div>` : `<p class="muted">${t("Talent ranks match the captured baseline.")}</p>`}`;
   $("#talent-audit").innerHTML = `${candidateSummary}<div class="audit-grid">${prismAudit}${displayNodes.filter((node) => rankFor(node) > 0 && node.coordinate.join(",")!==installedPrismCoordinate).map((node) => `<div class="audit-row"><span><strong>${nodeTitle(node)}</strong><small>Coordinate ${node.coordinate.join(" · ")} · Rank ${rankFor(node)}${node.reflectedFrom?` · Reflected from ${node.reflectedFrom}`:""}</small></span><span>${effectSummary(node, rankFor(node),node.reflectedFrom?inverseImageEffectMultiplier(installedPrism,node.type):1)}</span></div>`).join("")}</div>`;
-  // No tree in slot 1 yet: the panel is blank, no nodes, links or column numbers, only a prompt that opens the tree picker
-  // (user request 2026-12-16). activeTalentPanel's default is a UI fallback, not a selection, so its nodes are not drawn.
-  const noFirstTree=!selectedTrees[0];
-  $("#talents-view .talent-stage-wrap")?.classList.toggle("no-tree-selected",noFirstTree);
-  if(noFirstTree){
-    $("#talent-stage").innerHTML=`<button type="button" class="talent-empty-state" data-talent-first-pick><span class="talent-empty-plus" aria-hidden="true">+</span><strong>${t("Select your first talent tree")}</strong><small>${t("Its talents appear here.")}</small></button>`;
-  }
-  setTalentSlateMode(talentSlateMode);
 }
 
 function openTalentTreePicker(slot){
@@ -2341,7 +2445,7 @@ function placeCraftedPrism(coordinate){
   talentRanks.set(`${panel}:${coordinate}`,0);
   if(previous?.type==="inverse"||item.type==="inverse")reconcileTalentRanksAfterPrismChange(panel);
   pendingPrismPlacement=null;
-  persistPlannerState();renderCandidateViews();showToast(`${prismName(item)} installed on node ${coordinate}`);
+  persistPlannerState();refreshTalentTreeNow();renderCandidateViews();showToast(`${prismName(item)} installed on node ${coordinate}`);
 }
 
 document.addEventListener("change",(event)=>{
@@ -2390,7 +2494,7 @@ function renderSageScentBottle(){
   return `<button type="button" class="sage-ingredient-slot ${extra} ${value?"filled":""}" data-open-sage-scent="${kind}" ${ingredient?`data-sage-scent-tooltip="${kind}"`:`aria-label="Add ${label}"`}><span>${label}</span><b${ingredient?"":" aria-hidden=\"true\""}>${ingredient?`<img src="${ingredient.icon}" alt="">`:""}</b>${ingredient?`<small>${gameName("ingredient",ingredient.name)}</small>`:""}</button>`; };
   const specialElixir=special?sageSpecialElixir():null;
   const specialBlock=special?`<button type="button" class="sage-basic-scent sage-special ${specialElixir?"filled":""}" data-open-sage-scent="specialElixir" ${specialElixir?'data-sage-scent-tooltip="specialElixir"':'aria-label="Add Special Scent Bottle Elixir"'}>${specialElixir?`<img src="${specialElixir.icon}" alt=""><strong>${gameName("skill",specialElixir.name)}</strong><small>${specialElixir.tags.map(escapeHtml).join(" · ")}</small>`:'<b>+</b>'}</button><div class="sage-scent-divider sage-special">${t("Special Scent")}</div>${slot("special","Special Ingredient","sage-special")}${slot("specialFunctional","Functional Ingredient","sage-special sage-special-functional")}`:"";
-  $("#hero-trait-tree").innerHTML=`<section class="sage-scent-panel ${special?"has-special":""}"><button type="button" class="sage-basic-scent ${elixir?"filled":""}" data-open-sage-scent="elixir" ${elixir?'data-sage-scent-tooltip="elixir"':""}>${elixir?`<img src="${elixir.icon}" alt=""><strong>${gameName("skill",elixir.name)}</strong><small>${elixir.tags.map(escapeHtml).join(" · ")}</small>`:'<b>+</b>'}</button><div class="sage-scent-divider">${t("Basic Scent")}</div>${slot("damage","Damage Ingredient")}${slot("defense","Defense Ingredient")}${slot("functional","Functional Ingredient")}${specialBlock}</section>`;
+  liveView("#hero-trait-tree").html=`<section class="sage-scent-panel ${special?"has-special":""}"><button type="button" class="sage-basic-scent ${elixir?"filled":""}" data-open-sage-scent="elixir" ${elixir?'data-sage-scent-tooltip="elixir"':""}>${elixir?`<img src="${elixir.icon}" alt=""><strong>${gameName("skill",elixir.name)}</strong><small>${elixir.tags.map(escapeHtml).join(" · ")}</small>`:'<b>+</b>'}</button><div class="sage-scent-divider">${t("Basic Scent")}</div>${slot("damage","Damage Ingredient")}${slot("defense","Defense Ingredient")}${slot("functional","Functional Ingredient")}${specialBlock}</section>`;
 }
 
 function renderSageScentSelector(){
@@ -2411,7 +2515,7 @@ function renderCarinoAmmoSelector(){
   if(activeHeroTraitSupportId){ renderHeroTraitSupportSelector(); return; }
   const installed=plannerState.hero.carinoSpecialAmmoSupports||[];
   const query=carinoAmmoQuery.toLowerCase();
-  const options=carinoProjectileSupportOptions().filter((entry)=>!query||`${gameSearchText("support",entry.name)} ${entry.exclusiveFor} ${entry.category}`.toLowerCase().includes(query));
+  const options=carinoProjectileSupportOptions().filter((entry)=>!query||`${gameSearchText("support",entry.name)} ${entry.exclusiveFor} ${entry.category} ${supportSpecialEffectSearch(entry.name)}`.toLowerCase().includes(query));
   $("#carino-ammo-title").textContent=t("Select Special Ammo Support · Slot {slot}", { slot: activeCarinoAmmoSlot+1 });
   $("#carino-ammo-selector .carino-ammo-help").textContent=plannerState.hero.selectedTraits["carino-ranger-of-glory:level75"]==="Well Prepared"?"Choose a compatible Projectile support that is not installed on the skill panel.":"Choose a compatible regular Projectile support. Well Prepared unlocks Magnificent and Noble supports.";
   $("#carino-ammo-options").innerHTML=options.map((entry)=>`<button type="button" class="sage-scent-option carino-ammo-option ${installed.includes(entry.name)?"installed":""}" data-select-carino-ammo="${escapeHtml(entry.name)}" ${installed.includes(entry.name)?"disabled":""}>${artwork(entry.icon,entry.name,"support-art")}<span><strong>${currentLanguage()==="en"?escapeHtml(entry.name.replace(/ \((Magnificent|Noble)\)$/,"")):gameName("support",entry.name)}</strong><small><i>${escapeHtml(t(titleCase(entry.category)))}</i><i>${entry.exclusiveFor?gameName("skill",entry.exclusiveFor):escapeHtml(t("Projectile compatible"))}</i></small><small>${(entry.effects||[]).map((effect)=>gameLineHtml("support",effect)).join(" ")}</small></span></button>`).join("")||'<p class="hero-selector-empty">No matching Projectile supports.</p>';
@@ -2428,7 +2532,7 @@ function renderHeroTraitSupportSelector(){
   const config=heroTraitSupportConfig[activeHeroTraitSupportId];
   const selected=plannerState.hero.heroTraitSupports?.[activeHeroTraitSupportId]||"";
   const query=carinoAmmoQuery.toLowerCase();
-  const options=heroTraitSupportOptions().filter((entry)=>!query||`${gameSearchText("support",entry.name)} ${entry.exclusiveFor||""} ${entry.category}`.toLowerCase().includes(query));
+  const options=heroTraitSupportOptions().filter((entry)=>!query||`${gameSearchText("support",entry.name)} ${entry.exclusiveFor||""} ${entry.category} ${supportSpecialEffectSearch(entry.name)}`.toLowerCase().includes(query));
   document.querySelector("#carino-ammo-selector .eyebrow").textContent=config.hero;
   $("#carino-ammo-title").textContent=`Select ${config.skill} Support`;
   $("#carino-ammo-search").placeholder=t("Search supports...");
@@ -2483,7 +2587,7 @@ function renderSelenaDanceTree(traits){
     const trait=traitByName.get(node.name), parentReady=node.base||node.parent===tree.base||selectedSet.has(node.parent), chosen=node.base||selectedSet.has(node.name), locked=!node.base&&!chosen&&(!parentReady||atLimit);
     return `<button type="button" class="selena-dance-node ${node.base?"base":""} ${chosen?"selected":""} ${locked?"locked":""}" style="--node-x:${node.x/4}%;--node-y:${node.y}px" ${locked?"disabled":""} data-selena-dance-node="${escapeHtml(node.name)}" data-hero-trait-tooltip="${escapeHtml(node.name)}" data-hero-trait-level-key="${node.base?"base":selected.includes(node.name)?treeRowLevelKey(heroId,selected.indexOf(node.name)):`${heroId}:tree`}" aria-pressed="${chosen}">${artwork(trait?.icon,node.name,"selena-dance-node-art")}<span>${node.base?"Base":trait?.level?`Lv.${trait.level}`:""}</span></button>`;
   }).join("");
-  $("#hero-trait-tree").innerHTML=`<section class="selena-dance-tree"><header><span>${t("Hero trait path")}</span><strong>${picked.length}/${rules.capacity} selected</strong></header><div class="selena-dance-tree-board"><svg viewBox="0 0 400 275" preserveAspectRatio="none" aria-hidden="true">${lines}</svg>${nodes}</div></section>`;
+  liveView("#hero-trait-tree").html=`<section class="selena-dance-tree"><header><span>${t("Hero trait path")}</span><strong>${picked.length}/${rules.capacity} selected</strong></header><div class="selena-dance-tree-board"><svg viewBox="0 0 400 275" preserveAspectRatio="none" aria-hidden="true">${lines}</svg>${nodes}</div></section>`;
   positionTraitTreeBoard();
 }
 
@@ -2533,16 +2637,16 @@ function renderHeroTraitTree() {
   if(!selectedHero){
     $("#selected-hero-name").textContent=t("No hero selected");
     $("#selected-hero-trait").textContent=t("Choose a hero trait");
-    $("#selected-hero-portrait").innerHTML='<span class="hero-avatar-fallback" aria-hidden="true">+</span>';
+    liveView("#selected-hero-portrait").html='<span class="hero-avatar-fallback" aria-hidden="true">+</span>';
     $("#hero-detail-tabs").hidden=true;
     $("#hero-trait-tree").classList.remove("hero-trait-columns");
     $("#hero-trait-tree").setAttribute("aria-label",t("No hero selected"));
-    $("#hero-trait-tree").innerHTML='<div class="hero-traits-pending"><strong>Select a hero</strong><span>Choose a hero to configure its base trait, memories, and special trait options.</span><button type="button" class="button" data-change-hero>Choose Hero</button></div>';
+    liveView("#hero-trait-tree").html='<div class="hero-traits-pending"><strong>Select a hero</strong><span>Choose a hero to configure its base trait, memories, and special trait options.</span><button type="button" class="button" data-change-hero>Choose Hero</button></div>';
     return;
   }
   $("#selected-hero-name").textContent=displayGameText("hero",selectedHero.name);
   $("#selected-hero-trait").textContent=displayGameText("trait",selectedHero.trait);
-  $("#selected-hero-portrait").innerHTML=selectedHero.image ? `<img src="${selectedHero.image}" alt="${gameName("hero",selectedHero.name)}">` : `<span class="hero-avatar-fallback" aria-hidden="true">${escapeHtml(selectedHero.name.slice(0,2).toUpperCase())}</span>`;
+  liveView("#selected-hero-portrait").html=selectedHero.image ? `<img src="${selectedHero.image}" alt="${gameName("hero",selectedHero.name)}">` : `<span class="hero-avatar-fallback" aria-hidden="true">${escapeHtml(selectedHero.name.slice(0,2).toUpperCase())}</span>`;
   const sage=selectedHero.id==="sage-licorice-note";
   const treeHero=Boolean(heroTraitTree(selectedHero.id));
   const detailTabs=$("#hero-detail-tabs"), secondaryTab=detailTabs.querySelector("button:last-child");
@@ -2587,7 +2691,7 @@ function renderHeroTraitTree() {
   const baseColumn=column("Base",`${traitButton(baseTrait,baseName,{selected:true,levelKey:"base"})}${baseSupports}`,baseFoot,{className:`hero-col-base${baseSupports?" hero-col-supports":""}`});
   const tree=$("#hero-trait-tree");
   tree.classList.add("hero-trait-columns");
-  tree.innerHTML = `${baseColumn}${tierRows.map(([key,level,choices]) => {
+  liveView("#hero-trait-tree").html = `${baseColumn}${tierRows.map(([key,level,choices]) => {
     const memory = plannerState.hero.memories[key] || "";
     const craftedMemory=(plannerState.hero.memoryInventory||[]).find((item)=>item.id===plannerState.hero.equippedMemoryIds?.[key]);
     const memoryButton=`<button type="button" class="hero-memory-socket ${memory ? "filled" : ""} ${craftedMemory?`memory-rarity-${escapeHtml(craftedMemory.rarity)}`:""}" data-memory-tier="${key}" aria-label="${memory ? `Manage ${escapeHtml(memory)}${heroMemoryIsRevived(craftedMemory)?", revived":""}` : `Add level ${level} hero memory`}">${memory ? artwork(craftedMemory?heroMemoryIcon(craftedMemory.type):memoryIcon(memory),memory,"hero-memory-art")+memorySocketRevivalBadge(craftedMemory)+enhancementBadge(craftedMemory) : '<b>+</b>'}</button>`;
@@ -2618,7 +2722,7 @@ function renderHeroTraitTree() {
 function activeBuildViewId(){ try{ return loadBuildLibrary().activeBuildId||""; }catch{ return ""; } }
 function renderHeroPanel(){
   $("#hero-panel-hero").hidden=false; $("#follower-panel").hidden=false;
-  $("#follower-panel").innerHTML=followerPanelMarkup({state:plannerState,planner:currentPlanner(),artwork});
+  liveView("#follower-panel").html=followerPanelMarkup({state:plannerState,planner:currentPlanner(),artwork});
 }
 function renderFollowerSelector(){ $("#follower-selector-grid").innerHTML=followerPickerMarkup(followerSelectorQuery,plannerState); }
 // A follower skill slot opens the skill board's picker (#skill-selector) as selectorKind "follower-skill" (src/follower-panel.js followerSkillSelectorView; 2026-10-15 user request).
@@ -2771,7 +2875,7 @@ function renderHeroMemoryInventory(){
   const equipped=plannerState.hero.equippedMemoryIds||{};
   const baseMode=activeHeroMemoryTier==="base",requiredType=equippedBaseTraitSlot(plannerState.hero)?.memoryType?.replace(/^Memory of /,"")||"";
   $("#hero-memory-title").textContent=baseMode?t("Hero Memories · Base Trait Slot"):t("Hero Memories"); $("#hero-memory-selector")?.classList.remove("memory-crafting"); setDialogHelp("#hero-memory-selector",null);
-  $("#hero-memory-content").innerHTML=`<div class="hero-memory-inventory"><div class="hero-memory-list">${baseMode?`<p class="hero-memory-slot-hint">${escapeHtml(t(touchDevice()?"This slot accepts {type}. Press and hold any memory to equip it in an open compatible slot.":"This slot accepts {type}. Right-click any memory to equip it in an open compatible slot.",{type:displayGameText("memory",`Memory of ${requiredType}`)}))}</p>`:""}${inventory.length?inventory.map((memory)=>{const tier=Object.keys(equipped).find((key)=>equipped[key]===memory.id),baseEquipped=plannerState.hero.baseTraitMemoryId===memory.id,compatible=canEquipBaseTraitMemory(memory),disabled=baseMode?!compatible&&!baseEquipped:!tier&&!baseEquipped&&otherEquippedRevivedMemory(memory),available=tier||baseEquipped||openHeroMemorySlot(memory,baseMode),lunar=!tier&&!baseMode&&!baseEquipped&&lunarPhaseMismatch(memory),kept=baseEquipped?baseTraitKeptFlag():"";return `<article class="hero-memory-item memory-rarity-${escapeHtml(memory.rarity)} ${available&&!lunar?"":"incompatible"}${tier||baseEquipped?" is-equipped":""}" data-memory-inventory-id="${escapeHtml(memory.id)}" draggable="${touchDevice()?"false":"true"}"><img src="${heroMemoryIcon(memory.type)}" alt="" draggable="false"><div><strong>${gameName("memory",memory.name)}</strong><small>${gameName("memory",memory.type)} · ${escapeHtml(memoryRarityLabel(memory.rarity))}${tier?` · ${t("Equipped at Lv.{level}",{level:tier.match(/level(\d+)$/)?.[1]})}`:""}${baseEquipped?` · ${t("Equipped in base trait slot")}`:""}${kept?` · <span class="affix-level-warning" data-base-trait-kept>${escapeHtml(kept)}</span>`:""}</small></div><button type="button" ${baseMode?`data-equip-base-memory="${escapeHtml(memory.id)}" ${disabled?`disabled title="${escapeHtml(baseTraitRefusal(memory))}"`:""}`:`data-equip-crafted-memory="${escapeHtml(memory.id)}" ${lunar?`title="${escapeHtml(lunarPhaseRefusal(lunar))}" `:""}${disabled?`disabled title="${escapeHtml(t("Only one revived memory can be equipped"))}"`:""}`}>${t(baseMode?baseEquipped?"Unequip":compatible?"Equip":"Unavailable":tier||baseEquipped?"Unequip":"Equip")}</button><button type="button" data-copy-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Copy"))} ${gameName("memory",memory.name)}">${t("Copy")}</button><button type="button" data-edit-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Edit"))} ${gameName("memory",memory.name)}">✎</button><button type="button" data-delete-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Delete"))} ${gameName("memory",memory.name)}">×</button></article>`;}).join(""):`<div class="hero-memory-empty">${t("No memories crafted yet")}<br><button type="button" class="button" data-craft-hero-memory>${t("Craft your first Memory")}</button></div>`}</div>${heroMemoryBaseBar()}<div class="hero-memory-inventory-footer">${baseMode?plannerState.hero.baseTraitMemoryId?`<button type="button" class="button button-secondary" data-clear-base-memory>${t("Unequip slot")}</button>`:"":plannerState.hero.memories?.[activeHeroMemoryTier]?`<button type="button" class="button button-secondary" data-clear-hero-memory>${t("Unequip slot")}</button>`:""}<button type="button" class="button" data-craft-hero-memory>${t("Craft Memory")}</button></div></div>`;
+  liveView("#hero-memory-content").html=`<div class="hero-memory-inventory"><div class="hero-memory-list">${baseMode?`<p class="hero-memory-slot-hint">${escapeHtml(t(touchDevice()?"This slot accepts {type}. Press and hold any memory to equip it in an open compatible slot.":"This slot accepts {type}. Right-click any memory to equip it in an open compatible slot.",{type:displayGameText("memory",`Memory of ${requiredType}`)}))}</p>`:""}${inventory.length?inventory.map((memory)=>{const tier=Object.keys(equipped).find((key)=>equipped[key]===memory.id),baseEquipped=plannerState.hero.baseTraitMemoryId===memory.id,compatible=canEquipBaseTraitMemory(memory),disabled=baseMode?!compatible&&!baseEquipped:!tier&&!baseEquipped&&otherEquippedRevivedMemory(memory),available=tier||baseEquipped||openHeroMemorySlot(memory,baseMode),lunar=!tier&&!baseMode&&!baseEquipped&&lunarPhaseMismatch(memory),kept=baseEquipped?baseTraitKeptFlag():"";return `<article class="hero-memory-item memory-rarity-${escapeHtml(memory.rarity)} ${available&&!lunar?"":"incompatible"}${tier||baseEquipped?" is-equipped":""}" data-memory-inventory-id="${escapeHtml(memory.id)}" draggable="${touchDevice()?"false":"true"}"><img src="${heroMemoryIcon(memory.type)}" alt="" draggable="false"><div><strong>${gameName("memory",memory.name)}</strong><small>${gameName("memory",memory.type)} · ${escapeHtml(memoryRarityLabel(memory.rarity))}${tier?` · ${t("Equipped at Lv.{level}",{level:tier.match(/level(\d+)$/)?.[1]})}`:""}${baseEquipped?` · ${t("Equipped in base trait slot")}`:""}${kept?` · <span class="affix-level-warning" data-base-trait-kept>${escapeHtml(kept)}</span>`:""}</small></div><button type="button" ${baseMode?`data-equip-base-memory="${escapeHtml(memory.id)}" ${disabled?`disabled title="${escapeHtml(baseTraitRefusal(memory))}"`:""}`:`data-equip-crafted-memory="${escapeHtml(memory.id)}" ${lunar?`title="${escapeHtml(lunarPhaseRefusal(lunar))}" `:""}${disabled?`disabled title="${escapeHtml(t("Only one revived memory can be equipped"))}"`:""}`}>${t(baseMode?baseEquipped?"Unequip":compatible?"Equip":"Unavailable":tier||baseEquipped?"Unequip":"Equip")}</button><button type="button" data-copy-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Copy"))} ${gameName("memory",memory.name)}">${t("Copy")}</button><button type="button" data-edit-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Edit"))} ${gameName("memory",memory.name)}">✎</button><button type="button" data-delete-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Delete"))} ${gameName("memory",memory.name)}">×</button></article>`;}).join(""):`<div class="hero-memory-empty">${t("No memories crafted yet")}<br><button type="button" class="button" data-craft-hero-memory>${t("Craft your first Memory")}</button></div>`}</div>${heroMemoryBaseBar()}<div class="hero-memory-inventory-footer">${baseMode?plannerState.hero.baseTraitMemoryId?`<button type="button" class="button button-secondary" data-clear-base-memory>${t("Unequip slot")}</button>`:"":plannerState.hero.memories?.[activeHeroMemoryTier]?`<button type="button" class="button button-secondary" data-clear-hero-memory>${t("Unequip slot")}</button>`:""}<button type="button" class="button" data-craft-hero-memory>${t("Craft Memory")}</button></div></div>`;
 }
 function startHeroMemoryCraft(memory=null){
   editingMemoryId=memory?.id||null; memoryCraftRow=null; memoryPanelQuery="";
@@ -3194,10 +3298,11 @@ function renderEquipment() {
   if(blocked&&selectedEquipmentSlot==="secondaryHand")selectedEquipmentSlot="mainHand";
   const activeItems = items.filter((item) => !disabledEquipmentSlots.has(item.slot));
   const equipmentCount = document.querySelector("#equipment-count"); if (equipmentCount) equipmentCount.textContent = `${activeItems.length}/10`; /* not shown since 2026-10-29 */
-  $("#equipment-grid").innerHTML = equipmentSlots.map(([slot,label]) => { if(slot==="secondaryHand"&&blocked)return blockedOffHandTile(label,blocked); const item=items.find((entry)=>entry.slot===slot); const empty=!item||disabledEquipmentSlots.has(slot); return `<button type="button" class="equipment-item ${slot===selectedEquipmentSlot?"selected":""}${!empty&&curseItemOffReason(item)?" curse-limit-item":""} ${empty?"disabled":`rarity-${itemCardRarity(itemDisplayRarity(item),item)}${sixAffixClass(item)}${pricelessClass(item)}${itemLevel100Class(item)}${/scepter/i.test(item.base||"")?" scepter-icon":""}${/\bwand\b/i.test(item.base||"")?" wand-icon":""}`}" data-equipment-slot="${slot}" title="${t(empty?"Select this slot, then choose an Inventory item":"Right-click to unequip")}">${!empty&&curseItemOffReason(item)?curseOffBadge(curseItemOffReason(item)):""}<span>${t(label)}</span><b>${empty?"+":`<img src="${gearIcon(item)}" alt="">`}</b><strong>${empty?t("Empty"):gameName("item",item.name)}</strong><small>${empty?t("Select slot"):`Lv.${item.level||100}`}</small></button>`; }).join("");
+  liveView("#equipment-grid").html = equipmentSlots.map(([slot,label]) => { if(slot==="secondaryHand"&&blocked)return blockedOffHandTile(label,blocked); const item=items.find((entry)=>entry.slot===slot); const empty=!item||disabledEquipmentSlots.has(slot); return `<button type="button" class="equipment-item ${slot===selectedEquipmentSlot?"selected":""}${!empty&&curseItemOffReason(item)?" curse-limit-item":""} ${empty?"disabled":`rarity-${itemCardRarity(itemDisplayRarity(item),item)}${sixAffixClass(item)}${pricelessClass(item)}${itemLevel100Class(item)}${/scepter/i.test(item.base||"")?" scepter-icon":""}${/\bwand\b/i.test(item.base||"")?" wand-icon":""}`}" data-equipment-slot="${slot}" title="${t(empty?"Select this slot, then choose an Inventory item":"Right-click to unequip")}">${!empty&&curseItemOffReason(item)?curseOffBadge(curseItemOffReason(item)):""}<span>${t(label)}</span><b>${empty?"+":`<img src="${gearIcon(item)}" alt="">`}</b><strong>${empty?t("Empty"):gameName("item",item.name)}</strong><small>${empty?t("Select slot"):`Lv.${item.level||100}`}</small></button>`; }).join("");
   const inventory=inventoryItems();
   const inventoryCount=document.querySelector("#inventory-count"); if(inventoryCount)inventoryCount.textContent=`(${inventory.length})`; /* not shown since 2026-10-29 */
-  $("#equipment-inventory").innerHTML=inventory.length ? `<div class="gear-inventory-grid">${inventory.map((item)=>{ const curse=isItemEquipped(item)?curseItemOffReason(item):""; /* the equipped copy's curse past the limit: the Gear tile's outline and badge (user request 2026-12-01) */ return `<article class="inventory-item rarity-${itemCardRarity(itemDisplayRarity(item),item)}${sixAffixClass(item)}${pricelessClass(item)}${itemLevel100Class(item)}${curse?" curse-limit-item":""}" data-equip-inventory="${escapeHtml(item.id)}"><button type="button" class="inventory-item-main" data-equip-inventory="${escapeHtml(item.id)}"><span class="inventory-item-icon"><img src="${gearIcon(item)}" alt=""></span><strong>${gameName("item",item.name)}</strong><small>${escapeHtml(item.base||titleCase(item.slot))} · Lv.${item.level||100}</small></button>${isItemEquipped(item)?`<em class="equipment-status">${t("Equipped")}</em>`:""}${curse?curseOffBadge(curse):""}<span class="inventory-item-tools"><button type="button" data-quick-edit-item="${escapeHtml(item.id)}" title="${t("Edit item")}">✎</button><button type="button" data-duplicate-item="${escapeHtml(item.id)}" title="${t("Duplicate item")}">◉</button></span></article>`; }).join("")}</div>`:`<div class="gear-empty"><strong>${t("No items crafted yet")}</strong><span>${t("Use a crafting button above to add an item.")}</span></div>`;
+  liveView("#equipment-inventory").html=inventory.length ? `<div class="gear-inventory-grid">${inventory.map((item)=>{ const curse=isItemEquipped(item)?curseItemOffReason(item):""; /* the equipped copy's curse past the limit: the Gear tile's outline and badge (user request 2026-12-01) */ return `<article class="inventory-item rarity-${itemCardRarity(itemDisplayRarity(item),item)}${sixAffixClass(item)}${pricelessClass(item)}${itemLevel100Class(item)}${curse?" curse-limit-item":""}" data-equip-inventory="${escapeHtml(item.id)}"><button type="button" class="inventory-item-main" data-equip-inventory="${escapeHtml(item.id)}"><span class="inventory-item-icon"><img src="${gearIcon(item)}" alt=""></span><strong>${gameName("item",item.name)}</strong><small>${escapeHtml(item.base||titleCase(item.slot))} · Lv.${item.level||100}</small></button>${isItemEquipped(item)?`<em class="equipment-status">${t("Equipped")}</em>`:""}${curse?curseOffBadge(curse):""}<span class="inventory-item-tools"><button type="button" data-quick-edit-item="${escapeHtml(item.id)}" title="${t("Edit item")}">✎</button><button type="button" data-duplicate-item="${escapeHtml(item.id)}" title="${t("Duplicate item")}">◉</button></span></article>`; }).join("")}</div>`:`<div class="gear-empty"><strong>${t("No items crafted yet")}</strong><span>${t("Use a crafting button above to add an item.")}</span></div>`;
+  if(instantPass)return; // the inspector and the comparison are not on the page's tabs
   const item=items.find((entry)=>entry.slot===selectedEquipmentSlot);
   if(!item||disabledEquipmentSlots.has(selectedEquipmentSlot)){ $("#equipment-inspector").innerHTML=`<div class="comparison-empty"><strong>${equipmentSlots.find(([slot])=>slot===selectedEquipmentSlot)?.[1]||"Slot"} is empty</strong><span>${t("Select a compatible item in Inventory to equip it here.")}</span></div>`; renderEquipmentComparison(); return; }
   const edited=Boolean(plannerState.equipmentOverrides[item.slot]);
@@ -4119,7 +4224,7 @@ function renderPacts() {
   const slots=Array.from({length:3},(_,index)=>plannerState.pacts.selectedSpirits?.[index]||"");
   const limits=currentPactLimits(),overLimit=new Set([...limits.excludedNodes,...limits.excludedKismets]);
   $("#pactspirit-count").textContent=`${slots.filter(Boolean).length}/3`;
-  $("#pactspirits").innerHTML=slots.map((name,index)=>{
+  liveView("#pactspirits").html=slots.map((name,index)=>{
     const entry=pactspiritCatalogSs13.find((candidate)=>candidate.name===name);
     const level=selectedPactspiritLevel(name);
     const tree=pactspiritTreesSs13[name]||[];
@@ -4151,7 +4256,7 @@ function renderPacts() {
   const group=(label,count,max,title="")=>`<section class="pact-kismet-group"${title?` title="${escapeHtml(title)}"`:""}><h3>${t(label)} <strong${count>max?' class="over-limit"':""}>${count}<span> / ${max}</span></strong></h3></section>`;
   // Kismet-slot pages: the game's limits (src/pact-limits.js) — Pact Points by character level, 9 Micro / 4 Medium Destinies plus
   // the Undetermined Fate slots. A count past its limit reads red (the extra items are not counted).
-  $("#pact-kismet-summary").innerHTML=limits.applies
+  liveView("#pact-kismet-summary").html=limits.applies
     ?group("Pact Points",limits.points.allocated,limits.points.budget,`${limits.points.levelText}: ${limits.points.base} from level${limits.points.quest?` + ${limits.points.quest} from the two progress steps (+1, +2; assumed done)`:""}${limits.points.extra?` + ${limits.points.extra} from Rare / Legendary Pactspirits`:""}, up to ${limits.points.cap}`)
       +group("Micro Kismets",limits.micro.installed+limits.micro.inFateSlots,limits.micro.limit+limits.micro.fateSlots,`${limits.micro.limit} Micro Fates${limits.micro.fateSlots?` + ${limits.micro.fateSlots} Undetermined Fate slot${limits.micro.fateSlots===1?"":"s"}`:""}`)
       +group("Medium Kismets",limits.medium.installed+limits.medium.inFateSlots,limits.medium.limit+limits.medium.fateSlots,`${limits.medium.limit} Medium Fates, Kismets and Dual Kismets${limits.medium.fateSlots?` + ${limits.medium.fateSlots} Undetermined Fate slot${limits.medium.fateSlots===1?"":"s"}`:""}`)
@@ -4375,7 +4480,7 @@ function renderSlateInventory(){
   const inventory=plannerState.slates?.inventory||[];
   $("#slate-inventory").classList.remove("slate-crafting");
   $("#slate-inventory-header").innerHTML=`<strong id="slate-inventory-title">${t("Slate Inventory")}</strong><button type="button" class="picker-close" data-close-slate-inventory aria-label="${t("Close slate inventory")}">×</button>`;
-  $("#slate-crafter-body").innerHTML=`<div class="crafted-slate-inventory"><div class="crafted-slate-list">${inventory.length?inventory.map((slate)=>{const equipped=equippedSlateIds.has(slate.id),staged=!!parkedSlates[slate.id];return `<article class="crafted-slate-item ${equipped?"equipped":staged?"staged":""}" data-crafted-slate-inventory="${escapeHtml(slate.id)}"><span class="crafted-slate-icon">${slateListArtMarkup(slate)}</span><span><strong>${gameName("slate",slate.name)}${equipped?'<em class="crafted-slate-equipped-badge">Equipped</em>':staged?'<em class="crafted-slate-equipped-badge">Workspace</em>':""}</strong><small>${slate.affixes.filter(Boolean).length} affix${slate.affixes.filter(Boolean).length===1?"":"es"} · ${gameName("talent",slate.god)}</small></span><span class="crafted-slate-tools"><button type="button" data-duplicate-crafted-slate="${escapeHtml(slate.id)}" title="${t("Duplicate")}">▢</button><button type="button" data-edit-crafted-slate="${escapeHtml(slate.id)}" title="${t("Edit")}">✎</button><button type="button" data-remove-crafted-slate="${escapeHtml(slate.id)}" title="${t("Remove from grid")}" ${equipped||staged?"":"disabled"}>⊘</button><button type="button" data-delete-crafted-slate="${escapeHtml(slate.id)}" title="${t("Delete")}">×</button></span></article>`;}).join(""):`<div class="crafted-slate-empty"><strong>${t("No crafted slates yet")}</strong><span>${t("Craft a slate to add it to this build's inventory.")}</span></div>`}</div><button type="button" class="button crafted-slate-create" data-open-slate-crafter>${t("Craft Slate")}</button></div>`;
+  liveView("#slate-crafter-body").html=`<div class="crafted-slate-inventory"><div class="crafted-slate-list">${inventory.length?inventory.map((slate)=>{const equipped=equippedSlateIds.has(slate.id),staged=!!parkedSlates[slate.id];return `<article class="crafted-slate-item ${equipped?"equipped":staged?"staged":""}" data-crafted-slate-inventory="${escapeHtml(slate.id)}"><span class="crafted-slate-icon">${slateListArtMarkup(slate)}</span><span><strong>${gameName("slate",slate.name)}${equipped?'<em class="crafted-slate-equipped-badge">Equipped</em>':staged?'<em class="crafted-slate-equipped-badge">Workspace</em>':""}</strong><small>${slate.affixes.filter(Boolean).length} affix${slate.affixes.filter(Boolean).length===1?"":"es"} · ${gameName("talent",slate.god)}</small></span><span class="crafted-slate-tools"><button type="button" data-duplicate-crafted-slate="${escapeHtml(slate.id)}" title="${t("Duplicate")}">▢</button><button type="button" data-edit-crafted-slate="${escapeHtml(slate.id)}" title="${t("Edit")}">✎</button><button type="button" data-remove-crafted-slate="${escapeHtml(slate.id)}" title="${t("Remove from grid")}" ${equipped||staged?"":"disabled"}>⊘</button><button type="button" data-delete-crafted-slate="${escapeHtml(slate.id)}" title="${t("Delete")}">×</button></span></article>`;}).join(""):`<div class="crafted-slate-empty"><strong>${t("No crafted slates yet")}</strong><span>${t("Craft a slate to add it to this build's inventory.")}</span></div>`}</div><button type="button" class="button crafted-slate-create" data-open-slate-crafter>${t("Craft Slate")}</button></div>`;
 }
 // The Divinity Slate crafter on the gear item card's layout (user request 2026-12-04, "now update the slate crafting"): a strip on top
 // (the gods, the Nether King types or the legendary templates as picture tiles; the shape tiles with Rotate / Flip), the slate card on
@@ -4635,7 +4740,7 @@ function renderSlates() {
   const parkedPieces=slates.filter((slate)=>parkedSlates[slate.id]&&!equippedSlateIds.has(slate.id)).map((slate)=>{const placement=parkedSlates[slate.id],flipX=placement.flipX||1,flipY=placement.flipY||1,[width,height]=slateSize(slate,placement.rotation,flipX,flipY),[baseWidth,baseHeight]=slateSize(slate,0),offsets=slateOffsets(slate,placement.rotation,flipX,flipY);return `<button type="button" class="slate-piece parked-slate ${slate.copyRule?"copy-slate":""}" style="--park-x:${placement.x}%;--park-y:${placement.y}%;--slate-width:${width};--slate-height:${height};--slate-base-width:${baseWidth};--slate-base-height:${baseHeight};--slate-art-width:${baseWidth*72}px;--slate-art-height:${baseHeight*72}px;--slate-rotation:${placement.rotation||0}deg;--slate-flip-x:${flipX};--slate-flip-y:${flipY}${slateArtVars(slate,placement.rotation||0,flipX,flipY)}" data-slate-id="${slate.id}" aria-label="${gameName("slate",slate.name)}: parked outside the grid; drag onto the grid to equip">${slatePieceTiles(slate,offsets,slateGrownIndexes(slate,placement))}${slate.icon?`<img class="slate-piece-art" src="${slate.icon}" alt=""${slatePieceArtMask(slate,slateGrownIndexes(slate,placement))}>`:""}<strong>${gameName("slate",slate.name)}</strong></button>`;}).join("");
   const selectedForTools=slates.find((slate)=>slate.id===selectedSlateId), selectedPlacement=selectedForTools&&(slatePlacements[selectedForTools.id]||parkedSlates[selectedForTools.id]);
   const quickTools=selectedForTools&&selectedPlacement&&(equippedSlateIds.has(selectedForTools.id)||parkedSlates[selectedForTools.id])?`<div class="slate-quick-tools" style="--tool-x:${slateToolsPosition?.x??8}px;--tool-y:${slateToolsPosition?.y??8}px"><strong>${gameName("slate",selectedForTools.name)}</strong><div><button type="button" data-slate-move="${selectedForTools.id}" title="${t("Move")}">✥</button>${slateTransformRules(selectedForTools).rotate?`<button type="button" data-slate-rotate="${selectedForTools.id}" data-slate-rotate-dir="1" title="${t("Rotate clockwise (D)")}">↻</button><button type="button" data-slate-rotate="${selectedForTools.id}" data-slate-rotate-dir="-1" title="${t("Rotate counter-clockwise (A)")}">↶</button>`:""}${slateTransformRules(selectedForTools).flip?`<button type="button" data-slate-flip="${selectedForTools.id}" data-slate-flip-axis="x" title="${t("Flip horizontal (S)")}">↔</button><button type="button" data-slate-flip="${selectedForTools.id}" data-slate-flip-axis="y" title="${t("Flip vertical (W)")}">↕</button>`:""}<button type="button" data-edit-slate="${selectedForTools.id}" title="${t("Edit affixes")}">✎</button><button type="button" class="danger" data-slate-remove="${selectedForTools.id}" title="${t("Remove")}">×</button></div></div>`:"";
-  $("#slate-board").innerHTML = `<div class="slate-board-toolbar slate-board-toolbar-actions">${qolHelpButton("slates")}<button type="button" class="button button-secondary" data-slate-inventory>${t("Inventory")}</button></div><div class="slate-stage"><div class="divinity-board ${slateEditMode ? "editing" : ""}">${cells}${pieces}</div>${parkedPieces}</div>`;
+  liveView("#slate-board").html = `<div class="slate-board-toolbar slate-board-toolbar-actions">${qolHelpButton("slates")}<button type="button" class="button button-secondary" data-slate-inventory>${t("Inventory")}</button></div><div class="slate-stage"><div class="divinity-board ${slateEditMode ? "editing" : ""}">${cells}${pieces}</div>${parkedPieces}${quickTools}</div>`;
   requestAnimationFrame(centerSlateGridInPanel);
   // A slate's own outline along the outer edge of its grown cells (each tile's exterior sides): the Judgment / authority marking, and
   // the red ring of a slate whose Max Active copy the calculation left out (2026-12-04; the Overview's copy keeps the variables).
@@ -4654,8 +4759,8 @@ function renderSlates() {
   } };
   markExteriorEdges("#slate-board .slate-piece.judgment-affected","judgment","6px","2px");
   markExteriorEdges("#slate-board .slate-piece.max-active-limited","max-active","0px","3px");
-  if(quickTools) $("#slate-board .slate-stage").insertAdjacentHTML("beforeend",quickTools);
   refreshSlateListArt();
+  if(instantPass)return; // the inspector and the audit are not on the page's tabs
   const slate = slates.find((item) => item.id === selectedSlateId) || slates[0];
   const equipped = equippedSlateIds.has(slate.id);
   const copyResolved = slate.copyStatus === "resolved-from-talents-affected-popup";
@@ -4793,15 +4898,11 @@ function renderSkills() {
   describeMeter(energyMeter, energyBudget.label, energyBudget.used, energyBudget.available);
   energyMeter.closest(".energy-panel").classList.toggle("overused", energyBudget.over);
   const boardRows = Array.from({length:activeSkillBoardTab === "auras" ? 4 : 5}, (_,row) => boardSetups[row] || null);
-  $("#skill-groups").innerHTML = boardRows.map((skill,row) => {
+  liveView("#skill-groups").html = boardRows.map((skill,row) => {
     const supports = skill ? supportSlots(skill) : [];
-    return `<article class="catalogue-skill-row${boardGranted(skill)?" trait-granted-row":""}${skill?.slotInactive?" curse-limit-row":""}${activeSkillBoardTab!=="auras"&&curseSkillOverLimit(skill?.name)?" curse-limit-row":""}" data-skill-board-row="${row}"><button type="button" class="skill-primary-socket ${skill ? "" : "empty-skill-slot"}${boardGranted(skill)?" trait-granted-socket":""}" ${boardGranted(skill)?"":'data-open-catalog="skill"'} data-selector-row="${row}" ${skill?`data-skill-tooltip="${escapeHtml(skill.name)}"`:""} ${skill?"":`title="${t("Select skill")}"`} aria-label="${skill?.traitGranted ? `${gameName("skill",skill.name)}, granted by ${gameName("trait",skill.traitGranted.trait)}` : skill?.itemGranted ? `${gameName("skill",skill.name)}, from ${gameName("item",skill.itemGranted.item)}` : skill ? `Replace ${gameName("skill",skill.name)}` : `Select ${activeSkillBoardTab === "auras" ? "Aura" : "Active"} ${row+1}`}">${skill ? artwork(tliArt.skills[skill.name],skill.name,"skill-glyph") : "−"}</button><div class="skill-row-name" ${skill?`data-skill-tooltip="${escapeHtml(skill.name)}"`:""}>${activeSkillBoardTab!=="auras"&&curseSkillOverLimit(skill?.name)?curseOffBadge(curseLimitState()?.warning):""}${skill?.slotInactive?`<em class="curse-off-badge" title="${escapeHtml(skill.slotInactive)}" aria-label="${escapeHtml(skill.slotInactive)}">INACTIVE</em>`:""}<strong>${skill ? gameName("skill",skill.name) : `${activeSkillBoardTab === "auras" ? "Aura" : "Active"} ${row+1}`}</strong>${skill ? `<small>Lv.${skill.effectiveLevel}</small>` : ""}</div><div class="skill-support-sockets">${Array.from({length:5},(_,slot) => { const support=supports[slot]; return `<button type="button" class="skill-support-socket ${support?"":"empty-support-socket"}${support?.traitGranted?" trait-granted-socket":""}" ${support?.traitGranted?"":'data-open-catalog="support"'} data-selector-row="${row}" data-selector-support-slot="${slot}" ${support?`data-support-tooltip="${escapeHtml(support.name)}" data-parent-skill="${escapeHtml(skill?.name||"")}"`:""} ${skill ? "" : "disabled"} title="${support?.traitGranted?`Granted by ${gameName("trait",support.traitGranted.trait)}`:support?"Drag to move · right-click while dragging to duplicate":"Add support"}" aria-label="${support ? `Replace ${gameName("support",support.name)}` : `Add support ${slot+1} to ${gameName("skill",skill?.name||"empty skill")}`}">${support ? artwork(tliArt.supports[support.name],support.name,"lane-support-art") : ""}</button>`; }).join("")}</div><strong class="skill-row-energy">${skill ? slotEnergy(skill) : "−"}</strong></article>`;
+    return `<article class="catalogue-skill-row${boardGranted(skill)?" trait-granted-row":""}${skill?.slotInactive?" curse-limit-row":""}${activeSkillBoardTab!=="auras"&&curseSkillOverLimit(skill?.name)?" curse-limit-row":""}" data-skill-board-row="${row}"><button type="button" class="skill-primary-socket ${skill ? "" : "empty-skill-slot"}${boardGranted(skill)?" trait-granted-socket":""}" ${boardGranted(skill)?"":'data-open-catalog="skill"'} data-selector-row="${row}" ${skill?`data-skill-tooltip="${escapeHtml(skill.name)}"`:""} ${skill?"":`title="${t("Select skill")}"`} aria-label="${skill?.traitGranted ? `${gameName("skill",skill.name)}, granted by ${gameName("trait",skill.traitGranted.trait)}` : skill?.itemGranted ? `${gameName("skill",skill.name)}, from ${gameName("item",skill.itemGranted.item)}` : skill ? `Replace ${gameName("skill",skill.name)}` : `Select ${activeSkillBoardTab === "auras" ? "Aura" : "Active"} ${row+1}`}">${skill ? artwork(tliArt.skills[skill.name],skill.name,"skill-glyph") : "−"}</button><div class="skill-row-name" ${skill?`data-skill-tooltip="${escapeHtml(skill.name)}"`:""}>${activeSkillBoardTab!=="auras"&&curseSkillOverLimit(skill?.name)?curseOffBadge(curseLimitState()?.warning):""}${skill?.slotInactive?`<em class="curse-off-badge" title="${escapeHtml(skill.slotInactive)}" aria-label="${escapeHtml(skill.slotInactive)}">INACTIVE</em>`:""}<strong>${skill ? gameName("skill",skill.name) : `${activeSkillBoardTab === "auras" ? "Aura" : "Active"} ${row+1}`}</strong>${skill ? `<small>${skillLevelLabel(skill)}${skill.traitGranted ? ` · ${escapeHtml(skill.traitGranted.replaces ? `replaces ${skill.traitGranted.replaces}` : "trait skill")}` : ""}</small>` : ""}</div><div class="skill-support-sockets">${Array.from({length:5},(_,slot) => { const support=supports[slot]; return `<button type="button" class="skill-support-socket ${support?"":"empty-support-socket"}${support?.traitGranted?" trait-granted-socket":""}" ${support?.traitGranted?"":'data-open-catalog="support"'} data-selector-row="${row}" data-selector-support-slot="${slot}" ${support?`data-support-tooltip="${escapeHtml(support.name)}" data-parent-skill="${escapeHtml(skill?.name||"")}"`:""} ${skill ? "" : "disabled"} title="${support?.traitGranted?`Granted by ${gameName("trait",support.traitGranted.trait)}`:support?"Drag to move · right-click while dragging to duplicate":"Add support"}" aria-label="${support ? `Replace ${gameName("support",support.name)}` : `Add support ${slot+1} to ${gameName("skill",skill?.name||"empty skill")}`}">${support ? artwork(tliArt.supports[support.name],support.name,"lane-support-art") : ""}</button>`; }).join("")}</div><strong class="skill-row-energy">${skill ? slotEnergy(skill) : "−"}</strong></article>`;
   }).join("");
-  document.querySelectorAll("#skill-groups .skill-row-name small").forEach((label,index) => {
-    const skill = boardRows.filter(Boolean)[index];
-    // No item names on the row (user 2026-10-27): an item-granted Main Skill's item is in its hover tooltip.
-    if (skill) label.innerHTML = skillLevelLabel(skill)+(skill.traitGranted?` · ${escapeHtml(skill.traitGranted.replaces?`replaces ${skill.traitGranted.replaces}`:"trait skill")}`:"");
-  });
+  if (instantPass) return; // the inspector below shows calculated values and is not on the page's tabs
 
   if (!selected) {
     $("#skill-inspector").innerHTML = `<div class="comparison-empty"><strong>${t("Select an active skill")}</strong><span>${t("Its level and supports will appear here.")}</span></div>`;
@@ -4976,7 +5077,8 @@ function supportCrafterParts(entry){
   const stars=starLine?`<div class="special-stars support-crafter-stars"><span><strong>${t("Star level")}</strong><small>+${starBonus}% additional damage</small></span><div>${[1,2,3,4,5].map((count)=>`<button type="button" class="${count===selectorSpecialConfig.stars?"active":""}" data-special-stars="${count}" aria-label="${count} stars">${"★".repeat(count)}</button>`).join("")}</div></div>`:"";
   const setAll=kind==="am"?`<div class="support-crafter-setall"><span>${t("Set all affixes")}</span><div class="craft-tier-chips" role="group">${progressionSupportTierData(name).map((tier)=>`<button type="button" class="affix-tier-badge craft-tier-chip support-crafter-chip tier-t${tier.tier}${rows.every((item)=>item.tier==null||item.tier===tier.tier)&&rows.some((item)=>item.tier===tier.tier)?" active":""}" data-progression-tier="${tier.tier}" aria-pressed="false">T${tier.tier}</button>`).join("")}</div></div>`:"";
   const rowHtml=(item)=>`<div class="support-crafter-row${item.key===supportCrafterRow?" open":""}" data-support-card-row="${item.key}"><button type="button" class="support-crafter-row-button" data-support-row="${item.key}" aria-pressed="${item.key===supportCrafterRow}" aria-label="${escapeHtml(supportCrafterRowLabel(item))}"${item.removable&&item.tier!=null?` title="${escapeHtml(t("Right-click to remove"))}"`:""}><span class="support-crafter-row-summary">${supportCrafterRowSummary(item)}</span></button><span class="support-crafter-values">${supportCrafterValueInputs(item)}</span></div>`;
-  const lines=`${rows.map(rowHtml).join("")}${starLine?`<p>${supportCrafterSupportLine(starLine)}</p>`:""}`;
+  // A Magnificent / Noble support's fixed effects (src/support-special-effects.js; no tier, not selectable) above its affix rows.
+  const lines=`${supportSpecialEffectsMarkup(name,selectorSpecialConfig.stars,{line:supportCrafterSupportLine})}${rows.map(rowHtml).join("")}${starLine?`<p>${supportCrafterSupportLine(starLine)}</p>`:""}`;
   const options=row?.options||[];
   const search=options.length>6?`<label class="craft-affix-panel-search support-crafter-search"><span aria-hidden="true">⌕</span><input type="search" data-affix-panel-search data-support-panel-search tabindex="-1" value="${escapeHtml(supportCrafterQuery)}" placeholder="${escapeHtml(t("Search affixes…"))}" aria-label="${escapeHtml(t("Search affixes…"))}" autocomplete="off" spellcheck="false"></label>`:"";
   const list=options.map((option)=>`<button type="button" class="craft-affix-option support-crafter-option${option.checked?" checked":""}" data-support-option="${escapeHtml(option.id)}" data-search-text="${escapeHtml(option.search||option.text)}" aria-pressed="${option.checked}"><span class="craft-affix-option-text">${supportCrafterSupportLine(option.text)}</span>${affixTierBadge(`T${option.tier}`)}<i class="craft-affix-option-check" aria-hidden="true"></i></button>`).join("");
@@ -5008,7 +5110,7 @@ function renderSkillSelector() {
   const entries = selectorEntries();
   const query = selectorQuery.toLowerCase();
   const selectedSetup = selectorTargetSetup();
-  const matches = entries.map((entry,index) => ({entry,index})).filter(({entry}) => !query || [entry.name,displayGameText(selectorKind==="support"?"support":"skill",entry.name),...(entry.tags || []),...(entry.effects || [])].join(" ").toLowerCase().includes(query));
+  const matches = entries.map((entry,index) => ({entry,index})).filter(({entry}) => !query || [entry.name,displayGameText(selectorKind==="support"?"support":"skill",entry.name),...(entry.tags || []),...(entry.effects || []),selectorKind==="skill"?"":supportSpecialEffectSearch(entry.name)].join(" ").toLowerCase().includes(query));
   const supportSelector=selectorKind==="support"||selectorKind==="hero-support";
   const selectorLabel = selectorKind === "skill"
     ? t(activeSkillBoardTab === "auras" ? "Passive Skill / Aura" : "Active Skill")
@@ -5086,17 +5188,23 @@ function configSourceIcon(source) {
 }
 const followerByDisplayName = (name) => { const follower = followerSelection(plannerState)?.follower; return follower && (!name || follower.displayName === name) ? follower : null; };
 
+// Config choices waiting for the current result (class c: the option's place in its group, the switch to manual): shown as pressed meanwhile.
+const pendingConfigChoices = new Map();
+let pendingManualMode = false;
+const withPendingChoices = (planner) => instantPass && pendingConfigChoices.size ? { ...planner, assumptions: (planner.assumptions || []).map((group) => { const option = group.compared?.[pendingConfigChoices.get(group.group)?.index]; return option ? { ...group, chosen: option.label } : group; }) } : planner;
 function renderConfiguration() {
   const activation = currentSkillActivation();
-  const planner = currentPlanner();
+  const planner = withPendingChoices(currentPlanner());
   // Config card (src/configuration-panel.js; coordinator design with the user 2026-10-14): Scenario, exclusive choices,
   // best-case assumptions and Advanced inputs. Manual mode lists only the conditions with a source in this build, read from
   // the same build in automatic mode.
-  const probe = plannerState.combat.conditionMode === "manual" ? conditionSourceProbe() : null;
+  // The immediate pass calculates nothing: it reads the last probe, or the result on screen before there is one.
+  const probe = plannerState.combat.conditionMode !== "manual" ? null : instantPass ? lastConditionProbe?.probe ?? shownPlanner : conditionSourceProbe();
   // Keyboard focus on a "Skill use" control survives the re-render (and a switch to Every moves it to the new seconds input).
   const focused = document.activeElement?.closest?.("#combat-conditions") ? document.activeElement : null;
   const focusSelector = (document.activeElement === document.body || focused) && skillUseFocus ? skillUseFocus : (focused?.dataset?.skillUseSeconds ? `[data-skill-use-seconds="${CSS.escape(focused.dataset.skillUseSeconds)}"]` : focused?.dataset?.skillUseMode ? `[data-skill-use-mode="${focused.dataset.skillUseMode}"][data-skill-use-key="${CSS.escape(focused.dataset.skillUseKey)}"]` : null);
-  $("#combat-conditions").innerHTML = configurationPanelMarkup({ planner, combat: plannerState.combat, probe, activeNames: activation.activeNames, open: { ...configSectionOpen, assumptions: bestCaseAssumptionsOpen }, format, icon: (name) => artwork(tliArt.skills[name], "", "skill-glyph config-projectile-icon"), iconFor: configSourceIcon, skills: plannerState.skills, level: skillLevelLabel });
+  liveView("#combat-conditions").html = configurationPanelMarkup({ planner, combat: plannerState.combat, probe, activeNames: activation.activeNames, open: { ...configSectionOpen, assumptions: bestCaseAssumptionsOpen }, format, icon: (name) => artwork(tliArt.skills[name], "", "skill-glyph config-projectile-icon"), iconFor: configSourceIcon, skills: plannerState.skills, level: skillLevelLabel });
+  if (instantPass && pendingManualMode) { const automatic = document.querySelector("#combat-conditions [data-auto-combat-conditions]"); if (automatic) automatic.checked = false; }
   if (focusSelector) document.querySelector(`#combat-conditions ${focusSelector}`)?.focus();
 }
 
@@ -5321,6 +5429,8 @@ function slateTooltipContent(element){
   const affixSections=groups.map(([title,entries],group)=>{const rows=renderAffixRows(entries,groupOffs[group]);return rows?`<section><h3>${escapeHtml(t(title))}</h3><ul>${rows}</ul></section>`:"";}).join("");
   const copySlate=isCopySlate(slate);
   const placed=equippedSlateIds.has(slate.id)&&!!slatePlacements[slate.id];
+  // A Nether King's Divinity: its Authority's text, Banishment's Bonus Effect and whether they are in effect, above its affixes as in game (src/authority-tooltip.js).
+  const authoritySection=authoritySectionMarkup(authorityState(slate,slatesForBoard(),slatePlacements,equippedSlateIds),{line:(text)=>modifierTextMarkup(text),badge:coverageBadge,name:(text)=>gameName("keyword",text),coverage:(text)=>slateLineCoverage(text,true),escapeHtml});
   // Talents a Contamination projects onto this slate (src/nether-king-authority.js), at their projected strength, under its own lines.
   const projected=placed?(currentPlanner().resolvedSlates.find(item=>item.id===slate.id)?.projectedAffixSources||[]):[];
   const projectedSection=projected.length?`<section class="slate-copied-affixes slate-projected-affixes"><ul>${projected.map(({affix,effectPercent})=>`<li><div class="copied-affix-meta"><small>${escapeHtml(`Projected from Contamination (${effectPercent<0?"−":"+"}${Math.abs(effectPercent)}%)`)}</small></div><span>${slateAffixMarkup(affix,(line)=>slateLineCoverage(line,placed))}</span>${curseLimitedBadge(slateLineCoverage(affix,placed),"",affix)}</li>`).join("")}</ul></section>`:"";
@@ -5328,7 +5438,7 @@ function slateTooltipContent(element){
   // Projected or copied Max Active copies the calculation left out (resolvedSlates drops them from the sources): listed, NOT COUNTED.
   const lostShared=(maxOff?.lost||[]).filter((entry)=>entry.field==="projectedTalents"||entry.field==="copiedTalents").map((entry,index)=>`<section class="slate-copied-affixes slate-projected-affixes max-active-off"><ul><li><div class="copied-affix-meta"><small>${escapeHtml(entry.field==="projectedTalents"?"Projected from Contamination":"Copied")}</small></div><span>${slateAffixMarkup(entry.affix)}</span>${maxActiveOffBadge(maxOffNotes[maxOff.lost.indexOf(entry)]||"")}</li></ul></section>`).join("");
   const copiedSection=copySlate?`<section class="slate-copied-affixes"><h3>${t("Copied affixes")}</h3>${copied.length?`<ul>${copied.map(({source,affix})=>`<li><div class="copied-affix-meta"><small>${gameName("slate",source)}</small><strong class="copied-affix-badge">${t("Copied")}</strong></div><span>${slateAffixMarkup(affix,(line)=>slateLineCoverage(line,placed))}</span>${coverageBadge(slateLineCoverage(affix,placed))}</li>`).join("")}</ul>`:`<p>${placed?"No eligible adjacent affixes to copy.":"Place on the grid to see copied affixes."}</p>`}</section>`:"";
-  return {slateHtml:`<div class="slate-tooltip-head ${slateGodFamilyClass(slate.god)}">${icon?`<img src="${escapeHtml(icon)}" alt="" style="transform:scale(${flipX},${flipY}) rotate(${rotation}deg)">`:""}<div><strong>${gameName("slate",slate.name)}</strong><small>${escapeHtml(t("DIVINITY SLATE"))} · ${escapeHtml(t(String(slate.rarity||"magic").toUpperCase()))}</small></div></div>${affected?`<div class="slate-judgment-badge">${escapeHtml(t("Judgment · Affix effect +{percent}%",{percent:linkPercent}))}</div>`:""}${authorityMark?`<div class="slate-judgment-badge">${escapeHtml(authorityMark.label)}</div>`:""}${curseLimitNoteHtml(placed?slateCurseOffReason(slate):"")}${maxOffNotes.map(curseLimitNoteHtml).join("")}<div class="slate-craft-affix-preview">${affixSections||`<p>${copySlate?"Copy effect":"No affixes selected."}</p>`}${projectedSection}${copiedSection}${lostShared}</div>`};
+  return {slateHtml:`<div class="slate-tooltip-head ${slateGodFamilyClass(slate.god)}">${icon?`<img src="${escapeHtml(icon)}" alt="" style="transform:scale(${flipX},${flipY}) rotate(${rotation}deg)">`:""}<div><strong>${gameName("slate",slate.name)}</strong><small>${escapeHtml(t("DIVINITY SLATE"))} · ${escapeHtml(t(String(slate.rarity||"magic").toUpperCase()))}</small></div></div>${affected?`<div class="slate-judgment-badge">${escapeHtml(t("Judgment · Affix effect +{percent}%",{percent:linkPercent}))}</div>`:""}${authorityMark?`<div class="slate-judgment-badge">${escapeHtml(authorityMark.label)}</div>`:""}${curseLimitNoteHtml(placed?slateCurseOffReason(slate):"")}${maxOffNotes.map(curseLimitNoteHtml).join("")}<div class="slate-craft-affix-preview">${authoritySection}${affixSections||`<p>${copySlate?"Copy effect":"No affixes selected."}</p>`}${projectedSection}${copiedSection}${lostShared}</div>`};
 }
 // A summon's own Minion skills (src/minion-skill-owners.js: a Spirit Magus's Base, Empower, Enhanced and Ultimate; a Synthetic
 // Troop's or a module's skills; the Minion casts them, so they are not board skills): a heading and one line per skill (name,
@@ -5375,7 +5485,7 @@ function skillTooltipContent(element){
     ? [...(name==="Activation Medium: Spell Burst"?[supportDisplay?.effects?.[0]||catalog?.effects?.[0]||"Triggers the supported skill when activating Spell Burst. Interval: 0.1s"]:[]),...(secondaryTier?[`Activation affix · T${specialConfig.secondaryTier} · Prepares the supported skill every ${specialConfig.secondaryRoll} s`]:[]),`T${specialConfig.tier} · ${specialConfig.roll >= 0 ? "+" : ""}${specialConfig.roll}% ${specialConfig.rollKind ? `additional ${specialConfig.rollKind === "cooldown" ? "Cooldown Recovery Speed" : "Duration"} for the supported skill` : specialTier.effect}`,...(Number.isFinite(specialConfig.stars)?[`Star bonus · ${specialConfig.stars} ★ · +${specialSupportStarBonusFor(name,specialConfig.stars)}% additional damage`]:[])]
     : effects;
   const isAura=!supportName&&(catalog?.role==="aura"||setup?.role==="aura");
-  const supportCoverageArgs={skillName:setup?.name||skillName,supportName,installed:Boolean(installed),enabled:!(setup?.enabled===false||installed?.enabled===false)}, supportClauses=supportName?supportClauseCoverage(currentPlanner(),supportCoverageArgs):[], supportOverall=supportName?classifySkillCoverage(currentPlanner(),supportCoverageArgs):null, supportLineBadge=(line)=>{const lineCoverage=supportLineCoverage(supportClauses,line,supportOverall);return lineCoverage?` ${coverageBadge(lineCoverage.status,lineCoverage.reason?`${lineCoverage.status}: ${lineCoverage.reason}`:"")}`:"";}, supportLineText=(line)=>supportLineCoverage(supportClauses,line,null)?.displayText||line, effectsHtml=`${effectReference}<div class="skill-tooltip-effect-list"><h4>${gameName((supportName?"support":"skill"),name)}:</h4>${(displayEffects.length?displayEffects:[t("No further level-scaling details.")]).map((effect)=>`<p>${supportName?String(effect).split("\n").map((line)=>`${supportTierLineHtml(supportLineText(line),(text)=>translatedHighlight("support",text,highlightedSupportEffect(text)))}${supportLineBadge(line)}`).join("\n"):isAura?translatedHighlight("skill",effect,highlightedAuraEffect(effect)):translatedHighlight("skill",effect,highlightedSkillEffect(effect,name))}</p>`).join("")}${supportName?"":minionInherentSkillsHtml(name)}</div>`;
+  const supportCoverageArgs={skillName:setup?.name||skillName,supportName,installed:Boolean(installed),enabled:!(setup?.enabled===false||installed?.enabled===false)}, supportClauses=supportName?supportClauseCoverage(currentPlanner(),supportCoverageArgs):[], supportOverall=supportName?classifySkillCoverage(currentPlanner(),supportCoverageArgs):null, supportLineBadge=(line)=>{const lineCoverage=supportLineCoverage(supportClauses,line,supportOverall);return lineCoverage?` ${coverageBadge(lineCoverage.status,lineCoverage.reason?`${lineCoverage.status}: ${lineCoverage.reason}`:"")}`:"";}, supportLineText=(line)=>supportLineCoverage(supportClauses,line,null)?.displayText||line, effectsHtml=`${effectReference}<div class="skill-tooltip-effect-list"><h4>${gameName((supportName?"support":"skill"),name)}:</h4>${supportName?supportSpecialEffectsMarkup(name,specialConfig?.stars,{line:supportCrafterSupportLine,clauses:supportClauses,badge:coverageBadge}):""}${(displayEffects.length?displayEffects:[t("No further level-scaling details.")]).map((effect)=>`<p>${supportName?String(effect).split("\n").map((line)=>`${supportTierLineHtml(supportLineText(line),(text)=>translatedHighlight("support",text,highlightedSupportEffect(text)))}${supportLineBadge(line)}`).join("\n"):isAura?translatedHighlight("skill",effect,highlightedAuraEffect(effect)):translatedHighlight("skill",effect,highlightedSkillEffect(effect,name))}</p>`).join("")}${supportName?"":minionInherentSkillsHtml(name)}</div>`;
   const coverage=classifySkillCoverage(currentPlanner(),{skillName:supportName?(setup?.name||skillName):name,supportName:supportName||"",installed:Boolean(installed),enabled:!(setup?.enabled===false||installed?.enabled===false)});
   return {supportTooltip:Boolean(supportName),auraTooltip:isAura,skillHtml:`<div class="skill-tooltip-head"><img src="${icon||""}" alt=""><div><strong>${gameName((supportName?"support":"skill"),name)}</strong>${headerMeta}</div></div><div class="skill-tooltip-tags">${tags.map((tag)=>`<span>${gameName("tag",tag)}</span>`).join("")}${coverageBadge(coverage.status,coverage.reason?`${coverage.status}: ${coverage.reason}`:"")}</div>${!supportName&&curseSkillOverLimit(name)?curseLimitNoteHtml(curseLimitState()?.warning):""}${traitGrantNoteHtml(installed)}${!supportName&&setup?.itemGranted?`<p class="trait-grant-note">${escapeHtml(`Granted by ${setup.itemGranted.item}${setup.itemGranted.replaces?` — replaces ${setup.itemGranted.replaces}`:""}`)}</p>`:""}${!supportName&&setup?grantedSupportsListHtml(setup):""}<div class="skill-tooltip-facts">${facts.map(([label,value])=>`<div class="${label==="Effectiveness of Added Damage"?"skill-added-damage-stat":""}"><span>${escapeHtml(t(String(label)))}</span><b>${label==="Main Stat"?gameName("tag",String(value)):escapeHtml(String(value))}</b></div>`).join("")}</div>${!supportName&&setup?moduleAffixTooltipHtml(setup):""}${effectsHtml}${!supportName&&setup?skillUptimeHtml(currentPlanner().skillUptime?.[setup.setupKey],escapeHtml):""}${!supportName&&setup?minionSkillRatesHtml(summonMinionSkillRates(currentPlanner(),setup.setupKey),escapeHtml):""}${catalog?.source||setup?.source?`<small class="skill-tooltip-source">${heroSupportId||element.dataset.carinoSupportSlot!==undefined?"Click to edit · Right-click to remove":"Hover details"}</small>`:""}`};
 }
@@ -5690,8 +5800,13 @@ function tooltipContentInView(element) {
   if (!document.body.classList.contains("unified-planner") && !element.matches("[data-damage-source],[data-qol-help]") && !element.matches("[data-damage-limit],[data-kill-time]")) return undefined;
   const previousRenderPass = renderPassPlanner;
   renderPassPlanner = currentPlanner();
-  try { return plannerTooltipContent(element); }
+  try { return withoutPendingBadges(element, plannerTooltipContent(element)); }
   finally { renderPassPlanner = previousRenderPass; }
+}
+// What the user changed since the last result has no calculated status yet: its badges stay blank, their place kept, until the result.
+function withoutPendingBadges(element, content) {
+  if (!content || !renderPassPlanner?.standIn || !pendingSubject(renderPassPlanner, element.dataset, { panel: activeTalentPanel })) return content;
+  return Object.fromEntries(Object.entries(content).map(([key, value]) => [key, typeof value === "string" ? value.replaceAll('<b class="calc-coverage', '<b style="visibility:hidden" class="calc-coverage') : value]));
 }
 function showPlannerTooltip(element, x, y) {
   clearTimeout(damageSourceTooltipHideTimer);
@@ -5713,6 +5828,14 @@ function showPlannerTooltip(element, x, y) {
   tooltip.classList.add("visible");
   tooltipAnchorX=x;tooltipAnchorY=y;
   positionPlannerTooltip(x, y);
+}
+// A tooltip open over a render: its element stayed (src/live-html.js), so it reads the new build where it is, at its scroll position.
+function refreshOpenTooltip() {
+  const tooltip = $("#planner-tooltip"), anchor = tooltipAnchorElement;
+  if (!anchor?.isConnected || !tooltip.classList.contains("visible") || !anchor.closest("main")) return;
+  const scrolled = tooltip.scrollTop;
+  showPlannerTooltip(anchor, tooltipAnchorX, tooltipAnchorY);
+  tooltip.scrollTop = scrolled;
 }
 // The look and the markup of a tooltip for `content`, on the hover tooltip or on the touch info sheet's copy of it.
 function fillPlannerTooltip(tooltip, element, content, actionHint) {
@@ -6277,13 +6400,8 @@ document.addEventListener("input", (event) => {
 });
 
 function changeTalentRank(coordinate, delta, max=false) {
-  // Class c for Thea only: her tree's nodes read the planner's Prophecy of Revelation flag (talentDisplayNodes); while the worker calculates,
-  // the click waits for the current result and applies if the same tree is still open.
-  if (plannerState.hero?.selectedHeroId === "thea-wisdom-of-the-gods" && plannerCalculating()) {
-    const panelName = currentTalentPanel()?.name;
-    deferWhileCalculating(() => { if (currentTalentPanel()?.name === panelName) changeTalentRank(coordinate, delta, max); });
-    return;
-  }
+  // Never waits for the worker (2026-12-21): the point rules read the state alone. Thea's Prophecy of Revelation replaces a node's text only
+  // (same coordinate, type and max rank: tests/keyed-children.test.js), so her clicks need no planner either.
   const panel = currentTalentPanel();
   const displayNodes=talentDisplayNodes(panel);
   const node = displayNodes.find((item) => item.coordinate.join(",") === coordinate);
@@ -6308,6 +6426,11 @@ function changeTalentRank(coordinate, delta, max=false) {
   for(const [rankKey,rankValue] of Object.entries(rule.ranks)) talentRanks.set(rankKey,rankValue);
   persistPlannerState();
   renderTalents(); render(); renderSkills(); renderConfiguration();
+}
+
+// The node keeps its element through the re-render, so no pointerover follows a mouse click on it: its tooltip comes back with the new rank.
+function showHoveredTalentTooltip(node, event) {
+  if (lastPointerType === "mouse" && node.isConnected && node.matches(":hover")) showPlannerTooltip(node, event.clientX, event.clientY);
 }
 
 function clearTalentTreeState(name) {
@@ -6458,9 +6581,10 @@ document.addEventListener("contextmenu", (event) => {
     event.preventDefault(); hidePlannerTooltip();
     if(pendingPrismPlacement)return;
     const panelName=currentTalentPanel().name;
-    if(plannerState.talents.installedPrismNodes?.[panelName]===nodeButton.dataset.coordinate&&plannerState.talents.installedPrisms?.[panelName]){const item=plannerState.talents.prismInventory.find((entry)=>entry.id===plannerState.talents.installedPrisms[panelName]);clearInverseReflectedRanks(panelName,item,nodeButton.dataset.coordinate);delete plannerState.talents.installedPrisms[panelName];delete plannerState.talents.installedPrismNodes[panelName];if(item?.type==="inverse")reconcileTalentRanksAfterPrismChange(panelName);persistPlannerState();renderCandidateViews();showToast("Prism removed from talent node");return;}
+    if(plannerState.talents.installedPrismNodes?.[panelName]===nodeButton.dataset.coordinate&&plannerState.talents.installedPrisms?.[panelName]){const item=plannerState.talents.prismInventory.find((entry)=>entry.id===plannerState.talents.installedPrisms[panelName]);clearInverseReflectedRanks(panelName,item,nodeButton.dataset.coordinate);delete plannerState.talents.installedPrisms[panelName];delete plannerState.talents.installedPrismNodes[panelName];if(item?.type==="inverse")reconcileTalentRanksAfterPrismChange(panelName);persistPlannerState();refreshTalentTreeNow();renderCandidateViews();showToast("Prism removed from talent node");return;}
     const coordinate=nodeButton.dataset.coordinate,empty=!(talentRanks.get(`${currentTalentPanel().name}:${coordinate}`)||0);
     changeTalentRank(coordinate,empty?1:-1,empty);
+    showHoveredTalentTooltip(nodeButton,event);
     return;
   }
   const blockedEquipment = event.target.closest("#equipment-grid [data-blocked-equipment-slot]");
@@ -6477,18 +6601,18 @@ document.addEventListener("contextmenu", (event) => {
   if (inventoryItem) {
     event.preventDefault(); equipInventoryItem(inventoryItems().find((item)=>item.id===inventoryItem.dataset.equipInventory)); return;
   }
-  // Class c: the board's rows and a row's supports come from the planner (its activation.setups), so while the worker calculates the
-  // removal waits for the current state's result (the native menu stays closed).
+  // The board's rows and a row's supports are the planner's (its activation.setups), or while the worker calculates the stand-in's; a removal
+  // that must wait for the result (deferBoardEdit) keeps the native menu closed.
   const skillSocket = event.target.closest('[data-open-catalog="skill"]');
   if (skillSocket) {
     const row = Number(skillSocket.dataset.selectorRow), tab = activeSkillBoardTab;
-    if (plannerCalculating()) { event.preventDefault(); deferWhileCalculating(() => removeBoardSkill(row, tab)); return; }
+    if (deferBoardEdit(() => removeBoardSkill(row, tab))) { event.preventDefault(); return; }
     removeBoardSkill(row, tab, event); return;
   }
   const supportSocket = event.target.closest('[data-open-catalog="support"]');
   if (supportSocket) {
     const row = Number(supportSocket.dataset.selectorRow), slot = Number(supportSocket.dataset.selectorSupportSlot), tab = activeSkillBoardTab;
-    if (plannerCalculating()) { event.preventDefault(); deferWhileCalculating(() => removeBoardSupport(row, slot, tab)); return; }
+    if (deferBoardEdit(() => removeBoardSupport(row, slot, tab))) { event.preventDefault(); return; }
     removeBoardSupport(row, slot, tab, event); return;
   }
   const slate = event.target.closest("[data-slate-id]");
@@ -6656,7 +6780,7 @@ document.addEventListener("click", (event) => {
   const closeCorePicker = event.target.closest("[data-close-core-picker]");
   if (closeCorePicker) $("#core-talent-picker").close();
   const resetTalentsButton=event.target.closest("[data-reset-talents]");
-  if(resetTalentsButton){ clearTalentTreeState(activeTalentPanel); persistPlannerState(); renderCandidateViews(); showToast(t("{name} points reset", { name: toastText(activeTalentPanel) })); return; }
+  if(resetTalentsButton){ clearTalentTreeState(activeTalentPanel); persistPlannerState(); refreshTalentTreeNow(); renderCandidateViews(); showToast(t("{name} points reset", { name: toastText(activeTalentPanel) })); return; }
   const reselectTreeButton=event.target.closest("[data-reselect-tree]");
   if(reselectTreeButton){ const slot=plannerState.talents.selectedTrees.indexOf(activeTalentPanel); activeTalentSlot=slot>=0?slot:0; renderTalents(); $("#talent-panel-picker").showModal(); return; }
   const installPrismButton=event.target.closest("[data-install-prism]");
@@ -6682,9 +6806,9 @@ document.addEventListener("click", (event) => {
   const installItem=event.target.closest("[data-install-crafted-prism]");
   if(installItem){installCraftedPrism(installItem.dataset.installCraftedPrism);return;}
   const deletePrism=event.target.closest("[data-delete-crafted-prism]");
-  if(deletePrism){const id=deletePrism.dataset.deleteCraftedPrism;for(const [name,itemId] of Object.entries(plannerState.talents.installedPrisms||{}))if(itemId===id){const item=plannerState.talents.prismInventory.find((entry)=>entry.id===id);clearInverseReflectedRanks(name,item,plannerState.talents.installedPrismNodes[name]);delete plannerState.talents.installedPrisms[name];delete plannerState.talents.installedPrismNodes[name];if(item?.type==="inverse")reconcileTalentRanksAfterPrismChange(name);}plannerState.talents.prismInventory=plannerState.talents.prismInventory.filter((item)=>item.id!==id);persistPlannerState();renderCandidateViews();renderPrismInventory();return;}
-  if(event.target.closest("[data-unequip-prism]")){const name=plannerState.talents.selectedTrees[activePrismTreeSlot],item=plannerState.talents.prismInventory.find((entry)=>entry.id===plannerState.talents.installedPrisms[name]);clearInverseReflectedRanks(name,item,plannerState.talents.installedPrismNodes[name]);delete plannerState.talents.installedPrisms[name];delete plannerState.talents.installedPrismNodes[name];if(item?.type==="inverse")reconcileTalentRanksAfterPrismChange(name);persistPlannerState();renderCandidateViews();renderPrismInventory();return;}
-  if(event.target.closest("[data-confirm-prism-craft]")){if(!prismDraft?.base)return;const editing=Boolean(prismEditingId),item=prismCraftedItem(prismDraft,prismEditingId||globalThis.crypto?.randomUUID?.()||`prism-${Date.now()}`);if(editing){const index=plannerState.talents.prismInventory.findIndex((entry)=>entry.id===prismEditingId);if(index<0)return;plannerState.talents.prismInventory[index]=item;}else plannerState.talents.prismInventory.push(item);persistPlannerState();$("#prism-crafter-dialog").close();renderCandidateViews();renderPrismInventory();$("#prism-inventory-dialog").showModal();showToast(`${prismName(item)} ${editing?"updated":"crafted"}`);return;}
+  if(deletePrism){const id=deletePrism.dataset.deleteCraftedPrism;for(const [name,itemId] of Object.entries(plannerState.talents.installedPrisms||{}))if(itemId===id){const item=plannerState.talents.prismInventory.find((entry)=>entry.id===id);clearInverseReflectedRanks(name,item,plannerState.talents.installedPrismNodes[name]);delete plannerState.talents.installedPrisms[name];delete plannerState.talents.installedPrismNodes[name];if(item?.type==="inverse")reconcileTalentRanksAfterPrismChange(name);}plannerState.talents.prismInventory=plannerState.talents.prismInventory.filter((item)=>item.id!==id);persistPlannerState();refreshTalentTreeNow();renderCandidateViews();renderPrismInventory();return;}
+  if(event.target.closest("[data-unequip-prism]")){const name=plannerState.talents.selectedTrees[activePrismTreeSlot],item=plannerState.talents.prismInventory.find((entry)=>entry.id===plannerState.talents.installedPrisms[name]);clearInverseReflectedRanks(name,item,plannerState.talents.installedPrismNodes[name]);delete plannerState.talents.installedPrisms[name];delete plannerState.talents.installedPrismNodes[name];if(item?.type==="inverse")reconcileTalentRanksAfterPrismChange(name);persistPlannerState();refreshTalentTreeNow();renderCandidateViews();renderPrismInventory();return;}
+  if(event.target.closest("[data-confirm-prism-craft]")){if(!prismDraft?.base)return;const editing=Boolean(prismEditingId),item=prismCraftedItem(prismDraft,prismEditingId||globalThis.crypto?.randomUUID?.()||`prism-${Date.now()}`);if(editing){const index=plannerState.talents.prismInventory.findIndex((entry)=>entry.id===prismEditingId);if(index<0)return;plannerState.talents.prismInventory[index]=item;}else plannerState.talents.prismInventory.push(item);persistPlannerState();$("#prism-crafter-dialog").close();refreshTalentTreeNow();renderCandidateViews();renderPrismInventory();$("#prism-inventory-dialog").showModal();showToast(`${prismName(item)} ${editing?"updated":"crafted"}`);return;}
   const viewButton = event.target.closest("[data-view]");
   if (viewButton) {
     if(viewButton.dataset.view==="slates"){ activateWorkspaceView("talents"); setTalentSlateMode(true); renderTalents(); saveWorkspaceLocation(); }
@@ -6837,7 +6961,7 @@ document.addEventListener("click", (event) => {
   const coreOptionButton=event.target.closest("[data-core-option]");
   if (coreOptionButton && !coreOptionButton.disabled) { plannerState.talents.coreSelections[`${activeTalentPanel}:${activeCoreThreshold}`]=coreOptionButton.dataset.coreOption; persistPlannerState(); $("#core-talent-picker").close(); renderTalents(); showToast(t("{name} selected", { name: coreOptionButton.dataset.coreOption })); }
   const nodeButton = event.target.closest(".talent-node[data-coordinate]");
-  if (nodeButton) { hidePlannerTooltip(); if(pendingPrismPlacement){placeCraftedPrism(nodeButton.dataset.coordinate);return;} if(plannerState.talents.installedPrismNodes?.[activeTalentPanel]===nodeButton.dataset.coordinate&&plannerState.talents.installedPrisms?.[activeTalentPanel]){openPrismInventory();return;} changeTalentRank(nodeButton.dataset.coordinate, 1); }
+  if (nodeButton) { hidePlannerTooltip(); if(pendingPrismPlacement){placeCraftedPrism(nodeButton.dataset.coordinate);return;} if(plannerState.talents.installedPrismNodes?.[activeTalentPanel]===nodeButton.dataset.coordinate&&plannerState.talents.installedPrisms?.[activeTalentPanel]){openPrismInventory();return;} changeTalentRank(nodeButton.dataset.coordinate, 1); showHoveredTalentTooltip(nodeButton,event); }
   const equipmentButton = event.target.closest("[data-equipment-slot]");
   if (equipmentButton) {
     selectedEquipmentSlot=equipmentButton.dataset.equipmentSlot;
@@ -7028,29 +7152,27 @@ document.addEventListener("click", (event) => {
     selectedSkillIndex = 0; persistPlannerState(); renderCandidateViews(); showToast(t("{name} removed", { name: toastText(name) }));
   }
   if (event.target.closest("[data-reset-skills]")) {
-    // Class c: every planner setup (granted ones included) is switched off by its key.
+    // Every setup of the board (granted ones included) is switched off by its key (deferBoardEdit).
     const resetSkills = () => {
       for (const setup of currentEditedSetups()) plannerState.skills.setupEnabled[setupStateKey(setup)] = false;
       plannerState.skills.customSetups = []; plannerState.skills.customSupports = {}; plannerState.skills.supportOrder = {}; plannerState.skills.skillLevels = {}; plannerState.skills.supportLevels = {}; plannerState.skills.specialSupportConfigs = {}; plannerState.skills.supportEnabled = {}; plannerState.skills.setupOrder = null; plannerState.skills.boardSlots = {skills:[],auras:[]}; delete plannerState.skills.moduleProtocols;
       selectedSkillIndex = 0; persistPlannerState(); renderCandidateViews(); showToast("Skills reset to empty");
     };
-    deferWhileCalculating(resetSkills) || resetSkills();
+    deferBoardEdit(resetSkills) || resetSkills();
   }
   const openCatalogButton = event.target.closest("[data-open-catalog]");
   if (openCatalogButton) {
-    // Class c: the picker's target is a board row (the planner's setups); while the worker calculates it opens once the result is kept, so
-    // the picker and its confirm read the current board (the page behind the modal picker takes no edit meanwhile).
+    // The picker's target is a board row (deferBoardEdit): it opens on the current board, so its confirm writes on the current board too.
     const kind = openCatalogButton.dataset.openCatalog, row = Number(openCatalogButton.dataset.selectorRow || 0), slot = openCatalogButton.dataset.selectorSupportSlot === undefined ? null : Number(openCatalogButton.dataset.selectorSupportSlot);
     const open = () => openCatalogSelector(kind, row, slot);
-    deferWhileCalculating(open) || open();
+    deferBoardEdit(open) || open();
   }
   if (event.target.closest("[data-close-skill-selector]")) $("#skill-selector").close();
   if (event.target.closest("[data-clear-skill-search]")) { selectorQuery = ""; $("#skill-selector-search").value = ""; renderSkillSelector(); $("#skill-selector-search").focus(); }
   if (selectorKind === "follower-skill") { const choice=event.target.closest("[data-selector-choice]"); if(choice){ selectorChoiceIndex=Number(choice.dataset.selectorChoice); renderSkillSelector(); return; } if(event.target.closest("[data-clear-skill-slot]")){ $("#skill-selector").close(); commitFollower(setFollowerSkill(plannerState,followerSelectorSlot,null),"Skill slot cleared"); return; } const confirmFollower=event.target.closest("[data-confirm-skill-selector]"); if(confirmFollower&&!confirmFollower.disabled){ const entry=followerSelectorEntries(plannerState,followerSelectorSlot)[selectorChoiceIndex]; if(entry){ const draft=followerSelectorDraft?.name===entry.name?followerSelectorDraft:followerSkillDraft(plannerState,followerSelectorSlot,entry.name); followerSelectorDraft=null; $("#skill-selector").close(); commitFollower(applyFollowerSkillDraft(plannerState,followerSelectorSlot,draft),`${toastText(entry.name)} equipped`); } return; } }
   const clearSkillSlot = event.target.closest("[data-clear-skill-slot]");
-  // The picker opens on a current result (data-open-catalog waits for it) and is modal, so no calculation runs under it; a click that
-  // still finds one (class c) is replayed once the result is kept.
-  if (clearSkillSlot && deferWhileCalculating(() => { if (clearSkillSlot.isConnected) clearSkillSlot.click(); })) return;
+  // The picker is modal over a board that is current (deferBoardEdit); a click that has to wait is replayed once the result is kept.
+  if (clearSkillSlot && deferBoardEdit(() => { if (clearSkillSlot.isConnected) clearSkillSlot.click(); })) return;
   if (clearSkillSlot) {
     const selected = selectorTargetSetup();
     if(selectorKind==="hero-support"){
@@ -7089,7 +7211,7 @@ document.addEventListener("click", (event) => {
   const selectorLevelStep = event.target.closest("[data-selector-level-step]");
   if (selectorLevelStep) { selectorLevel = Math.max(1, Math.min(40, selectorLevel + Number(selectorLevelStep.dataset.selectorLevelStep))); renderSkillSelector(); }
   const confirmSelector = event.target.closest("[data-confirm-skill-selector]");
-  if (confirmSelector && !confirmSelector.disabled && deferWhileCalculating(() => { if (confirmSelector.isConnected) confirmSelector.click(); })) return;
+  if (confirmSelector && !confirmSelector.disabled && deferBoardEdit(() => { if (confirmSelector.isConnected) confirmSelector.click(); })) return;
   if (confirmSelector && !confirmSelector.disabled) {
     selectorLevel = Math.max(1, Math.min(40, Number($("#skill-selector-detail [data-selector-level]")?.value) || selectorLevel || 20));
     const entry = selectorEntries()[selectorChoiceIndex];
@@ -7124,8 +7246,8 @@ document.addEventListener("click", (event) => {
       }
       plannerState.skills.boardSlots=assignSkillBoardSlot(plannerState.skills.boardSlots,activeSkillBoardTab,board,selectorTargetRow,selectorTargetSetupName);
       storeModuleAffixes(replaced&&replaced.name!==entry.name?setupStateKey(replaced):null,selectorTargetSetupName,entry.name);
-      // The inspector selects the new setup in the new state's planner: while the worker calculates it (class c), after its result renders.
-      persistPlannerState(); { const addedKey=selectorTargetSetupName, select=()=>{ selectedSkillIndex=currentEditedSetups().findIndex((setup)=>setupStateKey(setup)===addedKey); }; if(!deferWhileCalculating(()=>{ select(); renderSkills(); })) select(); } showToast(t("{name} setup added", { name: toastText(entry.name) }));
+      // The inspector selects the new setup in the new state's board (deferBoardEdit).
+      persistPlannerState(); { const addedKey=selectorTargetSetupName, select=()=>{ selectedSkillIndex=currentEditedSetups().findIndex((setup)=>setupStateKey(setup)===addedKey); }; if(!deferBoardEdit(()=>{ select(); renderSkills(); })) select(); } showToast(t("{name} setup added", { name: toastText(entry.name) }));
     } else {
       if (!selected) return;
       const selectedKey=setupStateKey(selected), order=[...(plannerState.skills.supportOrder[selectedKey] || userInstalledSupports(selected).map((support)=>support.name))]; while(order.length<5) order.push("");
@@ -7165,7 +7287,7 @@ document.addEventListener("click", (event) => {
   }
   const priorityButton = event.target.closest("[data-skill-priority]");
   if (priorityButton) {
-    // Class c: the order is the planner's setups.
+    // The order is the board's setups (deferBoardEdit).
     const skillName = priorityButton.dataset.skillName, direction = priorityButton.dataset.skillPriority;
     const move = () => {
       const order = currentEditedSetups().map((setup) => setup.name);
@@ -7173,7 +7295,7 @@ document.addEventListener("click", (event) => {
       const target = direction === "up" ? index - 1 : index + 1;
       if (target >= 0 && target < order.length) { [order[index],order[target]] = [order[target],order[index]]; plannerState.skills.setupOrder = order; selectedSkillIndex = target; persistPlannerState(); renderSkills(); renderCharacter(); renderConfiguration(); }
     };
-    deferWhileCalculating(move) || move();
+    deferBoardEdit(move) || move();
   }
   const addSupportButton = event.target.closest("[data-add-support]");
   if (addSupportButton) {
@@ -7183,14 +7305,14 @@ document.addEventListener("click", (event) => {
     const name = panel.querySelector("[data-custom-support-name]").value.trim();
     if (!name) { showToast("Enter a support name"); }
     else {
-      // Class c: the duplicate check reads the setup's supports from the planner; the form's values are read now (a result's render rebuilds it).
+      // The duplicate check reads the setup's supports (deferBoardEdit); the form's values are read now (a result's render rebuilds it).
       const entry = { name, level: Number(panel.querySelector("[data-custom-support-level]").value), manaCostMultiplierPercent: Number(panel.querySelector("[data-custom-support-mana]").value), effects: panel.querySelector("[data-custom-support-effects]").value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean), custom: true };
       const addSupport = () => {
         const supports = plannerState.skills.customSupports[setupName] || [];
         if (currentEditedSetups().find((setup) => setup.name === setupName)?.supports.some((support) => support.name === name)) showToast("That support name is already linked");
         else { supports.push(entry); plannerState.skills.customSupports[setupName] = supports; persistPlannerState(); renderSkills(); renderCharacter(); showToast(t("{name} added", { name: toastText(name) })); }
       };
-      deferWhileCalculating(addSupport) || addSupport();
+      deferBoardEdit(addSupport) || addSupport();
     }
   }
   const removeSupportButton = event.target.closest("[data-remove-support]");
@@ -7419,7 +7541,7 @@ function finishSkillDrag(event,cancelled=false){
     return;
   }
   if (to === drag.from) return;
-  // Class c: the move reads the board's rows (the planner's setups); while the worker calculates, the drop applies once the result is kept.
+  // The move reads the board's rows (deferBoardEdit).
   const apply = () => {
     if (drag.tab !== activeSkillBoardTab) return;
     const rows = selectorBoardSetups();
@@ -7429,7 +7551,7 @@ function finishSkillDrag(event,cancelled=false){
     const label = drag.tab === "auras" ? "Auras" : "Active skills";
     showToast(rows[to] ? `${label} swapped` : `${label} moved`);
   };
-  deferWhileCalculating(apply) || apply();
+  deferBoardEdit(apply) || apply();
 }
 function finishSupportDrag(event,cancelled=false){
   if(!supportDrag||event.pointerId!==supportDrag.pointerId||(!cancelled&&event.pointerType==="mouse"&&event.button!==0))return;
@@ -7443,8 +7565,8 @@ function finishSupportDrag(event,cancelled=false){
   suppressSupportClick=true;setTimeout(()=>{suppressSupportClick=false;},400);
   const target=cancelled?null:document.elementFromPoint(event.clientX,event.clientY)?.closest("#skill-groups .skill-support-socket:not(:disabled)");
   if(!target||drag.tab!==activeSkillBoardTab){showToast("Invalid drop · support returned to its slot");return;}
-  // Class c: both rows and their supports are the planner's; while the worker calculates, the drop applies once the result is kept (the
-  // dragged setup is checked by its key, so a board that changed meanwhile refuses it as during a drag).
+  // Both rows and their supports are the board's (deferBoardEdit). The dragged setup is checked by its key, so a board that changed meanwhile
+  // refuses it as during a drag.
   const toRow=Number(target.dataset.selectorRow),toSlot=Number(target.dataset.selectorSupportSlot);
   const apply=()=>{
     if(drag.tab!==activeSkillBoardTab)return;
@@ -7457,7 +7579,7 @@ function finishSupportDrag(event,cancelled=false){
     persistPlannerState();renderCandidateViews();
     showToast(`${drag.duplicate?"Support duplicated":result.action==="swapped"?"Supports swapped":"Support moved"} to ${toastText(toSetup.name)}`);
   };
-  deferWhileCalculating(apply)||apply();
+  deferBoardEdit(apply)||apply();
 }
 function finishSelenaDanceDrag(event,cancelled=false){
   if(!selenaDanceDrag||event.pointerId!==selenaDanceDrag.pointerId)return;
@@ -7520,7 +7642,7 @@ function finishPrismDrag(event,cancelled=false){
   plannerState.talents.installedPrismNodes[drag.panel]=coordinate;
   talentRanks.set(`${drag.panel}:${coordinate}`,0);
   if(item?.type==="inverse")reconcileTalentRanksAfterPrismChange(drag.panel);
-  persistPlannerState();renderCandidateViews();showToast(`Prism moved to node ${coordinate}`);
+  persistPlannerState();refreshTalentTreeNow();renderCandidateViews();showToast(`Prism moved to node ${coordinate}`);
 }
 document.addEventListener("pointerup",(event)=>{finishGearDrag(event);finishSkillDrag(event);finishSupportDrag(event);finishKismetDrag(event);finishPrismDrag(event);finishSlateDrag(event);finishSelenaDanceDrag(event);});
 document.addEventListener("pointercancel",(event)=>{finishGearDrag(event,true);finishSkillDrag(event,true);finishSupportDrag(event,true);finishKismetDrag(event,true);finishPrismDrag(event,true);finishSlateDrag(event,true);finishSelenaDanceDrag(event,true);});
@@ -7568,7 +7690,10 @@ document.addEventListener("click", (event) => {
     plannerState.combat.bestCaseOverrides = overrides;
     persistPlannerState(); renderConfiguration();
   };
-  deferWhileCalculating(pin) || pin();
+  // While it waits, the pressed option shows as chosen (withPendingChoices).
+  const choice = { index: choiceIndex }, waiting = () => { if (pendingConfigChoices.get(groupId) === choice) pendingConfigChoices.delete(groupId); pin(); };
+  if (!deferWhileCalculating(waiting)) { pin(); return; }
+  pendingConfigChoices.set(groupId, choice); queueInstantViews();
 });
 // "Skill use" (src/configuration-panel.js; user decision 2026-11-29): Auto clears the setup's choice, Never stores { mode: "never" }, Every
 // keeps the saved seconds or starts at the Auto cadence (clamped to 0.1–600 s). An empty map is removed, so old codes stay unchanged.
@@ -7609,7 +7734,7 @@ document.addEventListener("click", (event) => {
 // "Skills on the board" (src/configuration-panel.js, src/config-board-skills.js; user request 2026-12-20, user decision 2026-12-21): an
 // active skill's "Used by you" switch writes the Skill use Never choice (combat.skillUse; the previous choice kept and restored), the same
 // state as Your choices; an Aura's "Active" switch (and an active skill's "Equip" switch, left by the first version) writes
-// skills.setupEnabled after pinning the board into skills.boardSlots (class c: the pin reads the planner's setups). "All off" leaves the
+// skills.setupEnabled after pinning the board into skills.boardSlots (deferBoardEdit: the pin reads the setups). "All off" leaves the
 // Main Skill on.
 const writeSkillsUsed = (keys, on) => {
   const next = setSkillsUsed(plannerState.combat.skillUse, keys, on);
@@ -7622,7 +7747,7 @@ const writeBoardSkills = (keys, on) => {
     plannerState.skills.boardSlots = next.boardSlots; plannerState.skills.setupEnabled = next.setupEnabled;
     persistPlannerState(); renderCandidateViews();
   };
-  deferWhileCalculating(apply) || apply();
+  deferBoardEdit(apply) || apply();
 };
 document.addEventListener("change", (event) => {
   const use = event.target.closest?.("[data-config-board-use]");
@@ -7814,7 +7939,9 @@ document.addEventListener("change", (event) => {
   if (event.target.matches("[data-auto-combat-conditions]")) {
     // Class c: switching to manual copies the planner's automatic conditions; while the worker calculates it waits for the current result.
     const toAuto = event.target.checked;
-    deferWhileCalculating(() => setConditionMode(toAuto)) || setConditionMode(toAuto);
+    // Back to automatic needs no result, but keeps its turn behind an edit that waits.
+    const apply = () => { pendingManualMode = false; setConditionMode(toAuto); };
+    if ((toAuto && !plannerEditQueue.size) || !deferWhileCalculating(apply)) apply(); else pendingManualMode = !toAuto;
   }
   // Best-case assumption switches (src/planner.js bestCaseAssumptions): stored per build in combat.bestCaseOverrides.
   if (event.target.matches("[data-best-case]")) { plannerState.combat.bestCaseOverrides = { ...(plannerState.combat.bestCaseOverrides || {}), [event.target.dataset.bestCase]: event.target.checked }; bestCaseAssumptionsOpen = true; persistPlannerState(); renderConfiguration(); }

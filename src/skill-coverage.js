@@ -316,7 +316,9 @@ function buffReachesSomething(planner, entry) {
     // (badge movement probe, scripts/badge-movement-probe.mjs).
     const kind = line.kind || (line.minion ? "minion" : "damage");
     if (kind === "damage") return line.reach === "dot" || /Ailment Damage dealt by/.test(line.text) ? anyDot : hits.some((hit) => (hit.components || []).some((component) => (component.additional || []).some((item) => String(item.source || "").startsWith(prefix)))) || (line.reach === "all" && (anyDot || anyHit));
-    if (kind === "minion" || kind === "growth" || line.minion) return minions.length > 0;
+    // Growth moves damage only through a line that reads it (a per-Growth line, Circle of Life, Merging Stream) or, up all the time, the Stage.
+    if (kind === "growth") return minions.some((minion) => minion.magus && ((minion.magus.partTimeGrowthMatters ?? minion.magus.initialGrowthMatters) || minion.heroTraits?.merging?.receivedPercent > 0));
+    if (kind === "minion" || line.minion) return minions.length > 0;
     if (kind === "speed" || kind === "lucky") return anyHit;
     if (kind === "mark") return Boolean(planner?.mark?.active);
     // The dummy's unit buff set (W8 step 2): the enemy-ailment model's types, the same names as its list.
@@ -979,6 +981,9 @@ export function supportLineCoverage(clauseCoverage = [], text = "", fallback = n
   if (!String(text || "").trim() || SUPPORT_ELIGIBILITY_LINE.test(String(text).trim())) return null;
   if (!clauseCoverage.length) return fallback;
   if (/^Star (?:level|bonus) · /i.test(text)) return clauseCoverage.find((line) => line.origin === "star") || fallback;
+  // Only a star line takes the star clause's badge (above): at 1 star its "+0% additional damage" reads No DPS effect, and a rolled line of the same wording is not that.
+  const own = clauseCoverage.filter((line) => line.origin !== "star");
+  if (own.length && own.length < clauseCoverage.length) return supportLineCoverage(own, text, fallback);
   const key = signature(text);
   const exact = clauseCoverage.find((line) => signature(line.text) === key || signature(line.baseText) === key);
   if (exact) return exact;

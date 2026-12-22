@@ -19,6 +19,7 @@ export { demolisherChargeOnLoop } from "./tick-plain-skills.js";
 import { calculateDummyRecount, summarizeRecount, windowTotals } from "./dummy-recount.js";
 import { engineBuffUptime } from "./skill-uptime.js";
 import { damageLimitSummary } from "./damage-limit.js";
+import { scorchLabelHeld } from "./scorch-label.js";
 
 /**
  * The one internal seam: the engine drives the windows and the recount of every build (on since chunk 15 session 2, 2026-11-01; the moved
@@ -143,7 +144,10 @@ export function driveWithTickEngine(planner, { seconds = TICK_RECOUNT_SECONDS, f
   const dummyRecount = {
     ...recount, timeline: { ...timeline, options }, fiveSeconds, twentySeconds, recount20: summarizeRecount(timeline, { span: 20 }), options,
     assumptions: [
-      ...(recount.assumptions || []).map((item) => item?.id === "reapTiming" ? { id: "reapTiming", value: "tick", text: "Reap recovery: each Reap's timer is its base time ÷ Reaping Recovery Speed, continuous: it fires on the first 1/30 s tick at or after its due time and keeps the remainder when it fires within a tick of it, so a recovery-bound Reap fires speed ÷ base times a second (the tick engine; user decision 2026-12-20, observed in game)." } : item),
+      ...(recount.assumptions || []).map((item) => item?.id === "reapTiming" ? { id: "reapTiming", value: "tick", text: "Reap recovery: each Reap's timer is its base time ÷ Reaping Recovery Speed, continuous: it fires on the first 1/30 s tick at or after its due time and keeps the remainder when it fires within a tick of it, so a recovery-bound Reap fires speed ÷ base times a second (the tick engine; user decision 2026-12-20, observed in game)." }
+        // Your Ignite as Scorch keeps no run of strongest rolls (user decision 2026-12-22; src/scorch-store.js).
+        : item?.id === "retention" && scorchLabelHeld(planner) ? { id: "retention", value: "scorch", text: "Your Ignite is Scorch: it does not keep its strongest rolls. Each stack ends on its own timer, and a new application is compared with your last one that landed: at least as strong lands in full, weaker only fills free slots." }
+        : item),
       ...run.assumptions.filter((item) => !/^tick:averaged:/.test(item.id))
     ],
     engine

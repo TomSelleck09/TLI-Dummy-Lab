@@ -74,7 +74,7 @@ export function followerLineCoverage(text, { skill = null, kind = "skill", plann
     if (!entry.active) return { status: "Inactive", reason: entry.reason };
     // src/planner.js settles a buff the build cannot use (no damage over time, no Spell damage, no Steep Strike hit); a planner
     // that was not settled is checked here the same way.
-    const missing = buff ? missingFollowerEngine(buff.engine, planner, plannerEngines(planner)) : "";
+    const missing = buff ? missingFollowerEngine(buff.engine, planner, plannerEngines(planner), { minions: buff.minions }) : "";
     return missing ? { status: "Inactive", reason: `${entry.derivedText}: ${missing}` } : { status: entry.status || "In calc", reason: `${entry.derivedText}: ${entry.reason}` };
   }
   // 2026-10-17: the planner's reading of every other equipped line (own damage, marks on the dummy, skill-specific rules).

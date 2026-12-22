@@ -43,11 +43,12 @@
 // - Blocks: the dummy never attacks; the block-driven lines (Improvision's stacks at their cap, Repent to the Light's 15 Block Ratio
 //   stacks) follow the "Hit or blocked recently" best case (user rule 2026-10-12).
 // - No Guard: held on the dummy (the channel recasts at 2 stacks, inside 8 s); the channel's time is not taken from the attacks.
-// - Mystic Mercury's use rate: trigger 1000074 alone, so player uses (Multistrike repeats and triggered uses do not count); Utmost
+// - Mystic Mercury's use rate: trigger 1000074 alone, so player uses (Multistrike repeats, triggered uses and a Focus skill's strikes do not count); Utmost
 //   Devotion counts Mystic Mercury's own Mana and every other Mana consumed (record 694509760: node 612 on data type 10000010, no cap:
 //   the skill costs and Arcanist's "Consumes X% of current Mana" copies, src/resource-consumption.js; 2026-11-05 build audit gap 5),
-//   that other consumption read as a steady stream that does not lower the cycle's Mana (Full Mana). Each bonus is time-averaged over the cycle (the 5 s /
-//   20 s windows too), at the rate measured without the Realm's own Attack Speed.
+//   that other consumption read as a steady stream that does not lower the cycle's Mana (Full Mana). The sustained figure time-averages each bonus over
+//   the cycle, at the rate measured without the Realm's own Attack Speed (a held skill's own cadence: src/planner.js); the 5 s / 20 s windows and the
+//   recount run the same rules from 0 Mercury Pts on the loop's own uses (src/tick-mercury.js; user-approved 2026-12-21).
 // - Mercury Baptism: the record is the dealt value (read as after the dummy's mitigation); the type of the largest record inflicts its
 //   Infiltration.
 // - Mercury Purged: each Baptism buff is held while the build keeps that ailment on the dummy (every infliction refreshes its 8 s).
@@ -168,71 +169,109 @@ const NO_GUARD_EFFECT = /^\+(\d+(?:\.\d+)?)% No Guard Effect$/i;
 const MAX_CHANNELED = /^\+(\d+) (?:to )?Max Channeled Stacks?$/i;
 const INFILTRATION_EFFECT = (type) => new RegExp(`^\\+(\\d+(?:\\.\\d+)?)% ${type} Infiltration Effect$`, "i");
 
-/**
- * The Mystic Mercury / Realm of Mercury cycle, simulated in small steps until it repeats (pure; exported for the tests). Each use reads
- * the game rows: Mystic Mercury at l0 = 1, in the Realm at the retained share (0 without Born to Cleanse: buff 81930 is gone). At least
- * 10% × l0 Mana: 10% × l0 Mana for 10 × l0 Pts; below it: 1% × l0 for 5 × l0; all Mana sealed: 10 × l0 Pts for no Mana. The Realm restores
- * restorePercent Mana a use. A Baptism needs a record (a use since the last one) and restarts its interval.
- * @returns {{ realmShare, averagePts, realmBonusPercent, moonStacks, moonFactor, infiltrationShare, stalled, mysticSeconds, realmSeconds, baptismsPerSecond }}
- */
-export function mercuryCycle({ manaLocked = true, usesPerSecond = 0, maxPts = 100, drainPerSecond = 30, baptism = null, restorePercent = 15, unsealedMana = 0, fullySealed = false, retain = 0, devotion = null, otherManaPerSecond = 0, moon = null, horizonSeconds = 240 } = {}) {
-  const u = Math.max(0, Number(usesPerSecond) || 0);
-  if (!(u > EPS)) return { realmShare: 0, averagePts: 0, realmBonusPercent: 0, moonStacks: 0, infiltrationShare: 0, stalled: true, mysticSeconds: Infinity, realmSeconds: 0, baptismsPerSecond: 0 };
-  const dt = Math.min(0.01, 1 / u / 4);
-  const horizon = Math.min(6000, Math.max(horizonSeconds, 8 * maxPts / (KEYWORDS.mysticMercury.lowPts * u)));
-  const steps = Math.ceil(horizon / dt), warm = Math.floor(steps / 4);
-  const useEvery = 1 / u, baptismEvery = baptism ? baptism.intervalSeconds : Infinity;
-  const ptsPerDevotion = devotion && unsealedMana > 0 ? devotion.ptsPercent / 100 * maxPts / devotion.perMana : 0;
+// ---------------------------------------------------------------------------------------------
+// The Mystic Mercury / Realm of Mercury rules, one state machine for both readers: mercuryCycle (the steady cycle below, the sustained figure's
+// time averages) and the tick loop (src/tick-mercury.js, from 0 Mercury Pts at engagement on the loop's own uses).
+//
+// `rules` is mercuryRules(…); `state` is mercuryStart()'s object, written in place. Each use reads the game rows: Mystic Mercury at l0 = 1, in the
+// Realm at the retained share (0 without Born to Cleanse: buff 81930 is gone). At least 10% × l0 Mana: 10% × l0 Mana for 10 × l0 Pts; below it: 1% × l0
+// for 5 × l0; all Mana sealed: 10 × l0 Pts for no Mana. The Realm restores restorePercent Mana a use. A Baptism needs a record (a use since the last
+// one) and restarts its interval.
+
+/** The cycle's rules from the build (every number the state machine reads). */
+export const mercuryRules = ({ manaLocked = true, maxPts = 100, drainPerSecond = 30, baptism = null, restorePercent = 15, unsealedMana = 0, fullySealed = false, retain = 0, devotion = null, otherManaPerSecond = 0, moon = null } = {}) => ({
+  manaLocked, maxPts, drainPerSecond, baptism, restorePercent, unsealedMana, fullySealed, retain, moon,
+  ptsPerDevotion: devotion && unsealedMana > 0 ? devotion.ptsPercent / 100 * maxPts / devotion.perMana : 0,
   // Utmost Devotion on the Mana consumed by other methods (skill costs, Arcanist's consume): Pts per second, added every step.
-  const otherPtsPerSecond = devotion ? devotion.ptsPercent / 100 * maxPts / devotion.perMana * Math.max(0, Number(otherManaPerSecond) || 0) : 0;
+  otherPtsPerSecond: devotion ? devotion.ptsPercent / 100 * maxPts / devotion.perMana * Math.max(0, Number(otherManaPerSecond) || 0) : 0
+});
+
+/** Engagement: Mystic Mercury, 0 Mercury Pts, full Mana. `opens` / `closes` count the Realm's openings and ends, `openedAt` its first opening. */
+export const mercuryStart = () => ({ realm: false, mana: 100, pts: 0, nextBaptism: 0, recorded: false, lastBaptism: -Infinity, moon: null, opens: 0, closes: 0, openedAt: null, baptisms: 0 });
+
+function openRealm(state, rules, t) {
+  state.pts = rules.maxPts; state.realm = true; state.nextBaptism = t + (rules.baptism ? rules.baptism.intervalSeconds : Infinity);
+  state.opens += 1; state.openedAt ??= t;
+}
+
+/** One non-Channeled Attack use of yours at `t` (`weight`: the expected share of a use that is yours, on a stream merged with triggered casts). */
+export function mercuryUse(state, rules, t, weight = 1) {
   const { costPercent, pts: fullPts, lowCostPercent, lowPts } = KEYWORDS.mysticMercury;
-  let realm = false, mana = 100, pts = 0, nextUse = useEvery, nextBaptism = 0, recorded = false, lastBaptism = -Infinity, t = 0;
-  let moonState = null;
-  const sum = { time: 0, realm: 0, pts: 0, bonus: 0, moon: 0, moonFactor: 0, baptisms: 0, infiltrated: 0 };
-  let realmStarts = 0, realmEnds = 0;
+  const l0 = state.realm ? rules.retain : 1;
+  if (l0 > 0) {
+    const full = !rules.fullySealed && state.mana >= costPercent * l0 - EPS;
+    const cost = rules.fullySealed ? 0 : full ? costPercent * l0 : Math.min(state.mana, lowCostPercent * l0);
+    state.mana = Math.max(0, state.mana - cost * weight);
+    state.pts += ((full || rules.fullySealed ? fullPts : lowPts) * l0 + rules.ptsPerDevotion * cost / 100 * rules.unsealedMana) * weight;
+  }
+  if (state.realm) { state.pts = Math.min(rules.maxPts, state.pts); state.mana = Math.min(100, state.mana + rules.restorePercent * weight); }
+  else if (state.pts >= rules.maxPts - EPS) openRealm(state, rules, t);
+  state.recorded = true;
+}
+
+/** The `dt` seconds that end at `t`: the other Mana's Pts, then in the Realm the drain, a Baptism that is due and the Realm's end. Returns true on a Baptism. */
+export function mercuryStep(state, rules, t, dt) {
+  let cast = false;
+  if (rules.otherPtsPerSecond > 0) state.pts = Math.min(rules.maxPts, state.pts + rules.otherPtsPerSecond * dt);
+  if (!state.realm && state.pts >= rules.maxPts - EPS) openRealm(state, rules, t);
+  if (state.realm) {
+    state.pts -= rules.drainPerSecond * dt;
+    if (rules.baptism && state.recorded && state.nextBaptism <= t + EPS) {
+      state.pts = Math.min(rules.maxPts, state.pts + rules.baptism.pts);
+      if (rules.moon) state.moon = refreshGain(state.moon, t, { durationSeconds: rules.moon.seconds, maxStacks: rules.moon.maxStacks });
+      state.lastBaptism = t; state.recorded = false; state.nextBaptism = t + rules.baptism.intervalSeconds; state.baptisms += 1; cast = true;
+    }
+    if (state.pts <= EPS) { state.pts = 0; state.realm = false; state.recorded = false; state.closes += 1; }
+  }
+  return cast;
+}
+
+/** The Realm's additional Attack Speed and Elemental Damage now (581621760): 0.2% per 1% Unsealed Mana held, a flat 20% with all Mana sealed. */
+export const mercuryRealmBonus = (state, rules) => state.realm ? (rules.fullySealed ? KEYWORDS.realm.fullySealedPercent : KEYWORDS.realm.perPercentMana * state.mana) : 0;
+/** The moon's stacks held now: each Baptism adds one and renews them all (buff 81933's refresh rule 1, research/blessing-refresh-recheck-2026-12-13.md); the Realm's end does not remove them. */
+export const mercuryMoonStacks = (state, rules, t) => rules.moon ? refreshHeld(state.moon, t) : 0;
+/** Whether a Baptism's Infiltration (10 s, Split 991760) is on the dummy now. */
+export const mercuryInfiltrated = (state, t) => t - state.lastBaptism <= KEYWORDS.infiltration.seconds;
+
+/**
+ * The Mystic Mercury / Realm of Mercury cycle, simulated in small steps until it repeats (pure; exported for the tests): the rules above on even uses,
+ * from 0 Mercury Pts; the averages leave out the first quarter. `openingSeconds` is the Realm's first opening at this rate (the 5 s / 20 s windows and
+ * the recount run the same rules on the loop's own uses, src/tick-mercury.js).
+ * @returns {{ realmShare, averagePts, realmBonusPercent, moonStacks, moonFactor, infiltrationShare, stalled, mysticSeconds, realmSeconds, baptismsPerSecond, openingSeconds }}
+ */
+export function mercuryCycle({ usesPerSecond = 0, horizonSeconds = 240, ...build } = {}) {
+  const u = Math.max(0, Number(usesPerSecond) || 0);
+  if (!(u > EPS)) return { realmShare: 0, averagePts: 0, realmBonusPercent: 0, moonStacks: 0, infiltrationShare: 0, stalled: true, mysticSeconds: Infinity, realmSeconds: 0, baptismsPerSecond: 0, openingSeconds: Infinity };
+  const rules = mercuryRules(build), { moon } = rules;
+  const dt = Math.min(0.01, 1 / u / 4);
+  const horizon = Math.min(6000, Math.max(horizonSeconds, 8 * rules.maxPts / (KEYWORDS.mysticMercury.lowPts * u)));
+  const steps = Math.ceil(horizon / dt), warm = Math.floor(steps / 4);
+  const useEvery = 1 / u;
+  const state = mercuryStart();
+  let nextUse = useEvery, t = 0, before = { opens: 0, closes: 0, baptisms: 0 };
+  const sum = { time: 0, realm: 0, pts: 0, bonus: 0, moon: 0, moonFactor: 0, infiltrated: 0 };
   for (let step = 0; step < steps; step++) {
     t += dt;
     const measuring = step >= warm;
+    if (step === warm) before = { opens: state.opens, closes: state.closes, baptisms: state.baptisms };
     // Without the base trait's Mana lock, Mana regenerates as usual: read as full (provisional).
-    if (!manaLocked) mana = 100;
-    while (nextUse <= t + EPS) {
-      const l0 = realm ? retain : 1;
-      if (l0 > 0) {
-        const full = !fullySealed && mana >= costPercent * l0 - EPS;
-        const cost = fullySealed ? 0 : full ? costPercent * l0 : Math.min(mana, lowCostPercent * l0);
-        mana = Math.max(0, mana - cost);
-        pts += (full || fullySealed ? fullPts : lowPts) * l0 + ptsPerDevotion * cost / 100 * unsealedMana;
-      }
-      if (realm) { pts = Math.min(maxPts, pts); mana = Math.min(100, mana + restorePercent); }
-      else if (pts >= maxPts - EPS) { pts = maxPts; realm = true; nextBaptism = t + baptismEvery; if (measuring) realmStarts += 1; }
-      recorded = true;
-      nextUse += useEvery;
-    }
-    if (otherPtsPerSecond > 0) pts = Math.min(maxPts, pts + otherPtsPerSecond * dt);
-    if (!realm && pts >= maxPts - EPS) { pts = maxPts; realm = true; nextBaptism = t + baptismEvery; if (measuring) realmStarts += 1; }
-    if (realm) {
-      pts -= drainPerSecond * dt;
-      if (baptism && recorded && nextBaptism <= t + EPS) { pts = Math.min(maxPts, pts + baptism.pts); if (moon) moonState = refreshGain(moonState, t, { durationSeconds: moon.seconds, maxStacks: moon.maxStacks }); lastBaptism = t; recorded = false; nextBaptism = t + baptismEvery; if (measuring) sum.baptisms += 1; }
-      if (pts <= EPS) { pts = 0; realm = false; recorded = false; if (measuring) realmEnds += 1; }
-    }
-    // The moon's stacks: each Baptism adds one and renews them all (buff 81933's refresh rule 1, research/blessing-refresh-recheck-2026-12-13.md); the
-    // Realm's end does not remove them, only the gate at the cast reads it. `moonFactor` averages the stacks' product.
+    if (!rules.manaLocked) state.mana = 100;
+    while (nextUse <= t + EPS) { mercuryUse(state, rules, t); nextUse += useEvery; }
+    mercuryStep(state, rules, t, dt);
     if (measuring) {
-      sum.time += dt; sum.pts += pts * dt;
-      if (t - lastBaptism <= KEYWORDS.infiltration.seconds) sum.infiltrated += dt;
-      if (moon) { const held = refreshHeld(moonState, t); sum.moon += held * dt; sum.moonFactor += (1 + moon.perStack / 100) ** held * dt; }
-      if (realm) {
-        sum.realm += dt;
-        sum.bonus += (fullySealed ? KEYWORDS.realm.fullySealedPercent : KEYWORDS.realm.perPercentMana * mana) * dt;
-      }
+      sum.time += dt; sum.pts += state.pts * dt;
+      if (mercuryInfiltrated(state, t)) sum.infiltrated += dt;
+      // `moonFactor` averages the stacks' product.
+      if (moon) { const held = mercuryMoonStacks(state, rules, t); sum.moon += held * dt; sum.moonFactor += (1 + moon.perStack / 100) ** held * dt; }
+      if (state.realm) { sum.realm += dt; sum.bonus += mercuryRealmBonus(state, rules) * dt; }
     }
   }
   const time = Math.max(EPS, sum.time);
   const realmShare = sum.realm / time;
-  const cycles = Math.max(realmStarts, realmEnds);
-  const stalled = !realm && cycles === 0;
+  const cycles = Math.max(state.opens - before.opens, state.closes - before.closes);
+  const stalled = !state.realm && cycles === 0;
   return { realmShare: round(realmShare), averagePts: round(sum.pts / time), realmBonusPercent: round(sum.bonus / time), moonStacks: round(sum.moon / time), moonFactor: moon ? sum.moonFactor / time : 1, infiltrationShare: round(sum.infiltrated / time), stalled,
-    mysticSeconds: cycles > 0 ? round((sum.time - sum.realm) / cycles) : stalled ? Infinity : 0, realmSeconds: cycles > 0 ? round(sum.realm / cycles) : realm ? Infinity : 0, baptismsPerSecond: round(sum.baptisms / time) };
+    mysticSeconds: cycles > 0 ? round((sum.time - sum.realm) / cycles) : stalled ? Infinity : 0, realmSeconds: cycles > 0 ? round(sum.realm / cycles) : state.realm ? Infinity : 0, baptismsPerSecond: round((state.baptisms - before.baptisms) / time), openingSeconds: state.openedAt === null ? Infinity : round(state.openedAt) };
 }
 
 /** Desperation is picked: both its lines (the channel and the No Guard recast) are among the active trait lines (chariotState's rule). */
@@ -336,7 +375,9 @@ function unsullied(lines, modifierTexts, requestedConditions, facts, inputs) {
   const recordType = ELEMENTAL.filter((type) => (elementalByType[type] || 0) > 0).sort((a, b) => (elementalByType[b] || 0) - (elementalByType[a] || 0))[0] || null;
   // A Baptism needs a record (the client casts only with records held), so a build with no Elemental Attack hit casts none.
   const otherManaPerSecond = devotion ? Math.max(0, Number(inputs.otherManaPerSecond) || 0) : 0;
-  const cycle = measured && grants && realmLine ? mercuryCycle({ manaLocked: has("manaLock"), usesPerSecond, maxPts, drainPerSecond: drain, baptism: recordType ? baptism : null, restorePercent, unsealedMana, fullySealed: maxMana > 0 && unsealedShare <= 0, retain, devotion, otherManaPerSecond, moon: recordType ? moon : null }) : { realmShare: 0, averagePts: 0, realmBonusPercent: 0, moonStacks: 0, infiltrationShare: 0, stalled: true, mysticSeconds: Infinity, realmSeconds: 0, baptismsPerSecond: 0 };
+  // The cycle's build side, for the steady cycle here and for the tick loop (src/tick-mercury.js, the same rules from 0 Mercury Pts).
+  const build = { manaLocked: has("manaLock"), maxPts, drainPerSecond: drain, baptism: recordType ? baptism : null, restorePercent, unsealedMana, fullySealed: maxMana > 0 && unsealedShare <= 0, retain, devotion, otherManaPerSecond, moon: recordType ? moon : null };
+  const cycle = measured && grants && realmLine ? mercuryCycle({ usesPerSecond, ...build }) : { realmShare: 0, averagePts: 0, realmBonusPercent: 0, moonStacks: 0, infiltrationShare: 0, stalled: true, mysticSeconds: Infinity, realmSeconds: 0, baptismsPerSecond: 0 };
   const U = cycle.realmShare;
   const mysticFactor = round((1 - U) + retain * U);
   // 740256960 reads buff 81930 with no l0: with Born to Cleanse the buff stays in the Realm, so the Main-Hand line stays at full value.
@@ -357,11 +398,11 @@ function unsullied(lines, modifierTexts, requestedConditions, facts, inputs) {
     cleanseMainHand: one("cleanseMainHand") && mainHandShare > 0 ? [`+${round(Number(one("cleanseMainHand").match[1]) * mainHandShare)}% additional damage for Main-Hand Weapons`] : []
   };
   const infiltrationShare = cycle.infiltrationShare;
-  const state = { active: true, measured, usesPerSecond: round(usesPerSecond), grants, maxMana: round(maxMana), unsealedMana: round(unsealedMana), maxPts, maxPtsPercent, drain, baptism, restorePercent: round(restorePercent), devotion, otherManaPerSecond: round(otherManaPerSecond), moon, cycle, realmShare: U, retain, mysticFactor, mainHandShare,
+  const state = { active: true, measured, usesPerSecond: round(usesPerSecond), grants, maxMana: round(maxMana), unsealedMana: round(unsealedMana), maxPts, maxPtsPercent, drain, baptism, restorePercent: round(restorePercent), devotion, otherManaPerSecond: round(otherManaPerSecond), moon, cycle, rules: mercuryRules(build), realmShare: U, retain, mysticFactor, mainHandShare,
     bossCount, enemies, sanctuaryPercent, recordType, infiltration: baptism && has("infiltration") && recordType && infiltrationShare > 0 ? { type: recordType, uptime: infiltrationShare, takenPercent: infiltrationPercent } : null, bodies };
   const switches = [], assumptions = [];
   if (sanctuary) switches.push({ id: BOSS_COUNT_SWITCH, label: "The dummy (a Boss) counts as 5 enemies", enabled: bossCount, active: bossCount && U > 0, summary: "Boundless Sanctuary counts 5 enemies inside Realm of Mercury", reason: bossCount ? "game record: the row for a Boss adds 5 × the value (998107840 row 4), and the dummy counts as a Boss" : "switched off: one enemy" });
-  assumptions.push({ id: "rosa:mercury", value: U, text: `Rosa – Mystic Mercury / Realm of Mercury (cycle time-averaged): ${!measured ? "the cycle waits for the hit pass's measured attack rate" : !grants || !realmLine ? "no Mercury Pts gain line" : !(usesPerSecond > 0) ? "no non-Channeled Attack use: Mystic Mercury held" : `${fmt(usesPerSecond)} non-Channeled Attack uses/s fill ${maxPts} Mercury Pts in ${fmt(cycle.mysticSeconds)} s; the Realm drains ${drain}/s${baptism ? ` (+${baptism.pts} per Baptism every ${baptism.intervalSeconds} s)` : ""}${retain > 0 ? `, Mystic Mercury adds ${round(KEYWORDS.mysticMercury.pts * retain)} Pts a use in it` : ""} and lasts ${fmt(cycle.realmSeconds)} s: Realm ${pct(U)}% of the time, ${fmt(cycle.averagePts)} Pts on average; the Realm's Mana bonus averages +${cycle.realmBonusPercent}%`}; bonuses time-averaged over the cycle.` });
+  assumptions.push({ id: "rosa:mercury", value: U, text: `Rosa – Mystic Mercury / Realm of Mercury (cycle time-averaged): ${!measured ? "the cycle waits for the hit pass's measured attack rate" : !grants || !realmLine ? "no Mercury Pts gain line" : !(usesPerSecond > 0) ? "no non-Channeled Attack use: Mystic Mercury held" : `${fmt(usesPerSecond)} non-Channeled Attack uses/s fill ${maxPts} Mercury Pts in ${fmt(cycle.mysticSeconds)} s; the Realm drains ${drain}/s${baptism ? ` (+${baptism.pts} per Baptism every ${baptism.intervalSeconds} s)` : ""}${retain > 0 ? `, Mystic Mercury adds ${round(KEYWORDS.mysticMercury.pts * retain)} Pts a use in it` : ""} and lasts ${fmt(cycle.realmSeconds)} s: Realm ${pct(U)}% of the time, ${fmt(cycle.averagePts)} Pts on average; the Realm's Mana bonus averages +${cycle.realmBonusPercent}%`}; bonuses time-averaged over the cycle.${measured && U > 0 ? ` The 5 s / 20 s windows and the recount start at 0 Mercury Pts: Mystic Mercury until your own uses fill ${maxPts} (about ${fmt(cycle.openingSeconds)} s at this rate), then the Realm, its bonuses, Mercury Baptism and its Infiltration.` : ""}` });
   if (baptism && U > 0) assumptions.push({ id: "rosa:baptism", value: baptism.recordPercent, text: `Rosa – Mercury Baptism: every ${baptism.intervalSeconds} s in the Realm it re-deals ${baptism.recordPercent}% of the non-Channeled Attack Elemental Hit Damage dealt since the last Baptism, as True Damage (Realm ${pct(U)}% of the time)${state.infiltration ? `; ${recordType} Infiltration (+${infiltrationPercent}% ${recordType} Damage taken, ${KEYWORDS.infiltration.seconds} s from each Baptism) ${pct(infiltrationShare)}% of the time` : ""}.` });
   return { ...state, switches, assumptions };
 }
@@ -499,6 +540,22 @@ export const rosaInfiltration = (state) => state?.mercury?.infiltration || null;
 // factors (+0xf8 at trigger 1000030; node 2243 apply 0x141bfb280), and the Baptism is a mode-4 true-damage event (0x142212010 → 0x141fbbc50)
 // that 0x141fbaa90 resolves with no target stage: the dummy's damage-taken debuffs reach it once, through the record. The hits' modelled DPS
 // already carries them, so the reading below is the client's.
+/** A non-Channeled Attack hit (its setup's tags, its use model's kind): what Mystic Mercury's uses and Mercury Baptism's record read. */
+export const mercuryAttack = (tags, kind) => (tags || []).includes("Attack") && !(tags || []).includes("Channeled") && kind !== "channel" && kind !== "channel-release";
+/**
+ * The uses per second of a hit that grant Mercury Pts (records 408551264, 581621760: trigger 1000074 alone, a use of yours): your own uses. A Focus
+ * skill's strike comes from its Focus Pts through node 2320 (TriggerSkill: 1000060, never 1000074; proven, research/attack-life-consume-2026-11-09.md
+ * §4), so it grants none.
+ */
+export const mercuryUsesOf = (hit, tags) => mercuryAttack(tags, hit?.profile?.useModel?.kind) && !(tags || []).includes("Focus")
+  ? Math.max(0, Number.isFinite(hit?.rate?.playerUsesPerSecond) ? hit.rate.playerUsesPerSecond : hit?.rate?.usesPerSecond || 0) : 0;
+/** What Mercury Baptism records of `dealt` damage of a hit: its Elemental parts of a non-Channeled Attack (0 for every other hit). */
+export function baptismRecorded(hit, dealt = 1) {
+  if (!mercuryAttack(hit.setupTags, hit.kind)) return 0;
+  const total = (hit.components || []).reduce((sum, component) => sum + (Number(component.perUse) || 0), 0);
+  const elemental = (hit.components || []).filter((component) => ELEMENTAL.includes(component.type)).reduce((sum, component) => sum + (Number(component.perUse) || 0), 0);
+  return total > 0 ? dealt * elemental / total : 0;
+}
 /**
  * Mercury Baptism's True Damage per second from the modeled hits (each { dps, components, setupTags, kind }): the record share × the
  * non-Channeled Attack Elemental part of their dealt damage × the Realm's time share. Returns null when it deals nothing.
@@ -506,13 +563,7 @@ export const rosaInfiltration = (state) => state?.mercury?.infiltration || null;
 export function mercuryBaptismSource(state, hits = []) {
   const m = state?.mercury;
   if (!m?.active || !m.baptism || !(m.realmShare > 0)) return null;
-  const elementalDps = (hit) => {
-    const total = (hit.components || []).reduce((sum, component) => sum + (Number(component.perUse) || 0), 0);
-    const elemental = (hit.components || []).filter((component) => ELEMENTAL.includes(component.type)).reduce((sum, component) => sum + (Number(component.perUse) || 0), 0);
-    return total > 0 ? hit.dps * elemental / total : 0;
-  };
-  const eligible = hits.filter((hit) => (hit.setupTags || []).includes("Attack") && !(hit.setupTags || []).includes("Channeled") && hit.kind !== "channel" && hit.kind !== "channel-release");
-  const recorded = eligible.reduce((sum, hit) => sum + elementalDps(hit), 0);
+  const recorded = hits.reduce((sum, hit) => sum + baptismRecorded(hit, hit.dps), 0);
   if (!(recorded > 0)) return null;
   const dps = recorded * m.baptism.recordPercent / 100 * m.realmShare;
   const usesPerSecond = m.cycle?.baptismsPerSecond > 0 ? m.cycle.baptismsPerSecond : m.realmShare / m.baptism.intervalSeconds;

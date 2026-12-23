@@ -25,6 +25,7 @@ import { classifyWeaponAttackLine } from "./weapon-damage-model.js";
 import { SAINTS_ELEMENTS, saintsPerLevelRead } from "./three-saints.js";
 import { skillLevelLineApplies, withoutDisabledLevelTags, emptySlotLevelLine, emptySlotLevelApplies, isDerivedLevelLine, derivedLevelLine } from "./skill-level-bonuses.js";
 import { landingsMove } from "./thunderbolt-overload-landings.js";
+import { fallingAreaMoves } from "./falling-projectiles.js";
 import { familyOf, hasDamageSignal, isNonDamageBody, residualNonDamageStatus } from "./line-families.js";
 import { grantedCoreLine, nameReadCoreGrant, stripGrantedCore } from "./granted-core-lines.js";
 import { classifyPassiveSupportLine, PHYSICAL_NO_CONVERSION_LINE } from "./passive-support-lines.js";
@@ -974,6 +975,8 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
   if (/^\+[\d.]+% Skill Area$/i.test(normalizePercentageText(String(text)).trim()) && skillAreaClauseRead(planner)) return "In calc";
   // Thunderbolt Overload reads it as how many of its explosions reach the dummy: In calc where taking the line out changes that (else another reader decides).
   if (landingAreaMoves(planner, text)) return "In calc";
+  // Falling projectiles read it as how many of them land (src/falling-projectiles.js): a wider field lands fewer.
+  if ((planner?.skillHits || []).some((hit) => hit.modeled && hit.falling && !/for the supported skill/i.test(text) && fallingAreaMoves(hit.falling, text))) return "In calc";
   // Crowd control held from the game recipes (src/crowd-control-recipes.js, wiring audit gap 1, 2026-11-03): the planner's combat entry
   // decides (In calc where its Paralysis adds damage taken or a reader counts its types, No DPS effect where nothing reads them).
   {

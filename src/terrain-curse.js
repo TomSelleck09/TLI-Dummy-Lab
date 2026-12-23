@@ -145,17 +145,34 @@ export const terrainCastFrame = (entry) => Math.max(1, Math.ceil((entry?.firstSe
  * the 60 s recount see the area on the frames the loop's state buff holds it: D × 30 frames, the last partial frame rounded up). */
 export const terrainCurseSchedule = (entry, delaySeconds = 0) => ({ kind: "periodic", durationSeconds: Math.max(0, entry.durationSeconds - delaySeconds), periodSeconds: entry.periodSeconds, startSeconds: terrainCastFrame(entry) / 30 + delaySeconds });
 
-/** The share of time the dummy is Cursed by the Terrain curses alone (their union, read on 1/30 s frames over 600 s). */
+/** How long each number of these Terrain curses is up at once (index: how many; `of`: the whole), read on 1/30 s frames over 600 s. */
+function terrainCounts(live) {
+  if (live.length === 1) return { counts: [1 - live[0].uptimeExact, live[0].uptimeExact], of: 1 };
+  const frames = 30 * 600, counts = new Array(live.length + 1).fill(0);
+  for (let frame = 0; frame < frames; frame++) {
+    const time = frame / 30;
+    counts[live.filter((entry) => { const start = entry.firstSeconds || 0; if (time < start) return false; const phase = (time - start) % entry.periodSeconds; return phase < entry.durationSeconds; }).length] += 1;
+  }
+  return { counts, of: frames };
+}
+
+/** The share of time the dummy is Cursed by the Terrain curses alone (their union). */
 export function terrainUnionShare(entries = []) {
   const live = entries.filter((entry) => entry && entry.durationSeconds > 0);
   if (!live.length) return 0;
   if (live.some((entry) => entry.uptimeExact >= 1)) return 1;
-  if (live.length === 1) return live[0].uptimeExact;
-  const frames = 30 * 600;
-  let held = 0;
-  for (let frame = 0; frame < frames; frame++) {
-    const time = frame / 30;
-    if (live.some((entry) => { const start = entry.firstSeconds || 0; if (time < start) return false; const phase = (time - start) % entry.periodSeconds; return phase < entry.durationSeconds; })) held += 1;
-  }
-  return held / frames;
+  const { counts, of } = terrainCounts(live);
+  return counts.slice(1).reduce((sum, count) => sum + count, 0) / of;
+}
+
+/**
+ * The curses on the dummy over the time it is Cursed, as [count, share of that time] (a line that multiplies per curse needs each count on its own): `held`
+ * curses that stay, and the Terrain curses up part of the time. `always`: something else keeps it Cursed for good, so no curse of these up counts too.
+ */
+export function curseCounts(held, entries = [], always = false) {
+  const live = entries.filter((entry) => entry && entry.durationSeconds > 0 && entry.uptimeExact < 1);
+  if (!live.length) return [[held, 1]];
+  const counts = terrainCounts(live).counts.map((time, count) => [held + count, time]).filter(([count, time]) => time > 0 && (always || count > 0));
+  const total = counts.reduce((sum, [, time]) => sum + time, 0);
+  return counts.map(([count, time]) => [count, time / total]);
 }

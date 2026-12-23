@@ -249,6 +249,9 @@ const setupTexts = (full) => (typeof full.setupClauseTexts === "function" ? full
 const SUPPORT_CHANNEL_MAX = /^\+?(\d+) Max Channeled Stacks for the supported skill$/i;
 const SUPPORT_PROJECTILES = /^(?:Projectile Quantity of the supported skill \+?(\d+)|\+?(\d+) Projectile Quantity for the supported skill)$/i;
 const SUPPORT_AREA = /^([+-]?\d+(?:\.\d+)?)% Skill Area for the supported skill$/i;
+// The same increased write in two more wordings, read by the skills whose landings depend on it (landingSkillArea): "for the skill" (Fallen Star: Gravity,
+// record 439406) and with a weapon held (Inexhaustible Barrage: Fatal Pursuit, 75624872 on the gun tags): attr 6201 mod 3 on "this skill".
+const SUPPORT_AREA_OTHER = /^([+-]?\d+(?:\.\d+)?)% Skill Area for (?:the skill|the supported skill when using an? (gun|cannon|bow|crossbow))$/i;
 const SUPPORT_AREA_ADDITIONAL = /^([+-]?\d+(?:\.\d+)?)% additional Skill Area for the supported skill$/i;
 function additionalChannelStacks(full, state) {
   const own = lineValue(setupTexts(full), SUPPORT_CHANNEL_MAX);
@@ -378,7 +381,11 @@ export function landingSkillArea(full, setupKey = null) {
   }
   // Dual Onslaught: "+X% additional damage and +Y% Skill Area for every 2nd cast" while Dual Wielding (its damage half: src/skill-hit-model.js).
   if (state.dualWielding) for (const text of setupTexts(full)) { const match = String(text).match(SUPPORT_ALTERNATE_AREA); if (match) partTime.push({ source: "Support: Dual Onslaught", percent: num(match[1]), share: 0.5, projectileQuantity: 0 }); }
-  return { increasedPercent: area.sheet + area.supportIncreased + held, additionalFactor: 1 + area.additionalCombined / 100, partTime, text: `stat sheet ${round(area.sheet)}% + this skill's supports ${round(area.supportIncreased)}%${combatAreaText(area)}` };
+  const otherLines = setupTexts(full).flatMap((text) => {
+    const match = String(text).match(SUPPORT_AREA_OTHER);
+    return match && (!match[2] || (state.weaponTypes || []).some((type) => WEAPON_WORDS[match[2].toLowerCase()].includes(type))) ? [{ text: String(text), value: num(match[1]) }] : [];
+  }), other = otherLines.reduce((sum, line) => sum + line.value, 0);
+  return { increasedPercent: area.sheet + area.supportIncreased + other + held, additionalFactor: 1 + area.additionalCombined / 100, partTime, ...(otherLines.length ? { otherLines } : {}), text: `stat sheet ${round(area.sheet)}% + this skill's supports ${round(area.supportIncreased + other)}%${combatAreaText(area)}` };
 }
 const combatAreaText = (area) => area.combat.length ? ` + combat ${area.combat.map((item) => `${round(item.value)}% (${item.text || item.source})`).join(" + ")}` : "";
 // Own-buff stacks: at their cap with own buffs built before engaging; else the 20 s window's average of a linear build from 0 at

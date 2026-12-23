@@ -22,6 +22,8 @@
 //   1.15 × 189 = 478 against 524.
 // Superseded: the 2026-10-12 reading (user-confirmed then) took the tooltip's 70% as the share kept, and ceil(n / 2) of a fan.
 
+import { FALLING_FIELDS, fallingChance, fallingLandings } from "./falling-projectiles.js";
+
 /** Share each repeat hit keeps when a skill gives no hit rule table: 30, the table of 82 of the 151 SS14 hit rules with one. */
 export const DEFAULT_SHOTGUN_KEPT = 0.3;
 
@@ -39,26 +41,28 @@ export function shotgunTotal(hits, coefficient = DEFAULT_SHOTGUN_KEPT) {
 
 // How many of `count` simultaneous effects reach the one dummy:
 // - "fan": a Horizontal projectile volley. Standing close every projectile reaches the dummy: the hit rules of the fans the
-//   planner models (Chromatic Shot 466048, Arrow Einherjar 661940, Electrifying Shot: Close-Range 410757, Spikeburst 960088)
+//   planner models (Chromatic Shot 466048, Electrifying Shot: Close-Range 410757, Spikeburst 960088)
 //   have bHitBrother 1 in brother group 1, so each sibling may hit the victim another sibling hit; Split Shot's own rules
 //   (303830, 555177) have bHitBrother 0 and its Volley support grants the Shotgun Effect label (3050340) instead (client sibling rule; user decision 2026-11-05, replacing the
 //   ceil(n / 2) read from the 2026-10-12 Chromatic runs). At range only the centre one hits (observed at about 10 m: 1 of 3),
 //   the Distance condition's other alternative (conditions.nearTarget false; the client does not settle the spread angle).
-// - "half": projectiles that fall on an area where only part of them aim at enemies (Rain of Arrows: its Tracking support
-//   makes them "guaranteed to aim at enemies"; the fallen-projectile component's default aim share is 50%). ceil(n / 2)
-//   at any distance (provisional).
-// - "all": every effect lands. This covers volleys whose game data aims every projectile at the enemy (aimEmemyPercent
-//   100: Fallen Star, Inexhaustible Barrage, Marked Rain of Arrows), volleys with no spread angle (Icebound Beam's Icy
-//   Blades), and effects that are not projectiles (Clones, Torrents).
+// - "falling": projectiles that fall on a field (src/falling-projectiles.js, user-approved 2026-12-23): one is aimed at the enemy, each
+//   other lands at a random spot, so an expected count, at any distance. It replaces "half" for Rain of Arrows, "all" for Inexhaustible
+//   Barrage, Marked Rain of Arrows and Fallen Star, and "fan" for Arrow Einherjar.
+// - "half": ceil(n / 2) at any distance (provisional): Psionic Missile: Emission's dispersed projectiles.
+// - "all": every effect lands: Rain of Arrows: Tracking's arrows, volleys with no spread angle (Icebound Beam's Icy Blades), and effects
+//   that are not projectiles (Clones, Torrents).
 export const SHOTGUN_REACH = Object.freeze({
   fan: "a projectile fan: every projectile reaches the dummy standing close (hit rule bHitBrother 1), one at range",
   half: "about half of the projectiles aim at the enemy, ceil(n / 2) (provisional)",
+  falling: "one is aimed at the dummy, each other falls at a random spot of the field (src/falling-projectiles.js)",
   all: "every one reaches the dummy"
 });
 
 /** Effects of a volley of `count` that reach the dummy. */
-export function shotgunReach(count, reach = "all", { nearTarget = true } = {}) {
+export function shotgunReach(count, reach = "all", { nearTarget = true, chance = 1, extra = 0 } = {}) {
   const total = Math.max(1, Math.trunc(Number(count) || 1));
+  if (reach === "falling") return fallingLandings(total + extra, chance);
   if (reach === "fan") return nearTarget === false ? 1 : total;
   if (reach === "half") return Math.ceil(total / 2);
   return total;
@@ -66,14 +70,17 @@ export function shotgunReach(count, reach = "all", { nearTarget = true } = {}) {
 
 /**
  * One volley on the dummy: { count, reached, factor, reach, total } with total = 1 + factor × (reached − 1).
- * @param {{ count: number, factor?: number, reach?: "fan"|"half"|"all" }} falloff
+ * @param {{ count: number, factor?: number, reach?: "fan"|"half"|"falling"|"all", field?: string, extra?: number }} falloff `field`: a falling volley's
+ *   skill (FALLING_FIELDS); `extra`: a projectile it fires part of the time, at that share
+ * @param {{ chance?: number }} [options] `chance`: how often a falling projectile that is not aimed reaches the dummy (default: with no Skill Area)
  */
-export function shotgunVolley(falloff, { nearTarget = true, landed = null } = {}) {
+export function shotgunVolley(falloff, { nearTarget = true, landed = null, chance = null } = {}) {
   if (!falloff) return null;
   const count = Math.max(1, Math.trunc(Number(falloff.count) || 1));
   const reach = SHOTGUN_REACH[falloff.reach] ? falloff.reach : "all";
   const factor = falloff.factor ?? 1;
-  const autoReached = shotgunReach(count, reach, { nearTarget });
+  const landChance = reach === "falling" ? chance ?? fallingChance(FALLING_FIELDS[falloff.field]) : null;
+  const autoReached = shotgunReach(count, reach, { nearTarget, ...(landChance === null ? {} : { chance: landChance, extra: Number(falloff.extra) || 0 }) });
   // `landed`: the user's "Projectiles hitting the dummy" count (Config tab, combat.projectileHits; 2026-11-12), clamped to 1..fired.
   // It replaces the reach rule at either distance.
   const override = Number.isFinite(landed) && landed >= 1;
@@ -81,19 +88,21 @@ export function shotgunVolley(falloff, { nearTarget = true, landed = null } = {}
   // `lead`: full-damage hits outside the volley's brother group (a hit rule in group −1 is never counted by a sibling, client
   // 0x1423e3d40), landing before it: Spectral Slash's Finisher slash ahead of its Clones (Split 626480; research/spectral-slash-clones-2026-11-09.md).
   const lead = Math.max(0, Number(falloff.lead) || 0);
-  return { count, reached, factor, reach, nearTarget: nearTarget !== false, ...(lead ? { lead } : {}), ...(override ? { override: true, autoReached } : {}), total: lead + shotgunTotal(reached, factor) };
+  return { count, reached, factor, reach, nearTarget: nearTarget !== false, ...(landChance === null ? {} : { landChance }), ...(lead ? { lead } : {}), ...(override ? { override: true, autoReached } : {}), total: lead + shotgunTotal(reached, factor) };
 }
 
+const short = (value) => Math.round(value * 100) / 100;
+
 /** Hit-profile note for a volley of `count` at coefficient `factor` (best case: standing close). */
-export function shotgunProfileNote(count, factor, reach = "all") {
-  const volley = shotgunVolley({ count, factor, reach });
+export function shotgunProfileNote(count, factor, reach = "all", field = null) {
+  const volley = shotgunVolley({ count, factor, reach, field });
   const percent = Math.round(factor * 100);
-  const landed = volley.reach === "fan" ? `a projectile fan: all ${volley.count} reach the dummy standing close (one at range)` : volley.reach === "half" ? `about half aim at the enemy: ${volley.reached} of ${volley.count} reach the dummy` : `all ${volley.count} reach the dummy`;
-  return `${volley.count} effects can hit the same enemy with each repeat hit keeping ${percent}% (hit rule repeatDmgDecPercent ${percent}); ${landed}; the first at 100% and each further one at ${percent}%: 1 + ${factor} × ${volley.reached - 1} = ×${Math.round(volley.total * 10000) / 10000} (client repeat multiplier: the table value is the share kept; src/shotgun-effect.js)`;
+  const landed = volley.reach === "fan" ? `a projectile fan: all ${volley.count} reach the dummy standing close (one at range)` : volley.reach === "half" ? `about half aim at the enemy: ${volley.reached} of ${volley.count} reach the dummy` : volley.reach === "falling" ? `one is aimed at the enemy and each other falls at a random spot of the ${FALLING_FIELDS[field].fieldMeters} m field, on the dummy ${short(volley.landChance * 100)}% of the time (Split ${FALLING_FIELDS[field].split}): ${short(volley.reached)} of ${volley.count} on average with no Skill Area` : `all ${volley.count} reach the dummy`;
+  return `${volley.count} effects can hit the same enemy with each repeat hit keeping ${percent}% (hit rule repeatDmgDecPercent ${percent}); ${landed}; the first at 100% and each further one at ${percent}%: 1 + ${factor} × ${short(volley.reached - 1)} = ×${Math.round(volley.total * 10000) / 10000} (client repeat multiplier: the table value is the share kept; src/shotgun-effect.js)`;
 }
 
 /** Short text for a volley: "3 of 3 reach the dummy, ×1.6 (1 + 0.3 × 2, linear Shotgun falloff)". */
 export function shotgunVolleyText(volley) {
   if (!volley) return "";
-  return `${volley.lead ? `${volley.lead} full hit(s) outside the group + ` : ""}${volley.reached} of ${volley.count} reach the dummy, ×${Math.round(volley.total * 10000) / 10000} (${volley.lead ? `${volley.lead} + ` : ""}1 + ${volley.factor} × ${volley.reached - 1}, linear Shotgun falloff)`;
+  return `${volley.lead ? `${volley.lead} full hit(s) outside the group + ` : ""}${short(volley.reached)} of ${volley.count} reach the dummy, ×${Math.round(volley.total * 10000) / 10000} (${volley.lead ? `${volley.lead} + ` : ""}1 + ${volley.factor} × ${short(volley.reached - 1)}, linear Shotgun falloff)`;
 }

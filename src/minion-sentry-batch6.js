@@ -294,8 +294,7 @@ export function batch6Status(clause, ctx = {}) {
   }
   if (clause.family === "sentry") {
     if (engine !== "skill-hit" || !ctx.sentry) return s("Inactive", "the supported skill is not a modeled Sentry skill");
-    const status = clause.kind === "maxBuffProjectile" ? s("No DPS effect", "the extra arrow joins the 3-arrow fan: ceil(4 / 2) = ceil(3 / 2) = 2 arrows reach the dummy standing close, 1 at range (src/shotgun-effect.js fan rule)")
-      : s(["perMaxSentryQuantity", "detonationPerMultistrike", "multistrikeIncrementPerSentry", "maxSentryQuantity"].includes(clause.kind) ? "In calc" : "Provisional", `${SENTRY_READINGS[clause.kind] || "the Sentry's hit profile"} (src/minion-sentry-batch6.js applyBatch6SentryEdits${clause.recipe ? `; game recipe ${clause.recipe}` : ""})`, ["skill-hit"]);
+    const status = s(["perMaxSentryQuantity", "detonationPerMultistrike", "multistrikeIncrementPerSentry", "maxSentryQuantity"].includes(clause.kind) ? "In calc" : "Provisional", `${SENTRY_READINGS[clause.kind] || "the Sentry's hit profile"} (src/minion-sentry-batch6.js applyBatch6SentryEdits${clause.recipe ? `; game recipe ${clause.recipe}` : ""})`, ["skill-hit"]);
     return status;
   }
   if (clause.family === "conditionalAdditional") {
@@ -306,6 +305,7 @@ export function batch6Status(clause, ctx = {}) {
   return s("Not modeled", "no batch-6 reader for this clause");
 }
 const SENTRY_READINGS = {
+  maxBuffProjectile: "a fourth arrow while the Sentry holds its 5 buff stacks (from 5 s after it is placed), at a random spot of the field as every arrow but the first",
   perMaxSentryQuantity: "+X% additional Hit Damage × the Max Sentry Quantity (1 by default + Max Sentry Quantity lines)",
   maxSentryQuantity: "+N Sentries of the supported skill held deployed (attr 6322 on this skill, as \"Max Sentry Quantity +N\"): each hits the dummy (the Sentry quantity reading, provisional)",
   sentryProximity: "the Sentry deployed next to the dummy: the full proximity bonus (best case)",
@@ -1135,6 +1135,15 @@ export function applyBatch6SentryEdits(profile, effects, { modifierTexts = [], e
       notes.push(`Arrow Einherjar: Sentry duration ${round(life)} s (${durationLines.map((line) => `${line.text} (${line.support})`).join(", ")}): its 5 buff stacks are held for a longer share of its life (provisional).`);
     }
   }
+  if (name === "Arrow Einherjar") for (const clause of kind("maxBuffProjectile")) {
+    // Arrowstorm (record 199926752): the share of the damage dealt at max stacks, as the stacks' own factor is an average over the Sentry's life.
+    const component = find("arrows");
+    if (!component?.perUse?.falloff) continue;
+    const life = 8 * Math.max(0.01, 1 + sum(durationLines.filter((line) => !line.additional).map((line) => line.value)) / 100) * durationLines.filter((line) => line.additional).reduce((product, line) => product * (1 + line.value / 100), 1);
+    const share = arrowMaxStackShare(life);
+    component.perUse = { ...component.perUse, falloff: { ...component.perUse.falloff, extra: (component.perUse.falloff.extra || 0) + clause.value * share } };
+    notes.push(`Arrow Einherjar: ${clause.support}: +${clause.value} arrow at max stacks, ${round(share * 100)}% of the Sentry's damage (its last ${round(Math.max(0, life - 5))} s of ${round(life)} s; game recipe ${clause.recipe}; provisional).`);
+  }
   if (name === "Flame Core") {
     const component = find("sentry");
     for (const clause of kind("perMaxSentryQuantity")) if (component) component.extraAdditional.push({ source: clause.source, text: `${clean(clause.text)}: ${maxQuantity} Max Sentry Quantity × ${clause.value}% (game recipe ${clause.recipe})`, value: round(clause.value * Math.floor(maxQuantity / (clause.per || 1))), hitOnly: true });
@@ -1163,6 +1172,12 @@ export function applyBatch6SentryEdits(profile, effects, { modifierTexts = [], e
   }
   next.notes.push(...notes);
   return { profile: next, notes, edited: notes.length > 0 || clauses.length > 0 };
+}
+/** The share of an Arrow Einherjar Sentry's damage dealt at its 5 stacks (the stacks as in arrowStackAverage). */
+export function arrowMaxStackShare(life = 8) {
+  let atMax = 0, total = 0;
+  for (let second = 0; second < Math.ceil(life); second++) { const part = Math.min(1, life - second) * 1.08 ** Math.min(5, second); total += part; if (second >= 5) atMax += part; }
+  return total > 0 ? atMax / total : 0;
 }
 /** Arrow Einherjar's average stack factor over a Sentry of `life` seconds (one stack per 1 s, up to 5, +8% multiplies). */
 export function arrowStackAverage(life = 8) {

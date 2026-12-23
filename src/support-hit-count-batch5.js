@@ -22,6 +22,7 @@ import { skillHitDamageNewSkills } from "./data/skills/skill-hit-damage-new-skil
 import { WEAPON_WORDS } from "./line-conditions.js";
 import { shotgunTotal, keptShareFromCoefficient } from "./shotgun-effect.js";
 import { BOSS_ENEMY_COUNT } from "./dummy-target.js";
+import { FALLING_FIELDS, fallingChanceOver, fallingLandings } from "./falling-projectiles.js";
 
 const N = "([+-]?\\d+(?:\\.\\d+)?)";
 const num = (value) => Number(String(value).replace("−", "-"));
@@ -140,7 +141,8 @@ export const BATCH5_RULES = [
   // Sparkle: Magnetic Field (858241472) and Rain of Arrows: Tracking (770714432): field 2006262 "base damage coefficient for subsequent
   // effects of Shotgun Effect", added to the coefficient.
   rule(new RegExp(`^${N}% base damage coefficient for subsequent (Projectiles|effects) of Shotgun Effect for the supported skill$`, "i"), (m) => ({ kind: "coefficientAdd", value: num(m[1]), recipe: /Projectiles/i.test(m[2]) ? 858241472 : 770714432 })),
-  // Rain of Arrows: Tracking (917935744: label 3100331): every arrow aims at the enemy (the "all" reach instead of "half").
+  // Rain of Arrows: Tracking (917935744: label 3100331): every arrow aims at the enemy (the "all" reach instead of "falling"; the Split's
+  // reaction_enhance_shot assigns every projectile to the enemies there).
   rule(/^The supported skill's Projectiles are guaranteed to aim at enemies$/i, () => ({ kind: "aimAll", recipe: 917935744 })),
   // Corrosion Focus: Splash (156132704: node 114 converts Projectile Quantity (20061082) into launched Projectiles (26004522), P2 per
   // P1, up to P3; the Orb's coefficient line).
@@ -160,6 +162,9 @@ export const BATCH5_RULES = [
   // ---- Waves ----
   // Blizzard: Hail (647786: field 2501030, total waves).
   rule(new RegExp(`^${N} total waves for the supported skill$`, "i"), (m) => ({ kind: "totalWaves", value: num(m[1]), recipe: 647786 })),
+  // Blizzard: Freezing Point (874782592: node 336 fixes field 2501030, total waves, at P1 on this skill; its Split 207367 drops 1 + that field):
+  // the skill's own +2 and every other wave bonus are gone (user-approved 2026-12-23).
+  rule(new RegExp(`^The supported skill's Barrage wave bonus is fixed at ${N}$`, "i"), (m) => ({ kind: "waveBonusFixed", value: num(m[1]), recipe: 874782592 })),
   rule(/^All waves of the supported skill will be released at the same time$/i, () => ({ kind: "wavesTogether" })),
   rule(/^All waves of the supported skill are considered the last wave$/i, () => ({ kind: "allLastWave" })),
   // Frost Impact: Ice Cluster / Chilling Surge / Chilling Buildup (491348000: field 2600041, per wave launched).
@@ -261,7 +266,7 @@ const NEEDS = {
   shotgunGained: { "Split Shot": "hit", Sparkle: "hit", "Electrifying Shot": "shot" }, guidedShell: { Bombard: "explosions" }, drasticShift: { "Charged Pummel": "field" }, batterExplosion: { "Ice Shot": "lance" }, blastQuake: { "Hammer of Ash": "explosion" }, eruptionBombs: { "Flame Jet": "bombs" }, eruptionInterval: { "Flame Jet": "bombs" }, volley: { "Split Shot": "hit" }, coefficientAdd: { Sparkle: "hit", "Rain of Arrows": "arrows" },
   aimAll: { "Rain of Arrows": "arrows" }, splashProjectiles: { "Corrosion Focus": "orb", "Precise: Corrosion Focus": "orb" }, coefficientSet: { "Corrosion Focus": "orb", "Precise: Corrosion Focus": "orb" },
   chainMerge: { "Chain Lightning": "hit" }, chainWeb: { "Chain Lightning": "hit" }, glaciate: { "Frost Spike": "thrust" }, impale: { "Hound's Fangs": "small" }, fangVolley: { "Hound's Fangs": "massive" }, fangVolleyDetail: { "Hound's Fangs": "massive" },
-  totalWaves: { Blizzard: "waves" }, wavesTogether: { Blizzard: "waves" }, allLastWave: { Blizzard: "waves" },
+  totalWaves: { Blizzard: "waves" }, waveBonusFixed: { Blizzard: "waves" }, wavesTogether: { Blizzard: "waves" }, allLastWave: { Blizzard: "waves" },
   iceWaves: { "Frost Impact": "waves" }, noWaveBonus: { "Frost Impact": "waves" }, waveBonus: { "Frost Impact": "waves" },
   replenishWave: { "Inexhaustible Barrage": "waves" }, replenishDetail: { "Inexhaustible Barrage": "waves" }, waveProjectiles: { "Inexhaustible Barrage": "waves" },
   waveInterval: { "Fallen Star": "comets" }, starfall: { "Fallen Star": "comets" },
@@ -280,7 +285,7 @@ const READINGS = {
   shotgunGained: "the skill's projectiles can hit the dummy repeatedly: its volley is a fan that lands every projectile standing close (one at range), each after the first keeping the hit rule's share (Split Shot 23%: its hit rule's repeatDmgDecPercent 23, the text's 77% lost; Sparkle 100%: its moving projectiles' rule is in brother group −1, which counts no earlier hit); extra Projectile Quantity joins the fan",
   volley: "the projectiles fly as one fan (the Shotgun Effect line's reach)",
   coefficientAdd: "added to the share each later effect keeps (game field 2006262, client: (table + field) × 0.01): a negative value makes each projectile / effect after the first deal that much less",
-  aimAll: "every arrow aims at the dummy (all reach, not the fallen-projectile default half)",
+  aimAll: "every arrow aims at the dummy (all reach, not one aimed and the rest at random spots)",
   splashProjectiles: "1 + min(cap, ⌊Projectile Quantity ÷ every⌋) Orb projectiles land on the dummy (game recipe 156132704), each after the first at the Orb's Shotgun coefficient",
   coefficientSet: "the Corrosion Orb's projectiles after the first keep 100% − this coefficient (the share lost; linear falloff)",
   chainMerge: "with Web of Lightning's extra chains (one per Jump: J = the skill's 2 + every added Jump) every chain hits the dummy, each after the first keeping 100% − this coefficient (the share lost)",
@@ -288,6 +293,7 @@ const READINGS = {
   impale: "each hit leaves an Impale stack (5 s, up to 5, all renewed): a Small Fang deals 1.08 ^ stacks, a Massive Fang removes them; its own +10% a stack is off by the game record (open question impale-massive-fang)",
   fangVolley: "10 Small Fangs per 10 casts instead of 1 Massive Fang, all on the dummy at 100% each (their hit rule, brother group −1 with an empty table, takes no Shotgun falloff)",
   totalWaves: "more Blizzard waves per cast (game field 2501030), all landing on the dummy",
+  waveBonusFixed: "the total wave bonus is fixed (game field 2501030), the skill's own +2 included: 1 wave a use at 0",
   allLastWave: "every wave takes the last wave's Barrage per-wave bonus (src/skill-hit-model.js barrage per-wave reading)",
   iceWaves: "more Ice Spike waves per attack, without the skill's per-wave bonus",
   noWaveBonus: "the skill's own +30% per wave is gone (penalty)",
@@ -493,7 +499,7 @@ export function applyBatch5ProfileEdits(profile, effects, { weapon = null, chain
       note(clause, "Shotgun Effect: extra projectiles from Projectile Quantity fly as a fan, all reach the dummy standing close, each at 100% (Split 564131: the moving projectiles' hit rule is in brother group −1 with bCalcPercentOnSameEntity 0, so its table 36 never applies; client 0x1423e3d40)");
     }
   }
-  if (first("aimAll")) { const arrows = find("arrows"); if (arrows?.perUse?.falloff) { arrows.perUse.falloff.reach = "all"; note(first("aimAll"), `every arrow aims at the dummy: all ${arrows.perUse.falloff.count} reach it (was ceil(n / 2))`); } }
+  if (first("aimAll")) { const arrows = find("arrows"); if (arrows?.perUse?.falloff) { arrows.perUse.falloff.reach = "all"; note(first("aimAll"), `every arrow aims at the dummy: all ${arrows.perUse.falloff.count} reach it (without it, one is aimed and the rest fall at random spots)`); } }
   if (first("coefficientSet")) {
     const clause = first("coefficientSet"), splash = first("splashProjectiles");
     next.projectileVolley = { factor: keptShareFromCoefficient(clause.value), reach: "all", perQuantity: splash ? splash.every / Math.max(1, splash.per) : 1, maxExtra: splash ? splash.cap : 0, note: `Corrosion Focus: Splash: ${splash ? `1 additional Orb projectile per +${splash.every} Projectile Quantity, up to ${splash.cap}` : "no additional projectile"}, all landing on the dummy, each after the first keeping ${100 - clause.value}% (the ${clause.value}% coefficient is the share lost)`, status: `Corrosion Focus: Splash: +1 Orb projectile per +${splash?.every ?? 2} Projectile Quantity (up to ${splash?.cap ?? 2}), all on the dummy, each after the first keeping ${100 - clause.value}%` };
@@ -621,6 +627,12 @@ export function applyBatch5ProfileEdits(profile, effects, { weapon = null, chain
   }
   // ---- Waves ----
   for (const clause of kinds.get("totalWaves") || []) { const waves = find("waves"); if (typeof waves.perUse === "number") { waves.perUse += clause.value; note(clause, `${waves.perUse} waves per cast (all on the dummy)`); } }
+  if (first("waveBonusFixed")) {
+    const clause = first("waveBonusFixed"), waves = find("waves");
+    waves.perUse = 1 + Math.max(0, clause.value);
+    waves.fixedWaves = true;
+    note(clause, `${waves.perUse} wave${waves.perUse === 1 ? "" : "s"} per use: the wave bonus is fixed at ${clause.value} (the skill's own +2 total waves is that bonus: Split 207367, 1 + field 2501030)`);
+  }
   if (first("allLastWave")) { find("waves").allLastWave = true; note(first("allLastWave"), "every wave takes the last wave's Barrage per-wave bonus"); }
   if (first("iceWaves") || first("noWaveBonus")) {
     // Split 428171: field 2600044 raises the repeat count of the charged branch, so these act on the Demolisher waves, not the attack's first wave.
@@ -653,9 +665,11 @@ export function applyBatch5ProfileEdits(profile, effects, { weapon = null, chain
   }
   if (first("starfall")) {
     const clause = first("starfall"), comets = find("comets");
-    const reached = comets.perUse?.falloff?.count || 3;
+    // The Charges come from the comets that land (src/falling-projectiles.js). The Starfall wave itself keeps its reading: 3 comets, all landing.
+    const falloff = comets.perUse?.falloff || { count: 3 };
+    const reached = falloff.reach === "falling" ? round(fallingLandings(falloff.count, fallingChanceOver(FALLING_FIELDS[falloff.field], effects?.landingArea))) : falloff.count;
     const share = reached / clause.every;
-    components.push({ ...comets, key: "starfall", label: "Starfall waves", perUse: { ...comets.perUse, perTick: (comets.perUse?.perTick || 1) * share }, basis: "provisional", note: `Fallen Star: Starfall: one Starfall wave per ${clause.every} comet hits (${reached} per wave), at +${clause.value}% additional Hit Damage`, extraAdditional: [...comets.extraAdditional, { source: clause.source, text: `+${clause.value}% additional Hit Damage for this skill when casting Starfall (game field 2600681)`, value: clause.value }] });
+    components.push({ ...comets, key: "starfall", label: "Starfall waves", perUse: { ...comets.perUse, falloff: { ...falloff, reach: "all" }, perTick: (comets.perUse?.perTick || 1) * share }, basis: "provisional", note: `Fallen Star: Starfall: one Starfall wave per ${clause.every} comet hits (${reached} per wave), at +${clause.value}% additional Hit Damage`, extraAdditional: [...comets.extraAdditional, { source: clause.source, text: `+${clause.value}% additional Hit Damage for this skill when casting Starfall (game field 2600681)`, value: clause.value }] });
     note(clause, `${reached} comet hits per wave ÷ ${clause.every} = ${round(share)} Starfall waves per comet wave, each at +${clause.value}% (Starfall's own comets add no Charge, game tag 6300043; its 1 s gate binds only above ${clause.every} hits/s)`);
   }
   // ---- Combo Finishers ----

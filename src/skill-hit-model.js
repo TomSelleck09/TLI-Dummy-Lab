@@ -46,6 +46,7 @@ import { sentryMultistrikeState } from "./sentry-multistrike.js";
 import { applyFocusSpeed } from "./focus-speed.js";
 import { reboundState } from "./ice-lances-rebound.js";
 import { landingInput, thunderboltLandings } from "./thunderbolt-overload-landings.js";
+import { FALLING_FIELDS, fallingChanceOver } from "./falling-projectiles.js";
 import { maxChanneledStacksLine, classifyChannelLine, maxChanneledStacksReadings, maxChanneledStacksSources } from "./channeled-stack-lines.js";
 import { statAt } from "./stat-pool.js";
 import { intakeMode, createLineIntake, shadowCall, shadowPerStackFacts, shadowPartQueries, selectPerStackRecords, selectTriggeredItems, canonical } from "./line-intake.js";
@@ -427,7 +428,7 @@ export function classifySentryLine(text) {
 // projectile of a fan on the dummy (best case, user statement 2026-11-03: more land than from the player); the falloff stays.
 const fanReach = (reach, fanLandsAll) => fanLandsAll && reach === "fan" ? "all" : reach;
 // `landed`: the user's projectile landing count (combat.projectileHits), read only by a volley the profile marks `projectile: true`.
-const falloffVolley = (falloff, nearTarget, fanLandsAll = false, landed = null) => falloff ? shotgunVolley(fanLandsAll && falloff.reach === "fan" ? { ...falloff, reach: "all" } : falloff, { nearTarget, landed: falloff.projectile ? landed : null }) : null;
+const falloffVolley = (falloff, nearTarget, fanLandsAll = false, landed = null, chance = null) => falloff ? shotgunVolley(fanLandsAll && falloff.reach === "fan" ? { ...falloff, reach: "all" } : falloff, { nearTarget, landed: falloff.projectile ? landed : null, chance }) : null;
 
 // One Multistrike sequence (Attack skills). Game manual (config_multi_language_en, sourced): 1001020124 "Multistrike Chance is
 // 0 by default. When the Multistrike Chance exceeds 100%, one additional attack is guaranteed to be performed after your
@@ -712,6 +713,9 @@ export function landingsPerUse(component) {
  * @param {number} p.intelligenceAdditionalPercent main-stat line (0.5% × total Intelligence) from the hit ledger
  * @param {object} p.target { resistancePercent: { Fire, Cold, Lightning, Erosion }, armourPercent, nonPhysicalArmourPercent }
  * @param {boolean} p.targetCursed
+ * @param {{ share: number, counts: number[][] }} p.targetCurse the share of the time the dummy is Cursed and, over that time, [curses on it, share] (a Terrain
+ *   of Malice curse is up part of the time); by default targetCurseCount for good
+ * @param {number|null} p.targetFrozenShare the share of the time it is Frozen; by default the enemy-ailment model's
  * @param {object[]} p.extraTaken typed enemy damage-taken lines the planner settles ({ source, text, value, types })
  * @param {object} p.multistrikeEffects hero states on Multistrike sequences (src/erika-wind-stalker.js): { steps: [{ source,
  *   text, states: [{ weight, initialCountBonus, repeatAdditionalPercent, maxCountAdditionalPercent, incrementAdditionalPercent }] }] }
@@ -733,7 +737,7 @@ export function movementFocusProfile(profile, moveSpeed) {
   return { ...profile, focus: { ...profile.focus, pointsPerSecond }, useModel: { ...profile.useModel, usesPerSecond, firstUseSeconds: pointsPerSecond > 0 ? perUse / pointsPerSecond : Infinity, note } };
 }
 
-export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = null, luckyDamageRolls = 1, luckyState = null, deterioration = null, setup, profile, modifierTexts = [], castSpeed = { factor: 1, sources: [] }, attackSpeed = null, weapon = null, crit = {}, auraEntries = [], aim = null, intelligenceAdditionalPercent = 0, intelligenceSource = null, mainStatPoints = null, target = {}, targetCursed = false, targetCurseCount = 0, enemyAilments = null, extraTaken = [], windows = [5, 20], nearTarget = true, multistrikeEffects = null, extraCritOnly = [], movedRecently = true, multistrikeEventsPerSecond = null, heroEffects = null, triggeredSkillAdditional = [], tangleSkill = false, extraTriggeredUses = null, takenConversion = null, frameSnap = false, damageToLife = null, burstChargeTrigger = null, recipeState = null, boardSkillNames = null, movementSpeedPercent = 0, moveSpeed = null, projectileQuantityFixed = false, tagSpeedLines = [], attributePool = null, measuredDealtTypes = null, spellTagOnAttack = false, rotation = null, projectileHits = null, isMainSkill = null, otherSentryOwnUses = 0, spellBurstUseStreams = null, deteriorationShared = null, attackSpeedToChargePool = null, steepStrikeTrigger = null, steepTriggerOtherCasts = null, comboShared = null, demolisherChargeGains = null, demolisherEvents = null, demolisherWalk = false, standingStill = null, lineIntake = null, statPool = null, statReader = null, speedPool = null, blurHeldShare = null, attackLuck: attackLuckInput = null, saints = null } = {}) {
+export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = null, luckyDamageRolls = 1, luckyState = null, deterioration = null, setup, profile, modifierTexts = [], castSpeed = { factor: 1, sources: [] }, attackSpeed = null, weapon = null, crit = {}, auraEntries = [], aim = null, intelligenceAdditionalPercent = 0, intelligenceSource = null, mainStatPoints = null, target = {}, targetCursed = false, targetCurseCount = 0, targetCurse = { share: targetCursed ? 1 : 0, counts: [[targetCurseCount, 1]] }, targetFrozenShare = null, enemyAilments = null, extraTaken = [], windows = [5, 20], nearTarget = true, multistrikeEffects = null, extraCritOnly = [], movedRecently = true, multistrikeEventsPerSecond = null, heroEffects = null, triggeredSkillAdditional = [], tangleSkill = false, extraTriggeredUses = null, takenConversion = null, frameSnap = false, damageToLife = null, burstChargeTrigger = null, recipeState = null, boardSkillNames = null, movementSpeedPercent = 0, moveSpeed = null, projectileQuantityFixed = false, tagSpeedLines = [], attributePool = null, measuredDealtTypes = null, spellTagOnAttack = false, rotation = null, projectileHits = null, isMainSkill = null, otherSentryOwnUses = 0, spellBurstUseStreams = null, deteriorationShared = null, attackSpeedToChargePool = null, steepStrikeTrigger = null, steepTriggerOtherCasts = null, comboShared = null, demolisherChargeGains = null, demolisherEvents = null, demolisherWalk = false, standingStill = null, lineIntake = null, statPool = null, statReader = null, speedPool = null, blurHeldShare = null, attackLuck: attackLuckInput = null, saints = null } = {}) {
   // A Focus skill that gains its Focus Pts per metre moved (Thunder Focus) at the player's movement speed (user decision 2026-11-10).
   profile = movementFocusProfile(profile, moveSpeed);
   // The Main Skill is the planner's Main Skill (isMainSkill, from src/planner.js resolvedMain; 2026-11-15): every active-slot skill of a
@@ -752,7 +756,8 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
   const landedOverride = Number.isInteger(projectileHits) && projectileHits >= 1 ? projectileHits : null;
   // Every projectile volley the hit passes build (for the Config row's fired / automatic counts).
   const projectileVolleys = [];
-  const projectileVolley = (falloff) => { const volley = falloffVolley(falloff, nearTarget, fanLandsAll, landedOverride); if (volley && falloff?.projectile) projectileVolleys.push(volley); return volley; };
+  // A falling volley's projectiles that are not aimed land at the chance the skill's field and Skill Area give (src/falling-projectiles.js; `falling` below).
+  const projectileVolley = (falloff) => { const volley = falloffVolley(falloff, nearTarget, fanLandsAll, landedOverride, falloff?.reach === "falling" ? falling?.chance ?? null : null); if (volley && falloff?.projectile) projectileVolleys.push(volley); return volley; };
   // Skill-mechanics census batch 5 (B3; src/support-hit-count-batch5.js): this setup's hit-count and cadence supports (Shotgun Effect,
   // waves, pulses, cooldowns, intervals, Focus Pts, Steep Strike overrides) apply to a copy of the profile; its notes list each change.
   // Chain Lightning's Jumps (research/chain-lightning-jumps-2026-12-01.md, user-approved 2026-12-01): Web of Lightning + Merge release and
@@ -1973,11 +1978,15 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
   // Release channels: `perStack` hits land once per channel stack of the cycle, `countAtStacks(stacks)` fixes a count
   // (barrage waves), `durationAtStacks(stacks)` a tick span (Charged Pummel's Electric Field), and `demolisherGated`
   // components only land on cycles that consume a Demolisher Charge.
+  const fallingField = FALLING_FIELDS[(profile.components || []).find((component) => component.perUse?.falloff?.reach === "falling")?.perUse.falloff.field] || null;
+  const falling = fallingField ? { field: fallingField, area: supports.effects.landingArea || { increasedPercent: 0, additionalFactor: 1, partTime: [] } } : null;
+  if (falling) falling.chance = fallingChanceOver(falling.field, falling.area);
   const hitsFor = (component) => {
     const spec = component.perUse;
-    const gate = component.demolisher?.gated ? demolisherShare : 1;
-    // A component that only lands on a Cursed target (Shackles of Malice's Explosion): 0 hits on an uncursed dummy.
-    if (component.requiresCursed && !targetCursed) return { hits: 0, detail: "0 per use (the dummy carries no Curse)" };
+    // A part that lands only on a Cursed (or uncursed, or Frozen) target: at the dummy's share of that state (profile `onTarget`; targetStateShare).
+    const state = profileComponentOf(component).onTarget, stateShare = state ? targetStateShare[state] : 1;
+    if (stateShare <= 0) return { hits: 0, detail: `0 per use (${{ cursed: "the dummy carries no Curse", uncursed: "the dummy is Cursed: the Explosion takes its place", frozen: "the dummy is not Frozen" }[state]})` };
+    const gate = (component.demolisher?.gated ? demolisherShare : 1) * stateShare;
     // Entities this skill left that a later cast re-activates (Groundshaker: Collapse's lingering fissures, src/support-hit-count-batch5.js):
     // counted on the consuming casts' own frames (src/demolisher-charge-walk.js: one entity per consuming cast, up from COLLAPSE_JOIN_FRAMES after
     // it for its life), each re-activated once by a cast of the gate's share. The current cast's own entity is not counted (it joins after its spread).
@@ -1991,7 +2000,7 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
       const rule = spec.consumingExplosions, extra = Math.max(0, extraProjectiles) * (rule.perExtraProjectile ?? 1), count = (rule.base + extra) * (rule.multiplier ?? 1);
       return { hits: count * rule.keep * gate, landings: count * gate, detail: `${round(count)} Explosions (${rule.base}${extra ? ` + ${round(extra)} extra Projectile Quantity` : ""})${(rule.multiplier ?? 1) !== 1 ? ` × ${round(rule.multiplier)}` : ""} × ${round(rule.keep * 100)}% each after the Pummel's hit (one brother group, table ${round(rule.keep * 100)}: Split 758458) on a use that consumes a Demolisher Charge × ${round(gate)} share` };
     }
-    if (typeof spec === "number") return { hits: spec * gate, detail: `${spec} per use${gate !== 1 ? ` × ${round(gate)} Demolisher share` : ""}` };
+    if (typeof spec === "number") return { hits: spec * gate, detail: `${spec} per use${gate !== 1 ? ` × ${round(gate)} ${state ? `of the time (the dummy ${state === "uncursed" ? "not Cursed" : state === "cursed" ? "Cursed" : "Frozen"})` : "Demolisher share"}` : ""}` };
     // Entities the skill leaves behind, each hitting on its own timer (Lightning Beam's Thunderbolts): held = min(cap, uses/s ÷ uses per entity × life).
     if (spec?.heldEntities) {
       const { everyUses, durationSeconds, cap, intervalSeconds: every } = spec.heldEntities;
@@ -2009,7 +2018,9 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     if (spec?.countAtStacks) { const stacks = channelState?.fullStacks ?? 5; const count = spec.countAtStacks(stacks); const volley = projectileVolley(spec.falloff);
       // Census batch 5: Inexhaustible Barrage: Bombard (with a gun) adds extraPerWave projectiles to each next wave: wave k fires k × that more.
       const perWave = spec.falloff?.extraPerWave || 0;
-      const falloff = perWave && count > 0 ? Array.from({ length: Math.max(1, Math.floor(count)) }, (_, k) => projectileVolley({ ...spec.falloff, count: spec.falloff.count + perWave * k }).total).reduce((a, b) => a + b, 0) / Math.max(1, Math.floor(count)) : volley?.total ?? 1; return { hits: count * (spec.perTick ?? 1) * falloff * gate, shotgun: volley, detail: `${round(count)} at ${stacks} stacks × ${spec.perTick ?? 1} per tick${volley ? ` × ${shotgunVolleyText(volley)}` : ""}` }; }
+      const perWaveVolleys = perWave && count > 0 ? Array.from({ length: Math.max(1, Math.floor(count)) }, (_, k) => projectileVolley({ ...spec.falloff, count: spec.falloff.count + perWave * k })) : null;
+      const mean = (of) => perWaveVolleys.reduce((total, item) => total + of(item), 0) / perWaveVolleys.length;
+      const falloff = perWaveVolleys ? mean((item) => item.total) : volley?.total ?? 1; return { hits: count * (spec.perTick ?? 1) * falloff * gate, ...(perWaveVolleys ? { landings: count * (spec.perTick ?? 1) * mean((item) => item.reached) * gate } : {}), shotgun: volley, detail: `${round(count)} at ${stacks} stacks × ${spec.perTick ?? 1} per tick${volley ? ` × ${shotgunVolleyText(volley)}` : ""}` }; }
     // A per-stack rate (Ring of Blades: one hit per blade per second; blades = its Max Projectiles, else channeled stacks): hits per use = stacks ×
     // rate × the effective channel interval, so the hit rate is independent of cast speed.
     if (spec?.perSecondPerStack) {
@@ -2190,7 +2201,8 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
   if (comboPoints?.critPoints) notes.push(`${profile.name}: "${comboExtras.pointOnFinisherCrit[0].text}" (${comboExtras.pointOnFinisherCrit.map((line) => line.source).join(", ")}; game recipe 313241984): ${round(finisherCritCastChance * 100)}% of Finisher casts crit (1 − (1 − ${round(comboCritChance * 100)}%)^${round(finisherHitsPerCast)} hits) and carry ${comboExtras.pointsOnCrit} point(s) into the next Finisher: ${round(consumedPoints)} consumed on average (Max Combo Points field 2012115: ${MAX_COMBO_POINTS_DEFAULT}; provisional).`);
   if (comboPoints?.sources.length) notes.push(`${profile.name}: ${round(comboPoints.perStarter)} Combo Points per Starter (1 observed + ${comboPoints.sources.map((line) => `${round(line.value)} ${line.source}`).join(" + ")}; game field 2012116, provisional): the Finisher consumes ${round(consumedPoints)} (2 Starters; no cap on the points, field 2012115; up to 4 extra hits / Clones).`);
   // Barrage waves (barrageWaveState) on a Barrage skill's "waves" component.
-  const barrage = skillTags.has("Barrage") ? barrageWaveState({ modifierTexts, supportClauses: supports.effects.clauses }) : null;
+  // (A wave bonus fixed by a support, Blizzard: Freezing Point, leaves no wave to add and no later wave to raise.)
+  const barrage = skillTags.has("Barrage") && !(profile.components || []).some((component) => component.fixedWaves) ? barrageWaveState({ modifierTexts, supportClauses: supports.effects.clauses }) : null;
   // Chunk 8 (src/support-chunk8.js): Blizzard: Numbing Cold, wave k at k × P1 Cold Penetration, so the mean over the waves is linear in the factor;
   // Shackles of Malice: Mutual Destruction, the share of the skill's Elemental Penetration, read as one pool (the highest type), on its Erosion hits.
   for (const line of supports.effects.penetration || []) {
@@ -2217,6 +2229,16 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
   const spellBurstConsume = spellBurstStacks >= 1 && Number.isFinite(spellBurstCharge.seconds) && spellBurstCharge.seconds > 0 && !spellBurst ? supports.effects.spellBurst.filter((line) => line.kind === "consume" && line.status !== "Inactive" && line.value) : [];
   // The profile component a typed part comes from (its census batch 5 fields: quantityBonus, extraClones, allLastWave).
   const profileComponentOf = (component) => profile.components.find((item) => item.key === String(component.componentKey ?? "").split(/[+>:]/)[0]) || {};
+  // The share of the time a part's state holds (profile `onTarget`, read by hitsFor).
+  const targetStateShare = { cursed: targetCurse.share, uncursed: 1 - targetCurse.share, frozen: targetFrozenShare ?? enemyBuffSet(enemyAilments)?.share("Frozen") ?? 0 };
+  // What the loop needs to place a part that lands only in a state of the dummy (src/tick-layers.js curseLayer / frostbiteLayer): the state, its steady share,
+  // and what each curse on the dummy multiplies the part by, with the mean the steady figure holds.
+  const stateGateOf = (component) => {
+    const { onTarget: state, additionalPerCursePercent: perCurse } = profileComponentOf(component);
+    if (!state) return null;
+    const perStack = perCurse ? 1 + perCurse / 100 : 1;
+    return { state, share: targetStateShare[state], perStack, mean: targetCurse.counts.reduce((total, [count, weight]) => total + weight * perStack ** count, 0) };
+  };
   // The lines on the hits that carry Groundshaker's fissure tag 6101354 (supports.effects.fissureTagAdditional: Cripple, record 119083224)
   // for a profile component's `fissureTag` (2026-11-14, src/attack-hit-profiles.js Groundshaker): 1, every hit of the component carries it
   // (Frequent Quake's pulses); "demolisher", only the hits of the uses that consume a Demolisher Charge (the Fission, which the spreading
@@ -2324,7 +2346,11 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     // "+X% additional Hit Damage for every 1 Curse Effect on the enemy (multiplies)" (Shackles of Malice's Explosion): the
     // planner's count of curses on the dummy (skill curses + gear-triggered curses; all of them, past the curse limit too:
     // user decision 2026-10-21).
-    if (component.additionalPerCursePercent && targetCurseCount > 0) extraAdditional.push({ source: `${profile.name}: Curse Effects on the target`, text: `+${component.additionalPerCursePercent}% additional Hit Damage for every 1 Curse Effect on the enemy (multiplies) × ${targetCurseCount} curse${targetCurseCount === 1 ? "" : "s"} on the dummy = ×${round(Math.pow(1 + component.additionalPerCursePercent / 100, targetCurseCount))}`, value: (Math.pow(1 + component.additionalPerCursePercent / 100, targetCurseCount) - 1) * 100 });
+    // A curse up part of the time counts while it is up: the mean over the time the dummy is Cursed (targetCurse.counts, src/terrain-curse.js curseCounts).
+    if (component.additionalPerCursePercent && targetCurse.counts.length > 1) {
+      const base = 1 + component.additionalPerCursePercent / 100, factor = targetCurse.counts.reduce((total, [count, weight]) => total + weight * base ** count, 0);
+      if (targetCurse.share > 0) extraAdditional.push({ source: `${profile.name}: Curse Effects on the target`, text: `+${component.additionalPerCursePercent}% additional Hit Damage for every 1 Curse Effect on the enemy (multiplies) × ${targetCurse.counts.map(([count, weight]) => `${count} (${round(weight * 100)}% of the time)`).join(" / ")} curses = ×${round(factor)}`, value: (factor - 1) * 100 });
+    } else if (component.additionalPerCursePercent && targetCurseCount > 0) extraAdditional.push({ source: `${profile.name}: Curse Effects on the target`, text: `+${component.additionalPerCursePercent}% additional Hit Damage for every 1 Curse Effect on the enemy (multiplies) × ${targetCurseCount} curse${targetCurseCount === 1 ? "" : "s"} on the dummy = ×${round(Math.pow(1 + component.additionalPerCursePercent / 100, targetCurseCount))}`, value: (Math.pow(1 + component.additionalPerCursePercent / 100, targetCurseCount) - 1) * 100 });
     // "+X% Combo Finisher Amplification for the supported skill" (Recuperation): Amplification sums with the skill's own, and the
     // Finisher's Hit Damage is additionally increased by consumed Combo Points × Amplification (game manual 1001013024;
     // src/combo-points.js: 2 consumed points read, provisional).
@@ -3241,7 +3267,7 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     })() : null;
     const targetFactor = converted ? (1 - converted.share) * takenFactor * armourFactor * resistanceFactor + converted.share * converted.factor : takenFactor * armourFactor * resistanceFactor;
     const perHit = perHitBeforeTarget * targetFactor;
-    return { key: component.componentKey, strikeKey: component.strikeKey ?? component.componentKey, ...(component.ridesStrike ? { ridesStrike: component.ridesStrike } : {}), ...(profileComponentOf(component).lingerReactivation ? { lingerReactivation: profileComponentOf(component).lingerReactivation } : {}), label: component.label, ...(component.steepRetriggerRelative ? { steepRetriggerRelative: component.steepRetriggerRelative } : {}), ...(component.steepRetriggerTriggeredFactor ? { steepRetriggerTriggeredFactor: component.steepRetriggerTriggeredFactor } : {}), ...(component.recalled ? { recalled: true, landingsPerUse: component.landingsPerUse } : {}), ...(component.parabolicSplit ? { parabolicSplit: true } : {}), ...(component.landing ? { landing: component.landing } : {}), ...(component.shadow ? { shadow: true, landingsPerUse: component.landingsPerUse } : {}), ...(component.rebound ? { rebound: true, landingsPerUse: component.landingsPerUse } : {}), ...(component.explosionLandings && Number.isFinite(component.landingsPerUse) ? { landingsPerUse: component.landingsPerUse, ...(profileComponentOf(component).perUse?.consumingExplosions?.perExtraProjectile ? { projectileQuantityCount: true } : {}) } : {}), ...(profileComponentOf(component).demolisher?.gated ? { demolisherGated: true } : {}), ...(profileComponentOf(component).afterLastLanding ? { afterLastLanding: profileComponentOf(component).afterLastLanding } : {}), type: component.type, originalType: component.originalType, converted: component.converted, ...(component.obliterateShare ? { obliterateShare: component.obliterateShare } : {}), ...(component.scopeTypes ? { scopeTypes: [...component.scopeTypes] } : {}), addedOnly: Boolean(component.addedOnly), splitPart: Boolean(component.splitPart), hitsPerUse: component.hitsPerUse, hitsDetail: component.hitsDetail, shotgun: component.shotgun || null, basis: component.basis, note: component.note, effectiveness: component.effectiveness, base: { min: component.min, max: component.max }, added: component.added, addedSources: component.addedSources, roll, increased, additional, combatAdditional, taken, maxOnly, minOnly, penetration, armourPenetration, armourPercent: armour.before, armourPenetrationPercent: armour.penetrationPercent, armourAfterPenetrationPercent: armour.after, ...(converted ? { takenConversion: converted } : {}), increasedFactor, additionalFactor, townAdditionalFactor, takenFactor, penetrationPercent, resistancePercent, resistanceFactor, armourFactor, maxFactor, minFactor, handRolls, mainHandOnly: mainHandOnlyLines, ...(joined ? { joinedShare: { ...joined }, joinedMainHandFactor } : {}), townPerHit, townPerHitNoCrit, perHitBeforeTarget, perHit, perUse: perHit * component.hitsPerUse, townPerUse: townPerHit * component.hitsPerUse };
+    return { key: component.componentKey, strikeKey: component.strikeKey ?? component.componentKey, ...(component.ridesStrike ? { ridesStrike: component.ridesStrike } : {}), ...(profileComponentOf(component).lingerReactivation ? { lingerReactivation: profileComponentOf(component).lingerReactivation } : {}), label: component.label, ...(component.steepRetriggerRelative ? { steepRetriggerRelative: component.steepRetriggerRelative } : {}), ...(component.steepRetriggerTriggeredFactor ? { steepRetriggerTriggeredFactor: component.steepRetriggerTriggeredFactor } : {}), ...(component.recalled ? { recalled: true, landingsPerUse: component.landingsPerUse } : {}), ...(component.parabolicSplit ? { parabolicSplit: true } : {}), ...(component.landing ? { landing: component.landing } : {}), ...(component.shadow ? { shadow: true, landingsPerUse: component.landingsPerUse } : {}), ...(component.rebound ? { rebound: true, landingsPerUse: component.landingsPerUse } : {}), ...(component.explosionLandings && Number.isFinite(component.landingsPerUse) ? { landingsPerUse: component.landingsPerUse, ...(profileComponentOf(component).perUse?.consumingExplosions?.perExtraProjectile ? { projectileQuantityCount: true } : {}) } : {}), ...(profileComponentOf(component).demolisher?.gated ? { demolisherGated: true } : {}), ...(stateGateOf(component) ? { stateGate: stateGateOf(component) } : {}), ...(profileComponentOf(component).afterLastLanding ? { afterLastLanding: profileComponentOf(component).afterLastLanding } : {}), type: component.type, originalType: component.originalType, converted: component.converted, ...(component.obliterateShare ? { obliterateShare: component.obliterateShare } : {}), ...(component.scopeTypes ? { scopeTypes: [...component.scopeTypes] } : {}), addedOnly: Boolean(component.addedOnly), splitPart: Boolean(component.splitPart), hitsPerUse: component.hitsPerUse, hitsDetail: component.hitsDetail, shotgun: component.shotgun || null, basis: component.basis, note: component.note, effectiveness: component.effectiveness, base: { min: component.min, max: component.max }, added: component.added, addedSources: component.addedSources, roll, increased, additional, combatAdditional, taken, maxOnly, minOnly, penetration, armourPenetration, armourPercent: armour.before, armourPenetrationPercent: armour.penetrationPercent, armourAfterPenetrationPercent: armour.after, ...(converted ? { takenConversion: converted } : {}), increasedFactor, additionalFactor, townAdditionalFactor, takenFactor, penetrationPercent, resistancePercent, resistanceFactor, armourFactor, maxFactor, minFactor, handRolls, mainHandOnly: mainHandOnlyLines, ...(joined ? { joinedShare: { ...joined }, joinedMainHandFactor } : {}), townPerHit, townPerHitNoCrit, perHitBeforeTarget, perHit, perUse: perHit * component.hitsPerUse, townPerUse: townPerHit * component.hitsPerUse };
   });
 
   if (typeRestriction) {
@@ -3591,7 +3617,9 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
   // Lances without Rebound, Forking Thunder, Split Shot without Volley; the Ice Lances run of 2026-10-12) gets a read-only row.
   const projectileLanding = profile.noProjectileControl ? null : projectileVolleys.length ? (() => {
     const top = projectileVolleys.reduce((best, volley) => volley.count > best.count ? volley : best);
-    return { fired: top.count, auto: top.override ? top.autoReached : top.reached, landed: top.reached, override: landedOverride, applied: Boolean(top.override), reach: top.reach, canHitSame: true };
+    // (A falling volley's automatic count is an expected one: two decimals.)
+    const shown = (value) => Math.round(value * 100) / 100;
+    return { fired: top.count, auto: shown(top.override ? top.autoReached : top.reached), landed: shown(top.reached), override: landedOverride, applied: Boolean(top.override), reach: top.reach, canHitSame: true };
   })() : extraProjectiles > 0 && !falloffFactor && skillTags.has("Projectile") ? { fired: 1 + extraProjectiles, auto: 1, landed: 1, override: null, applied: false, canHitSame: false } : null;
   // Slice 4b shadow (TLI_POOL_INTAKE=shadow; src/line-intake.js shadowPartQueries): the Triggered and Main part queries against the plain
   // hit query on this call's pool. A side channel: nothing here reads them.
@@ -3604,6 +3632,8 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     ...(perProjectileQuantity ? { perProjectileQuantity } : {}),
     // Thunderbolt Overload's landings on the dummy, with what they were read from (the badges of its lines read them again without one).
     ...(landings ? { landings } : {}),
+    // A falling volley: its field, the Skill Area it read and the chance of each projectile that is not aimed (the badges of the Skill Area lines).
+    ...(falling ? { falling } : {}),
     // Blazing Bullet's per-Penetration bonus: the count it read; the Penetration lines' badges read it.
     ...(projectilePenetration ? { projectilePenetration } : {}),
     // Extreme Coldness (src/damage-type-restriction.js): the typed parts this hit loses.

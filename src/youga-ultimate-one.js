@@ -253,6 +253,9 @@ const buildLines = (modifierTexts = []) => modifierTexts.filter((line) => line.o
 // Blizzard: the skill's own "+2 total waves of the skill" plus "+N total waves for the supported skill" (Blizzard: Hail) and the build's
 // "+N Barrage Skill Total Waves" lines (provisional: the skill's own +2 read as a bonus).
 function barrageTotalWaves(ctx) {
+  // Blizzard: Freezing Point fixes the bonus (record 874782592, field 2501030), whatever else adds to it.
+  const fixed = supportTexts(ctx.main).map((item) => ({ ...item, match: item.text.match(/^The supported skill's Barrage wave bonus is fixed at (\d+)$/i) })).find((item) => item.match);
+  if (fixed) return { total: Number(fixed.match[1]), sources: [`${fixed.source}: ${fixed.text}`] };
   const own = (allSkillText(ctx.main?.name).match(/^\+(\d+) total waves of the skill$/im) || [])[1];
   const support = sumMatches(supportTexts(ctx.main), /^\+(\d+) total waves for the supported skill$/i);
   const lines = sumMatches(buildLines(ctx.modifierTexts), /^\+(\d+) (?:to )?(?:Barrage Skill )?Total Waves(?: for Barrage Skills)?$/i);

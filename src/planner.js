@@ -98,6 +98,7 @@ import { AFFLICTION_DAMAGE_PER_POINT } from "./game-attribute-defaults.js";
 import { auraTagLines, calculateSkillHit, landingsPerUse, supportLayers, INSATIABLE_GREED_LINE, MOVEMENT_ATTACK_SPEED_SKILLS, MOBILITY_MOVEMENT_SHARE_LINE } from "./skill-hit-model.js";
 import { withPartTimeQuantity } from "./part-time-quantity.js";
 import { landingPartTimes, settleLandingBadges } from "./thunderbolt-overload-landings.js";
+import { fallsAtRandom, settleFallingBadges } from "./falling-projectiles.js";
 import { skillHitDotComponents, skillHitTiming } from "./skill-hit-profiles.js";
 import { DOT_TICKS_PER_SECOND, lineTriggerRows, rowTagsFit } from "./trigger-rows.js";
 import { regainBlessingSpends, supportRecipeCrowdControl } from "./crowd-control-recipes.js";
@@ -208,7 +209,7 @@ import { areaDebuffLines, EXTERMINATION_AREA_SECONDS, EXTERMINATION_RECORD } fro
 import { DEFENSIVE_BUFF_SPLITS, addRandomDefensiveBuffs, resolveDefensiveBuffs, settleDefensiveDurationBadges } from "./defensive-buffs.js";
 import { settlePerMetreClauses } from "./metres-per-use.js";
 import { renewedBlurRating } from "./stab-blur-cycle.js";
-import { resolveTerrainCurses, terrainCastBy, terrainCurseSchedule, terrainUnionShare } from "./terrain-curse.js";
+import { curseCounts, resolveTerrainCurses, terrainCastBy, terrainCurseSchedule, terrainUnionShare } from "./terrain-curse.js";
 import { resolvePeriodicBurst } from "./periodic-burst.js";
 import { resolveCritNumbedBuffs } from "./crit-numbed-buff.js";
 import { resolveIllOmen, illOmenDps } from "./ill-omen.js";
@@ -1534,9 +1535,9 @@ function withRecountConditionAssumptions(recount, groups, planner) {
       // One entry per strike (2026-10-15 hit-count fix): the typed parts of one strike share its volley (strikeKey).
       ...(hit.components || []).filter((component, index, all) => component.shotgun?.count > 1 && !component.addedOnly && !component.splitPart && all.findIndex((other) => !other.addedOnly && !other.splitPart && (other.strikeKey ?? other.key) === (component.strikeKey ?? component.key)) === index).map((component) => {
         const volley = component.shotgun;
-        const where = volley.override ? `set by you on the Config tab (best case ${volley.autoReached})` : volley.reach === "fan" ? (volley.nearTarget ? "a fan, standing close; the Distance condition flips it to one at range" : "a fan, standing at range (Distance condition)") : volley.reach === "half" ? "about half aim at the enemy" : "every one lands";
+        const where = volley.override ? `set by you on the Config tab (best case ${volley.autoReached})` : volley.reach === "fan" ? (volley.nearTarget ? "a fan, standing close; the Distance condition flips it to one at range" : "a fan, standing at range (Distance condition)") : volley.reach === "falling" ? `one is aimed at it, each other falls at a random spot and reaches it ${Math.round(volley.landChance * 1000) / 10}% of the time` : volley.reach === "half" ? "about half aim at the enemy" : "every one lands";
         const basis = component.basis === "observed" ? "observed: Chromatic Shot runs 2026-10-12" : "provisional";
-        return { id: `shotgun:${hit.setupKey}:${component.key}`, value: volley.reached, text: `${hit.name} / ${component.label}: ${volley.reached} of ${volley.count} reach the dummy${volley.extraProjectiles ? ` (+${volley.extraProjectiles} projectiles from supports)` : ""} — ${where}. The first hits at 100% and each further one at ${Math.round(volley.factor * 100)}% (linear Shotgun Effect, ×${Math.round(volley.total * 1000) / 1000}; ${basis}).` };
+        return { id: `shotgun:${hit.setupKey}:${component.key}`, value: volley.reached, text: `${hit.name} / ${component.label}: ${Math.round(volley.reached * 100) / 100} of ${volley.count} reach the dummy${volley.extraProjectiles ? ` (+${volley.extraProjectiles} projectiles from supports)` : ""} — ${where}. The first hits at 100% and each further one at ${Math.round(volley.factor * 100)}% (linear Shotgun Effect, ×${Math.round(volley.total * 1000) / 1000}; ${basis}).` };
       }),
       // The user's "Projectiles hitting the dummy" count (Config tab, 2026-11-12).
       hit.projectileLanding?.applied ? { id: `projectileHits:${hit.setupKey}`, value: hit.projectileLanding.landed, text: `${hit.name}: ${hit.projectileLanding.landed} of ${hit.projectileLanding.fired} projectiles hit the dummy (set by you; best case ${hit.projectileLanding.auto}).` } : null,
@@ -1820,8 +1821,8 @@ function setupsReadSkillArea(setups, activeNames) {
   return setupsReadingSkillArea(setups, activeNames).length > 0;
 }
 function setupsReadingSkillArea(setups, activeNames) {
-  // Thunderbolt Overload reads it itself: how many of its explosions reach the dummy (src/thunderbolt-overload-landings.js).
-  return setups.filter((setup) => setup.enabled !== false && activeNames.has(setup.name) && (inferDamageProfile(setup)?.landings || (setup.supports || []).some((support) => support.enabled !== false && /bonus(?:es)? and additional bonus(?:es)? to Skill Area/i.test([...(support.effects || []), supportProgressionSs13[support.name]?.baseEffect || ""].join("\n")))));
+  // Thunderbolt Overload reads it itself: how many of its explosions reach the dummy (src/thunderbolt-overload-landings.js); so do falling projectiles.
+  return setups.filter((setup) => setup.enabled !== false && activeNames.has(setup.name) && (((profile) => profile?.landings || fallsAtRandom(profile))(inferDamageProfile(setup)) || (setup.supports || []).some((support) => support.enabled !== false && /bonus(?:es)? and additional bonus(?:es)? to Skill Area/i.test([...(support.effects || []), supportProgressionSs13[support.name]?.baseEffect || ""].join("\n")))));
 }
 
 // An active setup whose speed reads the combat Movement Speed (line sweep 2026-11-24): the Mobility attacks' own 75% share (recipe 811059904,
@@ -4542,6 +4543,11 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   const weaponToSpells = weaponToSpellEntries(modifierTexts, weaponAttack);
   modifierTexts.push(...weaponToSpells.lines);
   const targetCursed = curseLimit.active.length > 0 || mechanics.curses.active.length > 0 || modifierTexts.some((line) => /Curse upon dealing damage|are cursed by/i.test(line.text)) || danceOfTheDeep.cursed;
+  // For parts that land only in a state of the dummy (Shackles of Malice, Icy Blade's Explosion): the share of the time it is Cursed (curseState), the curses
+  // on it over that time (a Terrain of Malice curse only while its area lives), and the share it is Frozen (its unit buff set).
+  const partTimeCurses = curseLimit.active.flatMap((name) => terrainPartTime.get(name) || []);
+  const targetCurse = targetCursed ? { share: curseState.terrainOnly ? curseState.share : 1, counts: curseCounts(curseLimit.active.length + mechanics.curses.active.length - partTimeCurses.length, partTimeCurses, !curseState.terrainOnly) } : { share: 0, counts: [[0, 1]] };
+  const targetFrozenShare = enemyBuffSet(lineEffects.state)?.share("Frozen") ?? null;
   // Held conditional Skill Area no engine reads (3 T Berserking G4, 2026-11-24): the combat Skill Area pool the Skill Area readers take
   // (support-conditional-batch4.js skillAreaState). The hero modules' derived lines are left out (Rosa's Baptism and Rehan's Berserk join
   // combatSkillArea below at their own shares), and the static-held keys the stat sheet already folds (src/static-held-stats.js).
@@ -5514,7 +5520,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const common = { ...(threeSaints ? { saints: threeSaints } : {}), ...(source.profile?.ownAreaDebuff ? { skillEffectDurationPercent: lineConditionState.skillEffectDurationPercent || 0 } : {}), rotation: pressRotationState?.bySetup?.get(source.setupKey) || firstPassMobilityRotation.get(source.setupKey) || null, spellTagOnAttack: spellToAttack.sources.length > 0, measuredDealtTypes: hitRateFacts?.bySetup?.get(source.setupKey)?.scopeTypes || null, setup, profile: stabInTheBackLines(source.setupKey).length || devourCastLines(source.setupKey, { hits: true }).length ? { ...source.profile, grantedAdditional: [...(source.profile.grantedAdditional || []), ...stabInTheBackLines(source.setupKey), ...devourCastLines(source.setupKey, { hits: true })] } : source.profile, modifierTexts: hitOnlyLines.length ? [...ownLines, ...hitOnlyLines] : ownLines, castSpeed, burstChargeTrigger: resolvedMain?.setupKey && source.setupKey === resolvedMain.setupKey ? solidRiverTriggers(modifierTexts)[0] || null : null, takenConversion: lineEffects.hero?.takenConversion || null, movedRecently: requestedConditions.movedRecently !== false, multistrikeEventsPerSecond: hitRateFacts?.multistrikeEventsPerSecond ?? null,luckyDamageRolls: lineEffects.combat?.lucky?.damageRolls || 1, luckyState: lineEffects.combat?.lucky || null, deterioration: lineEffects.combat?.deterioration || null, auraEntries: aura.entries.filter((entry) => activeNames.has(entry.name)), aim, intelligenceAdditionalPercent: intelligenceLine?.percent || 0, mainStatPoints: mechanics.intelligence?.removed ? null : lineEffects.state?.stats || null, intelligenceSource: intelligenceLine?.source || null, target: { resistancePercent: { Fire: damageCombat.targetFireResistancePercent, Cold: damageCombat.targetColdResistancePercent ?? 30, Lightning: damageCombat.targetLightningResistancePercent ?? 30, Erosion: damageCombat.targetErosionResistancePercent ?? 30 }, ...(juggernaut ? { armourPercent: juggernaut.armourPercent, nonPhysicalArmourPercent: juggernaut.nonPhysicalArmourPercent } : {}), frostbiteRating: Number(enemyBuffSet(lineConditionState)?.level("Frostbite") ?? lineEffects.combat?.debuffs?.frostbiteRating) || 0 }, targetCursed,
       // Curses on the dummy (skill curses within the limit + gear-triggered curses) and the enemy-ailment model's types, for
       // components gated on a Cursed target (Shackles of Malice) and triggers gated on an ailment (Ice Focus: Frostbite).
-      targetCurseCount: curseLimit.active.length + mechanics.curses.active.length, enemyAilments: mechanics.enemyAilments,
+      targetCurseCount: curseLimit.active.length + mechanics.curses.active.length, targetCurse, targetFrozenShare, enemyAilments: mechanics.enemyAilments,
       // "+X% additional damage applied to Life" (talent and slate totals + the other origins' lines): one summed term (src/damage-to-life.js).
       damageToLife: damageToLifeTerm({ talentSlate, otherLines: mechanics.damageToLife || [], targetLife: conditions.targetLife !== false }) };
     // A Tangle-fired cast's crit takes the Tangle routine's tag (Old Grudge's "+N Tangle Critical Strike Rating", record 1378893).
@@ -7280,6 +7286,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Hasty Howl's badge (src/follower-model.js): In calc where one of your Warcries reads it.
   settleHastyHowlBadge(lineEffects.follower, empowerEffects?.entries || []);
   settleLandingBadges(skillHits, setups);
+  settleFallingBadges(skillHits, setups);
   // Ignite-only builds (no damagePaths): the same Ill Omen definition, factor × (DoT + Reaping), on the Ignite path's 5 s / 20 s
   // windows, with Ignite as the DoT and the Ignite Reaps as the Reaping (src/ill-omen.js). The recount already adds it.
   const igniteIllOmen = !damagePaths && illOmen?.main.factor > 0 ? (() => {

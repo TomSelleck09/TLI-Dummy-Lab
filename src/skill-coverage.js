@@ -932,7 +932,6 @@ function refineSupportClause(planner, setup, supportName, clause, base) {
     return result("Not modeled", `${skillName}'s hit model does not read this clause (no Sentry quantity on its hit)`, true);
   }
   if (hit && clause.family === "empower" && /Max Charges/i.test(clause.text) && clause.status === "Not modeled") return result("Not modeled", `support Max Charges are not read by ${skillName}'s hit model (one use per cooldown); the sustained rate is the same, only the opening window's banked use is missing`, true);
-  if (/Barrage wave bonus/i.test(clause.text) && !(planner?.modifierTexts || []).some((line) => /Barrage/i.test(String(line.text || "")))) return result("No DPS effect", "the build has no Barrage wave bonus to fix; the model counts the skill's own waves");
   // Guard: "Every N time(s) the supported skill is used, gains a Barrier" (user-confirmed 2026-10-11: Guard keeps Barrier up;
   // src/planner.js guardBarrierSources sets the Barrier condition).
   if (/gains a Barrier/i.test(clause.text)) {

@@ -383,5 +383,15 @@
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <input id="restore-builds-file" type="file" accept="application/json,.json" hidden />
     <script type="module" src="./src/boot.js"></script>
+    <!-- Visit counter: Cloudflare Web Analytics, no cookies -->
+    <script>
+      if (location.hostname === "tomselleck09.github.io") {
+        const counter = document.createElement("script");
+        counter.type = "module";
+        counter.src = "https://static.cloudflareinsights.com/beacon.min.js";
+        counter.dataset.cfBeacon = JSON.stringify({ token: "688c1b006db74040bfa832668129be38", spa: false });
+        document.body.append(counter);
+      }
+    </script>
   </body>
 </html>

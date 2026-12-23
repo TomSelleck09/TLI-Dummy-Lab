@@ -1063,6 +1063,22 @@ export function frailLayer(ctx) {
   ctx.reported("frail").events = "on each Spell hit (game recipe 534745344); the first hit does not read it";
 }
 
+// Parts that land only in a state of the dummy (a hit component's `stateGate`: Shackles of Malice's Explosion or chain hit, Icy Blade's Explosion): the steady
+// value holds the state's share; on the loop the state at each hit decides. `stacks`: how many holders are up (a line that multiplies per curse).
+function placeStateGates(ctx, layer, states, buff) {
+  let any = false;
+  for (const target of ctx.targets) for (const part of target.parts) {
+    const component = target.componentOf(part), gate = component?.stateGate;
+    if (!gate || !states.includes(gate.state) || !(gate.share > 0)) continue;
+    const text = `${component.label}: lands only while the dummy is ${gate.state === "uncursed" ? "not Cursed" : gate.state === "cursed" ? "Cursed" : "Frozen"}`;
+    target.modifiers.push({ source: target.hit.name, text, layer: "additional", liveKey: layer, parts: [part.key], steadyAmount: 0,
+      amount: (world) => { const stacks = world.buffs.get(buff)?.stacks || 0; return ((gate.state === "uncursed") === (stacks > 0) ? -1 : gate.perStack ** stacks / (gate.share * gate.mean) - 1) * 100; } });
+    ctx.reported(layer).lines.push({ layer: "additional", source: target.hit.name, text, value: 0 });
+    any = true;
+  }
+  return any;
+}
+
 export function frostbiteLayer(ctx) {
   if (!ctx.isLive("frostbite")) return;
   // A Frostbite only your Minions keep (src/minion-frostbite.js) is no event of your hits: its level over time is the combat pass's timed part
@@ -1077,6 +1093,8 @@ export function frostbiteLayer(ctx) {
     else target.addModifier(line, { buff: "frostbite", percent: line.value, steadyAmount: line.value });
     any = true;
   }
+  // Freeze comes with the Frostbite (its rating at 100 or more), so a part that needs a Frozen dummy waits for the first hit that inflicts it.
+  if (enemyBuffSet(ctx.planner.lineEffects?.state)?.holds("Frostbite", { stage: "model" }) && placeStateGates(ctx, "frostbite", ["frozen"], "frostbite")) any = true;
   if (!any) return;
   const frostbiteEvent = { kind: "buff", buff: "frostbite", seconds: AILMENT_SECONDS.Frostbite };
   // A skill's own Frostbite ("Inflicts Frostbite when this skill deals Hit Cold Damage", affix 4826069 on [this skill]; src/enemy-ailments.js): when
@@ -1241,6 +1259,7 @@ export function curseLayer(ctx) {
   // Cursed" DoT copies read it at each application (R4, driveDotState).
   const areas = ctx.planner.curseState?.terrainOnly ? (ctx.planner.terrainCurses || []).filter((entry) => entry.uptimeExact < 1) : [];
   if (areas.length) {
+    placeStateGates(ctx, "curse", ["cursed", "uncursed"], "curse");
     for (const entry of areas) ctx.periodics.push({ key: `curse:${entry.name}`, actor: "player", label: `${entry.name} (Terrain of Malice: a ${entry.durationSeconds} s area every ${entry.periodSeconds} s)`, startFrame: Math.max(1, Math.ceil((entry.firstSeconds || 0) * TICKS_PER_SECOND - 1e-9)),
       intervalSeconds: entry.periodSeconds, effects: [{ kind: "buff", buff: "curse", seconds: entry.durationSeconds, layered: true, stacks: 1, maxStacks: 99 }] });
     driveDotState(ctx, "curse", "curse", DOT_STATE_WORDS.curse);

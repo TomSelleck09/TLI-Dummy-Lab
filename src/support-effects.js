@@ -19,6 +19,7 @@ import { consumedStacks } from "./resource-consumption.js";
 // Skill-mechanics census batch 4 (B2, 2026-10-28): Magnificent / Noble conditional additional damage (src/support-conditional-batch4.js).
 import { BATCH4_RULES, landingSkillArea, resolveBatch4Condition } from "./support-conditional-batch4.js";
 import { landingClause } from "./thunderbolt-overload-landings.js";
+import { fallsAtRandom } from "./falling-projectiles.js";
 // Skill-mechanics census batch 5 (B3, 2026-10-28): hit-count and cadence changes (src/support-hit-count-batch5.js).
 import { BATCH5_RULES, resolveBatch5Clause, batch5Status, BATCH5_DURATION_SKILLS, batch5ProjectileVolleyStatus } from "./support-hit-count-batch5.js";
 // Census batch 6 (Minion, Spirit Magus, module and Sentry mechanics; src/minion-sentry-batch6.js).
@@ -1371,6 +1372,7 @@ function clauseStatus(clause, support, ctx) {
       // A skill's own projectile rule (src/skill-hit-profiles.js projectileVolley / additionalPerProjectileQuantityPercent).
       if (ctx.profile?.projectileVolley) return s("In calc", ctx.profile.projectileVolley.status, ["skill-hit"]);
       if (ctx.profile?.additionalPerProjectileQuantityPercent) return s("In calc", `+${ctx.profile.additionalPerProjectileQuantityPercent}% additional damage for every +1 Projectile Quantity of the skill (skill text)${ctx.profile.projectileQuantityOnFrostbite ? "; the projectiles fired stay at the skill's base count (its Projectile Quantity is not affected by bonuses; user decision 2026-11-23)" : "; the extra projectiles themselves need other enemies"}`, ["skill-hit"]);
+      if (ctx.shotgun && fallsAtRandom(ctx.profile)) return s("Provisional", `the skill's projectiles can hit the same enemy: one is aimed at the dummy, each other falls at a random spot of the field and those that land keep ×${ctx.shotgun} (src/falling-projectiles.js; open question falling-projectile-landings)`, ["skill-hit"]);
       return ctx.shotgun ? s("Provisional", `the skill text says its projectiles can hit the same enemy: the volley is a fan that lands every projectile standing close (one at range), each after the first keeping ×${ctx.shotgun} (linear Shotgun falloff: the hit rule's table, else 100% − the skill text's coefficient, else 30%; client repeat multiplier, user decision 2026-11-05)`, ["skill-hit"]) : s("No DPS effect", "the skill text does not say its projectiles can hit the same enemy, so one reaches the dummy (Ice Lances run 2026-10-12: Multiple Projectiles moved only by its additional damage)");
     case "multistrike":
       if (engine !== "skill-hit" || !ctx.speedType) return s("Not modeled", "Multistrike is read for skill hits only");
@@ -2221,7 +2223,8 @@ export function resolveSupportEffects(setup, ctx = {}) {
     }
   }
   // A skill whose landings on the dummy depend on its Skill Area (Thunderbolt Overload; src/thunderbolt-overload-landings.js): the hit model reads it here.
-  if (profile?.landings) effects.landingArea = landingSkillArea(full, effectsSetupKey);
+  // So does one whose projectiles fall at random spots of a field (src/falling-projectiles.js).
+  if (profile?.landings || fallsAtRandom(profile)) effects.landingArea = landingSkillArea(full, effectsSetupKey);
   return effects;
 }
 

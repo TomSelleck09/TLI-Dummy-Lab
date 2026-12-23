@@ -6137,3 +6137,13 @@ body.unified-planner .character-level :is(button,input):focus-visible{outline:2p
 
 /* A slate affix number a Nether King effect changed, in the effect badge's blue (.slate-judgment-badge; user request 2026-12-23). */
 .slate-craft-affix-preview li span .rolled-value{display:inline;margin:0;padding:0;color:#82ebf5;font-size:inherit;font-weight:800}
+
+
+/* The Three Saints' element levels, top right of its tooltip and crafter card, in the "In calc" green (user request 2026-12-23). */
+.saints-levels{color:#70d67b;font:700 .8rem/1.25 Arial,sans-serif;white-space:nowrap}
+.saints-levels b{font-weight:700}
+.planner-tooltip.gear-tooltip .gear-tooltip-head:has(>.saints-levels){grid-template-columns:32px minmax(0,1fr) auto}
+.planner-tooltip.gear-tooltip .gear-tooltip-head>div.saints-levels{display:block;grid-column:3;grid-row:1;align-self:start}
+.planner-tooltip.gear-tooltip .gear-tooltip-head .saints-levels b{display:inline;margin:0;padding:0;border:0;background:none;color:inherit;font-size:.8rem}
+:is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .craft-card-head:has(>.saints-levels){grid-template-columns:58px minmax(0,1fr) auto}
+.craft-card-head>.saints-levels{align-self:start}

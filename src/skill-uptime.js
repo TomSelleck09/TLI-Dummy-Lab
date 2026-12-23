@@ -19,7 +19,7 @@
 
 import { scheduleEdges, scheduleLevelAt } from "./timed-effects.js";
 import { aegisOfFireState, AEGIS_OF_FIRE } from "./aegis-of-fire.js";
-import { randomBlessingEntries } from "./tick-random-blessings.js";
+import { miraculousBlessingEntries, randomBlessingEntries } from "./tick-random-blessings.js";
 
 const finite = (value) => Number.isFinite(value);
 const clamp01 = (value) => Math.max(0, Math.min(1, value));
@@ -70,7 +70,7 @@ export function engineBuffUptime(planner, run) {
   const burst = (planner?.periodicBurst?.entries || []).find((entry) => entry?.active && entry.setupKey);
   const curseSkill = planner?.curseLimit?.active?.[0] ?? null;
   // A Blessing built by random picks is on the loop at its expected stacks (src/tick-random-blessings.js), so its uptime is read from the stacks.
-  const picked = new Map(randomBlessingEntries(planner).map((entry) => [entry.name.toLowerCase(), entry]));
+  const picked = new Map([...randomBlessingEntries(planner), ...miraculousBlessingEntries(planner)].map((entry) => [entry.name.toLowerCase(), entry]));
   for (const [key, held] of Object.entries(whole)) {
     const aura = auras.get(key), minion = minions.get(key), blessing = picked.get(key);
     const measure = aura || minion || blessing ? "stacks" : "uptime";

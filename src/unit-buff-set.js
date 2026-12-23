@@ -544,9 +544,11 @@ export function putFocusBuffs(set, list = []) {
 export function putEmpowerBuffs(set, { skills = [], entries = [] } = {}) {
   if (!(set instanceof UnitBuffSet)) return set;
   set.removeWhere((entry) => entry.stage === "empower" || entry.stage === "warcry");
-  const modeled = (name) => (entries || []).find((entry) => entry.skill === name && !entry.item && !entry.superseded) ?? null;
+  const modeled = (name) => (entries || []).find((entry) => entry.skill === name && (!entry.item || entry.alsoRandom) && !entry.superseded) ?? null;
   for (const name of skills) { const entry = modeled(name); set.add({ name, stage: "empower", kind: "empower", share: 1, uptime: entry ? Number(entry.uptime) : null, level: entry?.level ?? null, effect: entry?.factor ?? null, source: `${name} (Empower Skill on the skill board)` }); }
   for (const entry of entries || []) if (!skills.includes(entry.skill) && !entry.superseded && entry.kind === "warcry") set.add({ name: entry.skill, stage: "warcry", kind: "warcry", share: Number(entry.uptime) || 0, uptime: Number(entry.uptime) || 0, level: entry.level ?? null, effect: entry.factor ?? null, item: Boolean(entry.item), source: `${entry.skill} (Warcry buff)` });
+  // One an effect casts at random (Miraculous Gain, src/miraculous-gain.js) is on you at its share of the time, whether or not a line reads its values.
+  for (const entry of entries || []) if (!skills.includes(entry.skill) && !entry.superseded && entry.kind === "euphoria" && entry.item?.random) set.add({ name: entry.skill, stage: "empower", kind: "empower", share: Number(entry.uptime) || 0, uptime: Number(entry.uptime) || 0, level: entry.level ?? null, effect: entry.factor ?? null, item: true, source: `${entry.skill} (${entry.item.source})` });
   return set.markStaged("empower");
 }
 

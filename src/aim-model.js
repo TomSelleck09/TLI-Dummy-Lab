@@ -9,6 +9,7 @@ import { clauseThisSkillWrites } from "./skill-hit-debuffs.js";
 import { OWN_BUFF_RECORD_TABLE } from "./data/game/own-buff-records.generated.js";
 import { AFFIX_RECIPES } from "./data/game/affix-recipes.generated.js";
 import { saltPlan } from "./salt-casts.js";
+import { MIRACULOUS_GAIN_SHARE, miraculousUptime } from "./miraculous-gain.js";
 
 // Aim's buff (config_char_buff 10320) carries tags [5100310, 5100311 Empower, 5100319]; its value is p0 × GetEffectScale, which sums the
 // caster's attr 3401 with the buff's tags and Aim's own id (the query src/skill-hit-debuffs.js documents). So every "this skill" 3401 write on
@@ -57,6 +58,21 @@ export const AIM_UPTIME_AUTO_SENTINEL = 85.71;
 // Mass Effect (+1) as the build's only charge source, so the base is 1.
 export const AIM_BASE_MAX_CHARGES = 1;
 const MASS_EFFECT_CHARGE_CAP = 3; // "up to" 3 × the per-charge value (reference data)
+
+/**
+ * Aim cast at random by an effect (Miraculous Gain, src/miraculous-gain.js), alone or beside an Aim of yours. One buff: beside a board Aim it is up when
+ * either is (read as independent), at the stronger one's bonus while both are. `random`: { source, casts, gainsPerSecond } and calculateAim's own result
+ * for the cast's copy (Lv. 20 + the skill level lines, no supports), whose uptime comes from the odds here.
+ */
+export function withRandomAim(own, copy, { source, casts, gainsPerSecond }) {
+  if (!copy?.active) return own;
+  const up = miraculousUptime(casts, copy.durationSeconds), text = `cast at random by ${source}: 1 in ${Math.round(1 / MIRACULOUS_GAIN_SHARE)} of ${round(gainsPerSecond, 4)} Elixir casts/s`;
+  const scaled = (aim, damagePercent, share, extra) => ({ ...aim, damagePercent, ailmentDamagePercent: damagePercent, averageDamagePercent: damagePercent * share, averageAilmentDamagePercent: damagePercent * share, averageCastSpeedPercent: aim.castSpeedPercent * share, uptimePercent: share * 100, ...extra });
+  if (!own?.active) return scaled(copy, copy.damagePercent, up.share, { derivedUptimePercent: up.share * 100, trigger: { source, random: true, everySeconds: 1 / (gainsPerSecond * MIRACULOUS_GAIN_SHARE), ignoresCooldown: true, text }, recastSeconds: 1 / (gainsPerSecond * MIRACULOUS_GAIN_SHARE), uptimeLabel: `Aim uptime ${round(up.share * 100)}% (duration ${round(copy.durationSeconds)} s; ${text})`, random: { points: up.points, damagePercent: copy.damagePercent, share: up.share } });
+  const held = own.uptimePercent / 100, share = 1 - (1 - held) * (1 - up.share), stronger = copy.damagePercent > own.damagePercent;
+  const average = stronger ? copy.damagePercent * up.share + own.damagePercent * held * (1 - up.share) : own.damagePercent * held + copy.damagePercent * up.share * (1 - held);
+  return scaled(own, average / share, share, { uptimeLabel: `${own.uptimeLabel}; also ${text}: ${round(share * 100)}% together`, random: { points: up.points, damagePercent: copy.damagePercent, share: up.share, own: { damagePercent: own.damagePercent, uptimePercent: own.uptimePercent } } });
+}
 
 const inactive = () => ({ active: false, damagePercent: 0, averageDamagePercent: 0, ailmentDamagePercent: 0, averageAilmentDamagePercent: 0, castSpeedPercent: 0, averageCastSpeedPercent: 0, sources: [], durationSeconds: 0, uptimePercent: 0, uptimeSource: "inactive", uptimeLabel: "Aim inactive", maxCharges: 0, charges: 0 });
 const round = (value, digits = 2) => Math.round(value * 10 ** digits) / 10 ** digits;

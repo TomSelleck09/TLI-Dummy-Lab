@@ -108,6 +108,27 @@ export function resolveDefensiveBuffs({ setups = [], activeNames = new Set(), mo
 }
 
 /**
+ * The Defensive skills an effect casts at random (Miraculous Gain's Frost Shield and Aegis of Fire, src/miraculous-gain.js) join the list at the share of the
+ * time their buff is up, with no cooldown, press or support of their own. The buff is one: with a copy on the board it is up when either is (read as
+ * independent; the board copy's level is kept). `up(seconds)` the share for a buff of that duration, `levelOf(name)` the cast's level.
+ */
+export function addRandomDefensiveBuffs(entries, { names = [], source, up, levelOf, modifierTexts = [] }) {
+  for (const name of names) {
+    const split = DEFENSIVE_BUFF_SPLITS[name];
+    if (!split) continue;
+    const { durationSeconds } = buffTiming({ name, modifierTexts, durationSeconds: split.seconds, item: { intervalSeconds: 1, source } });
+    const share = up(durationSeconds), board = entries.find((entry) => entry.name === name);
+    if (board) {
+      const uptime = 1 - (1 - (Number(board.uptimeExact ?? board.uptime) || 0)) * (1 - share);
+      Object.assign(board, { uptime: round(uptime), uptimeExact: uptime, reason: `${board.reason}; also cast by ${source} (up ${round(share * 100)}% of the time by itself)` });
+      continue;
+    }
+    entries.push({ name, setupKey: `item-trigger-random:${name}`, buff: split.buff, split: split.split, uptime: round(share), uptimeExact: share, held: false, level: levelOf(name), durationSeconds, cooldownSeconds: null, cadence: `${seconds(durationSeconds)} buff, cast at random by ${source}`, reason: `cast at random by ${source}: up ${round(share * 100)}% of the time (provisional)` });
+  }
+  return entries;
+}
+
+/**
  * Badges (Rosa bug report check 2026-12-07): a support's Duration clause on a Defensive skill whose buff this module times (its duration read by
  * buffTiming: Extended Duration, an Activation Medium's "+X% additional Duration") sets that buff's uptime, which Effective HP
  * (src/effective-hp.js defensiveBuffDefence) and the Defensive buff counters read: In calc there. A buff held with no rate keeps its badge.

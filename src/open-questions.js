@@ -2135,6 +2135,50 @@ export const OPEN_QUESTIONS = Object.freeze([
     source: "research/build-30t-serpent-beam-audit-2026-12-18.md G3; research/build-30t-serpent-beam-audit-2-2026-12-22.md F5; src/blessing-model.js, src/random-blessings.js, src/tick-random-blessings.js",
     appliesWhen: (ctx) => (ctx.planner.blessings?.entries || []).some((entry) => (entry.gainSources || []).some((source) => source.available && /random Blessing/i.test(source.text || "") && /Elixir/i.test(source.text || "")))
   },
+  // Miraculous Gain (Miraculous Touch; src/miraculous-gain.js, 2026-12-23). The effects are the build of tests/fixtures/build-sage-chromatic-2026-12-23.tlb
+  // (2.4633 Elixir casts a second) at character level 90.
+  {
+    id: "miraculous-gain-uniform",
+    title: "Miraculous Gain: how likely each outcome is, and how long the filled Blessings stay",
+    question: "Does every Elixir cast roll Miraculous Gain, with the same chance for each of its 13 outcomes? And do the Blessings it fills stay after its own 6 s?",
+    evidence: "game data (partial)",
+    current: "Record 910275584: on each Elixir cast (trigger 1000069 on the Elixir tag, triggered casts included, at most 4 per 0.99 s) one of 13 children by average probability: ten skills cast at Lv. 20, the Main Skill 10 times over 2 s, 5 stacks of God of War's Blessing, and the Blessings' buff 20421. Proven at the data level; that \"average\" means 1 in 13 each is inferred. Buff 20421 (record 34363844) lasts 6 s: one more max stack of every Blessing (none where a line fixes the max), and each second all three filled to their max with their own duration, so they stay 10 s (× their duration lines) after the last fill, 15 s after a pick. Every buff starts at 0 at engagement and the figures are averages over every way the picks can fall. Two outcomes are read as independent, and each Blessing at its own average in the sustained figure (they rise and fall together: about 0.3% more).",
+    alternatives: [
+      { reading: "Four kinds at 25% each (a skill, the Main Skill, God of War's Blessing, the Blessings), as the text lists them", effect: "×1.003 sustained, ×1.22 on the 5 s window" },
+      { reading: "The filled Blessings end with the 6 s buff", effect: "×0.898 sustained, ×1 on the 5 s window" }
+    ],
+    test: "On the dummy with the Elixirs casting by themselves, count for a minute how often each effect starts: Aim, Frost Shield, God of War's Blessing, all three Blessings at once. Then stop the Elixirs right after the Blessings fill: do they last about 6 s or about 15 s?",
+    source: "research/build-sage-chromatic-2026-12-23/note.md (Applied); game records 910275584, 34363844; src/miraculous-gain.js",
+    appliesWhen: (ctx) => Boolean(ctx.planner.miraculousGain)
+  },
+  {
+    id: "miraculous-gain-god-of-war",
+    title: "Miraculous Gain: God of War's Blessing while it is up, and its half projectile",
+    question: "Miraculous Gain gives 5 stacks of God of War's Blessing for 6 s. What does a second pick do while they are up, and how many projectiles are 2.5 Projectile Quantity?",
+    evidence: "game code (not tested)",
+    current: "The record gives the stacks only while a marker (buff 20430, 6 s) is absent, and the marker refuses a new application while it is held (its header: cap 1, stack mode 4), so a pick while the stacks are up does nothing: 54.9% of the time at 2.46 Elixir casts a second. The half projectile is lost: the client's shot spawn adds the whole Projectile Quantity field and rounds it down (read statically), so 2 + 2 + 2.5 fires as 6 more; the character panel's 7 is its own rounding. The Projectile Quantity is read as an on / off state, each skill's volley computed without and with it; +50% Movement Speed and +50% Skill Area reach their readers at the same share. Inferred: that the marker goes through the same add routine, that nothing scales the stacks, and that every skill's shot uses that spawn. The same stacks on your Minions are not read.",
+    alternatives: [
+      { reading: "A pick while they are up renews the marker but not the stacks", effect: "up 36.5% of the time: ×0.964" },
+      { reading: "The half projectile rounds up (3 more projectiles)", effect: "×1.054" }
+    ],
+    test: "With Chromatic Shot and the Elixirs casting by themselves, watch God of War's Blessing's icon: does its timer ever jump back to 6 s? And count the projectiles while it is up.",
+    source: "research/build-sage-chromatic-2026-12-23/note.md (Applied); game records 910275584, 200000139; src/miraculous-gain.js",
+    appliesWhen: (ctx) => Boolean(ctx.planner.miraculousGain?.godOfWar)
+  },
+  {
+    id: "miraculous-gain-skill-levels",
+    title: "Miraculous Gain: the level and the effects of the skills it casts",
+    question: "Miraculous Gain casts ten skills at Lv. 20. Do your skill level lines raise them, and does Arcane Circle count its circles together?",
+    evidence: "provisional",
+    current: "Read as an item's \"Triggers Lv. 20 …\" cast (the same game node, 2320, with no cooldown check): Lv. 20 plus the build's skill level lines, no supports, none of your time. A buff you or an item cast as well is one buff: up when either is, at the larger value. Arcane Circle keeps its 5 stacks on the Boss (more than one circle at a time is not read). Frost Shield's and Aegis of Fire's uptimes and Frost Shield's hits are read; not read: Black Hole's own damage over time, Aegis of Fire's block chance and Safeguard Ring's -8% damage taken.",
+    alternatives: [
+      { reading: "They stay at Lv. 20", effect: "×0.972 (Aim and Arcane Circle at Lv. 20 for Lv. 28)" },
+      { reading: "Two Arcane Circles give 10 stacks", effect: "at most ×1.087 (10 stacks whenever one is up)" }
+    ],
+    test: "While Miraculous Gain's Aim is up, open the character panel: the Buff category of Additional Damage Bonus shows its value (+35% at Lv. 20).",
+    source: "research/build-sage-chromatic-2026-12-23/note.md (Applied); src/miraculous-gain.js, src/empower-buffs.js, src/aim-model.js, src/defensive-buffs.js",
+    appliesWhen: (ctx) => Boolean(ctx.planner.miraculousGain)
+  },
   {
     id: "max-affliction-ailment-dot",
     title: "Pain Amplification on the ailments a hit skill inflicts",

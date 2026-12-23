@@ -31,13 +31,7 @@
 //   skill: Extended, Shortened, the Activation Mediums' tiers), increased in one sum, additional each a factor. General "+X% Skill Effect Duration" (attr 3402, no tag)
 //   reaches the buff too: every Elixir buff carries tag 5100310, the tag the Empower, Warcry and trait buffs read it by. It joins the same attribute, so it sums with
 //   the clauses, and Elixir Duration (attr 3630) stays its own factor (inferred, as Sage's Scattered Spore).
-// - Miraculous Gain ("Triggers Miraculous Gain when casting an Elixir Skill"; hyperlink 814: randomly one of four effects for 6 s,
-//   up to 4 times within 1 s). Game record 910275584 (chunk 4, 2026-11-01): one Probability node with bAverage and no weights over 13
-//   children: ten Lv. 20 skill casts (node 2320), buff 20420 (2 s, the Main Skill every 0.2 s: 10 casts, checkCD on), God of War's
-//   Blessing, buff 20421 (6 s: +1 max stack of each Blessing and a fill every 1 s). So each outcome is 1/13, not the 25% of the
-//   2026-10-19 Google AI Mode answer; "uniform over the children" is the inferred link. Averaged (miraculousGainState): the Main Skill
-//   gains 1/13 × 10 uses per Elixir cast; the Blessings sit at max for min(1, 1/13 × Elixir casts per second × 6 s) of the time. The
-//   Lv. 20 skills (10/13 of the outcomes), God of War's Blessing and the +1 max stack are not modeled.
+// - Miraculous Gain ("Triggers Miraculous Gain when casting an Elixir Skill"): src/miraculous-gain.js, on these casts.
 import { refdataSkillCatalogSs13 } from "./data/catalogs/refdata-ss13.js";
 import { skillTimingSs13 } from "./data/skills/skill-timing-ss13.generated.js";
 import { normalizePercentageText } from "./percentage-text.js";
@@ -277,23 +271,4 @@ export function elixirSetupText(setup, elixirs) {
   const unread = setup.states.filter((line) => line.damage);
   const progress = setup.extraProgressPerSecond > 0 ? `${setup.progressPerSecond ?? elixirs.progressPerSecond} Charging Progress/s (${elixirs.progressPerSecond} from the build's lines + ${setup.extraProgressPerSecond} from the Functional Ingredient)` : `${setup.progressPerSecond ?? elixirs.progressPerSecond} Charging Progress/s`;
   return `${setup.name}${where}: ${progress} ÷ ${setup.progressPerCharge} per charge = ${setup.castsPerSecond} casts/s, each lasting ${setup.durationSeconds} s: uptime ${Math.round(setup.uptime * 1000) / 10}% × Elixir Skill Effect ×${setup.effectFactor ?? elixirs.effectFactor}${values ? ` (${values})` : ""}${unread.length ? `; not modeled: ${unread.map((line) => line.text).join("; ")}` : ""} (provisional)`;
-}
-
-export const MIRACULOUS_GAIN_SHARE = 1 / 13;
-export const MIRACULOUS_GAIN_SECONDS = 6;
-export const MIRACULOUS_GAIN_TRIGGERS = 10;
-
-/**
- * Miraculous Gain averaged over the Elixir casts (user-supplied 2026-10-19): { gainsPerSecond, blessingShare,
- * mainSkillUsesPerSecond, sources, text } or null without the line or without an Elixir cast on the dummy.
- */
-export function miraculousGainState(elixirs = null, lines = []) {
-  const sources = lines.filter((line) => MIRACULOUS_GAIN_LINE.test(line.clean ?? clean(line.text)));
-  if (!sources.length || !elixirs?.setups?.length) return null;
-  const gainsPerSecond = elixirs.setups.reduce((sum, setup) => sum + (setup.castsPerSecond || 0), 0);
-  if (!(gainsPerSecond > 0)) return null;
-  const blessingShare = Math.min(1, MIRACULOUS_GAIN_SHARE * gainsPerSecond * MIRACULOUS_GAIN_SECONDS);
-  const mainSkillUsesPerSecond = MIRACULOUS_GAIN_SHARE * MIRACULOUS_GAIN_TRIGGERS * gainsPerSecond;
-  const text = `Miraculous Gain on ${round(gainsPerSecond)} Elixir casts/s (one per ${round(1 / gainsPerSecond)} s): one of 13 equal outcomes (game record 910275584): the Main Skill triggered ${MIRACULOUS_GAIN_TRIGGERS} times → +${round(mainSkillUsesPerSecond)} Main Skill uses/s; Tenacity / Agility / Focus Blessings at max ${round(blessingShare * 100)}% of the time (1/13 × ${MIRACULOUS_GAIN_SECONDS} s per cast); the Lv. 20 Empower / Defensive Skill and 5 stacks of God of War's Blessing are not modeled`;
-  return { gainsPerSecond: round(gainsPerSecond), blessingShare: round(blessingShare), mainSkillUsesPerSecond: round(mainSkillUsesPerSecond), sources: sources.map((line) => line.source), text };
 }

@@ -633,8 +633,9 @@ function defensiveBuffDefence(planner) {
   for (const entry of planner?.defensiveBuffs || []) {
     if (entry.holder) continue; // your Minions' buff (Prayer)
     if (entry.name === "Aegis of Fire" || !(entry.uptime > 0)) continue;
-    const setup = setups.find((item) => item.setupKey === entry.setupKey) || setups.find((item) => item.name === entry.name);
-    const level = Number(setup?.effectiveLevel) || 20, uptime = clamp(Number(entry.uptimeExact ?? entry.uptime) || 0, 0, 1);
+    // (`level`: a copy an effect casts, with no setup and no supports of its own: src/defensive-buffs.js addRandomDefensiveBuffs.)
+    const setup = entry.level ? null : setups.find((item) => item.setupKey === entry.setupKey) || setups.find((item) => item.name === entry.name);
+    const level = Number(entry.level ?? setup?.effectiveLevel) || 20, uptime = clamp(Number(entry.uptimeExact ?? entry.uptime) || 0, 0, 1);
     const read = entry.buff != null ? buffRecordWrites(entry.buff, { level }) : { writes: [], other: [] };
     const label = `${entry.name} (Defensive, Lv${level})`;
     const when = `${round(uptime * 100, 2)}% uptime (${entry.cadence || entry.reason || "src/defensive-buffs.js"})`;

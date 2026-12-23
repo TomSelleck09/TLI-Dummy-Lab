@@ -9,6 +9,7 @@
 // Not read, held at the steady stacks: Resistance Penetration per stack, Scorching Beam's own hits, your Minions' lines, Energy Shield and Armor.
 import { RANDOM_BLESSINGS, randomBlessingWalk } from "./random-blessings.js";
 import { parseBlessingRecovery } from "./blessing-gear-effects.js";
+import { miraculousBlessingWalk } from "./miraculous-gain.js";
 
 const TICKS = 30, EPS = 1e-9;
 const NAMES = RANDOM_BLESSINGS.join("|");
@@ -75,6 +76,23 @@ export function randomBlessingProgram(planner, { seconds = 60, held = () => fals
   return { names, ...stackReaders(planner, entries, walk, { label: "Random Blessings", how: "at the Blessings a random pick has built by now, from 0 at engagement" }),
     text: `${[...names].join(", ")} from 0: each of ${perSecond} casts a second (the first at engagement) gives ${streams[0].stacks} stacks of one Blessing out of ${streams[0].random.outcomes} at random, in expectation over what the picks can have built together (game record 11275053; open question elixir-random-blessing-gain)`
   };
+}
+
+/** The Blessings only Miraculous Gain fills (src/miraculous-gain.js). One your own gains hold as well keeps their reading (its extra stack at the average). */
+export function miraculousBlessingEntries(planner) {
+  const all = planner?.blessings?.entries || [];
+  return planner?.miraculousGain?.blessings ? all.filter((entry) => entry.stacks > 0 && entry.miraculousGain?.from === 0 && !entry.ownStacks && !entry.consumptionCycle && !entry.consumedBy && !entry.convertedTo && !all.some((item) => item.convertedTo === entry.name)) : [];
+}
+
+/** The loop's reading of them, from 0 at engagement, or null. */
+export function miraculousBlessingProgram(planner) {
+  const entries = miraculousBlessingEntries(planner);
+  if (!entries.length) return null;
+  const { casts, blessings: { seconds } } = planner.miraculousGain;
+  const walk = miraculousBlessingWalk(casts, entries.map((entry) => ({ name: entry.name, maxStacks: entry.maxStacks, seconds: seconds[entry.name], extra: entry.miraculousGain.plus > 0 ? 1 : 0 })));
+  const names = new Set(entries.map((entry) => entry.name));
+  return { names, ...stackReaders(planner, entries, walk, { label: "Miraculous Gain", how: "at the Blessings its picks have filled by now, from 0 at engagement", cycle: true }),
+    text: `${[...names].join(", ")} from 0: filled to the max by 1 in 13 Elixir casts, in expectation (game record 34363844; open question miraculous-gain-uniform)` };
 }
 
 /**

@@ -3,7 +3,8 @@ import { skillProgressionSs13 } from "./data/skills/skill-progression-ss13.gener
 import { skillTimingSs13 } from "./data/skills/skill-timing-ss13.generated.js";
 import { normalizePercentageText } from "./percentage-text.js";
 import { empowerAdditionalLines } from "./storm-command.js";
-import { EMPOWER_BUFF_SPECS, EMPOWER_BUFF_NAMES, WARCRY_BUFF_NAMES, buffTiming, empowerBuffEntry, warcryBuffEntry, warcryCastsRecently, warcryEffectFactor, parseChanceTriggerPair, skillBuffValue } from "./empower-buffs.js";
+import { EMPOWER_BUFF_SPECS, EMPOWER_BUFF_NAMES, WARCRY_BUFF_NAMES, buffTiming, empowerBuffEntry, warcryBuffEntry, warcryCastsRecently, warcryEffectFactor, parseChanceTriggerPair, skillBuffValue, joinBuffEntries } from "./empower-buffs.js";
+import { MIRACULOUS_SKILLS, MIRACULOUS_SKILL_LEVEL } from "./miraculous-gain.js";
 import { itemTriggerEvent, parseItemTrigger } from "./item-triggered-skills.js";
 import { maxChargeCount, setupTagsWithSupportChanges } from "./max-charges.js";
 
@@ -327,8 +328,15 @@ export function resolveEmpowerEffects({ setups = [], activeNames = new Set(), da
       if (entry) buffCandidates.push(entry);
     }
   }
+  // The Empower Skills Miraculous Gain casts (`context.miraculous`, src/miraculous-gain.js): Lv. 20 + the build's skill level lines, no supports, at random.
+  const miraculous = noEmpowerTriggers ? null : buffContext.miraculous;
+  if (miraculous) for (const { name } of MIRACULOUS_SKILLS.filter((skill) => skill.kind === "empower" && !miraculous.off?.includes(skill.name))) {
+    const levels = itemLevels(name, MIRACULOUS_SKILL_LEVEL, miraculous.line);
+    const entry = empowerBuffEntry({ name, level: levels.effectiveLevel, levels, effect: itemEffectFor(name), empowerScaled: true, modifierTexts, ctx: buffContext, item: { random: { casts: miraculous.casts, gainsPerSecond: miraculous.gainsPerSecond }, source: "Miraculous Gain", text: miraculous.line.text }, setupKey: `item-empower:miraculous-gain:${name}` });
+    if (entry) buffCandidates.push(entry);
+  }
   // One buff per skill: a board copy and an item copy (or two items) never stack; the larger average is kept (as an item-granted
-  // Aura, user-confirmed 2026-10-13), the other is listed Inactive.
+  // Aura, user-confirmed 2026-10-13), the other is listed Inactive. Miraculous Gain's random cast holds the same buff beside it (joinBuffEntries).
   const best = new Map();
   for (const entry of buffCandidates) {
     const held = best.get(entry.skill);
@@ -337,6 +345,8 @@ export function resolveEmpowerEffects({ setups = [], activeNames = new Set(), da
   }
   for (const entry of buffCandidates) {
     const kept = best.get(entry.skill) === entry;
+    const joined = kept && entry.active ? buffCandidates.find((item) => item !== entry && item.skill === entry.skill && Boolean(item.item?.random) !== Boolean(entry.item?.random)) : null, both = joined ? joinBuffEntries(entry, joined) : null;
+    if (both) { entries.push(both); lines.push(...both.derived); continue; }
     if (!kept) { entries.push({ ...entry, active: false, status: "Inactive", superseded: true, text: `${entry.text} Not counted: the same buff from ${best.get(entry.skill).item?.source || "the skill board"} is stronger (one buff, never stacked).` }); continue; }
     entries.push(entry);
     if (entry.active) lines.push(...entry.derived);

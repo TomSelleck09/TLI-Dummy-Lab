@@ -18,7 +18,7 @@ import { blessingDurationSeconds, refreshLayerPattern } from "./blessing-layers.
 import { incisiveLayer } from "./tick-trigger-main.js";
 import { mercuryLayer } from "./tick-mercury.js";
 import { anyGainStartsFull } from "./gain-start.js";
-import { randomBlessingProgram } from "./tick-random-blessings.js";
+import { miraculousBlessingProgram, randomBlessingProgram } from "./tick-random-blessings.js";
 import { devourMissedCasts, devourProgram, devourRatingShare } from "./tick-devour.js";
 import { preparedWalk } from "./salt-casts.js";
 // Your buffs from your unit buff set (W9 step 2, planner.playerBuffs): the Blessings' entries in the Blessing model's shape (name "Focus",
@@ -218,7 +218,19 @@ export function aimLayer(ctx) {
   const plainPercent = aim.damagePercent / (aim.prepared?.level || 1);
   const strength = (world) => plainPercent * (walk.plainAt(world.frame) + aim.prepared.factor * walk.boostedAt(world.frame));
   let any = false;
-  for (const target of ctx.targets) {
+  // Cast at random by an effect too (Miraculous Gain, src/aim-model.js withRandomAim): that copy's probability on this frame, beside the Aim of yours the
+  // loop casts (if any), at the stronger bonus while both are up.
+  if (aim.random) {
+    const { points, damagePercent, own } = aim.random, upAt = (world) => scheduleLevelAt({ kind: "steps", points }, world.frame / TICKS_PER_SECOND);
+    const mineAt = (world) => !own ? 0 : walk ? walk.plainAt(world.frame) + walk.boostedAt(world.frame) : Number(world.buffs.get("aim")?.stacks > 0);
+    const both = (world) => { const up = upAt(world), mine = mineAt(world); return !own ? damagePercent * up : damagePercent > own.damagePercent ? damagePercent * up + own.damagePercent * mine * (1 - up) : own.damagePercent * mine + damagePercent * up * (1 - mine); };
+    const speed = (world) => aim.castSpeedPercent * (1 - (1 - upAt(world)) * (1 - mineAt(world)));
+    for (const target of ctx.targets) {
+      for (const line of target.claimPattern("aim", /^Aim\b/)) { target.addModifier(line, { layer: line.layer === "increased" ? "increased" : "additional", steadyAmount: line.value, amount: both }); any = true; }
+      if (target.speedKey) { target.addSpeed("aim", { source: "Aim", text: `${aim.castSpeedPercent}% Attack and Cast Speed while active` }, { layer: "increased", steadyAmount: aim.averageCastSpeedPercent, amount: speed }); any = true; }
+    }
+    if (!own) { if (any) ctx.reported("aim").events = `${aim.trigger.text}: the probability that Aim is up on each frame, from 0 at engagement`; return; }
+  } else for (const target of ctx.targets) {
     for (const line of target.claimPattern("aim", /^Aim\b/)) {
       const layer = line.layer === "increased" ? "increased" : "additional";
       // A while-active line is held at Aim's average: its full value is planner.aim.damagePercent.
@@ -458,7 +470,8 @@ export function blessingLayer(ctx) {
   // The Blessings one random pick a cast builds (Dual Kismet: Unholy Grail, record 11275053): all three from the same casts, in expectation over the
   // levels they can hold together (src/tick-random-blessings.js). One the trigger bus renews from another use, or God's Boon or a Regain spends, runs as before.
   // Under a Devour (src/devour.js) every Blessing goes to 0 each 4 s and comes back: its own walk of the cycle (src/tick-devour.js) is read the same way.
-  const random = devourProgram(planner) ?? randomBlessingProgram(planner, { seconds: ctx.options.seconds ?? 60, draw: ctx.options.randomBlessingDraw ?? null, held: (name) => busRenews(ctx, name) || (name === "Focus" && godsBoonSpendsFocus(planner)) || (name === "Agility" && planner.lineEffects?.state?.consumption?.regainSpend?.active) });
+  // Miraculous Gain's fill (src/miraculous-gain.js) builds the Blessings nothing else gains from 0 the same way, all three by one pick.
+  const random = devourProgram(planner) ?? miraculousBlessingProgram(planner) ?? randomBlessingProgram(planner, { seconds: ctx.options.seconds ?? 60, draw: ctx.options.randomBlessingDraw ?? null, held: (name) => busRenews(ctx, name) || (name === "Focus" && godsBoonSpendsFocus(planner)) || (name === "Agility" && planner.lineEffects?.state?.consumption?.regainSpend?.active) });
   if (random) any = randomBlessingReaders(ctx, random, perStackLines, bodyOf) || any;
   if (focus?.stacks > 0 && !random?.names.has("Focus")) {
     const seconds = blessingSeconds(planner, "Focus");

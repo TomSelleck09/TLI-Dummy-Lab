@@ -37,8 +37,9 @@ import { gameLevelValue } from "./game-skill-data.js";
 import { normalizePercentageText } from "./percentage-text.js";
 import { warcryShares } from "./storm-command.js";
 import { bankedBuffPoints, bankedCastTimes } from "./max-charges.js";
-import { scheduleLevelAt } from "./timed-effects.js";
+import { scheduleEdges, scheduleLevelAt, sustainedLevel } from "./timed-effects.js";
 import { castsOnGains, castsSchedule, castsUptime, createEventCaster, walkDemolisherCharges } from "./demolisher-events.js";
+import { MIRACULOUS_GAIN_SHARE, miraculousUptime } from "./miraculous-gain.js";
 
 const N = "([+-]?\\d+(?:\\.\\d+)?)";
 const round = (value) => Math.round(value * 10000) / 10000;
@@ -115,7 +116,7 @@ const lengthened = (seconds, lines) => seconds * Math.max(0, 1 + lines.filter((l
  * @param {object[]} p.extraCooldownLines more cooldown lines ({ source, text, value, additional })
  * @param {number|null} p.multistrikeEventsPerSecond Max Multistrike Count events per second (null before the hit pass)
  * @param {object|null} p.item an item's chance trigger { chancePercent, cooldownSeconds, hitsPerSecond, source } or interval trigger
- *   { intervalSeconds, source }
+ *   { intervalSeconds, source }, or a random one { random: { casts, gainsPerSecond }, source } (Miraculous Gain, src/miraculous-gain.js)
  * @param {number} p.refreshPerSecond duration refreshes per second (Burst of Anger's Elite hits): the chain lasts (e^{λD} − 1) ÷ λ
  * @param {boolean} p.mobility the skill carries the Mobility tag, so the Mobility-scoped Cooldown Recovery Speed lines reach it (src/mobility-cooldown.js)
  * @param {number|null} p.effectiveCooldownSeconds the skill's whole effective cooldown where another model already settled it (the hit model's
@@ -149,6 +150,12 @@ export function buffTiming({ name, clauses = [], modifierTexts = [], durationSec
     triggerInterval = (item.cooldownSeconds || 0) + (h > 0 && p > 0 ? 1 / (h * p) : 0);
     cadence = `triggered by ${item.source}: ${item.chancePercent}% chance on hit, cooldown ${item.cooldownSeconds} s${h > 0 ? `, ${round(h)} hits/s: every ${item.cooldownSeconds} + 1 ÷ (${round(h)} × ${round(p)}) = ${round(triggerInterval)} s` : " (hit rate not measured yet: every cooldown)"} (game recipe 607440; provisional)`;
     firstUseSeconds = triggerInterval;
+  } else if (item?.random) {
+    // One of several outcomes at random on each Elixir cast (record 910275584; its cast has checkCD false, so no cooldown is waited for): the chance that
+    // one of the casts within the buff's duration picked it.
+    triggerInterval = 1 / (item.random.gainsPerSecond * MIRACULOUS_GAIN_SHARE);
+    firstUseSeconds = triggerInterval;
+    cadence = `cast at random by ${item.source}: 1 in ${Math.round(1 / MIRACULOUS_GAIN_SHARE)} of ${round(item.random.gainsPerSecond)} Elixir casts/s, one per ${round(triggerInterval)} s on average (provisional)`;
   } else if (item?.intervalSeconds > 0) {
     triggerInterval = item.intervalSeconds;
     cadence = item.when ? `triggered by ${item.source} every ${round(item.intervalSeconds)} s (${item.when}; provisional)` : `triggered by ${item.source} on hit at most every ${item.intervalSeconds} s (the build hits far more often; provisional)`;
@@ -167,8 +174,9 @@ export function buffTiming({ name, clauses = [], modifierTexts = [], durationSec
     firstUseSeconds = use;
   }
   const period = Math.max(triggerInterval ?? 0, cooldown ?? 0) || duration;
-  const uptime = period > 0 ? Math.min(1, duration / period) : 1;
-  return { cooldownSeconds: cooldown == null ? null : round(cooldown), cooldownLines, durationSeconds: round(duration), baseDurationSeconds: round(baseDuration), durationLines, triggerIntervalSeconds: triggerInterval == null ? null : round(triggerInterval), eventsPerSecond: events, periodSeconds: round(period), uptime: round(uptime), uptimeExact: uptime, firstUseSeconds: round(firstUseSeconds), cadence, refreshPerSecond: lambda };
+  const random = item?.random ? miraculousUptime(item.random.casts, duration) : null;
+  const uptime = random ? random.share : period > 0 ? Math.min(1, duration / period) : 1;
+  return { ...(random ? { schedule: { kind: "steps", points: random.points, sustained: random.share } } : {}), cooldownSeconds: cooldown == null ? null : round(cooldown), cooldownLines, durationSeconds: round(duration), baseDurationSeconds: round(baseDuration), durationLines, triggerIntervalSeconds: triggerInterval == null ? null : round(triggerInterval), eventsPerSecond: events, periodSeconds: round(period), uptime: round(uptime), uptimeExact: uptime, firstUseSeconds: round(firstUseSeconds), cadence, refreshPerSecond: lambda };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -392,7 +400,7 @@ export function empowerBuffEntry({ name, level, levels = null, clauses = [], eff
   if (lucky) lucky.active = uptime >= 1 - 1e-9;
   const derived = lines.filter((line) => ["damage", "speed", "minion", "growth", "mark", "command"].includes(line.kind) && line.average !== 0).map((line) => ({ text: line.text, source: sourceOf(line), origin: "buff", multiplier: 1, empower: true, empowerBuff: name, ...(line.kind === "growth" ? partGrowth : {}), kind: line.kind, derivedFrom: sourceOf(line), lineEffect: { conditional: true, key: "empowerBuff", conditionText: `${name} up ${uptime} of the time (time-averaged; provisional)`, provisional: true } }));
   const bank = storedChargeSchedule({ charges, timing, item, clauses });
-  const baseSchedule = timing ? bank?.schedule || { kind: "periodic", durationSeconds: timing.durationSeconds, periodSeconds: timing.periodSeconds, startSeconds: timing.firstUseSeconds } : null;
+  const baseSchedule = timing ? timing.schedule || bank?.schedule || { kind: "periodic", durationSeconds: timing.durationSeconds, periodSeconds: timing.periodSeconds, startSeconds: timing.firstUseSeconds } : null;
   // Well-Fought Battle's stacks build cast by cast in the windows (skill-built buffs start at 0, user rule 2026-12-17): the Empower-scaled lines.
   // The skill tooltip's uptime windows keep reading the buff's own on / off schedule (`uptimeSchedule`, src/skill-uptime.js).
   const wellFought = !onEvents && empowerScaled && timing ? wellFoughtSteps(effect, baseSchedule, bank ? bank.times(PER_CAST_HORIZON_SECONDS) : periodicCastTimes(timing), timing.durationSeconds) : null;
@@ -404,8 +412,39 @@ export function empowerBuffEntry({ name, level, levels = null, clauses = [], eff
   const factorText = empowerScaled ? ` × Empower Effect ${round(effect.factor)}${read.extraEffect ? ` × ${round(extraFactor)} (${read.extraEffect.text})` : ""}` : "";
   const lineText = lines.map((line) => line.kind === "lucky" ? (line.active ? "Lucky Damage (persistent: uptime 1)" : `Lucky Damage only while persistent (uptime ${uptime} < 1): not applied`) : `${line.fullText} for ${line.scope} → ${line.text} on average`).join("; ");
   const text = read.inactive ? `${name}${item ? ` (${item.source})` : ""} ${levelText(level, levels)}: inactive (${read.inactive}).`
-    : `${name}${item ? ` (${item.source})` : ""} ${levelText(level, levels)} Euphoria${factorText}: ${lineText || "nothing modeled"}${timing ? `; lasts ${read.held ? "while Mana lasts" : `${timing.durationSeconds} s`}${timing.refreshPerSecond ? ` (6 s, refreshed by ${round(timing.refreshPerSecond)} Elite-hit refreshes/s)` : ""} (${definition.durationSource}); ${timing.cadence}; uptime ${onEvents ? "" : `min(1, ${timing.durationSeconds} ÷ ${timing.periodSeconds}) = `}${uptime}; first use at ${timing.firstUseSeconds} s in the 5 s / 20 s windows` : ""}${(read.notes || []).length ? `; ${read.notes.join("; ")}` : ""}${unmodeled.length ? `; not modeled: ${unmodeled.join("; ")}` : ""} (provisional).`;
-  return { setupKey, skill: name, kind: "euphoria", ...(eventCast ? { eventCast } : {}), ...levelFields(levels), ...(charges && charges.total > 1 ? { maxCharges: { base: charges.base, extra: charges.extra, total: charges.total, ...(bank ? { storedCasts: bank.casts } : {}) } } : {}), projectileFixed: Boolean(read.projectileFixed) && uptime >= 1 - 1e-9, item: item ? { source: item.source, chancePercent: item.chancePercent ?? null, cooldownSeconds: item.cooldownSeconds ?? item.intervalSeconds ?? null, text: item.text } : null, level, base: lines[0]?.value ?? 0, factor: round(factor), value: lines[0]?.average ?? 0, full: lines[0]?.full ?? 0, uptime, active, status, reason: text, empowerScaled, sources: effect.sources || [], euphoria: timing ? { ...timing, level, base: lines[0]?.value ?? 0, value: lines[0]?.full ?? 0, average: lines[0]?.average ?? 0 } : null, lines, derived, timed, unmodeled, marks: Boolean(definition.marks) && active, text };
+    : `${name}${item ? ` (${item.source})` : ""} ${levelText(level, levels)} Euphoria${factorText}: ${lineText || "nothing modeled"}${timing ? `; lasts ${read.held ? "while Mana lasts" : `${timing.durationSeconds} s`}${timing.refreshPerSecond ? ` (6 s, refreshed by ${round(timing.refreshPerSecond)} Elite-hit refreshes/s)` : ""} (${definition.durationSource}); ${timing.cadence}; uptime ${onEvents || timing.schedule ? "" : `min(1, ${timing.durationSeconds} ÷ ${timing.periodSeconds}) = `}${uptime}; ${timing.schedule ? "from 0 at engagement in the 5 s / 20 s windows, built by the first Elixir casts" : `first use at ${timing.firstUseSeconds} s in the 5 s / 20 s windows`}` : ""}${(read.notes || []).length ? `; ${read.notes.join("; ")}` : ""}${unmodeled.length ? `; not modeled: ${unmodeled.join("; ")}` : ""} (provisional).`;
+  return { setupKey, skill: name, kind: "euphoria", ...(eventCast ? { eventCast } : {}), ...levelFields(levels), ...(charges && charges.total > 1 ? { maxCharges: { base: charges.base, extra: charges.extra, total: charges.total, ...(bank ? { storedCasts: bank.casts } : {}) } } : {}), projectileFixed: Boolean(read.projectileFixed) && uptime >= 1 - 1e-9, item: item ? { source: item.source, chancePercent: item.chancePercent ?? null, cooldownSeconds: item.cooldownSeconds ?? item.intervalSeconds ?? null, ...(item.random ? { random: true } : {}), text: item.text } : null, level, base: lines[0]?.value ?? 0, factor: round(factor), value: lines[0]?.average ?? 0, full: lines[0]?.full ?? 0, uptime, active, status, reason: text, empowerScaled, sources: effect.sources || [], euphoria: timing ? { ...timing, level, base: lines[0]?.value ?? 0, value: lines[0]?.full ?? 0, average: lines[0]?.average ?? 0 } : null, lines, derived, timed, unmodeled, marks: Boolean(definition.marks) && active, text };
+}
+
+/**
+ * One buff from two casters (a board skill or an item's cast, and Miraculous Gain's random cast of the same skill): it never stacks, it is up when either
+ * is, read as independent, at the larger value while both are (in game the later cast replaces the buff: a small overstatement). `kept`: the entry with the
+ * larger average, which keeps its setup and texts. Command gained per cast adds. Null where one runs on the loop's own events (an Activation Medium: Demolisher).
+ */
+export function joinBuffEntries(kept, other) {
+  if (!kept?.active || !other?.active || kept.eventCast || other.eventCast || !kept.euphoria || !other.euphoria) return null;
+  const ownUp = kept.euphoria.uptimeExact, otherUp = other.euphoria.uptimeExact, uptime = 1 - (1 - ownUp) * (1 - otherUp), by = (kept.item?.random ? kept : other).item.source;
+  const timed = [], derived = [];
+  let timedAt = 0, derivedAt = 0;
+  const isTimed = (line) => line.kind === "damage" && line.full !== 0;
+  const lines = kept.lines.map((line, index) => {
+    const twin = other.lines[index]?.kind === line.kind && other.lines[index]?.label === line.label ? other.lines[index] : null;
+    const own = kept.derived[derivedAt]?.text === line.text ? kept.derived[derivedAt++] : null, part = isTimed(line) ? kept.timed[timedAt++] : null;
+    const larger = !twin || Math.abs(line.full) >= Math.abs(twin.full), full = larger ? line.full : twin.full, less = !twin ? 0 : larger ? twin.full : line.full;
+    const [highUp, lowUp] = larger ? [ownUp, otherUp] : [otherUp, ownUp];
+    const average = line.kind === "command" ? round(line.average + (twin?.average || 0)) : round(full * highUp + less * (1 - highUp) * lowUp);
+    const text = line.text.replace(String(line.average), String(average));
+    if (own) derived.push({ ...own, text, source: `${own.source}; also cast by ${by}`, derivedFrom: `${own.source}; also cast by ${by}` });
+    if (part) {
+      const twinPart = twin ? other.timed.find((item) => item.sourcePrefix === part.sourcePrefix && item.percent === twin.full && item.reach === part.reach) : null;
+      const [high, low] = larger ? [part.schedule, twinPart?.schedule] : [twinPart.schedule, part.schedule];
+      const points = [...new Set([0, ...scheduleEdges(high), ...(low ? scheduleEdges(low) : [])])].sort((a, b) => a - b).map((at) => { const up = scheduleLevelAt(high, at); return [at, up + (low ? (1 - up) * scheduleLevelAt(low, at) * less / full : 0)]; });
+      timed.push({ ...part, percent: full, schedule: { kind: "steps", points, sustained: full ? average / full : sustainedLevel(high) }, uptimeSchedule: part.uptimeSchedule ?? part.schedule });
+    }
+    return { ...line, full, average, text };
+  });
+  return { ...kept, lines, derived, timed, uptime: round(uptime), value: lines[0]?.average ?? 0, full: lines[0]?.full ?? 0, euphoria: { ...kept.euphoria, uptime: round(uptime), uptimeExact: uptime, average: lines[0]?.average ?? 0 }, alsoRandom: { source: by, uptime: round(kept.item?.random ? ownUp : otherUp) },
+    text: `${kept.text} Also held by ${kept.item?.random ? "the skill board or another item" : by} (up ${round(otherUp)} by itself): one buff, up ${round(uptime)} together → ${lines.filter((line) => line.average).map((line) => line.text).join("; ")} on average.` };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------

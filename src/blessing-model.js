@@ -226,7 +226,7 @@ const statusKeys = (text) => {
   return [...new Set([clean, clean.replace(/^\[[^\]]+\]\s*/, ""), colon > 0 ? clean.slice(colon + 2) : clean])];
 };
 
-export function calculateBlessings({ regain = null, ownUseOf = null, spellBurstConsumptionsPerSecond = null, elixirCastsPerSecond = null, elixirStreams = [], dealsDot = false, mobilityUsed = false, tangleCasts = false, nightFeatherMax = false, minionsDealDamage = false, elixirCasts = false, pactState = {}, equipment, talents = [], slates = [], talentState = {}, barrierSources = [], hasReaping = false, block, canHit = false, canCrit = false, moving = false, enemyAilments = [], enemyBuffs = null, igniteOnTarget = false, spellHitActive = true, extraLines = [], hitRecently = true, stackUsers = new Set(), stackUserTexts = [], stackOverrides = {} , fillShare = 0, fillSource = null, capRules = null, consumptionCycle = null, durationSeconds = {} } = {}) {
+export function calculateBlessings({ regain = null, ownUseOf = null, spellBurstConsumptionsPerSecond = null, elixirCastsPerSecond = null, elixirStreams = [], dealsDot = false, mobilityUsed = false, tangleCasts = false, nightFeatherMax = false, minionsDealDamage = false, elixirCasts = false, pactState = {}, equipment, talents = [], slates = [], talentState = {}, barrierSources = [], hasReaping = false, block, canHit = false, canCrit = false, moving = false, enemyAilments = [], enemyBuffs = null, igniteOnTarget = false, spellHitActive = true, extraLines = [], hitRecently = true, stackUsers = new Set(), stackUserTexts = [], stackOverrides = {} , miraculousFill = null, capRules = null, consumptionCycle = null, durationSeconds = {} } = {}) {
   const result = Object.fromEntries(blessingNames.map(name => [name, { name, baseMax: 4, maxStacks: 4, stacks: 0, ownStacks: 0, ownSources: [], capSources: [], gainSources: [], effectSources: [], unsupported: [] }]));
   const replacements = [], eachMaxSources = [], perStackLines = [], capShares = [];
   const context = { regain, spellBurstConsumptionsPerSecond, elixirCastsPerSecond, dealsDot, barrierSources, hasReaping, block, canCrit, canHit, moving, enemyAilments, enemyBuffs, igniteOnTarget, hitRecently, mobilityUsed, tangleCasts, nightFeatherMax, minionsDealDamage, elixirCasts };
@@ -363,10 +363,21 @@ export function calculateBlessings({ regain = null, ownUseOf = null, spellBurstC
       blessing.stacks = entry.held;
       blessing.gainSources.push({ source, text: TFI_REFILL_TEXT, available: entry.refill > 0 || entry.held > 0, condition: `${source}: refill ⌊${entry.maxStacks} × 2.5% × ${Math.round((cycleSpec.cooldownRecoveryPercent || 0) * 100) / 100}% Cooldown Recovery Speed⌋ = ${entry.refill} after each cast; ${entry.atCast} consumed per cast, ${entry.held} held on average (provisional)`, movement: false, cycle: true });
     }
-    // Miraculous Gain (Miraculous Touch; src/elixir-model.js miraculousGainState, user-supplied 2026-10-19): the Blessings sit at max
-    // for `fillShare` of the time; the time-averaged stacks fill the gap to max by that share. (Not on a Blessing True Flame
-    // Immolation consumes: its next cast takes the filled stacks; provisional.)
-    if (fillShare > 0 && !cannotGain && blessing.stacks < blessing.maxStacks && !blessing.consumptionCycle) { blessing.miraculousGain = { share: fillShare, from: blessing.stacks, source: fillSource }; blessing.stacks += (blessing.maxStacks - blessing.stacks) * fillShare; }
+    // Miraculous Gain's fill (src/miraculous-gain.js; `miraculousFill` = { held, plus, source }): every Blessing at its max for `held` of the time, over
+    // what its own gains hold, and at one stack more for `plus`, unless its max is fixed (Divine Grace's hard cap: record 871791744 row 2 on fixes attr
+    // 3442, node 336, over the +1 the buff's record 34363844 adds there). Not on a Blessing True Flame Immolation consumes (its next cast takes the
+    // filled stacks; provisional), nor on one another takes the place of (Thea's Divine Realm: that one is filled itself).
+    if (miraculousFill && !cannotGain && !blessing.consumptionCycle && !blessing.convertedTo) {
+      const share = miraculousFill.held[blessing.name] || 0, plus = blessing.hardCap ? 0 : miraculousFill.plus || 0, from = blessing.stacks, own = blessing.ownStacks || 0, filled = Math.max(from, blessing.maxStacks);
+      if (share > 0 && (from < filled || plus > 0)) {
+        blessing.stacks = from + (filled - from) * share + plus;
+        blessing.miraculousGain = { share, plus, from, source: miraculousFill.source };
+        // Nothing else gains it: the share of the time at each count, for the lines that need one (0 the rest of the time). One its own gains hold keeps
+        // its reading, with the extra stack at its average.
+        const max = filled - own;
+        if (from - own <= 0) blessing.layers = { reading: "periodic", durationSeconds: Number(durationSeconds[blessing.name]) > 0 ? Number(durationSeconds[blessing.name]) : BASE_BLESSING_SECONDS, maxStacks: max, streams: [], mean: blessing.stacks - own, peak: max + (plus > 0 ? 1 : 0), low: 0, shares: { 0: 1 - share, [max]: share - plus, ...(plus > 0 ? { [max + 1]: plus } : {}) }, reachesMax: true };
+      }
+    }
     // Stacks a consumption core spends (core audit batch B3, src/consumption-procs.js: Thunderclap, Waiting Attack): the held
     // average it leaves (Q5 / Q14, user-confirmed 2026-10-18).
     const override = stackOverrides[blessing.name];

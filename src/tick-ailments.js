@@ -363,7 +363,8 @@ function heldWeights(planner, ailment, streams) {
 function aimVariant(planner, ailment, aimBuff) {
   // Aim's series from your unit buff set (W9 step 2, planner.playerBuffs), else planner.aim.
   const ownBuffs = playerBuffSet(planner), aim = ownBuffs?.staged("timed") ? ownBuffs.seriesOf("Aim") : planner.aim;
-  if (!aimBuff || !aim?.active || !(aim.ailmentDamagePercent > 0)) return null;
+  // (An Aim an effect casts at random as well, src/aim-model.js withRandomAim, is read at its average: its probability is no on / off state.)
+  if (!aimBuff || !aim?.active || aim.random || !(aim.ailmentDamagePercent > 0)) return null;
   const own = planner.ailments?.[ailment.key];
   const lists = own ? [own.shared?.ledger?.combatOutgoing, own.shared?.ledger?.additional] : [planner.theoretical?.combat?.ledger];
   const line = lists.flatMap((list) => list || []).find((item) => /^Aim Ailment Damage\b/.test(item.source || ""));

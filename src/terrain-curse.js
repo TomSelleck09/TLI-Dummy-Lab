@@ -136,6 +136,9 @@ export function resolveTerrainCurses({ setups = [], activeNames = null, modifier
   return out;
 }
 
+/** The reason of a Terrain curse something else casts than its own support or your key (Sage's Pungent Stimulant Salt, src/salt-casts.js): same area, same period. */
+export const terrainCastBy = (entry, caster) => { entry.reason = entry.reason.replace(/%; .* \(provisional, open question terrain-curse-area-end\)$/, `%; cast by ${caster} (provisional, open question terrain-curse-area-end)`); return entry; };
+
 /** The tick of a Terrain curse's first cast on the loop: a trigger fires on the first tick it is ready (tick 1 at engagement; src/tick-engine.js). */
 export const terrainCastFrame = (entry) => Math.max(1, Math.ceil((entry?.firstSeconds || 0) * 30 - 1e-9));
 /** The schedule of a Terrain curse on the dummy for src/timed-effects.js: periodic, D of every P, from its first cast's tick (so the windows and

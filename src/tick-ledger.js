@@ -227,7 +227,7 @@ export function compileTickLedger(planner, { seconds = 54, live = TICK_LAYER_KEY
   // run over all of them in one pass; the Core's own layers on the Core (src/tick-youga-layers.js).
   // The trigger bus (W10): null on the layers with nothing to own (the default is the bus since 2026-11-15), and with no layer context (`live: []` holds every layer at the planner's average).
   const bus = live.length ? compiledBus : null;
-  const options = { ...readings, live, layers: core ? TICK_LAYERS : GENERAL_LAYERS, bus };
+  const options = { ...readings, seconds, live, layers: core ? TICK_LAYERS : GENERAL_LAYERS, bus };
   const layerContext = live.length ? createLayerContext(planner, options) : null;
   // Every modeled hit is a target (chunk 15 session 3): the plain skills take the layers through their program, the static streams (triggered
   // skills, trigger rates such as True Flame Immolation) through their actions below.
@@ -246,7 +246,7 @@ export function compileTickLedger(planner, { seconds = 54, live = TICK_LAYER_KEY
   const targetBlessings = readings.reapBlessing === "held" ? [] : layerContext?.targetBlessings ?? [];
   if (readings.reapBlessing === "held" && layerContext?.prebuilt) for (const item of layerContext.targetBlessings || []) layerContext.initialBuffs.push({ buff: item.buff, stacks: item.stacks, seconds: item.seconds, refresh: true });
   // Aim's state on the loop (src/tick-layers.js aimLayer) enters a held Ignite or Trauma application's amount.
-  const ailmentProgram = live.length ? compileAilmentProgram(planner, { ...readings, targetBlessings }, timerField(readings), { aimBuff: layerContext?.once.has("aim") ? "aim" : null, bus, othersIgnite: layerContext?.othersIgnite ?? null, penetrationStacks: layerContext?.penetrationStacks ?? [], stateGates: layerContext ? dotStateGates(layerContext) : [], ignitedGate: layerContext?.ignitedPenetration ?? null, infiltrationGate: layerContext?.ignitedInfiltration ?? layerContext?.mercuryInfiltration ?? null, curseOnDamage: layerContext?.curseOnDamage?.buff ?? null }) : null;
+  const ailmentProgram = live.length ? compileAilmentProgram(planner, { ...readings, targetBlessings }, timerField(readings), { aimBuff: layerContext?.once.has("aim") ? "aim" : null, bus, othersIgnite: layerContext?.othersIgnite ?? null, penetrationStacks: layerContext?.penetrationStacks ?? [], stateGates: layerContext ? dotStateGates(layerContext) : [], randomBlessings: layerContext?.randomBlessings ?? null, ignitedGate: layerContext?.ignitedPenetration ?? null, infiltrationGate: layerContext?.ignitedInfiltration ?? layerContext?.mercuryInfiltration ?? null, curseOnDamage: layerContext?.curseOnDamage?.buff ?? null }) : null;
   const plain = live.length ? compilePlainProgram(planner, plainHits, paths, readings, ailmentProgram, layered, bus, hits.filter((hit) => hit !== core && !plainHits.includes(hit))) : null;
   if (plain) Object.assign(paths, plain.paths);
   // Main Skill triggers (Vendetta) as loop actions (src/tick-trigger-main.js; chunk 15 §10.4): the casts and the Main Skill's own uses on one

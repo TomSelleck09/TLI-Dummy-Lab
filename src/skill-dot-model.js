@@ -1,6 +1,7 @@
 import { maxAfflictionLayerWindowScale } from "./max-affliction-resistance.js";
 import { skillLevelDamageMultiplier } from "./engine.js";
 import { supportEffectsFor } from "./support-effects.js";
+import { perMetreUse } from "./metres-per-use.js";
 import { skillTagsWithSupportChanges } from "./support-compatibility.js";
 import { expectedStrongestApplication, windowAverageStrongest } from "./ailment-model.js";
 import { classifyDamageLine, routeDamageLine } from "./damage-line-classifier.js";
@@ -47,7 +48,7 @@ const suffix = (clause) => clause.origin === "leveled" ? ` (Lv.${clause.level})`
 // the supported skill", Overload per Focus Blessing stack, increased lines, Passivation, Cataclysm. Never: crit-only
 // lines (damage over time never crits; manual "Damage Over Time"; B1), Hit-only, Area (user-confirmed), Projectile /
 // Melee / Attack scopes (provisional), added flat damage (manual: addition of damage does not affect DoT).
-function supportLayers(setup, damageType, profile = null, { triggered = false, damageEventsPerSecond = 0 } = {}) {
+function supportLayers(setup, damageType, profile = null, { triggered = false, useSeconds = null, damageEventsPerSecond = 0 } = {}) {
   const additional = [], increased = [], additionalAffliction = [], notes = [], afflictionPerSecond = [], maxAffliction = [], taken = [];
   const tags = new Set(profile?.tags || setup?.tags || []);
   const effects = supportEffectsFor(setup, { profile, engine: "skill-dot", damageType, tags: [...tags] });
@@ -68,7 +69,7 @@ function supportLayers(setup, damageType, profile = null, { triggered = false, d
     // Census item #2 typed bodies (Elemental Conversion, Electric Overload, Blazing Scorch; src/support-effects.js typedParts): the
     // parts of the DoT's type.
     if (clause.family === "conditionalAdditional" && clause.typedParts) { if (clause.active && ["In calc", "Provisional"].includes(clause.status)) for (const part of clause.typedParts) if (part.value && typedReaches(part.typed)) additional.push({ source: label, text: `${signedText(part.value)}% additional ${part.typed} Damage (${clause.text}) — ${clause.conditionText}`, value: part.value, category: "Additional damage", condition: clause.conditionText }); continue; }
-    if (clause.family === "conditionalAdditional") { if (clause.active && clause.appliedValue && !clause.hitOnly && (!clause.triggeredOnly || triggered)) additional.push({ source: label, text: `${clause.text}${suffix(clause)} — ${clause.conditionText}`, value: clause.appliedValue, category: "Additional damage", condition: clause.conditionText }); continue; }
+    if (clause.family === "conditionalAdditional") { if (clause.active && clause.appliedValue && !clause.hitOnly && (!clause.triggeredOnly || triggered)) { const use = perMetreUse(clause.perMetre, useSeconds); additional.push({ source: label, text: `${clause.text}${suffix(clause)} — ${use?.text || clause.conditionText}`, value: use ? use.value : clause.appliedValue, category: "Additional damage", condition: clause.conditionText, ...(clause.condition === "perBlurRating" ? { blurRating: true } : {}) }); } continue; }
     // Elemental Impact (2026-10-15 patch update): the skill's own Elemental DoT while the skill deals all three Elemental types
     // (src/support-effects.js; the planner settles `active` from the hit parts for hitting skills).
     if (clause.family === "allElementalAdditional") { if (clause.active && clause.value && typedReaches("Elemental")) additional.push({ source: label, text: `${signedText(clause.value)}% additional Elemental Damage for the supported skill${suffix(clause)} — the skill deals Fire, Cold and Lightning`, value: clause.value, category: "Additional damage", condition: "the skill deals all three Elemental types" }); continue; }
@@ -200,9 +201,10 @@ export function textSkillDotReading(line, profile) {
  * @param {object} p.crit beam critical inputs (information only)
  * @param {number} [p.sustainedWindowSeconds]
  * @param {boolean} [p.triggered] an Activation Medium triggers the skill (src/trigger-interval.js): triggered-only lines apply
+ * @param {number} [p.triggerSeconds] the time between two of those triggers (Rhythm's per-metre bonus, src/metres-per-use.js)
  * @param {object} [p.lucky] the build's Lucky state (src/lucky-damage.js readLuckyDamage, via src/combat-states.js)
  */
-export function calculateSkillDot({ setup, profile, modifierTexts: allModifierTexts = [], shared, auraEntries = [], castsPerSecond = 0, firstApplicationSeconds = null, crit = {}, aim = null, sustainedWindowSeconds = 20, extraAdditional = [], triggered = false, lucky = null, dotTicksPerSecond = 0, castPattern = null, skillEffectDurationPercent = 0, maxAfflictionShare = undefined }) {
+export function calculateSkillDot({ setup, profile, modifierTexts: allModifierTexts = [], shared, auraEntries = [], castsPerSecond = 0, firstApplicationSeconds = null, crit = {}, aim = null, sustainedWindowSeconds = 20, extraAdditional = [], triggered = false, triggerSeconds = null, lucky = null, dotTicksPerSecond = 0, castPattern = null, skillEffectDurationPercent = 0, maxAfflictionShare = undefined }) {
   // A buff for the character's "other skills" (Ice Bond's Euphoria, src/empower-effects.js) skips the skill that grants it.
   const ownKey = setup?.setupKey || setup?.instanceId;
   // The setup's stone-filter tag changes are the skill's own tags (wiring audit W1 gap 1; src/planner.js applies them to the sources too).
@@ -235,7 +237,7 @@ export function calculateSkillDot({ setup, profile, modifierTexts: allModifierTe
   const patternSeconds = !areaLayers && castPattern?.length ? castPattern.reduce((sum, cast) => sum + cast.gapSeconds, 0) : 0;
   const patternShare = (weight) => castPattern.reduce((sum, cast) => sum + weight(cast) * Math.min(cast.gapSeconds, heldSeconds), 0) / patternSeconds;
   const tickingShare = areaLayers ? areaLayers.coverage : patternSeconds > 0 ? patternShare(() => 1) : Math.min(1, heldSeconds * castsPerSecond);
-  const supports = supportLayers(setup, damageType, profile, { triggered, damageEventsPerSecond: dotTicksPerSecond * tickingShare });
+  const supports = supportLayers(setup, damageType, profile, { triggered, useSeconds: triggerSeconds, damageEventsPerSecond: dotTicksPerSecond * tickingShare });
   const ledger = shared?.ledger || {};
   // A recipe-placed entry already passed the recipe's scope (the DoT's damage types, DoT / skill tags; never ailment-only tags).
   const keep = keepForSkillDot;

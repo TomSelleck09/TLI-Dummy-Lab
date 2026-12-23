@@ -18,6 +18,8 @@ import { blessingDurationSeconds, refreshLayerPattern } from "./blessing-layers.
 import { incisiveLayer } from "./tick-trigger-main.js";
 import { mercuryLayer } from "./tick-mercury.js";
 import { anyGainStartsFull } from "./gain-start.js";
+import { randomBlessingProgram } from "./tick-random-blessings.js";
+import { preparedWalk } from "./salt-casts.js";
 // Your buffs from your unit buff set (W9 step 2, planner.playerBuffs): the Blessings' entries in the Blessing model's shape (name "Focus",
 // stacks, maxStacks, gainSources, consumptionCycle …), and Aim's and Periodic Burst's series (the planner's own model objects); the
 // planner's fields with TLI_BUFF_SET=off.
@@ -209,28 +211,35 @@ export function addTarget(ctx, hit, path, { speedKey = `cast:${hit.key}`, core =
 export function aimLayer(ctx) {
   const aim = ownSeries(ctx.planner, "Aim", ctx.planner.aim);
   if (!ctx.isLive("aim") || !aim?.active) return;
+  // Pungent Stimulant Salt sharing its casts with other skills, or with casts of yours or Aim's own Activation Medium (src/salt-casts.js): the
+  // probability that a boosted and a plain Aim are up on this frame, from the same walk the uptime comes from. With Aim alone it is a plain trigger.
+  const walk = aim.prepared && !aim.prepared.simple && aim.uptimeSource !== "manual" ? preparedWalk(aim.prepared) : null;
+  const plainPercent = aim.damagePercent / (aim.prepared?.level || 1);
+  const strength = (world) => plainPercent * (walk.plainAt(world.frame) + aim.prepared.factor * walk.boostedAt(world.frame));
   let any = false;
   for (const target of ctx.targets) {
     for (const line of target.claimPattern("aim", /^Aim\b/)) {
+      const layer = line.layer === "increased" ? "increased" : "additional";
       // A while-active line is held at Aim's average: its full value is planner.aim.damagePercent.
-      const full = /while active/.test(line.text) ? aim.damagePercent : line.value;
-      target.addModifier(line, { buff: "aim", layer: line.layer === "increased" ? "increased" : "additional", percent: full, steadyAmount: line.value });
+      if (walk && /while active/.test(line.text)) target.addModifier(line, { layer, steadyAmount: line.value, amount: strength });
+      else target.addModifier(line, { buff: "aim", layer, percent: /while active/.test(line.text) ? aim.damagePercent : line.value, steadyAmount: line.value });
       any = true;
     }
-    if (target.speedKey) { target.addSpeed("aim", { source: "Aim", text: `${aim.castSpeedPercent}% Attack and Cast Speed while active` }, { buff: "aim", layer: "increased", percent: aim.castSpeedPercent, steadyAmount: aim.averageCastSpeedPercent }); any = true; }
+    if (target.speedKey) { target.addSpeed("aim", { source: "Aim", text: `${aim.castSpeedPercent}% Attack and Cast Speed while active` }, walk ? { layer: "increased", steadyAmount: aim.averageCastSpeedPercent, amount: (world) => aim.castSpeedPercent * (walk.plainAt(world.frame) + walk.boostedAt(world.frame)) } : { buff: "aim", layer: "increased", percent: aim.castSpeedPercent, steadyAmount: aim.averageCastSpeedPercent }); any = true; }
   }
+  if (walk) { if (any) ctx.reported("aim").events = `${aim.trigger.text}: the probability that Aim is up on each frame (src/salt-casts.js); a held Ignite, Trauma or Scorch application reads Aim at its average`; return; }
   if (!any || !ctx.first("aim")) return;
   const speedDivisor = (1 + ctx.speeds.cooldown.increasedPercent / 100) * ctx.speeds.cooldown.additionalFactor;
   // Cooldown Recovery Speed is left in speeds.cooldown, so baseSeconds is Aim's own cooldown; one recharge timer for its Max Charges.
   ctx.triggers.push({
-    key: "aim", actor: "player", label: `Aim (${aim.trigger?.text || "on cooldown"})`, intervalSeconds: aim.trigger?.everySeconds ?? FRAME_SECONDS, ...(aim.trigger?.grid ? { grid: true } : {}),
+    key: "aim", actor: "player", label: `Aim (${aim.trigger?.text || "on cooldown"})`, intervalSeconds: aim.trigger?.everySeconds ?? FRAME_SECONDS,
     // An item cast with checkCD false (record 39246804; src/aim-model.js `ignoresCooldown`) spends no charge and waits for no cooldown.
     ...(aim.trigger?.ignoresCooldown ? {} : { cooldown: { baseSeconds: aim.cooldownSeconds * speedDivisor, speedFactor: { speed: "cooldown" }, maxCharges: aim.maxCharges } }),
     effects: [{ kind: "buff", buff: "aim", seconds: aim.durationSeconds }]
   });
   ctx.reported("aim").events = aim.trigger?.ignoresCooldown
     ? `${aim.trigger.text}: cast at the first check, then every ${aim.trigger.everySeconds} s (no cooldown wait); ${aim.durationSeconds} s buff`
-    : aim.trigger?.grid ? `${aim.trigger.text}: a prepare at the first check, then every ${aim.trigger.everySeconds} s; one that finds Aim on cooldown casts nothing; ${aim.durationSeconds} s buff`
+    : aim.trigger?.prepared ? `${aim.trigger.text}: the first at engagement, then on the first frame Aim is ready and ${aim.trigger.everySeconds} s have passed; ${Math.round(aim.durationSeconds * 1000) / 1000} s buff`
     : `Preparation (node 253 + node 206): cast at the first check, then every ${aim.trigger?.everySeconds ?? "cooldown"} s when a charge is ready; ${aim.maxCharges} charges, one recharge timer, ${aim.durationSeconds} s buff`;
 }
 
@@ -424,11 +433,14 @@ const loopBuildsBlessing = (ctx, entry, name) => busRenews(ctx, name) || (entry?
 // gains of a Blessing converted into this one: src/blessing-model.js layers.streams) from its own phase. They need no target, so the Blessing is
 // pre-built at engagement. A gain tied to the Clockwork Core's Tangles waits for the Core.
 function placeTimedGains(ctx, entry, buff, seconds) {
-  (entry.layers?.streams || []).forEach((stream, index) => {
+  // (A random pick's gain of a Blessing something else builds or spends too, src/tick-random-blessings.js randomBlessingEntries: every cast, at the
+  // chance that it picks this one.)
+  const picked = (stream) => stream.random.casts.map((cast) => ({ ...stream, intervalSeconds: 1 / cast.perSecond, share: 1 / stream.random.outcomes }));
+  (entry.layers?.streams || []).flatMap((stream) => stream.random ? picked(stream) : [stream]).forEach((stream, index) => {
     // Game recipe 5583405 (Night Feather): while buff 12090 is up, 1 stack every P1 s (node 206, buff 380, its record's duration).
     const needsCore = ctx.targets.some((target) => target.core) && /Night Feather|Tangle|Clockwork/.test(`${stream.source} ${stream.text}`);
     ctx.periodics.push({ key: `${buff}${stream.measured && /Spell Burst/i.test(stream.text) ? "SpellBurst" : ""}Gain${index ? `:${index + 1}` : ""}`, actor: "player", label: stream.source, intervalSeconds: stream.intervalSeconds, ...(stream.phaseSeconds > 0 ? { startFrame: Math.max(1, Math.round(stream.phaseSeconds * TICKS_PER_SECOND)) } : {}),
-      ...(needsCore ? { requiresBuff: "coreActive" } : {}), effects: [{ kind: "buff", buff, seconds, stacks: stream.stacks, maxStacks: entry.maxStacks, refresh: true }] });
+      ...(needsCore ? { requiresBuff: "coreActive" } : {}), effects: [{ kind: "buff", buff, seconds, stacks: stream.stacks, maxStacks: entry.maxStacks, refresh: true, ...(stream.share ? { share: stream.share } : {}) }] });
   });
 }
 
@@ -442,7 +454,11 @@ export function blessingLayer(ctx) {
   const perStackLines = (planner.lineEffects?.lines || []).filter((line) => line.status === "In calc" && ["blessingPerStack", "blessingActive"].includes(line.condition));
   const bodyOf = (line) => (line.bodies || []).map((body) => body.derivedText).filter(Boolean);
   let any = false;
-  if (focus?.stacks > 0) {
+  // The Blessings one random pick a cast builds (Dual Kismet: Unholy Grail, record 11275053): all three from the same casts, in expectation over the
+  // levels they can hold together (src/tick-random-blessings.js). One the trigger bus renews from another use, or God's Boon or a Regain spends, runs as before.
+  const random = randomBlessingProgram(planner, { seconds: ctx.options.seconds ?? 60, draw: ctx.options.randomBlessingDraw ?? null, held: (name) => busRenews(ctx, name) || (name === "Focus" && godsBoonSpendsFocus(planner)) || (name === "Agility" && planner.lineEffects?.state?.consumption?.regainSpend?.active) });
+  if (random) any = randomBlessingReaders(ctx, random, perStackLines, bodyOf) || any;
+  if (focus?.stacks > 0 && !random?.names.has("Focus")) {
     const seconds = blessingSeconds(planner, "Focus");
     // (A gain on each Spell Burst activation, record 816003904, trigger 1000303, is a timed one at the activations' rate: one gain per activation,
     // Overload's included; user-confirmed 2026-11-10.)
@@ -483,7 +499,7 @@ export function blessingLayer(ctx) {
   const spentOnRegain = Boolean(regainSpend?.active && agility);
   const busSpends = spentOnRegain && Boolean(ctx.bus?.spendsBlessing?.("agility"));
   if (spentOnRegain && !busSpends && ctx.first("agilityRegainSpend")) ctx.reported("blessings").lines.push({ layer: "held", source: "Agility Blessing (blessing model)", text: `held at the planner's ${agility.stacks} (Regains spend it; nothing on the loop spends it without the trigger bus's Regains)`, value: agility.stacks });
-  if ((agility?.stacks > 0 && !spentOnRegain) || (busSpends && (agility.heldBeforeConsumption ?? agility.stacks) > 0)) {
+  if (!random?.names.has("Agility") && ((agility?.stacks > 0 && !spentOnRegain) || (busSpends && (agility.heldBeforeConsumption ?? agility.stacks) > 0))) {
     const seconds = blessingSeconds(planner, "Agility");
     const speedPer = agility.stacks > 0 ? agility.attackAndCastSpeedPercent / agility.stacks : 0;
     const gains = onTargetBlessing(agility);
@@ -509,8 +525,38 @@ export function blessingLayer(ctx) {
   const mobility = [focus?.stacks > 0 && !onTargetBlessing(focus) && mobilityHeld(ctx, focus, "Focus") && !blessingStartsFull(entries, focus) ? "Focus" : null, agility?.stacks > 0 && !spentOnRegain && !onTargetBlessing(agility) && mobilityHeld(ctx, agility, "Agility") && !blessingStartsFull(entries, agility) ? "Agility" : null].filter(Boolean);
   const held = mobility.length ? `${mobility.join(" and ")} held for the fight (gained when using Mobility Skills and nothing on the loop renews it); ` : "";
   const startText = (name, entry) => !entry?.stacks || onTargetBlessing(entry) ? null : blessingStartsFull(entries, entry) ? `${name} full at engagement (a gain needs no skill use)` : loopBuildsBlessing(ctx, entry, name) ? `${name} from 0, built by the loop's uses (skill-built buffs start at 0)` : null;
-  const starts = [startText("Focus", focus), startText("Agility", agility)].filter(Boolean);
+  const starts = [random?.text, random?.names.has("Focus") ? null : startText("Focus", focus), random?.names.has("Agility") ? null : startText("Agility", agility)].filter(Boolean);
   if (any) ctx.reported("blessings").events = `Focus ${focus?.stacks ?? 0}, Agility ${agility?.stacks ?? 0}: ${fromZero.length ? `${fromZero.join("; ")}; ` : ""}${held}${starts.length ? `${starts.join("; ")}; ` : ""}each gain renews every stack held for its full duration (SS14 client; open question blessing-layer-timers)`;
+}
+
+// The readers of the random Blessings on the hits (src/tick-random-blessings.js; the DoT paths and the Reaps take theirs in src/tick-ailments.js), and the
+// buffs at their expected stacks, for the readers of the loop's own Blessings (a Regain gate) and the uptimes shown.
+function randomBlessingReaders(ctx, random, perStackLines, bodyOf) {
+  if (!ctx.first("randomBlessings")) return false;
+  ctx.randomBlessings = random;
+  const agility = random.entries.find((entry) => entry.name === "Agility");
+  for (const target of ctx.targets) {
+    target.modifiers.push(...random.hitCorrections(target.parts, target.componentOf));
+    // Agility's own Attack and Cast Speed, at the mean stacks.
+    const speedPer = agility ? agility.attackAndCastSpeedPercent / agility.stacks : 0;
+    if (speedPer && target.speedKey) target.addSpeed("blessings", { source: "Agility Blessing (blessing model)", text: `+${speedPer}% Attack and Cast Speed per stack` }, { layer: "increased", steadyAmount: agility.attackAndCastSpeedPercent, amount: (world) => speedPer * random.meanStacks("Agility", world.frame) });
+    // A Critical Strike Damage line per stack sits in the crit sum, not the damage ledger.
+    for (const line of target.crit ? perStackLines : []) {
+      const entry = random.entries.find((item) => item.name === line.params?.name), counted = Number(line.factor) || 0;
+      if (!entry || line.condition !== "blessingPerStack" || !counted || line.params?.cap) continue;
+      for (const text of bodyOf(line)) {
+        const value = Number((text.match(/^\+(\d+(?:\.\d+)?)% Critical Strike Damage$/) || [])[1]);
+        if (!value) continue;
+        target.crit.damagePercent -= value;
+        target.modifiers.push({ source: line.source, text, layer: "critDamage", liveKey: "blessings", steadyAmount: value, amount: (world) => value / counted * random.meanStacks(entry.name, world.frame) });
+        ctx.reported("blessings").lines.push({ layer: "crit", source: line.source, text, value });
+      }
+    }
+  }
+  const buffs = random.entries.map((entry) => ({ name: entry.name, buff: entry.name.toLowerCase() }));
+  for (const { name, buff } of buffs) ctx.initialBuffs.push({ buff, stacks: random.meanStacks(name, 1), seconds: Infinity });
+  ctx.samplers.push((world) => { for (const { name, buff } of buffs) world.buffs.set(buff, { stacks: random.meanStacks(name, world.frame + 1), startFrame: world.buffs.get(buff)?.startFrame ?? world.frame, expiryFrame: Infinity }); });
+  return true;
 }
 
 /**

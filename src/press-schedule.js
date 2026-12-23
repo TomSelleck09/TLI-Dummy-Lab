@@ -562,8 +562,12 @@ export function collectPressInputs(inputs = {}) {
       continue;
     }
     if (name === "Aim" && aim && aim.active === false) { other("notNeeded", "Aim is inactive"); continue; }
-    // Sage's Pungent Stimulant Salt casts it on its prepares (src/aim-model.js, 30 T Serpent Beam audit G6): not pressed.
-    if (name === "Aim" && aim?.trigger?.grid) { other("triggered", `${aim.trigger.text}: takes none of your time`); continue; }
+    // Sage's Pungent Stimulant Salt casts it (src/aim-model.js, src/salt-casts.js): pressed only to fill the gaps it leaves, if at all.
+    if (name === "Aim" && aim?.prepared) {
+      if (aim.prepared.mode === "fill" && aim.prepared.plainCastsPerSecond > 0) pressed(1 / aim.prepared.plainCastsPerSecond, `when Aim has run out and ${aim.prepared.source} has not cast it`);
+      else other("triggered", `${aim.trigger.text}: takes none of your time`);
+      continue;
+    }
     if (name === "Aim" && aim) {
       pressed(Math.max(Number(aim.cooldownSeconds) || 0, Number(aim.durationSeconds) || 0), `when Aim lapses (${round(Number(aim.durationSeconds) || 0)} s, cooldown ${round(Number(aim.cooldownSeconds) || 0)} s)`);
       continue;

@@ -668,6 +668,7 @@ export const ZH_CN = Object.freeze({
   "Low Life / Low Mana": "低血 / 低魔",
   "Conditional damage taken multiplier": "条件受到伤害倍率",
   "Blur Rating lost per second": "每秒损失的迷踪值",
+  "Blur Rating on average while held": "持有期间的平均迷踪值",
   "Stealth Stab damage taken": "潜行刺击受到伤害",
   "Block · hits and reflected damage": "格挡 · 击中与反射伤害",
   "Block Ratio cap": "格挡比例上限",

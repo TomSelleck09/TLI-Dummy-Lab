@@ -226,7 +226,7 @@ const statusKeys = (text) => {
   return [...new Set([clean, clean.replace(/^\[[^\]]+\]\s*/, ""), colon > 0 ? clean.slice(colon + 2) : clean])];
 };
 
-export function calculateBlessings({ regain = null, ownUseOf = null, spellBurstConsumptionsPerSecond = null, elixirCastsPerSecond = null, dealsDot = false, mobilityUsed = false, tangleCasts = false, nightFeatherMax = false, minionsDealDamage = false, elixirCasts = false, pactState = {}, equipment, talents = [], slates = [], talentState = {}, barrierSources = [], hasReaping = false, block, canHit = false, canCrit = false, moving = false, enemyAilments = [], enemyBuffs = null, igniteOnTarget = false, spellHitActive = true, extraLines = [], hitRecently = true, stackUsers = new Set(), stackUserTexts = [], stackOverrides = {} , fillShare = 0, fillSource = null, capRules = null, consumptionCycle = null, durationSeconds = {} } = {}) {
+export function calculateBlessings({ regain = null, ownUseOf = null, spellBurstConsumptionsPerSecond = null, elixirCastsPerSecond = null, elixirStreams = [], dealsDot = false, mobilityUsed = false, tangleCasts = false, nightFeatherMax = false, minionsDealDamage = false, elixirCasts = false, pactState = {}, equipment, talents = [], slates = [], talentState = {}, barrierSources = [], hasReaping = false, block, canHit = false, canCrit = false, moving = false, enemyAilments = [], enemyBuffs = null, igniteOnTarget = false, spellHitActive = true, extraLines = [], hitRecently = true, stackUsers = new Set(), stackUserTexts = [], stackOverrides = {} , fillShare = 0, fillSource = null, capRules = null, consumptionCycle = null, durationSeconds = {} } = {}) {
   const result = Object.fromEntries(blessingNames.map(name => [name, { name, baseMax: 4, maxStacks: 4, stacks: 0, ownStacks: 0, ownSources: [], capSources: [], gainSources: [], effectSources: [], unsupported: [] }]));
   const replacements = [], eachMaxSources = [], perStackLines = [], capShares = [];
   const context = { regain, spellBurstConsumptionsPerSecond, elixirCastsPerSecond, dealsDot, barrierSources, hasReaping, block, canCrit, canHit, moving, enemyAilments, enemyBuffs, igniteOnTarget, hitRecently, mobilityUsed, tangleCasts, nightFeatherMax, minionsDealDamage, elixirCasts };
@@ -272,7 +272,10 @@ export function calculateBlessings({ regain = null, ownUseOf = null, spellBurstC
       // Elixir model's cast rate (src/elixir-model.js, the planner's late pass), × the line's share for a random Blessing; held before it is known.
       const elixirRate = /when casting an Elixir Skill/i.test(parsed.text) && elixirCastsPerSecond > 0 ? elixirCastsPerSecond * (parsed.share ?? 1) : null;
       const ratePerSecond = !available ? null : /when consuming Spell Burst/i.test(parsed.text) && spellBurstConsumptionsPerSecond > 0 ? spellBurstConsumptionsPerSecond : elixirRate ? elixirRate : ownUse?.everySeconds > 0 ? 1 / ownUse.everySeconds : null;
-      for (const name of parsed.names) result[name].gainSources.push({ source, text: clause, available, condition, movement: movementGainPattern.test(parsed.text), ...(Number.isFinite(phaseSeconds) ? { phaseSeconds } : {}), ...(ratePerSecond ? { ratePerSecond } : {}) });
+      // One Blessing out of several at random on each cast: the casts themselves, each Elixir's own stream (the tick loop builds the three from them
+      // together, src/random-blessings.js; the steady stacks here read each Blessing's share as an even stream).
+      const random = parsed.share && elixirRate && elixirStreams.length ? { outcomes: Math.round(1 / parsed.share), casts: elixirStreams.filter((stream) => stream.perSecond > 0) } : null;
+      for (const name of parsed.names) result[name].gainSources.push({ source, text: clause, available, condition, movement: movementGainPattern.test(parsed.text), ...(Number.isFinite(phaseSeconds) ? { phaseSeconds } : {}), ...(ratePerSecond ? { ratePerSecond } : {}), ...(random ? { random } : {}) });
     }
   };
   for (const item of equipment?.candidateItems || []) for (const text of effectiveGearModifierTexts(item)) add(text, item.name);
@@ -335,7 +338,7 @@ export function calculateBlessings({ regain = null, ownUseOf = null, spellBurstC
     // and holds the max, assuming it comes more often than every D (the tick engine runs those gains on the loop).
     if (blessing.stacks > 0) {
       const gains = [...blessing.gainSources.filter((source) => source.available), ...(convertedGain ? result[convert.from].gainSources.filter((source) => source.available) : [])];
-      const timed = gains.map((source) => { const stream = periodicGainStream(source); return stream && { ...stream, source: source.source, text: source.text, ...(source.ratePerSecond > 0 ? { measured: true } : {}) }; });
+      const timed = gains.map((source) => { const stream = periodicGainStream(source); return stream && { ...stream, source: source.source, text: source.text, ...(source.ratePerSecond > 0 ? { measured: true } : {}), ...(source.random ? { random: source.random } : {}) }; });
       const streams = timed.filter(Boolean);
       const seconds = Number(durationSeconds[blessing.name]) > 0 ? Number(durationSeconds[blessing.name]) : BASE_BLESSING_SECONDS;
       if (timed.length && timed.every(Boolean)) {

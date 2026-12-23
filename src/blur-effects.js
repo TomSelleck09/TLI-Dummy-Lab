@@ -127,5 +127,6 @@ export function calculateBlurEffects({ equipment, talents = [], slates = [], act
   const afterEnd = !active && hasSource && recentlyEnded && stealth;
   if (afterEnd) damageSources.push({ source: "Stealth Stab · within 3s after Blur ends", value: afterEndPercent, additional: true, hit: true });
   const ratingGainPerSecond = ratingGainSources.reduce((sum, source) => sum + source.value, 0);
-  return { crowdControlEffectPercent: daze && active ? 40 : 0, active, rating, effectPercent, damageSources, movementSources, refresh, afterEnd, ...(afterEndHeld ? { afterEndHeld } : {}), stealth, stealthTaken, ratingGainSources, ratingGainPerSecond, ratingDecayPerSecond: 10, netRatingPerSecond: active ? ratingGainPerSecond - 10 : 0, damageTakenFactor: active && stealthTaken ? 0.85 : 1, avoidancePercent: rating * 0.25 * (1 + effectPercent / 100) };
+  // `fixedRating` (not enumerable: no result field): a fixed Rating (node 639) neither falls nor is renewed.
+  return Object.defineProperty({ crowdControlEffectPercent: daze && active ? 40 : 0, active, rating, effectPercent, damageSources, movementSources, refresh, afterEnd, ...(afterEndHeld ? { afterEndHeld } : {}), stealth, stealthTaken, ratingGainSources, ratingGainPerSecond, ratingDecayPerSecond: 10, netRatingPerSecond: active ? ratingGainPerSecond - 10 : 0, damageTakenFactor: active && stealthTaken ? 0.85 : 1, avoidancePercent: rating * 0.25 * (1 + effectPercent / 100) }, "fixedRating", { value: fixedRatings.length > 0, enumerable: false });
 }

@@ -44,7 +44,7 @@ export const CURSE_AILMENT_CHANCE = Object.freeze({
   Corruption: Object.freeze({ ailment: "wilt", affix: 297281, field: 2006850 })
 });
 /**
- * @param {object} p { names: the curses on the dummy, effectPercent: Curse Effect, preparedFactor: a prepared cast's factor on a board curse, boardNames,
+ * @param {object} p { names: the curses on the dummy, effectPercent: Curse Effect, preparedFactor: a prepared cast's factor on a board curse (a number, or name → number), boardNames,
  *   terrain: Map name → { share, schedule } of a board curse up part of the time }
  * @returns {{ ignite?: object, trauma?: object, wilt?: object }} each { curse, percent, share, schedule? } for cursedChanceRoll
  */
@@ -53,7 +53,7 @@ export function curseAilmentChances({ names = [], effectPercent = 0, preparedFac
   for (const name of new Set(names)) {
     const spec = CURSE_AILMENT_CHANCE[name];
     if (!spec) continue;
-    const percent = (skillBuffValue(name, spec.affix) ?? 10) * (1 + effectPercent / 100) * (boardNames.has(name) ? preparedFactor : 1);
+    const percent = (skillBuffValue(name, spec.affix) ?? 10) * (1 + effectPercent / 100) * (boardNames.has(name) ? (typeof preparedFactor === "function" ? preparedFactor(name) : preparedFactor) : 1);
     const part = terrain.get(name) || null;
     out[spec.ailment] = { curse: name, percent, share: part ? part.share : 1, ...(part?.schedule ? { schedule: part.schedule } : {}) };
   }

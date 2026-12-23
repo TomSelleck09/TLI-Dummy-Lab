@@ -1682,8 +1682,9 @@ function resolveCensusCondition(clause, full, siblings, setupKey) {
     }
     case "perBlurRating": {
       const rating = ownBlurRating(state);
-      const steps = Math.floor(rating / clause.every);
-      return steps > 0 ? on(`Blur held at Rating ${r(rating)} (src/blur-effects.js; Phantom Trace grants it while the skill deals Damage Over Time): ${steps} × ${clause.value}%`, { appliedValue: r(clause.value * steps) }) : off(ownBlurActive(state) ? `Blur Rating ${r(rating)} under ${clause.every}` : "Blur is not active (no Blur source, or the Blur condition is off)");
+      // Linear in the Rating (record 323230016: node 119, no GetFloorInt), at its average while Blur is held (src/stab-blur-cycle.js).
+      const steps = rating / clause.every;
+      return steps > 0 ? on(`Blur Rating ${r(rating)}${rating < 100 ? " on average (it falls 10 a second)" : ""} (Phantom Trace grants Blur while the skill deals Damage Over Time): ${r(steps)} × ${clause.value}%`, { appliedValue: r(clause.value * steps) }) : off("Blur is not active (no Blur source, or the Blur condition is off)");
     }
     case "critBuffUptime": {
       if (full.engine !== "skill-hit") return off(full.engine === "scorching-beam" ? "read on skill hits only" : "the supported skill deals no hits, so it never crits");
@@ -2075,6 +2076,8 @@ export function resolveSupportEffects(setup, ctx = {}) {
       else if (clause.batch6 && clause.family === "conditionalAdditional") Object.assign(clause, resolveBatch6Clause(clause, full));
       else if (clause.family === "conditionalAdditional" && clause.condition === "iceStormRamp") Object.assign(clause, resolveIceStormRamp(clause));
       else if (clause.family === "conditionalAdditional") Object.assign(clause, resolveCondition(clause, support, full.conditions, effectsSetupKey));
+      // Rhythm's per-metre bonus while moving: the player's speed for its readers, which know the time between two triggered uses (src/metres-per-use.js).
+      if (clause.family === "conditionalAdditional" && clause.instanceWide && clause.perMeter > 0 && clause.active) clause.perMetre = { percent: clause.perMeter, cap: clause.value, metersPerSecond: (full.conditions?.playerMoveSpeed || BASE_PLAYER_MOVE_SPEED).metersPerSecond };
       if (clause.family === "critOnlyAdditional" && clause.fervor) Object.assign(clause, resolveFervorCrit(clause, full.conditions));
       // Empowered Channeling (gear affix batch C): a skill that does not channel takes nothing.
       if (clause.family === "conditionalAdditional" && clause.condition === "channelSeconds" && !full.channeled && !full.tags.has("Channeled")) Object.assign(clause, { active: false, appliedValue: 0, conditionText: "the supported skill is not channeled" });
@@ -2136,7 +2139,7 @@ export function resolveSupportEffects(setup, ctx = {}) {
         case "ailmentInflict": effects.ailment.inflicts.push({ ...entry, ailment: clause.ailment, hitType: clause.hitType }); break;
         case "dotAdditional": effects.dotAdditional.push({ ...entry, value: clause.value }); break;
         case "conditionalAdditional":
-          effects.conditionalAdditional.push({ ...entry, value: clause.value, condition: clause.condition, active: clause.active, appliedValue: clause.appliedValue, conditionText: clause.conditionText, triggeredOnly: Boolean(clause.triggeredOnly), ...(clause.hitOnly ? { hitOnly: true, skillScope: clause.skillScope } : {}), ...(clause.typedParts ? { typedParts: clause.typedParts } : {}) });
+          effects.conditionalAdditional.push({ ...entry, value: clause.value, condition: clause.condition, active: clause.active, appliedValue: clause.appliedValue, conditionText: clause.conditionText, triggeredOnly: Boolean(clause.triggeredOnly), ...(clause.perMetre ? { perMetre: clause.perMetre } : {}), ...(clause.hitOnly ? { hitOnly: true, skillScope: clause.skillScope } : {}), ...(clause.typedParts ? { typedParts: clause.typedParts } : {}) });
           // Census item #2 typed bodies (Electric Overload, Elemental Conversion, Blazing Scorch): typed additional lines on the hits.
           if (clause.active && ["In calc", "Provisional"].includes(clause.status)) for (const part of clause.typedParts || []) if (part.value) effects.additional.push({ ...entry, text: `${part.value >= 0 ? "+" : ""}${part.value}% additional ${part.typed} Damage (${clause.text} — ${clause.conditionText})`, value: part.value, typed: part.typed, scope: scopeFor(part.typed) });
           // Condition-unread batch 3: a line scoped to one hit group, read by src/skill-hit-model.js per component.

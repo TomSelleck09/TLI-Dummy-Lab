@@ -44,6 +44,9 @@ const GLOBAL_EMPOWER = new RegExp(`^${N}% Empower (?:Skill )?Effect$`, "i");
 // "+X% Empower Skill Effect for <Skill>" (Haze base row 1204200108, game affix 951902784: attr 3401 mod 3 on [Empower 5100311, the skill's
 // own buff tag], 5200080 being Harmonious Field's buff 10980): increased Empower Effect for that skill's buff only.
 export const NAMED_EMPOWER = new RegExp(`^${N}% Empower (?:Skill )?Effect for (.+)$`, "i");
+// The effect Sage's Pungent Stimulant Salt gives its own casts of a skill in Active slots 1–5 (src/sage-traits.js), averaged over that skill's casts:
+// its own factor on the board copy only.
+const NAMED_ADDITIONAL_EMPOWER = new RegExp(`^${N}% additional Empower Skill Effect for (.+)$`, "i");
 const ICE_BOND_EUPHORIA = /other skills \+?(\d+(?:\.\d+)?)% additional Cold Damage against Frostbitten enemies/i;
 const FROSTBITTEN = new Set(["Frostbite", "Frozen", "Freeze"]);
 // Game text of Blizzard's debuff (config_multi_language_en, Blizzard skill description): "for 6s".
@@ -236,6 +239,11 @@ export function resolveEmpowerEffects({ setups = [], activeNames = new Set(), da
     const match = normalizePercentageText(String(line.text ?? "")).replace(/\s+/g, " ").trim().match(NAMED_EMPOWER);
     if (match) { const name = match[2].trim(); namedSources.set(name, [...(namedSources.get(name) || []), { source: line.source, text: line.text, value: Number(match[1]) * (line.multiplier ?? 1), reading: `increased, ${name} only` }]); }
   }
+  const ownAdditional = new Map();
+  for (const line of modifierTexts) {
+    const match = line.origin === "derived" ? null : normalizePercentageText(String(line.text ?? "")).replace(/\s+/g, " ").trim().match(NAMED_ADDITIONAL_EMPOWER);
+    if (match) ownAdditional.set(match[2].trim(), [...(ownAdditional.get(match[2].trim()) || []), { source: line.source, text: line.text, value: Number(match[1]) * (line.multiplier ?? 1) }]);
+  }
   const namedGlobal = (name) => { const own = namedSources.get(name) || []; return { globalIncreasedPercent: globalIncreasedPercent + own.reduce((sum, item) => sum + item.value, 0), globalSources: own.length ? [...globalSources, ...own] : globalSources }; };
   const globalAdditional = empowerAdditionalLines(modifierTexts);
   const frostbitten = buffs ? buffs.holds("Frostbite") || buffs.holds("Frozen") : enemyAilments.some((name) => FROSTBITTEN.has(name));
@@ -246,7 +254,8 @@ export function resolveEmpowerEffects({ setups = [], activeNames = new Set(), da
     // The setup's Max Charges (src/max-charges.js): the supports' own, the untagged lines, its tags' and its name's (Speed Phantom's "+N Max
     // Mobility Skill Charges", "+3 Max Charges for Dark Gate"); Mass Effect counts the extra charges, the bank opens the windows.
     const charges = maxChargeCount({ name: setup.name, tags: setupTagsWithSupportChanges(setup.tags || [], setup), clauses, modifierTexts });
-    const effect = empowerEffectFactor(clauses, { ...namedGlobal(setup.name), prebuiltSelfBuffs, globalAdditional, globalCharges: charges.lines });
+    const salted = ownAdditional.get(setup.name) || [];
+    const effect = empowerEffectFactor(clauses, { ...namedGlobal(setup.name), prebuiltSelfBuffs, globalAdditional: salted.length ? { ...globalAdditional, sources: [...globalAdditional.sources, ...salted] } : globalAdditional, globalCharges: charges.lines });
     const factorText = `Empower Effect ×${round(effect.factor)} = (1 + ${effect.increasedPercent}%) × ${effect.additionalFactor}`;
     if (setup.name === "Ice Bond") {
       const base = iceBondEuphoriaPercent(setup.effectiveLevel);

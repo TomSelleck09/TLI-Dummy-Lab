@@ -32,8 +32,8 @@
 //   whole Elixir Skill Effect multiplier (client case 82: base forced to 1). All of them gate on node 1005 (the slot's Elixir buff or
 //   restoration active). Scattered Spore (14942765, buff 82415 + 13579965): buff duration and effect take attrs 3630 / 3631 like an
 //   Elixir's own buff; the Ingredient Effect is one more additional term.
-// - Pungent Stimulant Salt (10568261): every p0 s, while the Basic Elixir is active, node 2320 casts one random Empower or Curse Skill of
-//   Active slots 1–5 (checkCD, tag 6210050); that cast's next action gets min(l0 × p1, cap) additional Inflicted status effect (node 624,
+// - Pungent Stimulant Salt (10568261): on the first frame the Basic Elixir is active, a skill is ready and p0 s have passed since its last cast,
+//   node 2320 casts one of the ready Empower and Curse Skills of Active slots 1–5 at random (tag 6210050; src/salt-casts.js); that cast's next action gets min(l0 × p1, cap) additional Inflicted status effect (node 624,
 //   attr 34011 mod 4), l0 = GetSkillStoneAttrRelatedValue(3631, …, 1, 0, 1): the Σ of the increased Elixir Skill Effect only (client
 //   case 89). So a curse from gear is never prepared, and the additional Elixir Skill Effect lines (the moon, Scent of Ambition,
 //   Tailored Remedy) do not count.
@@ -64,8 +64,8 @@
 //   once per 0.5 s; Tumbleweed Seed per 6 m moved at the player's movement speed while the Movement group is Moving.
 // - Omni-Elixir Side Effect: the unselected Ingredients of each kind apply instead of the selected one (an empty slot: all three of
 //   that kind); its "-50% Elixir Skill Effect" is read by the Elixir engine like any Elixir Skill Effect line.
-// - Pungent Stimulant Salt's prepared Empower / Curse: the boost is held for the share of time the Basic bottle's Elixir is active,
-//   whatever the skill's duration and however many skills share the pick. Best-case switch `sagePreparedHeld`.
+// - Pungent Stimulant Salt's prepared Empower / Curse: src/salt-casts.js runs its casts (one of the ready skills at random, at most every N s while
+//   the Basic bottle's Elixir is active) and gives each skill the share of time a boosted buff is up. Switch `sagePreparedHeld` (off: it casts nothing).
 // - Elixir of Immortality: a Restoration Elixir cast at full Life (the dummy never hits) restores only excess, which the base trait
 //   keeps ("The Restoration Effect from Elixir Skills cannot be removed"); the damage held for the share of time a cast is recent.
 //   Best-case switch `sageExcessRestoration`.
@@ -75,6 +75,7 @@ import { normalizePercentageText } from "./percentage-text.js";
 import { refreshLayerStats } from "./blessing-layers.js";
 import { resolveElixirs, BOTTLE_ADDITIONAL_EFFECT_LINE } from "./elixir-model.js";
 import { BASE_PLAYER_MOVE_SPEED } from "./dummy-target.js";
+import { saltPlan } from "./salt-casts.js";
 
 export const SAGE = "sage-licorice-note";
 export const BASIC_BOTTLE_KEY = "sage:basicScentBottle";
@@ -149,6 +150,8 @@ export const sageOwnedLine = (heroId, line) => heroId === SAGE && ((line?.origin
 const linesOf = (modifierTexts) => modifierTexts.filter((line) => line && line.origin !== "derived" && !line.lineEffect && (line.origin === "trait" || (line.origin === "memory" && sageRevivedLine(SAGE, line.text)))).map((line) => ({ ...line, clean: cleanSage(line.text) }));
 const first = (lines, key) => { for (const line of lines) { const match = line.clean.match(SAGE_PATTERNS[key]); if (match && (SAGE_REVIVED_KEYS.has(key) ? line.origin === "memory" : line.origin === "trait")) return { line, match }; } return null; };
 const all = (lines, key) => lines.flatMap((line) => { const match = line.clean.match(SAGE_PATTERNS[key]); return match && (SAGE_REVIVED_KEYS.has(key) ? line.origin === "memory" : line.origin === "trait") ? [{ line, match }] : []; });
+/** What the Salt's casts make of a skill-bar curse's value (1 without the Salt, or on a curse it does not cast). */
+export const preparedCurseFactorOf = (sage, name) => sage?.preparedCurseFactors?.[name] ?? 1;
 /**
  * Pungent Stimulant Salt (10568261: node 2320 every P s while the Basic bottle's Elixir is up) casts an installed Empower or Curse Skill of
  * Active slots 1–5: a trigger, not your cast (Config → Skills on the board, src/press-schedule.js notCastByYouKeys). The Skill tags it can
@@ -327,33 +330,49 @@ export function sageState({ heroId = "", hero = {}, modifierTexts = [], boardEli
       reason: active ? `${how} × ${up} = +${total}% additional damage for you and your Minions, not scaled by Elixir Skill Effect (time share provisional)` : !full ? `${name}: ${how} gives no damage` : `${specialElixirName} is not up on the dummy (no Charging Progress)` };
   }
 
-  // Pungent Stimulant Salt's prepared Empower / Curse Skills.
+  // Pungent Stimulant Salt's prepared Empower / Curse Skills (src/salt-casts.js: the first frame its interval is over, the Basic bottle's Elixir is
+  // active and one of the installed skills is ready, one of the ready ones at random; user-approved 2026-12-22).
   const prepareLine = first(lines, "prepare");
   const preparedOn = requestedConditions[PREPARED_SWITCH] !== false;
   // l0 of 10568261 row 2: the Σ of the increased Elixir Skill Effect on the slot's Elixir (client case 89: no additional lines); row 3 / 4:
   // GetMaxMin(0, l0 × p1, cap), a min with no lower limit, so a negative Σ is a penalty.
   const bottleBonus = basic ? elixirs.increasedPercent : 0;
-  const prepared = prepareLine ? all(lines, "prepareShare").map((item) => {
-    const type = /empower/i.test(item.match[2]) ? "Empower" : "Curse";
-    const ratio = Number(item.match[1]), cap = Number(item.match[3]);
+  const shares = prepareLine ? all(lines, "prepareShare").map((item) => ({ item, type: /empower/i.test(item.match[2]) ? "Empower" : "Curse", ratio: Number(item.match[1]), cap: Number(item.match[3]) })).map((entry) => ({ ...entry, bonus: round(Math.min(entry.cap, entry.ratio / 100 * bottleBonus)) })) : [];
+  const bonusPercent = Object.fromEntries(shares.map((entry) => [entry.type, entry.bonus]));
+  // The skills it can cast with their timing (src/salt-skill-timing.js, from src/planner.js); without them (a direct call) the bonus counts as held
+  // while the Elixir is active.
+  const saltSkills = Array.isArray(inputs.saltSkills) ? inputs.saltSkills : null;
+  const saltEvery = prepareLine ? Number(prepareLine.match[1]) : null;
+  const saltElixir = basic && basicActive < 1 ? { share: basicActive, castsPerSecond: basic.castsPerSecond } : null;
+  const saltCasts = Boolean(prepareLine && basic && preparedOn && basicActive > 0);
+  const plan = saltCasts && saltSkills?.length ? saltPlan({ everySeconds: saltEvery, elixir: saltElixir, bonusPercent, skills: saltSkills }) : null;
+  const saltSource = prepareLine ? prepareLine.line.source.replace(/^Hero trait: /, "") : "";
+  const castText = (entry) => entry.ownEverySeconds > 0 ? `its own Activation Medium casts it too (a plain cast)` : entry.mode === "fill" ? "you press it when it has run out (a plain cast)" : "you leave it to the Salt";
+  const prepared = shares.map(({ item, type, ratio, cap, bonus }) => {
     const installed = (type === "Empower" ? inputs.empowerSkills : inputs.curseSkills) || [];
     // Empower Skill Effect reaches only the Empower skills whose effect the planner models (src/empower-effects.js), and Aim (its own model:
-    // the prepares are its trigger and the bonus is on those casts, src/aim-model.js `preparedTrigger`; 30 T Serpent Beam audit G6, 2026-12-18).
+    // the Salt casts it and the bonus is on those casts, src/aim-model.js `preparedTrigger`).
     const aimPrepared = type === "Empower" && installed.includes("Aim");
     const modeled = type === "Empower" ? [...(inputs.empowerModeled || []), ...(aimPrepared ? ["Aim"] : [])] : installed;
     const buffModeled = modeled.filter((name) => name !== "Aim");
-    const bonus = round(Math.min(cap, ratio / 100 * bottleBonus));
     const share = preparedOn ? basicActive : 0;
-    const total = round(bonus * share);
-    const active = total !== 0 && modeled.length > 0;
+    // Each skill's average effect ÷ a plain one's: its Salt casts at the bonus, the rest plain (src/salt-casts.js `relative`).
+    const casts = (plan?.skills || []).filter((entry) => entry.type === type && modeled.includes(entry.name));
+    const percentOf = (name) => { const entry = casts.find((cast) => cast.name === name); return round(entry ? (entry.relative - 1) * 100 : plan ? 0 : bonus * share); };
+    const factors = Object.fromEntries(buffModeled.map((name) => [name, round(Math.max(0, 1 + percentOf(name) / 100))]));
+    const total = buffModeled.length ? percentOf(buffModeled[0]) : round(bonus * share);
+    const moves = aimPrepared ? saltCasts : buffModeled.some((name) => percentOf(name) !== 0);
+    const active = moves && modeled.length > 0;
     const unmodeled = installed.length > 0 && !modeled.length;
     const reason = !basic ? "no Elixir in the Basic Scent Bottle" : !installed.length ? `no ${type} Skill is installed` : unmodeled ? `the planner does not model the Empower effect of ${installed.join(", ")} (src/empower-effects.js), so its prepared bonus moves nothing` : !(basicActive > 0) ? `${basic.name} is not active on the dummy (no Charging Progress)` : !preparedOn ? "the prepared-skill switch is off" : !bonus ? "the Basic bottle's Elixir has no increased Elixir Skill Effect" : "";
-    // Additional, on the prepared cast of a skill in Active slots 1–5 (node 624, attr 34011 mod 4). A Curse takes it through
-    // `preparedCurseFactor` (src/planner.js: board curses only, never a gear-triggered one); an Empower Skill through its derived line.
-    return { type, ratio, cap, bonus, share: round(share), value: total, factor: round(Math.max(0, 1 + total / 100)), installed, modeled, unmodeled, active, source: item.line.source, text: item.line.clean, body: active && type === "Empower" && buffModeled.length ? `${total > 0 ? "+" : ""}${total}% additional Empower Skill Effect` : null,
-      ...(aimPrepared && preparedOn && basicActive > 0 && bonus ? { aimTrigger: { everySeconds: Number(prepareLine.match[1]), picks: ((inputs.empowerSkills || []).length + (inputs.curseSkills || []).length) || 1, activeShare: round(basicActive), bonusPercent: bonus, source: `${item.line.source.replace(/^Hero trait: /, "")}` } } : {}),
-      reason: active ? `${ratio}% × ${round(bottleBonus)}% (the Basic bottle Elixir's increased Elixir Skill Effect) = ${bonus}% additional (cap +${cap}%) for the prepared ${type} Skills (${modeled.join(", ")}), held ${pct(share)}% of the time (while ${basic.name} is active; a random installed skill cast every ${Number(prepareLine.match[1])} s; durations not read; provisional)${aimPrepared ? `; Aim takes it on the casts the prepares make, cast when off cooldown (src/aim-model.js; provisional: open question sage-prepared-skills)` : ""}` : reason };
-  }) : [];
+    // Additional, on the Salt's own cast of a skill in Active slots 1–5 (node 624, attr 34011 mod 4). A Curse takes it through
+    // `preparedCurseFactors` (src/planner.js: board curses only, never a gear-triggered one); an Empower Skill through its own derived line.
+    const bodies = active && type === "Empower" ? buffModeled.filter((name) => percentOf(name) !== 0).map((name) => `${percentOf(name) > 0 ? "+" : ""}${percentOf(name)}% additional Empower Skill Effect for ${name}`) : [];
+    const each = casts.filter((entry) => entry.name !== "Aim").map((entry) => `${entry.name}: the Salt's buff ${pct(entry.boostedShare)}% of the time${entry.plainShare > 0 ? `, a plain one ${pct(entry.plainShare)}%` : ""}; ${castText(entry)}`);
+    return { type, ratio, cap, bonus, share: round(share), value: total, factor: round(Math.max(0, 1 + total / 100)), factors, installed, modeled, unmodeled, active, source: item.line.source, text: item.line.clean, bodies, body: bodies[0] ?? null,
+      reason: active ? `${ratio}% × ${round(bottleBonus)}% (the Basic bottle Elixir's increased Elixir Skill Effect) = ${bonus}% additional (cap +${cap}%) on the Salt's own casts of ${type} Skills (${modeled.join(", ")}): it casts one of the ready skills at random, at most every ${saltEvery} s while ${basic.name} is active${each.length ? `; ${each.join("; ")}` : ""}${aimPrepared ? "; Aim: see its uptime" : ""} (game record 10568261; open question sage-prepared-skills)` : reason };
+  });
+  const preparedAim = saltCasts && prepared.some((item) => item.type === "Empower" && item.installed.includes("Aim")) ? { source: saltSource, everySeconds: saltEvery, elixir: saltElixir, bonusPercent, skills: saltSkills || [] } : null;
   const preparedCurse = prepared.find((item) => item.type === "Curse" && item.active);
 
   // Elixir of Immortality.
@@ -389,7 +408,7 @@ export function sageState({ heroId = "", hero = {}, modifierTexts = [], boardEli
   }
 
   const switches = [];
-  if (prepared.some((item) => item.installed.length) && basic) switches.push({ id: PREPARED_SWITCH, label: "Pungent Stimulant Salt: prepared Empower / Curse Skills keep their boosted effect", enabled: preparedOn, active: prepared.some((item) => item.active), summary: prepared.filter((item) => item.active).map((item) => item.body || `${item.value > 0 ? "+" : ""}${item.value}% additional Curse Effect on ${item.modeled.join(", ")}`).join(", ") || "no boost", reason: prepared.some((item) => item.active) ? "best-case assumption (the buff and curse durations are not read)" : prepared.map((item) => item.reason).filter(Boolean).join("; ") });
+  if (prepared.some((item) => item.installed.length) && basic) switches.push({ id: PREPARED_SWITCH, label: "Pungent Stimulant Salt casts your Empower / Curse Skills, boosted", enabled: preparedOn, active: prepared.some((item) => item.active), summary: prepared.filter((item) => item.active).map((item) => [...item.bodies, ...(item.type === "Empower" && item.modeled.includes("Aim") ? [`+${item.bonus}% additional Empower Effect on its Aim casts`] : []), ...(item.type === "Curse" ? Object.entries(item.factors).map(([name, factor]) => `${factor >= 1 ? "+" : ""}${round((factor - 1) * 100)}% additional Curse Effect on ${name}`) : [])].join(", ")).join(", ") || "no boost", reason: prepared.some((item) => item.active) ? "you leave the key alone where its casts are the better ones (best case)" : prepared.map((item) => item.reason).filter(Boolean).join("; ") });
   if (immortality && (elixirs?.setups || []).some((setup) => setup.kind === "restoration")) switches.push({ id: EXCESS_SWITCH, label: "Elixir of Immortality: Restoration Elixirs cast at full Life (excess restoration)", enabled: excessOn, active: immortality.active, summary: immortality.body || "no Temporary Life", reason: immortality.active ? "best-case assumption (the dummy never hits, so Life stays full)" : immortality.reason });
 
   const assumptions = [];
@@ -398,7 +417,7 @@ export function sageState({ heroId = "", hero = {}, modifierTexts = [], boardEli
   if (ambition?.value > 0) assumptions.push({ id: "sage:scentOfAmbition", value: ambition.uptime, text: `Scent of Ambition: +${ambition.percent}% additional Elixir Skill Effect up ${pct(ambition.uptime)}% of the time (${round(totalCasts)} Elixir casts/s ÷ ${ambition.casts} × ${ambition.seconds} s), time-averaged (provisional).` });
   if (nectar?.value > 0) assumptions.push({ id: "sage:everlastingNectar", value: nectar.value, text: `Everlasting Nectar: ${nectar.ratio}% of the Max Life (+${nectar.life}%) and Max Mana (+${nectar.mana}%) bonuses = +${nectar.value}% Elixir Skill Effect (cap +${nectar.cap}%; provisional).` });
   for (const misfit of slotMisfits) assumptions.push({ id: `sage:bottleSlotNonElixir:${misfit.slot}`, value: 0, text: `Sage – ${misfit.note} (the game's skill picker; encrypted-scripts survey 2026-11-03).` });
-  return { heroId, scent, bottleElixir, chosen, applied, slotMisfits, omni: Boolean(omni), ingredientFactor: round(ingredientFactor), functional, functionalProgress: round(functionalProgress), elixirSetups: bottleSetups, elixirExtraLines: extraLines, specialElixirName, specialChosen, specialApplied, specialRead, specialFunctionalChosen, specialFunctionalApplied, specialFunctional, specialFunctionalNote, preparedCurseFactor: preparedCurse?.factor ?? 1, ...(prepared.some((item) => item.aimTrigger) ? { preparedAim: prepared.find((item) => item.aimTrigger).aimTrigger } : {}),
+  return { heroId, scent, bottleElixir, chosen, applied, slotMisfits, omni: Boolean(omni), ingredientFactor: round(ingredientFactor), functional, functionalProgress: round(functionalProgress), elixirSetups: bottleSetups, elixirExtraLines: extraLines, specialElixirName, specialChosen, specialApplied, specialRead, specialFunctionalChosen, specialFunctionalApplied, specialFunctional, specialFunctionalNote, preparedCurseFactors: preparedCurse?.factors ?? {}, ...(preparedAim ? { preparedAim } : {}), ...(plan ? { saltPlan: plan } : {}),
     elixirs, basic, special, basicActive: round(basicActive), totalCasts: round(totalCasts), ambition, nectar, ingredientRead, prepared, immortality, restorationKept, switches, assumptions,
     needsRates: allFunctional.some((item) => item.name === "Husk" || item.name === "Sword Lily Leaf") || applied.includes("Razor Leaf") || applied.includes("Twinspine Flower"), ingredientLines: Object.fromEntries([...ingredientText.entries()].map(([key, item]) => [key, item.line.clean])) };
 }
@@ -473,7 +492,7 @@ function lineRead(key, text, state) {
     case "prepareShare": {
       const type = /empower/i.test(text) ? "Empower" : "Curse";
       const item = state.prepared.find((entry) => entry.type === type);
-      return item?.active ? L("In calc", item.reason, { bodies: item.body ? [item.body] : [] }) : L(item?.unmodeled ? "Not modeled" : "Inactive", item?.reason || `no ${type} Skill is installed`);
+      return item?.active ? L("In calc", item.reason, { bodies: item.bodies || [] }) : L(item?.unmodeled ? "Not modeled" : "Inactive", item?.reason || `no ${type} Skill is installed`);
     }
     case "tempLife": case "tempMana": case "immortalDamage": {
       const im = state.immortality;

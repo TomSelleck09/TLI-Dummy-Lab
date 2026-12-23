@@ -452,6 +452,9 @@ function speedFactorOf(value, world) {
   return factor !== null && typeof factor === "object" ? speedOf(world, factor.speed) : factor;
 }
 
+// A Reap's recovery speed: its factor × what a layer reads of it on this frame (`speedScale`: Blessing stacks still building, src/tick-random-blessings.js).
+const reapSpeedOf = (spec, world) => speedFactorOf(spec.speedFactor, world) * (spec.speedScale ? spec.speedScale(world) : 1);
+
 // A skill's cooldown with its charges: one recharge timer, restarted while charges are missing. Without Max Charges it is the plain
 // cooldown from the press. creditSeconds is the flat cooldown reduction since this timer started.
 const newCooldown = (cooldown) => {
@@ -768,7 +771,7 @@ function expireStacks(world, key, record) {
 
 // A success of an ailment reaches the Reaps that wait for one: the ready share fires, at the base those successes hold.
 function reapRecovered(world, reap) {
-  const { recovering, spec } = reap, speed = speedFactorOf(spec.speedFactor, world);
+  const { recovering, spec } = reap, speed = reapSpeedOf(spec, world);
   while (reap.head < recovering.length) {
     const entry = recovering[reap.head], elapsed = world.frame - entry.frame;
     if (!(elapsed > 0) || !scaledTimerReady(spec.baseSeconds, speed, elapsed)) break;
@@ -1005,7 +1008,7 @@ function fireRemovers(world) {
   let { rating } = state;
   for (const remover of state.removers) {
     const { spec } = remover;
-    const removerSpeed = speedFactorOf(spec.speedFactor, world), removerBase = spec.baseSeconds ?? spec.recoverySeconds;
+    const removerSpeed = reapSpeedOf(spec, world), removerBase = spec.baseSeconds ?? spec.recoverySeconds;
     if (!atMaxAffliction(rating) || !reapRecoveryGateReady(remover.gate, world.frame, removerBase, removerSpeed)) continue;
     reapGateFire(remover.gate, world.frame, removerBase, removerSpeed);
     remover.fires += 1;
@@ -1190,7 +1193,7 @@ function flushReaps(world, dotDealt) {
     }
     const uses = spec.trigger === "uses";
     if (!world.dots.size || (uses ? reap.uses < (spec.usesPerTrigger ?? 1) : !dotDealt)) continue;
-    const reapSpeed = speedFactorOf(spec.speedFactor, world);
+    const reapSpeed = reapSpeedOf(spec, world);
     if (!reapRecoveryGateReady(reap.gate, world.frame, spec.baseSeconds ?? 0, reapSpeed)) continue;
     reapGateFire(reap.gate, world.frame, spec.baseSeconds ?? 0, reapSpeed);
     reap.uses = 0;
@@ -1440,20 +1443,13 @@ const STAGES = {
       fireEffects(world, spec.pressEffects, spec.label || spec.key);
     }
   },
-  // 4. Trigger, Affix: periodic nodes and event triggers. A trigger with a skill (Preparation, game recipe 80629904: node 253 "skill
-  // ready" and node 206, inCdOnCreating false) fires on the first tick both hold, so it starts at once and waits out a cooldown.
+  // 4. Trigger, Affix: periodic nodes and event triggers. A trigger with a skill (Preparation, game recipe 80629904; Sage's Pungent Stimulant Salt,
+  // 10568261: node 253 "skill ready" and node 206, inCdOnCreating false) fires on the first tick both hold, so it starts at once and waits out a
+  // cooldown; its interval is spent only when it fires (SS14 client, research/scorch-salt-client-trace-2026-12-22.md §3).
   triggerAffix(world) {
     for (const trigger of world.triggers) {
-      // A grid trigger (Sage's Pungent Stimulant Salt prepares, checkCD; src/aim-model.js) checks on its own clock: a check that finds the skill
-      // on cooldown casts nothing and the next check is one interval later.
-      if (trigger.spec.grid) {
-        if (!fixedGateReady(trigger.gate, world.frame, resolve(trigger.spec.intervalSeconds, world))) continue;
-        trigger.gate.lastFrame = world.frame;
-        if (trigger.cooldown && !cooldownReady(world, trigger.cooldown)) continue;
-      } else {
-        if (trigger.cooldown && !cooldownReady(world, trigger.cooldown)) continue;
-        if (!fixedGateReady(trigger.gate, world.frame, resolve(trigger.spec.intervalSeconds, world))) continue;
-      }
+      if (trigger.cooldown && !cooldownReady(world, trigger.cooldown)) continue;
+      if (!fixedGateReady(trigger.gate, world.frame, resolve(trigger.spec.intervalSeconds, world))) continue;
       trigger.gate.lastFrame = world.frame;
       trigger.fires += 1;
       if (trigger.cooldown) spendCharge(world, trigger.cooldown);
@@ -1774,7 +1770,7 @@ export const firstHitTimeline = (run) => ({ ...run, firstDamageSeconds: Number.i
  * @param {object} [spec.affliction] { perSecond, removers: [{ key, baseSeconds, speedFactor (or recoverySeconds), removedPercent, settle ("lastDot" reads
  *   the last DoT pass's rating) }], removalStage ("beforeDot" | "reap"), accrual ("whileDot", default: only while one of your DoT records is held | "fromStart"), initial (the first infliction's amount:
  *   Magmaskull, src/initial-affliction.js; absent, the first tick gains its share like any other) }
- * @param {object[]} [spec.reaps] { key, label, baseSeconds, speedFactor, trigger, reapSeconds, scale, onFire (effects a Reap grants), holder ("follower": the follower's Reap, for the trigger bus; default yours), dots: { [dot]: { seconds, scale, durationScale (world → this tick's seconds over `seconds`: a Reaping Duration stack the trigger bus holds) } } }. trigger: none, a DoT
+ * @param {object[]} [spec.reaps] { key, label, baseSeconds, speedFactor, speedScale (world => factor on it), trigger, reapSeconds, scale, onFire (effects a Reap grants), holder ("follower": the follower's Reap, for the trigger bus; default yours), dots: { [dot]: { seconds, scale, durationScale (world → this tick's seconds over `seconds`: a Reaping Duration stack the trigger bus holds) } } }. trigger: none, a DoT
  *   was dealt this tick; "success", a success of `ailment`; "affliction", `remover` fired; "uses", `usesPerTrigger` uses counted by `reapUses` on an
  *   ailment effect or the effect "reapUse", from `startUses`; "reaps", each Reap of yours that fires (not the follower's, not its own) casts it with
  *   probability `chance` in expectation, through a gate of `baseSeconds` at `speedFactor` (a skill a line casts on your Reaps, src/reap-triggered-casts.js)

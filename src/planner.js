@@ -125,7 +125,8 @@ import { felineFigureState, vendettaStingState, VENDETTAS_STING } from "./erika-
 import { motoIrisState, minionHeroTraits, mergingStreamOrigins } from "./moto-iris-traits.js";
 import { theaBlessingInputs, theaState, INSIDE_REALM_CONDITION } from "./thea-traits.js";
 import { GODS_BOON, GODS_BOON_SETUP_KEY, godsBoonProfile } from "./thea-gods-boon.js";
-import { sageState, saltPreparedTags } from "./sage-traits.js";
+import { preparedCurseFactorOf, sageState, saltPreparedTags } from "./sage-traits.js";
+import { saltSkillTimings } from "./salt-skill-timing.js";
 import { carinoState, heatAilmentScale, CARINO_HEROES, RETURNING_SWITCH, SPECIAL_AMMO_LEVEL } from "./carino-traits.js";
 import { rehanState, withRehanHits, rehanPhaseLines, burstProfile, burstAdditionalLines, burstAilmentScale, BURST_SETUP_KEY, rehanReadsDamageTaken } from "./rehan-traits.js";
 import { COLD_PULSE, COLD_PULSE_SETUP_KEY, coldPulseProfile, fusionEnergyPerUseIds } from "./gemma-traits.js";
@@ -200,7 +201,9 @@ import { NUMBED_LINES, gateSeconds as numbedGateSeconds, numbedDurationSeconds, 
 import { BY_YOU, BY_YOU_OR_FOLLOWER, copyCombatHolds, enemyBuffSet, isAuraTaggedName, empowerOrDefensiveTaggedName, empowerTagShares, putCurses, createPlayerBuffSet, playerBuffSet, putBlessings, putAuras, putEmpowerBuffs, putArmorBuffs, putBlock, putBarrier, putBlur, putElixirBuffs, putDefensiveBuffs, putFocusBuffs, putFollowerBuffs, putTimedOwnBuffs, ownCombatHeld, ownBlurHeldShare } from "./unit-buff-set.js";
 import { areaDebuffLines, EXTERMINATION_AREA_SECONDS, EXTERMINATION_RECORD } from "./area-debuffs.js";
 import { DEFENSIVE_BUFF_SPLITS, resolveDefensiveBuffs, settleDefensiveDurationBadges } from "./defensive-buffs.js";
-import { resolveTerrainCurses, terrainCurseSchedule, terrainUnionShare } from "./terrain-curse.js";
+import { settlePerMetreClauses } from "./metres-per-use.js";
+import { renewedBlurRating } from "./stab-blur-cycle.js";
+import { resolveTerrainCurses, terrainCastBy, terrainCurseSchedule, terrainUnionShare } from "./terrain-curse.js";
 import { resolvePeriodicBurst } from "./periodic-burst.js";
 import { resolveCritNumbedBuffs } from "./crit-numbed-buff.js";
 import { resolveIllOmen, illOmenDps } from "./ill-omen.js";
@@ -1465,6 +1468,7 @@ function withRecountConditionAssumptions(recount, groups, planner) {
     flag("blur", "Blur"), { ...flag("blurRecentlyEnded", "Within 3 s after Blur ends"), ...(conditions.blur && conditions.blurRecentlyEnded ? { value: false, text: "Within 3 s after Blur ends: inactive (Blur is active)." } : {}) },
     // Blur lost and held again (user decision 2026-12-07, src/blur-effects.js): with a remover the after-end damage holds beside Blur active.
     ...(planner.blurEffects?.afterEndHeld ? [{ id: "blurLoss", value: Math.round(planner.blurEffects.afterEndHeld.share * 1e6) / 1e6, text: `Blur lost and held again: ${planner.blurEffects.afterEndHeld.reason}.` }] : []),
+    ...(planner.blurEffects?.ratingRenewal ? [{ id: "blurRating", value: Math.round(planner.blurEffects.ratingRenewal.ratingShare * 1e6) / 1e6, text: `Lines per Blur Rating: ${planner.blurEffects.ratingRenewal.reason}.` }] : []),
     flag("aim", "Aim", conditions.aim && planner.aim?.active ? ` (${planner.aim.uptimeLabel})` : ""),
     flag("idyll", "Idyll", conditions.idyll ? ` (${combat.idyllStacks} stacks)` : ""),
     // Ill Omen (src/ill-omen.js): the training dummy is immune (user-confirmed 2026-12-03), so it is left out.
@@ -3379,7 +3383,10 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // and Everlasting Nectar add; the Ingredients, prepared Empower / Curse and Elixir of Immortality settle in the module.
   lineConditionState.sage = sageState({ heroId: lineConditionState.heroId, hero: state.hero, modifierTexts, boardElixirs: lineConditionState.elixirSetups || [], bottleElixirLevel: (name) => setups.find((setup) => setup.name === name)?.effectiveLevel ?? (catalogSkillsByName.get(name)?.baseLevel ?? 20) + skillLevelAt(statPool, `sageElixir:${name}`, { name, role: "elixir", tags: catalogSkillsByName.get(name)?.tags || [] }, levelSources).total, requestedConditions, moving: Boolean(lineConditionState.moving), moveSpeed: lineConditionState.playerMoveSpeed,
     facts: { anyHit: Boolean(lineConditionState.anyHit), minionsCrit: Boolean(lineConditionState.minionsCrit), critHitsPerSecond: hitRateFacts ? hitRateFacts.critHitsPerSecond ?? null : null, reapsPerSecond: hitRateFacts?.sage ? hitRateFacts.sage.reapsPerSecond : null, hasReaping: collectAllReapingSources(modifierTexts).length > 0 || cycleResistReaps(modifierTexts, resolvedMain, activeNames) },
-    inputs: lineConditionState.sageInputs || {} });
+    // The Empower and Curse Skills of Active slots 1–5 with their timing, for Pungent Stimulant Salt's casts (src/salt-casts.js).
+    inputs: { ...(lineConditionState.sageInputs || {}), ...(saltPreparedTags(modifierTexts).length ? { saltSkills: saltSkillTimings({ setups, activeNames, modifierTexts, amEvents: hitRateFacts?.amEvents ?? null, multistrikeEventsPerSecond: hitRateFacts?.multistrikeEventsPerSecond ?? null, notCastByYou }) } : {}) } });
+  // A Terrain of Malice curse left to the Salt says so (its area and period stay src/terrain-curse.js's).
+  for (const entry of lineConditionState.sage?.saltPlan?.skills || []) if (entry.mode === "salt" && !(entry.ownEverySeconds > 0)) for (const terrain of terrainCurses) if (terrain.setupKey === entry.setupKey) terrainCastBy(terrain, `Pungent Stimulant Salt when it is ready, at most every ${lineConditionState.sage.saltPlan.everySeconds} s`);
   if (lineConditionState.sage?.elixirSetups?.length) { lineConditionState.elixirSetups = [...lineConditionState.sage.elixirSetups, ...(lineConditionState.elixirSetups || [])]; lineConditionState.elixirSkill = true; }
   const sageRates = Boolean(lineConditionState.sage?.needsRates);
   // Carino (hero trait audit B9; src/carino-traits.js): the ammo cadence (Q-H8), Special Ammo and Magic Shot, Heat Up, Deflection, Evil
@@ -3587,7 +3594,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // 1000120 Blur holder (Stealth Stab's after-end damage) reads your Blur gain attempts per second (your own Reaps, the Wilt stacks) and your
   // first Reap from the measuring pass.
   const blurLossLines = blurLossRemoverLines(modifierTexts);
-  const blurLossRates = (blurLossLines.refreshGateSeconds != null || blurLossLines.stab) && modifierTexts.some((line) => /after Blur ends$|Stealth Stab/i.test(String(line.text ?? "").trim()));
+  const blurLossRates = (blurLossLines.refreshGateSeconds != null || blurLossLines.stab) && modifierTexts.some((line) => /after Blur ends$|Stealth Stab|(?:for each|for every 1|for every point of) Blur Rating$/i.test(String(line.text ?? "").trim()));
   const sacrificeRates = setups.some((setup) => setup.enabled !== false && activeNames.has(setup.name) && (setup.supports || []).some((support) => support?.enabled !== false && support?.name === "Thornfield: Sacrifice (Magnificent)"));
   // Scorching Beam: Shockwave (src/build-mechanics.js) reads the measuring pass's beam casts per second.
   // Ground areas' debuffs on the dummy (src/area-debuffs.js): their recast and first cast, measured by the hit pass.
@@ -3823,7 +3830,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const effect = curseTakenEffect(setup.name, setup.effects?.length ? setup.effects : undefined, setup.effectiveLevel ?? null);
     if (!effect) continue;
     // Sage's Pungent Stimulant Salt: additional effect on the prepared cast of a skill-bar Curse, never a gear-triggered one (src/sage-traits.js).
-    const preparedCurse = lineConditionState.sage?.preparedCurseFactor ?? 1;
+    const preparedCurse = preparedCurseFactorOf(lineConditionState.sage, setup.name);
     const full = curseTakenLine(preparedCurse === 1 ? effect : { ...effect, value: effect.value * preparedCurse }, mechanics.curses.effectPercent);
     // A Terrain of Malice curse up part of the time: the sustained figure holds its value × the uptime (one factor: exact), and a periodic part
     // the windows, the 60 s recount and the loop read on hits, DoT ticks and Reaps (the enemy's damage taken, read at each; Hit Damage taken on
@@ -3953,19 +3960,19 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // Its record's node 2320 with checkCD false (39246804, the boots' and Illusory Chimera's): the cast does not wait for Aim's cooldown
     // (6.6 T Chromatic Shot audit F4; src/item-triggered-skills.js itemTriggerChecksCooldown; open question item-trigger-check-cooldown).
     itemTrigger: gearAimSetup ? { source: gearAim.line.source, everySeconds: gearAim.trigger.intervalSeconds, ignoresCooldown: itemTriggerChecksCooldown(gearAim.line) === false, text: `${gearAim.line.source}: every ${gearAim.trigger.intervalSeconds} s while standing still` } : null,
-    // Sage's Pungent Stimulant Salt prepares a board Aim (src/sage-traits.js preparedAim; 30 T Serpent Beam audit G6): the prepares as its trigger.
+    // Sage's Pungent Stimulant Salt casts a board Aim (src/sage-traits.js preparedAim, src/salt-casts.js).
     preparedTrigger: boardAim || !gearAimSetup ? lineConditionState.sage?.preparedAim ?? null : null, ...(boardAim && notCastByYou.has(boardAim.setupKey) ? { castByYou: false } : {}) });
   damageCombat.aimDamagePercent = aim.ailmentDamagePercent;
   damageCombat.aimUptimePercent = aim.uptimePercent;
   damageCombat.aimUptimeLabel = aim.uptimeLabel;
   const curses = curseEffects(setups, mechanics.curses.effectPercent);
   if (!activeNames.has("Scorch") && mechanics.curses.gearScorch) curses.scorchDamagePercent = mechanics.curses.gearScorch.percent;
-  else if (activeNames.has("Scorch")) curses.scorchDamagePercent *= lineConditionState.sage?.preparedCurseFactor ?? 1;
-  if (activeNames.has("Entangled Pain")) curses.entangledPainDamagePercent *= lineConditionState.sage?.preparedCurseFactor ?? 1;
+  else if (activeNames.has("Scorch")) curses.scorchDamagePercent *= preparedCurseFactorOf(lineConditionState.sage, "Scorch");
+  if (activeNames.has("Entangled Pain")) curses.entangledPainDamagePercent *= preparedCurseFactorOf(lineConditionState.sage, "Entangled Pain");
   // The second effect of Scorch, Vulnerability and Corruption (src/curse-model.js curseAilmentChances; census item 13, 2026-12-13): +10% x Curse Effect
   // chance for the cursed dummy to be Ignited / Traumatized / Wilted, in the attacker's own roll, while that curse is on the dummy (a Terrain of
   // Malice curse at its uptime; the loop by its area).
-  curses.ailmentChance = curseAilmentChances({ names: lineConditionState.cursed ? lineConditionState.curseSkillNames || [] : [], effectPercent: mechanics.curses.effectPercent, preparedFactor: lineConditionState.sage?.preparedCurseFactor ?? 1,
+  curses.ailmentChance = curseAilmentChances({ names: lineConditionState.cursed ? lineConditionState.curseSkillNames || [] : [], effectPercent: mechanics.curses.effectPercent, preparedFactor: (name) => preparedCurseFactorOf(lineConditionState.sage, name),
     boardNames: activeNames, terrain: new Map([...terrainPartTime].map(([name, entry]) => [name, { share: entry.uptimeExact, schedule: terrainCurseSchedule(entry) }])) });
   // A board Scorch or Entangled Pain with Terrain of Malice up part of the time (src/terrain-curse.js): its dedicated value × the uptime in the
   // sustained figure, and a periodic part for the windows, the 60 s recount and the loop (Scorch: Fire Damage taken; Entangled Pain: Damage Over
@@ -4270,6 +4277,27 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // The after-end damage of a Blur lost and held again is up whether Blur is held or not (its share is its own).
     blurEffects.damageSources = blurEffects.damageSources.map((source) => source.blurLoss ? source : source.perRating && stabCycle ? markPerRating({ ...source, value: source.value * stabRatingShare, source: `${source.source} (held ${Math.round(stabBlurShare * 1000) / 10}% of the time at Rating ${Math.round(stabRatingShare / Math.max(1e-12, stabBlurShare) * 1000) / 10} on average: Stab In The Back)` }) : ({ ...source, value: source.value * stabBlurShare, source: `${source.source} (held ${Math.round(stabBlurShare * 1000) / 10}% of the time: Stab In The Back)` }));
   }
+  // Every other per-Blur-Rating reader (Valerie's, Folklore's and the Vorax damage over time lines, Affliction Effect and Movement Speed per Rating,
+  // Phantom Trace's clause) at the average Rating of the held Blur between its renewals, not 100 (src/stab-blur-cycle.js renewedBlurRating; F3 of
+  // research/build-30t-serpent-beam-audit-2-2026-12-22.md, user-approved 2026-12-22). Blur itself stays held as it was. `facts`: the hit pass's.
+  const perBlurRatingRead = blurEffects.damageSources.some((source) => source.perRating) || modifierTexts.some((line) => /(?:for each|for every 1|for every point of) Blur Rating$/i.test(String(line.text ?? "").trim()))
+    || setups.some((setup) => setup.enabled !== false && activeNames.has(setup.name) && (setup.supportEffects?.clauses || []).some((clause) => clause.condition === "perBlurRating"));
+  const blurRenewal = (facts) => {
+    if (!blurEffects.active || blurEffects.fixedRating || !perBlurRatingRead || stabBlur?.active) return null;
+    const attempts = blurLossLines.refreshGateSeconds == null ? 0 : blurGainRate(blurSources, facts?.blurLoss ? { reapsPerSecond: Number(facts.ownReapsPerSecond) || 0, wiltSuccessesPerSecond: facts.blurLoss.wiltSuccessesPerSecond } : null).perSecond;
+    const speed = conditions.moving !== false ? lineConditionState.playerMoveSpeed?.metersPerSecond || 0 : 0;
+    const gains = [...blurEffects.ratingGainSources.map((source) => ({ points: source.value, periodSeconds: 1, source: source.source })),
+      ...modifierTexts.map((line) => ({ line, match: String(line.text ?? "").trim().match(/^Gains ([\d.]+) points? of Blur Rating for every ([\d.]+) ?m of movement$/i) })).filter((item) => item.match && speed > 0).map(({ line, match }) => ({ points: Number(match[1]), periodSeconds: Number(match[2]) / speed, source: line.source }))];
+    const { ratingShare, lifeSeconds } = renewedBlurRating({ gateSeconds: attempts > 0 ? blurLossLines.refreshGateSeconds : null, attemptsPerSecond: attempts, gains });
+    const r2 = (value) => Math.round(value * 100) / 100;
+    return { ratingShare, lifeSeconds, reason: `Blur starts at Rating 100 and loses 10 a second${gains.length ? ` (${gains.map((gain) => `${gain.source} gives ${r2(gain.points)} back every ${r2(gain.periodSeconds)} s`).join("; ")})` : ""}; ${attempts > 0 ? `Valerie's Night Stroll puts a fresh Blur in its place every ${r2(lifeSeconds)} s` : lifeSeconds == null ? "it never runs out" : `nothing renews it while it is held, so it runs out after ${r2(lifeSeconds)} s`}: ${r2(ratingShare * 100)} on average (game records 762138, 481277)` };
+  };
+  const blurRating = blurRenewal(hitRateFacts);
+  if (blurRating && blurRating.ratingShare < 1) {
+    blurEffects.ratingShare = blurRating.ratingShare;
+    blurEffects.ratingRenewal = blurRating;
+    blurEffects.damageSources = blurEffects.damageSources.map((source) => source.perRating ? markPerRating({ ...source, value: source.value * blurRating.ratingShare }) : source);
+  }
   // Its opening on the 5 s / 20 s windows and the 60 s recount: a buff gained only from your own events on the dummy (a Reap, a Wilt stack)
   // starts at 0 at engagement (the 2026-11-02 rule) and is up from the first removal: level share × P(first removal by t), the part reaching
   // only the paths whose ledgers hold the line (scopeSource). The first removal: with Blur held at engagement (a gain that needs no target,
@@ -4361,7 +4389,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Miraculous Gain (Miraculous Touch; src/elixir-model.js miraculousGainState, user-supplied 2026-10-19): the Blessings maxed for a
   // share of the time and 10 Main Skill triggers per gain, averaged over the Elixir casts.
   const miraculousGain = miraculousGainState(lineEffects.combat?.elixir || null, modifierTexts);
-  const blessingArgs = { regain: lineEffects.combat?.regain ?? null, spellBurstConsumptionsPerSecond: spellBurstConsumptions(lineConditionState.bing), durationSeconds: blessingDurations(modifierTexts), dealsDot: Boolean(lineConditionState.dealsDamageOverTime), consumptionCycle: trueFlameCycleInput ? { ...trueFlameCycleInput, elixirCastsPerSecond: (lineConditionState.elixirSetups || []).reduce((sum, setup) => sum + (Number(setup.castsPerSecond) || 0), 0) || null } : null, nightFeatherMax, minionsDealDamage: Boolean(lineConditionState.minionsCrit), elixirCasts: Boolean(lineConditionState.elixirSkill), elixirCastsPerSecond: (lineEffects.combat?.elixir?.setups || []).reduce((sum, setup) => sum + (Number(setup.castsPerSecond) || 0), 0) || null, mobilityUsed, tangleCasts: tangles.setups.length > 0, fillShare: miraculousGain?.blessingShare || 0, fillSource: miraculousGain ? "Miraculous Gain (Miraculous Touch)" : null, extraLines: [...lineEffects.blessing, ...(lineEffects.follower?.blessingLines || []),...prismCoreBlessingLines, ...(theaInputs?.lines || []), ...nightFeatherGainLines], capRules: theaInputs?.capRules || null, stackOverrides: { ...(lineConditionState.consumption?.agilityHeld ? { Agility: lineConditionState.consumption.agilityHeld } : {}), ...(theaFocus !== null ? { Focus: { stacks: theaFocus, reason: "God's Boon consumes every Focus stack (Thea – Wisdom of The Gods: its cycle average, Q-H3)" } } : {}) }, stackUsers: new Set((lineEffects.lines || []).filter((line) => line.active && /^blessing/.test(line.condition || "")).map((line) => line.params?.name).filter(Boolean)), stackUserTexts: modifierTexts.map((line) => String(line.text)), hitRecently: requestedConditions.blockedRecently !== false, ownUseOf, pactState: state.pacts, talentState: state.talents, equipment, talents: levelSources.talents, slates: levelSources.slates, barrierSources, hasReaping, block, moving: conditions.moving, canHit: blessingCanHit, canCrit: blessingCanCrit, enemyAilments: mechanics.enemyAilments.types.map((type) => type.name), enemyBuffs: mechanics.enemyAilments.set, igniteOnTarget: beamIgnites, spellHitActive: activeNames.has("Scorching Beam") };
+  const blessingArgs = { regain: lineEffects.combat?.regain ?? null, spellBurstConsumptionsPerSecond: spellBurstConsumptions(lineConditionState.bing), durationSeconds: blessingDurations(modifierTexts), dealsDot: Boolean(lineConditionState.dealsDamageOverTime), consumptionCycle: trueFlameCycleInput ? { ...trueFlameCycleInput, elixirCastsPerSecond: (lineConditionState.elixirSetups || []).reduce((sum, setup) => sum + (Number(setup.castsPerSecond) || 0), 0) || null } : null, nightFeatherMax, minionsDealDamage: Boolean(lineConditionState.minionsCrit), elixirCasts: Boolean(lineConditionState.elixirSkill), elixirCastsPerSecond: (lineEffects.combat?.elixir?.setups || []).reduce((sum, setup) => sum + (Number(setup.castsPerSecond) || 0), 0) || null, elixirStreams: (lineEffects.combat?.elixir?.setups || []).map((setup) => ({ perSecond: Number(setup.castsPerSecond) || 0 })), mobilityUsed, tangleCasts: tangles.setups.length > 0, fillShare: miraculousGain?.blessingShare || 0, fillSource: miraculousGain ? "Miraculous Gain (Miraculous Touch)" : null, extraLines: [...lineEffects.blessing, ...(lineEffects.follower?.blessingLines || []),...prismCoreBlessingLines, ...(theaInputs?.lines || []), ...nightFeatherGainLines], capRules: theaInputs?.capRules || null, stackOverrides: { ...(lineConditionState.consumption?.agilityHeld ? { Agility: lineConditionState.consumption.agilityHeld } : {}), ...(theaFocus !== null ? { Focus: { stacks: theaFocus, reason: "God's Boon consumes every Focus stack (Thea – Wisdom of The Gods: its cycle average, Q-H3)" } } : {}) }, stackUsers: new Set((lineEffects.lines || []).filter((line) => line.active && /^blessing/.test(line.condition || "")).map((line) => line.params?.name).filter(Boolean)), stackUserTexts: modifierTexts.map((line) => String(line.text)), hitRecently: requestedConditions.blockedRecently !== false, ownUseOf, pactState: state.pacts, talentState: state.talents, equipment, talents: levelSources.talents, slates: levelSources.slates, barrierSources, hasReaping, block, moving: conditions.moving, canHit: blessingCanHit, canCrit: blessingCanCrit, enemyAilments: mechanics.enemyAilments.types.map((type) => type.name), enemyBuffs: mechanics.enemyAilments.set, igniteOnTarget: beamIgnites, spellHitActive: activeNames.has("Scorching Beam") };
   let blessings = calculateBlessings(blessingArgs);
   // Config → "Skill use" (user decision 2026-11-29): a Blessing whose every gain is a use of skills you press yourself (gained when using a
   // Mobility Skill, or a use-gain row such as Kismet: Pale Fox's "when using a Non-Main Skill", trigger 1000074 / 1000069) that no skill on
@@ -4376,7 +4404,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Blur, the Elixir buffs, the follower's buffs on you, Aim and Periodic Burst with their series.
   const playerBuffs = lineConditionState.playerBuffs?.clone?.() ?? createPlayerBuffSet();
   putBlessings(playerBuffs, blessings);
-  putBlur(playerBuffs, blurEffects);
+  putBlur(playerBuffs, { ...blurEffects, rating: blurEffects.rating * (blurEffects.ratingShare ?? blurEffects.heldShare ?? 1) });
   // Banishment: Provision moves the Elixir buffs to your Minions (src/combat-states.js, provisional): none is held on you.
   putElixirBuffs(playerBuffs, lineEffects.combat?.elixir?.toMinions ? null : lineEffects.combat?.elixir || null);
   putFollowerBuffs(playerBuffs, lineEffects.follower || null);
@@ -5031,7 +5059,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       ...(resolvedMain?.name === "Barrier Burst" && modifierTexts.some((line) => /chance to gain a Barrier for every [\d.]+ ?m you move/i.test(String(line.text ?? ""))) ? ["the Barrier gained per metre moved (Barrier Burst)"] : []),
       ...(lineConditionState.windStalker?.interest || lineConditionState.windStalker?.catDive ? ["Wind Stalker"] : []),
       ...(lineConditionState.felineFigure?.active || lineConditionState.felineFigure?.wild ? ["Feline Figure / Wild Lightning"] : []),
-      ...((lineEffects.lines || []).some((line) => line.condition === "perMovementSpeed" && line.active !== false) ? ["a per-Movement-Speed damage line"] : [])
+      ...((lineEffects.lines || []).some((line) => line.condition === "perMovementSpeed" && line.active !== false) ? ["a per-Movement-Speed damage line"] : []),
+      ...(hitRateFacts?.perMetreUses || []).filter((item) => item.setupKey !== self).map((item) => `${item.name} (Activation Medium: Rhythm's bonus per metre)`)
     ];
     const minionReaders = () => damageSources.filter((source) => source.status === "modeled" && source.profile?.engine === "minion").map(nameOf);
     const ownName = (self) => setups.find((setup) => setup.setupKey === self)?.name || "the Mobility skill";
@@ -6632,10 +6661,12 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     if (!cycle || !resolvedMain || source.setupKey !== resolvedMain.setupKey || !dot?.modeled || (source.profile?.tags || []).includes("Channeled")) return dot;
     const held = cycle.heldShare, ratingShare = cycle.ratingShare ?? held;
     if (!(held > 0) || !(ratingShare > 0)) return dot;
-    const isBlur = (line) => STAB_BLUR_LEDGER.has(line?.confidence);
+    const isBlur = (line) => STAB_BLUR_LEDGER.has(line?.confidence) || Boolean(line?.blurRating);
     // A per-Blur-Rating line (blurEffects.damageSources `perRating`) the ledger holds at the Rating's average share, the others at the held share.
     const perRating = new Set(blurEffects.damageSources.filter((item) => item.perRating).map((item) => item.source));
-    const full = (line) => (Number(line.value) || 0) / (perRating.has(line.source) ? ratingShare : held);
+    // Phantom Trace's own clause (`blurRating`, src/skill-dot-model.js) is one of them (F3, 2026-12-22).
+    const rated = (line) => Boolean(line.blurRating) || perRating.has(line.source);
+    const full = (line) => (Number(line.value) || 0) / (rated(line) ? ratingShare : held);
     const increased = dot.ledger?.increased || [], additional = [...(dot.ledger?.additional || []), ...(dot.ledger?.combatAdditional || [])];
     const increasedTotal = increased.reduce((sum, line) => sum + (Number(line.value) || 0), 0);
     const blurIncreased = increased.filter(isBlur), blurAdditional = additional.filter(isBlur);
@@ -6644,8 +6675,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     if ((!increasedNow && !blurAdditional.some((line) => Number(line.value))) || !(rest > 0)) return dot;
     // What the ledger holds (each Blur line at its share), and the value of a record built with Blur held at Rating r (÷ 100).
     const current = (rest + increasedNow) / rest * blurAdditional.reduce((factor, line) => factor * (1 + (Number(line.value) || 0) / 100), 1);
-    const at = (r) => (rest + blurIncreased.reduce((sum, line) => sum + full(line) * (perRating.has(line.source) ? r : 1), 0)) / rest
-      * blurAdditional.reduce((factor, line) => factor * (1 + full(line) * (perRating.has(line.source) ? r : 1) / 100), 1);
+    const at = (r) => (rest + blurIncreased.reduce((sum, line) => sum + full(line) * (rated(line) ? r : 1), 0)) / rest
+      * blurAdditional.reduce((factor, line) => factor * (1 + full(line) * (rated(line) ? r : 1) / 100), 1);
     const heldTable = cycle.recordAt || cycle.heldAt, ratingTable = cycle.recordRatingAt || heldTable;
     // A record built o frames after the cast: Blur off (1), or held at the Rating's average then (linear in the Rating with one per-Rating line).
     const values = heldTable.map((share, offset) => (1 - share) + (share > 1e-12 ? share * at(Math.min(1, ratingTable[offset] / share)) : 0));
@@ -6671,7 +6702,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // the channel rate. Channel profiles with a per-additional-max-stack line read the build's channel stacks
     // (src/build-mechanics.js follows the resolved main skill's supports, so other setups keep the base count).
     // The channel rate is the DoT setup's own (its Quick Decision), not the Scorching Beam setup's (B5).
-    castsPerSecond: dotCastsPerSecond(source), firstApplicationSeconds: dotFirstApplication(source), castPattern: dotCastPattern(source), crit: beamCritical, aim, triggered: Boolean(windRhythmFor(source)), lucky: lineEffects.combat?.lucky || null, dotTicksPerSecond: DOT_TICKS_PER_SECOND, skillEffectDurationPercent: lineConditionState.skillEffectDurationPercent || 0, maxAfflictionShare,
+    castsPerSecond: dotCastsPerSecond(source), firstApplicationSeconds: dotFirstApplication(source), castPattern: dotCastPattern(source), crit: beamCritical, aim, triggered: Boolean(windRhythmFor(source)), triggerSeconds: windRhythmFor(source)?.intervalSeconds ?? null, lucky: lineEffects.combat?.lucky || null, dotTicksPerSecond: DOT_TICKS_PER_SECOND, skillEffectDurationPercent: lineConditionState.skillEffectDurationPercent || 0, maxAfflictionShare,
     extraAdditional: [...grantedSetupLines(source.setupKey).filter((line) => !line.increased), ...stabInTheBackLines(source.setupKey), ...bardDotLines(source), ...maxLifeDotLines(source), ...gashDotLines(source, 1 / Math.max(1e-9, dotCastsPerSecond(source)), windRhythmFor(source) ? 0 : 1), ...(windRhythmFor(source) || (tangles.setups || []).some((item) => item.setupKey === source.setupKey) ? (lineEffects.combat?.buffs?.triggeredSkillAdditional || []).filter((line) => !line.increased) : []), ...(source.profile.extraAdditional || []).map((line) => { if (!(source.profile.recast && /Terra Charge/.test(line.source || ""))) return line; if (terraSupportsFor(source).dropsChargeLine) return null; const interval = 1 / Math.max(1e-9, dotCastsPerSecond(source)), minimum = windRhythmFor(source) ? 0 : 1; const charges = terraChargesAtInterval(terraChargesFor(source.setup), interval, { minimum }); return terraChargeLine(line, charges, terraChargesConsumed(charges, interval, { minimum })); }).filter(Boolean), ...terraSupportsFor(source).lines, ...(source.profile.perAdditionalMaxStackAdditionalPercent && source.setupKey === resolvedMain?.setupKey && mechanics.channel.additionalMaxStacks > 0 ? [{ source: `${source.name}: additional Max Channeled Stacks`, text: `+${source.profile.perAdditionalMaxStackAdditionalPercent}% additional damage for every +1 additional Max Channeled Stack(s) (${mechanics.channel.additionalMaxStacks} additional; skill text)`, value: source.profile.perAdditionalMaxStackAdditionalPercent * mechanics.channel.additionalMaxStacks, category: "Additional damage" }] : [])]
   });
   const skillDots = skillDotSources.map((source) => stabBlurRecordDot(source, skillDotArgs(source)));
@@ -7073,6 +7104,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Supports granted in turns: the sustained window is the mean of the turns' own (src/rotating-supports.js).
   const firstTurnSustained = damagePaths?.sustained?.totalDps ?? null;
   if (damagePaths?.sustained && rotatingMix) damagePaths.sustained = meanSustained([damagePaths.sustained, ...rotatingMix.passes.map((pass) => pass.damagePaths?.sustained || {})], rotation);
+  // Rhythm's per-metre bonus: its clause at the metres between two of the skill's triggered uses (src/metres-per-use.js), for its badge.
+  settlePerMetreClauses(setups, (key) => skillHits.find((hit) => hit.setupKey === key && hit.rate?.trigger?.perMetre)?.rate.trigger.perMetre.seconds ?? (() => { const source = skillDotSources.find((item) => item.setupKey === key); return source ? windRhythmFor(source)?.intervalSeconds ?? null : null; })());
   // Reaping Agony's badges (src/follower-model.js): In calc where its Reap settles a DoT of yours on the sustained figure.
   settleReapingAgonyBadges(lineEffects.follower, damagePaths?.sustained?.reaping || null);
   // Skills a line casts on your Reaps (src/reap-triggered-casts.js): each line's casts and badge on the sustained figure (left out with none).
@@ -7384,6 +7417,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       // your time (one it does not cast at all, a buff in slot 1, keeps its own press classification).
       const mainUse = mainKey !== (resolvedMain?.setupKey ?? null) ? useOf(resolvedMain?.setupKey ?? null) : null;
       const freeKeys = mainUse?.kind === "free" && mainUse.reason !== "it has no modeled casts of yours" ? new Map([[resolvedMain.setupKey, mainUse.reason]]) : new Map();
+      // An Empower or Curse Skill left to Sage's Pungent Stimulant Salt (src/salt-casts.js) is not pressed; a Mobility one keeps its press windows.
+      for (const entry of lineConditionState.sage?.saltPlan?.skills || []) if ((entry.aim ? aim?.prepared?.mode === "salt" && !aim.prepared.ownTrigger : entry.mode === "salt" && !(entry.ownEverySeconds > 0)) && !(setups.find((setup) => setup.setupKey === entry.setupKey)?.tags || []).includes("Mobility")) freeKeys.set(entry.setupKey, "cast by Pungent Stimulant Salt");
       // `fillerKey` only where the filler is not the Main Skill (the other builds' results are unchanged).
       return { main, ...(mainKey !== (resolvedMain?.setupKey ?? null) ? { fillerKey: mainKey } : {}), ...collectPressInputs({ setups, activeNames, mainKey, skillHits, empowerEntries: empowerEffects?.entries || [], aim, elixirSetups: lineEffects.combat?.elixir?.setups || [], periodicBurst: periodicBurst?.entries || [],
         mobilityNeeds: mobilityWindowInputs.needs, pureHeart, mobilityItemTriggers, tangleKeys: new Set((tangles.setups || []).map((item) => item.setupKey)), ownTimeKeys: new Set((triggerSkills || []).map((item) => item.setupKey ?? item.key).filter(Boolean)), skillDots: skillDots || [], freeKeys, inactiveReasons: new Map(damageSources.filter((source) => source.status === "inactive" && source.setupKey).map((source) => [source.setupKey, source.reason || "inactive"])),
@@ -7626,6 +7661,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       // Condition-unread batch 3 (src/line-conditions.js): Double Damage hits per second (each modeled skill hit's hits × its Double
       // Damage chance) and each skill's uses per second (by name; "per recent hit with Thunder Focus").
       facts.doubleDamageHitsPerSecond = skillHits.filter((hit) => hit.modeled).reduce((sum, hit) => sum + (hit.rate?.hitsPerSecond || 0) * (hit.doubleDamageChancePercent || 0) / 100, 0);
+      // Rhythm's per-metre bonus under its cap reads the Movement Speed (src/metres-per-use.js), so a Mobility press that raises it moves damage.
+      const perMetreUses = skillHits.filter((hit) => hit.modeled && hit.rate?.trigger?.perMetre?.underCap).map((hit) => ({ setupKey: hit.setupKey, name: hit.name }));
+      if (perMetreUses.length) facts.perMetreUses = perMetreUses;
       facts.usesBySkill = skillHits.filter((hit) => hit.modeled).reduce((map, hit) => { map[hit.name] = (map[hit.name] || 0) + (hit.rate?.usesPerSecond || 0); return map; }, {});
       // Uses by source (wiring audit W2 gap 5, 2026-11-03): the Main Skill's triggered uses (1000060 with the Main Skill tag: Activation
       // Medium, item and outside triggers, the hero's Main Skill triggers) and the tags of the skills you use yourself (1000074 "if you have
@@ -7909,7 +7947,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // 203% seal; source 37's own cap is not traced.
     if (firstPassFacts) {
       facts.levelFacts = { resistances: Object.fromEntries((resistances.entries || []).map((entry) => [entry.element, { total: entry.total, effective: entry.effective }])), lifeSealedPercent: Math.min(100, Math.max(0, 100 - (aura.lifeRemainingPercent ?? 100))), fullMana: (aura.manaRemainingPercent ?? 100) >= FULL_MANA_AT_LEAST_PERCENT };
-      facts.blurHeld = blurEffects.active ? { rating: blurEffects.rating * (blurEffects.ratingShare ?? blurEffects.heldShare ?? 1), effectPercent: blurEffects.effectPercent || 0, ...(blurEffects.heldShare != null ? { heldShare: blurEffects.heldShare } : {}), ...(blurEffects.ratingShare != null ? { ratingShare: blurEffects.ratingShare } : {}) } : null;
+      const renewal = blurRenewal(facts), ratingShare = renewal ? (renewal.ratingShare < 1 ? renewal.ratingShare : undefined) : blurEffects.ratingShare;
+      facts.blurHeld = blurEffects.active ? { rating: blurEffects.rating * (ratingShare ?? blurEffects.heldShare ?? 1), effectPercent: blurEffects.effectPercent || 0, ...(blurEffects.heldShare != null ? { heldShare: blurEffects.heldShare } : {}), ...(ratingShare != null ? { ratingShare } : {}) } : null;
     }
     if (resourceRates) facts.resource = measureResourceUses(facts.pressInputs?.skills || []);
     // The consumption settles at the second pass's own uses (settleConsumeUses): a build whose consumption feeds its own use rate (the

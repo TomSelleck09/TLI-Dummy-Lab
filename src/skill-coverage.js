@@ -11,6 +11,7 @@ import { turnPlanner, turnText } from "./rotating-supports.js";
 import { isMinionOwnedSkill, minionOwnedSkill } from "./minion-skill-owners.js";
 import { defensiveAuraRead, engineLineStatus, plannerEngines, refineCoverage } from "./line-coverage.js";
 import { CURSE_SECONDS } from "./press-schedule.js";
+import { aimAverageAt } from "./aim-model.js";
 
 // Coverage badges for skills, auras, curses and supports, derived from the
 // planner's own outputs (ledgers, aura entries, Aim sources, curse limit,
@@ -588,10 +589,11 @@ function classifySupport(planner, supportName, skillName, setup) {
       const lines = [
         ...(aim?.durationSources || []).filter(own).map((entry) => `${signed(entry.value)}% ${entry.kind === "additional" ? "additional " : ""}Duration`),
         ...(aim?.cooldownSources || []).filter(own).map((entry) => `${signed(entry.value)}% ${entry.kind === "additional" ? "additional " : ""}Cooldown Recovery Speed`),
-        ...(own(aim?.trigger) ? [aim.trigger.text] : [])
+        ...(own(aim?.trigger) || own(aim?.prepared?.ownTrigger) ? [aim.trigger.text] : [])
       ];
       if (!lines.length) return result("Partly modeled", "its Aim duration/cooldown/trigger line is not recognised by the Aim model");
       if (aim?.uptimeSource === "manual") return result("Partly modeled", `${lines.join(", ")} feeds the derived uptime (${round(aim.derivedUptimePercent)}%), but ${aim.uptimeLabel}`);
+      if (aim && !own(aim.trigger) && !own(aim.prepared?.ownTrigger) && aimStill(aim, { cooldown: (aim.cooldownSources || []).find(own), duration: (aim.durationSources || []).find(own) })) return result("No DPS effect", `${lines.join(", ")}: Aim is up ${round(aim.uptimePercent)}% of the time with or without it alone (${aim.uptimeLabel})`);
       return result("In calc", `${aim?.uptimeLabel || "Aim uptime"}; ${lines.join(", ")}`);
     }
   }
@@ -724,26 +726,33 @@ function auraClauseStatus(planner, setup, supportName, clause) {
   return null;
 }
 
+// Aim's cooldown and duration without the given lines (its own sources), and whether that leaves its average as it is (src/aim-model.js aimAverageAt):
+// with Pungent Stimulant Salt casting Aim, a line that moves neither its casts nor its uptime does nothing.
+function aimWithout(aim, { cooldown = null, duration = null }) {
+  const factor = (list, line) => {
+    if (!line) return 1;
+    const increased = (list || []).filter((entry) => entry.kind !== "additional").reduce((sum, entry) => sum + entry.value, 0);
+    return line.kind === "additional" ? 1 + line.value / 100 : (1 + increased / 100) / Math.max(1e-9, 1 + (increased - line.value) / 100);
+  };
+  return { cooldownSeconds: aim.cooldownSeconds * factor(aim.cooldownSources, cooldown), durationSeconds: aim.durationSeconds / Math.max(1e-9, factor(aim.durationSources, duration)) };
+}
+const aimStill = (aim, lines) => Boolean(aim.prepared) && Math.abs(aimAverageAt(aim, aimWithout(aim, lines)) - aimAverageAt(aim)) < 1e-9;
+
 function aimClauseStatus(planner, supportName, clause) {
   const aim = planner?.aim;
   if (!aim) return result("Not modeled", "no Aim model output");
   if (!aim.active) return result("Inactive", "Aim is turned off in combat conditions");
   const text = clause.text;
   if (["trigger", "cooldown", "duration"].includes(clause.family) && aim.uptimeSource === "manual") return result("Inactive", `feeds only the derived Aim uptime (${round(aim.derivedUptimePercent)}%), but ${aim.uptimeLabel}`);
-  if (clause.family === "trigger" && own(aim.trigger, supportName)) return result("In calc", `${aim.trigger.text}: ${aim.uptimeLabel || `Aim uptime ${round(aim.uptimePercent)}%`}`);
+  if (clause.family === "trigger" && (own(aim.trigger, supportName) || own(aim.prepared?.ownTrigger, supportName))) return result("In calc", `${aim.trigger.text}: ${aim.uptimeLabel || `Aim uptime ${round(aim.uptimePercent)}%`}`);
   if (clause.family === "duration" || /Duration/i.test(text) && clause.family !== "empower") {
     const line = (aim.durationSources || []).find((entry) => own(entry, supportName));
+    if (line && aim.prepared && aimStill(aim, { duration: line })) return result("No DPS effect", `Aim is up ${round(aim.uptimePercent)}% of the time with or without it alone (it lasts ${round(aim.durationSeconds)} s, ${round(aimWithout(aim, { duration: line }).durationSeconds)} s without; cast every ${round(aim.recastSeconds)} s)`);
     if (line) return result("In calc", `${signed(line.value)}% ${line.kind === "additional" ? "additional " : ""}Aim Duration: ${aim.uptimeLabel || "Aim uptime"}`);
   }
   if (clause.family === "cooldown") {
     const line = (aim.cooldownSources || []).find((entry) => own(entry, supportName));
-    // On Pungent Stimulant Salt's prepare grid (src/aim-model.js) the cooldown matters only when it moves Aim to another prepare.
-    if (line && aim.trigger?.grid) {
-      const increased = (aim.cooldownSources || []).filter((entry) => entry.kind !== "additional").reduce((sum, entry) => sum + entry.value, 0);
-      const without = line.kind === "additional" ? aim.cooldownSeconds * (1 + line.value / 100) : aim.cooldownSeconds * (1 + increased / 100) / Math.max(1e-9, 1 + (increased - line.value) / 100);
-      const slots = (cooldown) => Math.max(1, Math.ceil(cooldown / aim.trigger.everySeconds - 1e-9));
-      if (slots(without) === slots(aim.cooldownSeconds)) return result("No DPS effect", `Aim is cast on ${aim.trigger.text.split(":")[0]}'s prepares every ${round(aim.recastSeconds)} s with or without it (cooldown ${round(aim.cooldownSeconds)} s, ${round(without)} s without)`);
-    }
+    if (line && aim.prepared && aimStill(aim, { cooldown: line })) return result("No DPS effect", `Aim is up ${round(aim.uptimePercent)}% of the time with or without it alone (it lasts ${round(aim.durationSeconds)} s; cooldown ${round(aim.cooldownSeconds)} s, ${round(aimWithout(aim, { cooldown: line }).cooldownSeconds)} s without)`);
     if (line) return result("In calc",`${signed(line.value)}% ${line.kind === "additional" ? "additional " : ""}Cooldown Recovery Speed: ${aim.uptimeLabel || "Aim uptime"}`);
   }
   if (clause.family === "empower" && /Max Charges/i.test(text) && (aim.chargeSources || []).some((entry) => String(entry?.source ?? entry).includes(supportName))) return result("In calc", `Aim has ${aim.charges} charges (${aim.chargesSource || "base 1 + supports"}); the per-Charge effect reads them`);
@@ -751,7 +760,7 @@ function aimClauseStatus(planner, supportName, clause) {
     const line = (aim.sources || []).find((entry) => own(entry, supportName));
     if (line) return result("In calc", `${signed(line.value)}% ${line.category || "Aim effect"}`);
   }
-  if (["trigger", "cooldown", "duration"].includes(clause.family) && (aim.trigger || aim.durationSources?.length)) return result("No DPS effect", `Aim's recast is set by ${aim.trigger?.text || "its cooldown"}; this line does not change its uptime`);
+  if (["trigger", "cooldown", "duration"].includes(clause.family) && (aim.trigger || aim.durationSources?.length)) return result("No DPS effect", aim.prepared ? `${aim.trigger.text}; this line does not change its uptime` : `Aim's recast is set by ${aim.trigger?.text || "its cooldown"}; this line does not change its uptime`);
   return result("Not modeled", "not read by the Aim model (src/aim-model.js)");
 }
 

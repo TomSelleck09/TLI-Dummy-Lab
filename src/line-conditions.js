@@ -979,9 +979,9 @@ function resolveKey(condition, state) {
     }
     case "moving": {
       if (value === undefined) return state.moving !== false ? on("moving (movement group; user rule: movement is constant, movement buffs fully stacked)") : off("standing still (movement group)");
-      // Rhythm: "+3% for every 1m of movement made during the trigger interval, up to +X%": at its cap while moving
-      // (user rule: movement buffs fully stacked; provisional for the per-interval distance).
-      if (condition.triggeredOnly) return state.moving !== false ? on(`moving (movement group): at its +${value}% cap on triggered uses: the triggered cast's hits, its own DoT and the ailments it inflicts (node 624 on the cast instance; provisional, open question rhythm-per-metre-ailments)`, { appliedValue: value, provisional: true }) : off("standing still (movement group): no movement during the trigger interval", { appliedValue: 0 });
+      // Rhythm: "+3% for every 1m of movement made during the trigger interval, up to +X%": its cap here; each reader counts the whole metres
+      // between two of its triggered uses (src/metres-per-use.js; F2, 2026-12-22).
+      if (condition.triggeredOnly) return state.moving !== false ? on(`moving (movement group): whole metres since the last triggered use, up to +${value}%: on the triggered cast's hits, its own DoT and the ailments it inflicts (node 624 on the cast instance; provisional, open question rhythm-per-metre-ailments)`, { appliedValue: value, provisional: true }) : off("standing still (movement group): no movement during the trigger interval", { appliedValue: 0 });
       const cap = condition.cap || 1;
       return state.moving !== false ? on(`moving (movement group): ${cap} stacks, fully stacked (user rule), multiplied`, { appliedValue: round(((1 + value / 100) ** cap - 1) * 100) }) : off("standing still (movement group)", { appliedValue: 0 });
     }

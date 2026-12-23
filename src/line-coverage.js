@@ -1,4 +1,7 @@
 import { MOBILITY_COOLDOWN_LINE } from "./mobility-cooldown.js";
+import { aimAverageAt } from "./aim-model.js";
+import { perMetreReads } from "./metres-per-use.js";
+import { playerMoveSpeed } from "./dummy-target.js";
 import { enemyBuffSet, ownBlurHeldShare } from "./unit-buff-set.js";
 import { BUILD_PENETRATION_LINE, penetrationLineShare } from "./penetration-quantity.js";
 import { REPENTANCE_PATTERNS } from "./repentance.js";
@@ -696,6 +699,12 @@ export function blurLineStatus(text, planner = context) {
   return reads ? null : "No DPS effect";
 }
 
+/** A plain "+X% (additional) Movement Speed" line's badge, on any origin (pact nodes and hero memories too; F2, 2026-12-22). null for another line. */
+export function movementSpeedLineStatus(text, planner = context) {
+  const clean = normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim();
+  return planner && /^[+-][\d.]+% (?:additional )?Movement Speed$/i.test(clean) ? heldStatLineStatus(clean, planner) : null;
+}
+
 export function heldStatLineStatus(text, planner = context) {
   const clean = normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim();
   // A Focus skill that gains Focus Pts per metre moved (Thunder Focus, Precise: Thunder Focus: `profile.focus.pointsPerMeter`) reads the player's
@@ -703,6 +712,15 @@ export function heldStatLineStatus(text, planner = context) {
   // playerMoveSpeed; badge movement probe 2026-11-15: Mountain Howling's "-20 % Movement Speed" and Furious Man's Body's "-20 % additional
   // Movement Speed" moved Erika's Precise: Thunder Focus while they read Counted in stats).
   const perMetre = () => (planner?.skillHits || []).some((hit) => hit.modeled && Number(hit.profile?.focus?.pointsPerMeter) > 0);
+  // Activation Medium: Rhythm's bonus per metre between two triggered uses (src/metres-per-use.js; F2, 2026-12-22) reads the same speed, unless it is
+  // at its cap with and without this line: the line taken out when the build carries it, added when it is a preview.
+  const perUse = () => {
+    const speed = planner?.playerMoveSpeed, value = Number(clean.match(/([+-]?[\d.]+)%/)?.[1]);
+    if (!speed || !Number.isFinite(value)) return false;
+    const plain = clean.replace(/^Feline Steps: /i, ""), carried = (planner.modifierTexts || []).some((line) => normalizePercentageText(String(line.text ?? "")).replace(/\s+/g, " ").replace(/^Feline Steps: /i, "").trim() === plain);
+    const next = /additional Movement Speed/i.test(clean) ? { ...speed, additionalFactor: carried ? speed.additionalFactor / Math.max(1e-9, 1 + value / 100) : speed.additionalFactor * (1 + value / 100) } : { ...speed, increasedPercent: speed.increasedPercent + (carried ? -value : value) };
+    return perMetreReads(planner, playerMoveSpeed(next).metersPerSecond);
+  };
   if (/^(?:Feline Steps: )?[+-][\d.]+% Movement Speed(?: for Nearby allies and you)?$/i.test(clean)) {
     const state = planner?.lineEffects?.state;
     // The Movement Speed shares on a skill's speed: the Mobility attacks' own 75% (811059904), a support clause's "X% of the bonuses for
@@ -710,12 +728,12 @@ export function heldStatLineStatus(text, planner = context) {
     // the same record; condition movementToAttackSpeed) and Bladerunner's Mobility shares (970091904; 256691184 on a cooldown) (line sweep 2026-11-24: the 10 T Frost Spike
     // build's Movement Speed talents read Counted in stats while Rumbling Thunder read them).
     const shares = (planner?.skillHits || []).some((hit) => hit.modeled && (MOVEMENT_ATTACK_SPEED_SKILLS.has(hit.name) || (hit.rate?.castSpeedSources || []).some((line) => /game recipe 970091904/.test(String(line.text || ""))) || (hit.rate?.cooldownSeconds > 0 && (hit.rate?.cooldownSources || []).some((line) => /game recipe 256691184/.test(String(line.text || "")))))) || Object.values(planner?.supportEffects || {}).some((effects) => (effects?.clauses || []).some((clause) => clause.condition === "movementToAttackSpeed" && clause.active));
-    const reads = shares || state?.windStalker?.interest || state?.windStalker?.catDive || state?.felineFigure?.active || perMetre();
+    const reads = shares || state?.windStalker?.interest || state?.windStalker?.catDive || state?.felineFigure?.active || perMetre() || perUse();
     return reads ? "In calc" : "Counted in stats";
   }
   // "+X% additional Movement Speed" is its own factor on the player's movement speed only (src/character-stats.js; the stat sheet's increased
   // row and the Mobility attacks' 75% share of increased Movement Speed leave it out).
-  if (/^[+-][\d.]+% additional Movement Speed$/i.test(clean) && perMetre()) return "In calc";
+  if (/^[+-][\d.]+% additional Movement Speed$/i.test(clean) && (perMetre() || perUse())) return "In calc";
   const armor = armorLineStatus(clean, planner);
   if (armor) return armor;
   const energyShield = energyShieldLineStatus(clean, planner);
@@ -780,9 +798,9 @@ function aimLineMoves(value, kind, planner) {
   const sum = (list) => (list || []).filter((entry) => entry.kind === "increased").reduce((total, entry) => total + entry.value, 0);
   const duration = sum(aim.durationSources), recovery = sum(aim.cooldownSources);
   const baseDuration = aim.durationSeconds / Math.max(1e-9, 1 + duration / 100), baseCooldown = aim.cooldownSeconds * (1 + recovery / 100);
-  // An item trigger that ignores Aim's cooldown (checkCD false) recasts at its interval alone: a Cooldown Recovery line does not move it.
-  const recastFor = (cooldown) => aim.trigger?.ignoresCooldown ? aim.trigger.everySeconds : aim.trigger?.grid ? aim.trigger.everySeconds * Math.max(1, Math.ceil(cooldown / aim.trigger.everySeconds - 1e-9)) : Math.max(cooldown, aim.trigger?.everySeconds || 0);
-  const uptime = (d, c) => Math.min(100, baseDuration * Math.max(0, 1 + d / 100) / recastFor(baseCooldown / Math.max(1e-9, 1 + c / 100)) * 100);
+  // (An item trigger that ignores Aim's cooldown recasts at its interval alone, and Pungent Stimulant Salt when it is ready and its own interval is
+  // over: src/aim-model.js aimAverageAt.)
+  const uptime = (d, c) => 100 * aimAverageAt(aim, { durationSeconds: baseDuration * Math.max(0, 1 + d / 100), cooldownSeconds: baseCooldown / Math.max(1e-9, 1 + c / 100) });
   const text = `${value >= 0 ? "+" : ""}${value}% ${kind === "duration" ? "Skill Effect Duration" : "Cooldown Recovery Speed"}`;
   const carried = (planner.modifierTexts || []).some((line) => normalizePercentageText(String(line.text ?? "")).trim() === text);
   const delta = carried ? -value : value;

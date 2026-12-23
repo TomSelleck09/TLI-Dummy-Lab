@@ -1,6 +1,6 @@
 import { normalizePercentageText } from "./percentage-text.js";
 import { nativePactspiritNodeEffect } from "./pactspirit-levels.js";
-import { combineStatuses, coverageContext, refineCoverage } from "./line-coverage.js";
+import { combineStatuses, coverageContext, movementSpeedLineStatus, refineCoverage } from "./line-coverage.js";
 import { activeKismetSlotKeys, dualKismetCopies, GREAT_LIBRARY, isDualKismet, kismetAffixParts, kismetSlotTexts, microFateEffectScale, parseKismetEffect } from "./kismet-effects.js";
 import { parseBlockModifier } from "./block-model.js";
 import { NO_ENERGY_SHIELD_COMPENSATION } from "./sealed-mana-compensation.js";
@@ -59,6 +59,8 @@ const DESTINY_SLOTS = /^\+\d+ \* \d+(?:\.\d+)?% damage \+\d+ \* \d+(?:\.\d+)?% M
 export function pactEffectCoverage(text) {
   if (DESTINY_SLOTS.test(normalizePercentageText(String(text ?? "")).replace(/\s+/g, " ").trim())) return "In calc";
   const clauses = splitJoinedClauses(text);
+  const movement = movementSpeedLineStatus(clauses);
+  if (movement) return movement;
   return refineCoverage(basePactEffectCoverage(clauses), clauses, undefined, basePactEffectCoverage);
 }
 

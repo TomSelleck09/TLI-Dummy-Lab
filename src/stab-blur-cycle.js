@@ -38,6 +38,9 @@ export const RECORD_READS = "beforeGains";
 // The Blur Rating's step (481277's parameter 10, % of max, every 1 s), as a share of the max.
 export const RATING_STEP = 0.1;
 
+/** The Rating of a Blur `age` frames after it started, ÷ 100: −10 at each whole second of its age (481277), Blur's end at 0. */
+export const blurRatingAtAge = (age) => Math.max(0, 1 - RATING_STEP * Math.floor(age / FRAMES_PER_SECOND + EPS));
+
 const framesAtOrAfter = (seconds) => {
   if (!Number.isFinite(seconds)) return Infinity;
   let frames = Math.ceil(seconds * FRAMES_PER_SECOND);
@@ -74,8 +77,7 @@ export function stabBlurCycle({ castsPerSecond, waitSeconds = null, rolls = [], 
   const firstMeasured = castAt(warmCasts), endFrame = castAt(warmCasts + measureCasts);
   const maxGap = Math.ceil(interval + 1);
   const phaseCount = liveRolls.length ? Math.max(1, phases) : 1;
-  // The Rating of a Blur `age` frames after it started, ÷ 100.
-  const rating = (age) => Math.max(0, 1 - RATING_STEP * Math.floor(age / FRAMES_PER_SECOND + EPS));
+  const rating = blurRatingAtAge;
   const lifeFrames = RATING_STEP > 0 ? Math.round(FRAMES_PER_SECOND / RATING_STEP) : Infinity;
   let found = 0, casts = 0, heldSum = 0, ratingSum = 0, frames = 0;
   const size = maxGap + 1, sums = { heldAt: new Array(size).fill(0), ratingAt: new Array(size).fill(0), recordAt: new Array(size).fill(0), recordRatingAt: new Array(size).fill(0) }, countAt = new Array(size).fill(0);
@@ -141,6 +143,51 @@ export function stabBlurCycle({ castsPerSecond, waitSeconds = null, rolls = [], 
   const afterGains = RECORD_READS === "afterGains";
   return { findShare, heldShare: frames > 0 ? heldSum / frames : 0, ratingShare: frames > 0 ? ratingSum / frames : 0, heldAt: after, ratingAt: afterRating, beforeGainsAt: before,
     recordAt: afterGains ? after : before, recordRatingAt: afterGains ? afterRating : beforeRating, castFrames: interval, waitFrames: Number.isFinite(waitFrames) ? waitFrames : null, removalsPerSecond: findShare * castsPerSecond };
+}
+
+/**
+ * The Rating a held Blur has on average, ÷ 100, when Stab In The Back does not take it (F3 of research/build-30t-serpent-beam-audit-2-2026-12-22.md,
+ * user-approved 2026-12-22): the same records, a fresh Blur at 100, −10 at each whole second of its age, a gain while it is held refused.
+ *   refresh  Valerie's Night Stroll (537278 / 63845) puts a fresh Blur in its place on the first Blur gain attempt after its gate: X = T + Exp(λ), the
+ *            interval src/blur-effects.js reads for Stealth Stab. Without it a Blur runs down to 0 in 10 s and ends (481277), 55 on average.
+ *   gains    points of Rating on their own clock ({ points, periodSeconds }: Folklore of Locking Fingers' +9 every second in the right Ring slot,
+ *            739127744, node 206 1 s and node 627; "Gains N points of Blur Rating for every M m of movement", 582751), never past 100, each at every
+ *            phase against the Blur's own seconds alike.
+ * Returns { ratingShare, lifeSeconds }: lifeSeconds the time from one fresh Blur to the next, or to its own end (null: it never ends).
+ */
+const renewals = new Map();
+export function renewedBlurRating({ gateSeconds = null, attemptsPerSecond = null, gains = [] } = {}) {
+  const refreshed = Number.isFinite(gateSeconds) && attemptsPerSecond > 0, live = (gains || []).filter((gain) => gain.points > 0 && gain.periodSeconds > 0);
+  const key = JSON.stringify([refreshed ? [gateSeconds, attemptsPerSecond === Infinity ? "held" : attemptsPerSecond] : null, live.map((gain) => [gain.points, gain.periodSeconds])]);
+  if (renewals.has(key)) return renewals.get(key);
+  // The time a Blur is still the same one within a frame [f, f + 1), as a share of the frame.
+  const gateFrames = refreshed ? gateSeconds * FRAMES_PER_SECOND : Infinity, rate = refreshed ? attemptsPerSecond / FRAMES_PER_SECOND : 0;
+  const alive = (frame) => {
+    const before = Math.max(0, Math.min(1, gateFrames - frame));
+    if (before >= 1 || rate === Infinity) return before;
+    const from = Math.max(0, frame + before - gateFrames), to = Math.max(0, frame + 1 - gateFrames);
+    return before + (Math.exp(-rate * from) - Math.exp(-rate * to)) / rate;
+  };
+  const horizon = 600 * FRAMES_PER_SECOND, phases = live.length ? FRAMES_PER_SECOND : 1;
+  let time = 0, sum = 0, endless = false;
+  for (let phase = 0; phase < phases; phase += 1) {
+    const next = live.map((gain, index) => ((phase + 0.5) / phases + index * 0.618034) % 1 * gain.periodSeconds * FRAMES_PER_SECOND);
+    let rating = 100;
+    for (let frame = 0; ; frame += 1) {
+      if (frame > 0 && frame % FRAMES_PER_SECOND === 0) rating -= 100 * RATING_STEP;
+      if (!(rating > 1e-9)) break;
+      live.forEach((gain, index) => { while (next[index] < frame + 1) { rating = Math.min(100, rating + gain.points); next[index] += gain.periodSeconds * FRAMES_PER_SECOND; } });
+      const share = alive(frame);
+      if (share < 1e-12) break;
+      if (frame >= horizon) { endless = !refreshed; break; }
+      time += share;
+      sum += share * rating / 100;
+    }
+  }
+  const out = { ratingShare: time > 0 ? sum / time : 1, lifeSeconds: endless ? null : time / phases / FRAMES_PER_SECOND };
+  if (renewals.size > 200) renewals.clear();
+  renewals.set(key, out);
+  return out;
 }
 
 /** Blur a record built `offset` frames after the last Main Skill cast reads (`recordAt`; the table's last entry past its end). */

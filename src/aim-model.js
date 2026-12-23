@@ -8,6 +8,7 @@ import { maxChargeLines } from "./max-charges.js";
 import { clauseThisSkillWrites } from "./skill-hit-debuffs.js";
 import { OWN_BUFF_RECORD_TABLE } from "./data/game/own-buff-records.generated.js";
 import { AFFIX_RECIPES } from "./data/game/affix-recipes.generated.js";
+import { saltPlan } from "./salt-casts.js";
 
 // Aim's buff (config_char_buff 10320) carries tags [5100310, 5100311 Empower, 5100319]; its value is p0 × GetEffectScale, which sums the
 // caster's attr 3401 with the buff's tags and Aim's own id (the query src/skill-hit-debuffs.js documents). So every "this skill" 3401 write on
@@ -194,23 +195,28 @@ export function calculateAim(setup, { enabled = true, uptimePercent, charges, ba
   let damagePercent = base * (1 + effectPercent / 100) * ownAdditionalFactor * empowerAdditional.factor;
   const durationSeconds = baseDurationSeconds * Math.max(0, 1 + durationPercent / 100) * additionalDurationFactor;
   const cooldownSeconds = baseCooldownSeconds / Math.max(1e-9, (1 + cooldownRecoveryPercent / 100) * additionalCooldownRecoveryFactor);
-  // Sage's Pungent Stimulant Salt (record 10568261; user decision 2026-12-18, 30 T Serpent Beam audit G6, after a user-approved Google AI Mode
-  // answer, research/google-ai-mode-answers-2026-12-18.md §2; not an in-game test): every P s while the Basic bottle's Elixir is active it casts one
-  // random installed Empower or Curse Skill of Active slots 1–5 (node 2320, checkCD: a prepare that finds Aim on cooldown casts nothing), and that
-  // cast's buff takes min(cap, ratio × the bottle Elixir's increased Elixir Skill Effect) additional Empower Effect (node 624, attr 34011 mod 4).
-  // As Aim's trigger: one prepare in `picks` is Aim's (read as evenly spread), on the prepare grid while the Elixir is up, so Aim is cast every
-  // E × ceil(cooldown ÷ E), E = P × picks ÷ Elixir share, each cast boosted. With no other trigger the best case of pressing Aim at its cooldown
-  // end (unboosted) and leaving it to the prepares is kept (provisional: open question sage-prepared-skills).
+  // Sage's Pungent Stimulant Salt (record 10568261; src/salt-casts.js; F4, user-approved 2026-12-22, replacing the prepare grid of 2026-12-18): it
+  // casts Aim on the first frame its interval N is over, the bottle's Elixir is active and Aim is ready, one of the ready Empower and Curse Skills of
+  // Active slots 1–5 with the same odds, and only its own casts take the additional Empower Effect. `preparedTrigger` = { source, everySeconds,
+  // elixir, bonusPercent, skills (every skill there; `aim` marks this one) }: Aim's own cooldown, duration, charges and Activation Medium go in here, so
+  // the plan reads the same timing as the rest of this function. With Aim alone: a cast every max(N, Aim's cooldown) on whole frames.
   let prepared = null;
-  if (!trigger && preparedTrigger && preparedTrigger.everySeconds > 0 && preparedTrigger.activeShare > 0) {
-    const every = preparedTrigger.everySeconds * Math.max(1, preparedTrigger.picks || 1) / Math.min(1, preparedTrigger.activeShare);
-    const recast = every * Math.max(1, Math.ceil(cooldownSeconds / every - 1e-9));
-    const factor = Math.max(0, 1 + (Number(preparedTrigger.bonusPercent) || 0) / 100);
-    const preparedAverage = damagePercent * factor * Math.min(1, durationSeconds / recast), manualAverage = damagePercent * Math.min(1, durationSeconds / cooldownSeconds);
-    prepared = { everySeconds: preparedTrigger.everySeconds, picks: Math.max(1, preparedTrigger.picks || 1), activeShare: preparedTrigger.activeShare, effectiveEverySeconds: every, recastSeconds: recast, bonusPercent: Number(preparedTrigger.bonusPercent) || 0, factor, source: preparedTrigger.source, chosen: !castByYou || preparedAverage >= manualAverage, manualAverage, preparedAverage };
-    if (prepared.chosen) {
-      damagePercent *= factor;
-      trigger = { source: preparedTrigger.source, everySeconds: every, grid: true, text: `${preparedTrigger.source}: prepared every ${round(preparedTrigger.everySeconds)} s${prepared.picks > 1 ? ` (one of ${prepared.picks} installed Empower / Curse Skills)` : ""}, cast when off cooldown, +${round(prepared.bonusPercent)}% additional Empower Effect on the cast` };
+  if (preparedTrigger && !trigger?.ignoresCooldown && preparedTrigger.everySeconds > 0 && !(preparedTrigger.elixir?.share <= 0)) {
+    const own = trigger;
+    const inputs = { everySeconds: preparedTrigger.everySeconds, elixir: preparedTrigger.elixir ?? null, bonusPercent: preparedTrigger.bonusPercent || {} };
+    const skills = (preparedTrigger.skills?.some((skill) => skill.aim) ? preparedTrigger.skills : [...(preparedTrigger.skills || []), { name: "Aim", type: "Empower", aim: true }])
+      .map((skill) => skill.aim ? { ...skill, cooldownSeconds, durationSeconds, charges: Math.max(1, Math.round(effectiveCharges || 1)), ownEverySeconds: own?.everySeconds ?? skill.ownEverySeconds ?? null, castByYou } : skill);
+    const at = skills.findIndex((skill) => skill.aim), plan = saltPlan({ ...inputs, skills }), mine = plan.skills[at];
+    const up = mine.boostedShare + mine.plainShare, castsPerSecond = mine.saltCastsPerSecond + mine.plainCastsPerSecond;
+    if (up > 0) {
+      const level = (mine.plainShare + mine.factor * mine.boostedShare) / up;
+      const others = skills.filter((_, index) => index !== at).map((skill) => skill.name);
+      prepared = { source: preparedTrigger.source, everySeconds: inputs.everySeconds, elixirShare: inputs.elixir?.share ?? 1, others, bonusPercent: round(Number(inputs.bonusPercent.Empower) || 0), factor: mine.factor, level, mode: mine.mode, simple: plan.simple, boostedShare: mine.boostedShare, plainShare: mine.plainShare,
+        saltCastsPerSecond: mine.saltCastsPerSecond, plainCastsPerSecond: mine.plainCastsPerSecond, recastSeconds: 1 / castsPerSecond, ...(own ? { ownTrigger: { source: own.source, everySeconds: own.everySeconds } } : {}), at, inputs: { ...inputs, skills } };
+      damagePercent *= level;
+      const who = [`${preparedTrigger.source} casts it when it is ready, at most every ${round(inputs.everySeconds)} s${others.length ? ` (one of the ready skills at random: ${others.join(", ")} and Aim)` : ""}, +${prepared.bonusPercent}% additional Empower Effect on those casts`,
+        ...(own ? [`${own.text}: a plain cast`] : mine.mode === "fill" ? ["you press it when its buff has run out: a plain cast"] : [])];
+      trigger = { source: preparedTrigger.source, everySeconds: inputs.everySeconds, prepared: true, text: who.join("; ") };
     }
   }
   // Not used by you (Config → Skills on the board, `castByYou` false; src/press-schedule.js notCastByYouKeys): no manual recast. With no trigger
@@ -219,11 +225,11 @@ export function calculateAim(setup, { enabled = true, uptimePercent, charges, ba
   // A trigger fires at most once per cooldown; one slower than the cooldown sets the cadence.
   // Without a trigger, the best case is a manual recast the moment the cooldown ends.
   // Extra charges do not change the sustained rate: they recharge one per cooldown.
-  const recastSeconds = trigger ? (trigger.ignoresCooldown ? trigger.everySeconds : trigger.grid ? trigger.everySeconds * Math.max(1, Math.ceil(cooldownSeconds / trigger.everySeconds - 1e-9)) : Math.max(cooldownSeconds, trigger.everySeconds)) : cooldownSeconds;
-  const derivedUptimePercent = Math.min(100, durationSeconds / recastSeconds * 100);
+  const recastSeconds = prepared ? prepared.recastSeconds : trigger ? (trigger.ignoresCooldown ? trigger.everySeconds : Math.max(cooldownSeconds, trigger.everySeconds)) : cooldownSeconds;
+  const derivedUptimePercent = prepared ? (prepared.boostedShare + prepared.plainShare) * 100 : Math.min(100, durationSeconds / recastSeconds * 100);
   const manualUptime = Number.isFinite(uptimePercent) && uptimePercent !== AIM_UPTIME_AUTO_SENTINEL;
   const resolvedUptimePercent = manualUptime ? Math.max(0, Math.min(100, uptimePercent)) : derivedUptimePercent;
-  const recastText = trigger ? (trigger.ignoresCooldown || trigger.grid ? trigger.text : `${trigger.text}, else at cooldown end`) : prepared ? `manual recast at cooldown end (better than ${prepared.source}'s prepared casts here)` : "manual recast at cooldown end";
+  const recastText = trigger ? (trigger.ignoresCooldown || trigger.prepared ? trigger.text : `${trigger.text}, else at cooldown end`) : "manual recast at cooldown end";
   const comparison = durationSeconds >= recastSeconds ? "≥" : "<";
   const derivedLabel = `Aim uptime ${round(derivedUptimePercent)}% (duration ${round(durationSeconds)} s ${comparison} recast ${round(recastSeconds)} s; ${recastText})`;
   const uptimeLabel = manualUptime ? `Aim uptime ${round(resolvedUptimePercent)}% (manual override; derived ${round(derivedUptimePercent)}%)` : derivedLabel;
@@ -240,6 +246,19 @@ export function calculateAim(setup, { enabled = true, uptimePercent, charges, ba
     sources: effect.sources, maxCharges, chargeSources, charges: effectiveCharges, chargesSource: manualCharges ? "manual" : "derived",
     battleStacks: Math.max(0, Math.min(3, battleStacks)), ...(prepared ? { prepared } : {})
   };
+}
+
+/**
+ * Aim's average strength (its uptime × its Effect while up, ÷ a plain always-up Aim) at another cooldown or duration, for the badges of the lines that
+ * change them: with Pungent Stimulant Salt the same plan again, else its duration over its recast.
+ */
+export function aimAverageAt(aim, { cooldownSeconds = aim.cooldownSeconds, durationSeconds = aim.durationSeconds } = {}) {
+  if (aim.prepared) {
+    const { at, inputs } = aim.prepared, mine = saltPlan({ ...inputs, skills: inputs.skills.map((skill, index) => index === at ? { ...skill, cooldownSeconds, durationSeconds } : skill) }).skills[at];
+    return mine.plainShare + mine.factor * mine.boostedShare;
+  }
+  const recast = aim.trigger?.ignoresCooldown ? aim.trigger.everySeconds : Math.max(cooldownSeconds, aim.trigger?.everySeconds || 0);
+  return Math.min(1, durationSeconds / recast);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

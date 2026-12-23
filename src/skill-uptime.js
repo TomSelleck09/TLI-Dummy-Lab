@@ -19,6 +19,7 @@
 
 import { scheduleEdges, scheduleLevelAt } from "./timed-effects.js";
 import { aegisOfFireState, AEGIS_OF_FIRE } from "./aegis-of-fire.js";
+import { randomBlessingEntries } from "./tick-random-blessings.js";
 
 const finite = (value) => Number.isFinite(value);
 const clamp01 = (value) => Math.max(0, Math.min(1, value));
@@ -68,10 +69,12 @@ export function engineBuffUptime(planner, run) {
   const minions = new Map((planner?.minions || []).filter((minion) => minion?.key).map((minion) => [`${minion.key}:out`, minion]));
   const burst = (planner?.periodicBurst?.entries || []).find((entry) => entry?.active && entry.setupKey);
   const curseSkill = planner?.curseLimit?.active?.[0] ?? null;
+  // A Blessing built by random picks is on the loop at its expected stacks (src/tick-random-blessings.js), so its uptime is read from the stacks.
+  const picked = new Map(randomBlessingEntries(planner).map((entry) => [entry.name.toLowerCase(), entry]));
   for (const [key, held] of Object.entries(whole)) {
-    const aura = auras.get(key), minion = minions.get(key);
-    const measure = aura || minion ? "stacks" : "uptime";
-    const max = aura ? Number(aura.ownStackEffect.maxStacks) : minion ? Number(minion.count) || 1 : 1;
+    const aura = auras.get(key), minion = minions.get(key), blessing = picked.get(key);
+    const measure = aura || minion || blessing ? "stacks" : "uptime";
+    const max = aura ? Number(aura.ownStackEffect.maxStacks) : blessing ? blessing.maxStacks : minion ? Number(minion.count) || 1 : 1;
     const read = (item) => item ? round(clamp01(measure === "stacks" ? (Number(item.averageStacks) || 0) / max : Number(item.uptime) || 0)) : null;
     const setupKey = aura ? setupNamed(aura.name) : minion ? (minion.setupKeys || [])[0] ?? null : key === "aim" ? setupNamed("Aim") : key === "periodicBurst" ? burst?.setupKey ?? null : key === "curse" && curseSkill ? setupNamed(curseSkill) : null;
     out[key] = { label: aura ? `${aura.name} stacks` : minion ? `${minion.name} out` : ENGINE_LABELS[key] || key, measure, max, setupKey,

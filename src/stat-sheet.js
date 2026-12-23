@@ -331,6 +331,7 @@ export function statSheetModel(planner, selectedKey, resources = {}) {
   ] });
   if (planner.blurEffects) defense.push({ title: "Blur effects", rows: [
     { label: "Blur Rating · best case", value: planner.blurEffects.rating },
+    ...(planner.blurEffects.ratingRenewal ? [{ label: "Blur Rating on average while held", value: Math.round(planner.blurEffects.rating * planner.blurEffects.ratingRenewal.ratingShare * 100) / 100 }] : []),
     { label: "Blur Effect bonus", value: planner.blurEffects.effectPercent, suffix: "%" },
     { label: "Blur Rating gained per second", value: planner.blurEffects.ratingGainPerSecond },
     { label: "Blur Rating lost per second", value: planner.blurEffects.ratingDecayPerSecond },

@@ -4611,7 +4611,6 @@ body .site-header .header-actions .planner-search-chip button:hover,body .site-h
 .module-affix-name{color:#ff8b2b;font-size:.78rem;font-weight:600}
 .module-affix-line>.calc-coverage{margin:0!important}
 .module-affix-line small,.planner-tooltip .module-affix-line small{grid-column:2/-1;margin:0;padding:0;border:0;color:#aeb8c5;font-size:.7rem;font-weight:400;line-height:1.35;letter-spacing:normal;text-transform:none}
-.module-affix-config .module-affix-text{margin:-.35rem 0 .2rem;color:#aeb8c5;font-size:.72rem;line-height:1.4}
 
 /* Tabbed layout, step 1 (user-approved 2026-10-29; design research/layout-mockup-2026-10-29/ and its mockup.css): header with
    the build switcher and the Import / Export / Share menus, the section tab row, a sticky stats sidebar and one section panel at
@@ -5106,6 +5105,10 @@ body.layout-tabs .planner-tooltip.skill-tooltip :is(.skill-tooltip-effect-list,.
 body.layout-tabs #skill-selector .selector-preview:not([class*="follower-tint-"]) :is(.selector-effect-list p,.selector-stat-rows strong){color:#e6eaf0!important}
 body.layout-tabs .planner-tooltip.skill-tooltip .skill-tooltip-facts span,
 body.layout-tabs #skill-selector .selector-preview:not([class*="follower-tint-"]) .selector-stat-rows span{color:#aab5c4!important}
+/* A name inside a tooltip's text (Minion skills) is bold gold text in its line, not the generic tooltip title; Protocol names too. */
+body.layout-tabs .planner-tooltip.skill-tooltip .skill-tooltip-effect-list p strong{display:inline;color:#f9ca65;font:inherit;font-weight:700}
+body.layout-tabs .planner-tooltip.skill-tooltip .module-affix-name{margin:0;color:#f9ca65}
+body.layout-tabs .planner-tooltip.skill-tooltip .module-affix-line::before{background:#f9ca65;box-shadow:0 0 4px rgba(249,202,101,.5)}
 body.layout-tabs .planner-tooltip.skill-tooltip :is(.skill-damage-value,.support-effect-value,.aura-effect-value),
 body.layout-tabs #skill-selector .selector-preview:not([class*="follower-tint-"]) :is(.skill-damage-value,.support-effect-value,.aura-effect-value),
 body.layout-tabs .planner-tooltip.skill-tooltip .skill-added-damage-stat b,

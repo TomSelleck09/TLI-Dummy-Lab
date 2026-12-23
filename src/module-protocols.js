@@ -192,7 +192,7 @@ export function moduleAffixReading(record, context = {}) {
     case 2019: {
       const speed = buffValue(record, 101010065);
       if (speed) { player(`+${speed}% Projectile Speed`, record.buffs[0].buff); reading.allMinions.push({ text: `+${speed}% Projectile Speed for Minions`, buff: record.buffs[0].buff }); }
-      reading.parts.push(part(record.text[0], "Not on dummy", "one dummy: extra projectiles and pierces do not hit it again (the Minion skills' hits per use are their profile's; provisional)", { provisional: true }), minionStat(record.text[1], "projectileSpeed", "Projectile Speed"));
+      reading.parts.push(part(record.text[0], "Not on dummy", "one dummy: extra projectiles and pierces do not hit it again (the Minion skills' hits per use are their profile's; provisional)", { provisional: true }), { ...minionStat(record.text[1], "projectileSpeed", "Projectile Speed"), playerStat: "projectileSpeed" });
       break;
     }
     case 2020: {
@@ -391,6 +391,28 @@ export function settleModuleMaxLifeParts(modules = [], { maxLifeFeeds = false, r
     for (const affix of module.affixes || []) {
       if (!affix.parts?.some((entry) => entry.playerStat === "maxLife")) continue;
       affix.parts = affix.parts.map((entry) => entry.playerStat === "maxLife" ? { ...entry, status: "In calc", reason: `Max Life on you feeds the Life consumes: ${reason}` } : entry);
+      affix.status = moduleAffixStatus(affix.parts);
+      affix.reason = affix.parts.map((entry) => `${entry.status}: ${entry.reason}`).join(" · ");
+    }
+  }
+  return modules;
+}
+
+/**
+ * Projectile Protocol's "+X% Projectile Speed to you and allies" on an active module: In calc where a hit of yours takes the line through
+ * a Gale-type conversion (src/skill-hit-model.js `projectileSpeed`, the test src/line-coverage.js gives a plain "+X% Projectile Speed"
+ * line; user report 2026-12-22: Chromatic Shot's Gale read the +45% while the badge said Not on dummy). Rewrites it in place.
+ */
+export function settleModuleProjectileSpeedParts(modules = [], skillHits = []) {
+  const readers = skillHits.filter((hit) => hit.modeled && hit.projectileSpeed?.lines?.length);
+  for (const module of modules) {
+    if (!module.active) continue;
+    for (const affix of module.affixes || []) {
+      const speed = affix.parts?.find((entry) => entry.playerStat === "projectileSpeed" && entry.status !== "In calc");
+      const line = speed && String(speed.text).match(/\+\d+(?:\.\d+)?% Projectile Speed/)?.[0];
+      const reader = line && readers.find((hit) => hit.projectileSpeed.sources?.some((source) => String(source.text).trim() === line));
+      if (!reader) continue;
+      affix.parts = affix.parts.map((entry) => entry === speed ? { ...entry, status: "In calc", reason: `Projectile Speed on you adds damage to ${reader.name || reader.skill || "a hit of yours"} through ${reader.projectileSpeed.lines[0].source || "a Projectile Speed conversion"}` } : entry);
       affix.status = moduleAffixStatus(affix.parts);
       affix.reason = affix.parts.map((entry) => `${entry.status}: ${entry.reason}`).join(" · ");
     }

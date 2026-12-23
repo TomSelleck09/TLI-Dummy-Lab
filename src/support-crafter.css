@@ -80,8 +80,27 @@ body.unified-planner #skill-selector-detail .support-crafter-preview .selector-e
 #skill-selector-detail .support-crafter-clear:hover,
 #skill-selector-detail .support-crafter-clear:focus-visible{border-color:#c55a4c;color:#ffd9d3;background:linear-gradient(180deg,#542a26,#2b1a1c)}
 
+/* The module crafter (user request 2026-12-22; src/module-crafter.js, moduleCrafterParts in src/app.js): a Module skill's three affix
+   slots under its effect lines and the four families of choices, in the classes above. An affix is its name over its text; no tier. */
+#skill-selector-detail .module-crafter-rows{display:grid;gap:3px;margin:11px 0 9px}
+#skill-selector-detail .module-crafter-heading{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+#skill-selector-detail .module-crafter-name{display:block;color:#f9ca65;font-weight:700}
+#skill-selector-detail .module-crafter-line{display:block;color:#eef1f5;overflow-wrap:anywhere}
+#skill-selector-detail .module-crafter-option .support-effect-value{color:#9fec65;font-weight:800}
+#skill-selector-detail .module-crafter-option{grid-template-columns:minmax(0,1fr) auto}
+#skill-selector-detail .module-crafter-option:disabled{border-color:#2d3644;background:#0d131b;opacity:.5;cursor:default}
+#skill-selector-detail .module-crafter-taken{color:#b89a7d;font-size:.68rem;white-space:nowrap}
+#skill-selector-detail .module-crafter .craft-affix-panel-group{margin:6px 2px 0;color:#b89a7d;font-size:.62rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+#skill-selector-detail .module-crafter .craft-affix-panel-group:first-child{margin-top:0}
+#skill-selector-detail .module-crafter .craft-affix-panel-group[hidden]{display:none}
+#skill-selector-detail .module-crafter .craft-affix-panel-group small{margin-left:6px;color:#8e9aa8;font-size:inherit;font-weight:400;letter-spacing:.02em;text-transform:none}
+
 /* A support line's tier chip in the hover tooltip, the selector's preview card and the inspector's support cards. */
 .support-tier-line,
 .planner-tooltip .support-tier-line,
 .planner-tooltip .support-tier-line span{display:inline}
 .support-tier-line>.affix-tier-badge{margin:0 6px 0 0;vertical-align:1px}
+/* A module has 46 choices and tall rows: a longer list, and the panel stays in view while the card scrolls (side by side only). */
+#skill-selector-detail .support-crafter-stage:has(.module-crafter-rows) .support-crafter-panel-list{max-height:clamp(260px,calc(38vh / var(--page-zoom)),420px)}
+@container (min-width:621px){#skill-selector-detail .support-crafter-stage:has(.module-crafter-rows) .support-crafter-panel{position:sticky;top:0}}
+body.unified-planner #skill-selector-detail .module-crafter-rows .support-crafter-row{padding:0}

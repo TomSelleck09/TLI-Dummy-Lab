@@ -2638,8 +2638,23 @@ function commitTreeTraits(heroId,rows){
 
 // The hero card's Character Level (user request 2026-12-22): `hero.characterLevel`, 1 to 100. An empty box is a build that stores none
 // (the calculation assumes 100, src/effective-hp.js storedCharacterLevel), so clearing the box takes the level off again.
+// A − / + click shows its level at once; the build takes it, and calculates, when the clicks stop for 0.6 s or anything else is used
+// (user report 2026-12-23: every click calculated).
+const CHARACTER_LEVEL_WAIT_MS=600;
+let pendingCharacterLevel=null, characterLevelTimer=0;
+function stepCharacterLevel(step) {
+  pendingCharacterLevel=Math.max(1,Math.min(100,(pendingCharacterLevel??buildCharacterLevel(plannerState).level)+step));
+  renderCharacterLevel();
+  clearTimeout(characterLevelTimer); characterLevelTimer=setTimeout(flushCharacterLevel,CHARACTER_LEVEL_WAIT_MS);
+}
+function flushCharacterLevel() {
+  if(pendingCharacterLevel==null)return;
+  const level=pendingCharacterLevel; dropPendingCharacterLevel();
+  commitCharacterLevel(level);
+}
+function dropPendingCharacterLevel() { clearTimeout(characterLevelTimer); pendingCharacterLevel=null; }
 function renderCharacterLevel() {
-  const input=$("#character-level-input"), {level,stored}=buildCharacterLevel(plannerState);
+  const input=$("#character-level-input"), {level,stored}=pendingCharacterLevel==null?buildCharacterLevel(plannerState):{level:pendingCharacterLevel,stored:true};
   input.value=stored?String(level):"";
   input.title=t(stored?"Sets base Life, Mana, Evasion, Energy and Pact Points.":"No level set: 100 is assumed. Sets base Life, Mana, Evasion, Energy and Pact Points.");
   for(const button of document.querySelectorAll("[data-character-level-step]")) button.disabled=Number(button.dataset.characterLevelStep)<0?level<=1:level>=100;
@@ -6802,7 +6817,7 @@ document.addEventListener("click", (event) => {
   const followerSlot=event.target.closest("[data-follower-skill-slot]");
   if(followerSlot){ if(!followerSlot.disabled){ hidePlannerTooltip(); openFollowerSkillSelector(Number(followerSlot.dataset.followerSkillSlot)); } return; }
   const characterLevelStep=event.target.closest("[data-character-level-step]");
-  if(characterLevelStep){ commitCharacterLevel(buildCharacterLevel(plannerState).level+Number(characterLevelStep.dataset.characterLevelStep)); return; }
+  if(characterLevelStep){ stepCharacterLevel(Number(characterLevelStep.dataset.characterLevelStep)); return; }
   if(event.target.closest("[data-change-hero]")){ heroSelectorQuery=""; $("#hero-selector-search").value=""; renderHeroSelector(); $("#hero-selector").showModal(); $("#hero-selector-search").focus(); return; }
   if(event.target.closest("[data-close-hero-selector]")){ $("#hero-selector").close(); return; }
   const heroChoice=event.target.closest("[data-select-hero]");
@@ -7880,7 +7895,10 @@ $("#skill-selector-detail").addEventListener("change", (event) => { if (event.ta
 $("#skill-selector-detail").addEventListener("input", (event) => { if (!event.target.matches("[data-progression-roll],[data-progression-roll-number]")) return; const entry=selectorEntries()[selectorChoiceIndex], tier=progressionSupportTierData(entry?.name)?.find((item)=>item.tier===selectorSpecialConfig?.tier), index=Number(event.target.dataset.progressionRoll??event.target.dataset.progressionRollNumber), range=tier?.ranges[index]; if(!range)return; const value=Math.max(range.min,Math.min(range.max,Number(event.target.value))); if(!Number.isFinite(value))return; selectorSpecialConfig=progressionSetRoll(entry.name,selectorSpecialConfig,index,value); const block=event.target.closest(".special-roll-control"); for(const input of block?.querySelectorAll("input")||[])input.value=value; const output=block?.querySelector("output");if(output)output.textContent=String(value); });
 $("#skill-selector-detail").addEventListener("input", (event) => { if (event.target.matches("[data-activation-trigger-roll],[data-activation-trigger-roll-number]")) { const entry=selectorEntries()[selectorChoiceIndex]; const tier=activationMediumSecondaryTierData(entry?.name)?.find((item)=>item.tier===selectorSpecialConfig?.secondaryTier); if(!tier)return; const secondaryRoll=Math.max(tier.min,Math.min(tier.max,Number(event.target.value))); selectorSpecialConfig={ ...selectorSpecialConfig, secondaryRoll }; const range=$("#skill-selector-detail [data-activation-trigger-roll]"), numberInput=$("#skill-selector-detail [data-activation-trigger-roll-number]"), output=range?.closest(".special-roll-control")?.querySelector("output"); if(range)range.value=secondaryRoll;if(numberInput)numberInput.value=secondaryRoll;if(output)output.textContent=`${secondaryRoll} s`; } });
 $("#skill-selector-detail").addEventListener("change", (event) => { if(event.target.matches("[data-affix-choice]")){ const name=selectorEntries()[selectorChoiceIndex]?.name, from=Number(event.target.dataset.affixChoice), to=Number(event.target.value); if(activationMediumLineConfigs(name,selectorSpecialConfig)&&from!==to){ selectorSpecialConfig=amSwapChoice(name,selectorSpecialConfig,from,to); renderSkillSelector(); } return; } if(event.target.matches("[data-activation-roll-kind]")){ selectorSpecialConfig={ ...selectorSpecialConfig, rollKind:event.target.value }; renderSkillSelector(); } });
-$("#character-level-input").addEventListener("change", (event) => { const value=event.target.value.trim(); commitCharacterLevel(value===""||!Number.isFinite(Number(value))?null:Number(value)); });
+document.addEventListener("pointerdown", (event) => { if(!event.target.closest?.("[data-character-level-step]")) flushCharacterLevel(); }, true);
+document.addEventListener("keydown", (event) => { if(!event.target.closest?.("[data-character-level-step]")) flushCharacterLevel(); }, true);
+window.addEventListener("pagehide", flushCharacterLevel);
+$("#character-level-input").addEventListener("change", (event) => { dropPendingCharacterLevel(); const value=event.target.value.trim(); commitCharacterLevel(value===""||!Number.isFinite(Number(value))?null:Number(value)); });
 $("#skill-selector-detail").addEventListener("change", (event) => { if (event.target.matches("[data-selector-level]")) { selectorLevel = Math.max(1, Math.min(40, Number(event.target.value) || 20)); renderSkillSelector(); } if(event.target.matches("[data-special-roll],[data-special-roll-number],[data-progression-roll],[data-progression-roll-number],[data-activation-trigger-roll],[data-activation-trigger-roll-number]")) renderSkillSelector(); });
 // The support crafter's card (supportCrafterHtml): a slider moving keeps the card's rows and values in step; a typed card value commits
 // on change (leaving the box) or Enter; Esc puts back its last committed value; Tab cycles the card's values only (as the gear and memory

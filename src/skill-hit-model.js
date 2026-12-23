@@ -45,6 +45,7 @@ import { applyBatch6SentryEdits, supportMaxSentryQuantity } from "./minion-sentr
 import { sentryMultistrikeState } from "./sentry-multistrike.js";
 import { applyFocusSpeed } from "./focus-speed.js";
 import { reboundState } from "./ice-lances-rebound.js";
+import { landingInput, thunderboltLandings } from "./thunderbolt-overload-landings.js";
 import { maxChanneledStacksLine, classifyChannelLine, maxChanneledStacksReadings, maxChanneledStacksSources } from "./channeled-stack-lines.js";
 import { statAt } from "./stat-pool.js";
 import { intakeMode, createLineIntake, shadowCall, shadowPerStackFacts, shadowPartQueries, selectPerStackRecords, selectTriggeredItems, canonical } from "./line-intake.js";
@@ -2071,7 +2072,7 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
   const falloffFactor = extraProjectiles > 0 ? (volleyRule ? volleyRule.factor : projectileQuantityFalloff(profile.name)) : null;
   // A profile that names its projectile group (census batch 5: Psionic Missile's pulse added beside it) keeps it the target.
   const projectileTargets = falloffFactor ? base.components.filter((component) => component.perUse?.falloff || ((base.components.length === 1 || (profile.projectileComponent && component.componentKey === profile.projectileComponent)) && component.perUse != null)) : [];
-  if (extraProjectiles > 0 && !falloffFactor) notes.push(`${profile.name}: +${extraProjectiles} Projectile Quantity — the skill text does not say its projectiles can hit the same enemy, so one reaches the dummy (Ice Lances run, 2026-10-12).`);
+  if (extraProjectiles > 0 && !falloffFactor && !profile.landings) notes.push(`${profile.name}: +${extraProjectiles} Projectile Quantity — the skill text does not say its projectiles can hit the same enemy, so one reaches the dummy (Ice Lances run, 2026-10-12).`);
   if (falloffFactor && !projectileTargets.length) notes.push(`${profile.name}: +${extraProjectiles} Projectile Quantity — the projectile component is not identified in this profile, so the extra projectiles are not counted.`);
   // Gear "+X% Combo Finisher Amplification" (Heart of Animitta; field 2006257, census item #9) sums with the supports' lines.
   const comboAmplification = [...supports.effects.combo.filter((line) => line.kind === "amplification"), ...(comboExtras?.amplification || []).map((line) => ({ source: line.source, text: line.text, value: line.value }))];
@@ -2473,7 +2474,7 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
   // node 624 attr 57191 mod 4 = max(0, GetField(2006214) − P0) × P1; proven). Its GetField carries no tags, so it skips the "this skill"
   // writes: the supports' Split Quantity ("does not include Split Quantity provided by the Support Skill") and the skill's own cap of 3
   // (record 176793728, node 132 on [5000002]) (inferred). So the build's untagged Split Quantity lines, linear, one additional factor on
-  // every hit part (bOnlyNextLoopAction: the cast's own damage). The landings stay one per cast (open question thunderbolt-overload-landings).
+  // every hit part (bOnlyNextLoopAction: the cast's own damage), so on every landing below (src/thunderbolt-overload-landings.js).
   const splitRule = profile.splitQuantityAdditional;
   if (splitRule) {
     const splits = buildSplitQuantity(modifierTexts);
@@ -2482,7 +2483,7 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
       const value = excess * splitRule.perSplitPercent;
       const line = { source: `${profile.name}: Split Quantity`, text: `+${splitRule.perSplitPercent}% additional damage for each Split above ${splitRule.above} × ${round(excess)} (${round(splits.total)} Split Quantity from the build's lines: ${splits.sources.map((item) => item.source).filter(Boolean).join(", ")}; supports excluded; game record ${splitRule.recipe})`, value };
       for (const component of components) component.extraAdditional = [...(component.extraAdditional || []), line];
-      notes.push(`${profile.name}: ${round(splits.total)} Split Quantity from the build's lines (Support Skills' excluded) is ${round(excess)} above ${splitRule.above}: +${round(value)}% additional damage on every hit (game record ${splitRule.recipe}; the split landings themselves are not modeled).`);
+      notes.push(`${profile.name}: ${round(splits.total)} Split Quantity from the build's lines (Support Skills' excluded) is ${round(excess)} above ${splitRule.above}: +${round(value)}% additional damage on every hit (game record ${splitRule.recipe}).`);
     } else if (splits.total > 0) notes.push(`${profile.name}: ${round(splits.total)} Split Quantity from the build's lines is not above ${splitRule.above}: its per-Split bonus adds nothing (game record ${splitRule.recipe}).`);
   }
   // Blazing Bullet's "+7% additional damage … for every 1 Projectile Penetration(s) this skill has" (record 777825; src/penetration-quantity.js): its
@@ -2592,6 +2593,28 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
       components.push({ ...component, componentKey: `${component.componentKey}:split`, strikeKey: `${component.strikeKey ?? component.componentKey}:split`, label: `${component.label} (parabolic splits)`, hitsPerUse: component.hitsPerUse * parabolicSplits, hitsDetail: `${component.hitsDetail} × ${round(parabolicSplits)} Parabolic Projectile Split${parabolicSplits === 1 ? "" : "s"} per landing, each an area explosion on the same target (no Shotgun falloff; user-supplied 2026-10-19, Google AI Mode answer, provisional)`, shotgun: null, parabolicSplit: true, extraAdditional: [...(component.extraAdditional || []), ...splitLine], added: { min: 0, max: 0 }, addedSources: [] });
     }
     notes.push(`${profile.name}: +${round(parabolicSplits)} Parabolic Projectile Splits: each landing projectile's ${rule.components.join(" / ")} lands ${round(parabolicSplits)} more time(s) on the dummy${rule.additionalPercent ? ` at ${rule.additionalPercent}% additional damage (${rule.text})` : ""} (user-supplied 2026-10-19, Google AI Mode answer, not tested in game).`);
+  }
+  // Thunderbolt Overload's landings (user-approved 2026-12-23; src/thunderbolt-overload-landings.js): the main ball's explosion above, then the split balls'
+  // and each bounce's, every one a full hit of its own (its Split has no falloff table and lets siblings hit the same target). A group holds its expected
+  // hits a cast; a bounce's additional damage grows with the bounces its ball has made. Read as landing on the cast's own frame (a bounce flies about 0.13 s).
+  const landings = profile.landings && base.components.length ? (() => {
+    const quantity = profile.projectileQuantityFixed ? 0 : Math.min(projectileQuantity, projectileLimit - baseProjectiles);
+    const input = landingInput({ rule: profile.landings, buildSplits: buildSplitQuantity(modifierTexts), clauses: supports.effects.clauses, modifierTexts, area: supports.effects.landingArea, projectileQuantity: quantity });
+    return { input, ...thunderboltLandings(input) };
+  })() : null;
+  if (landings) {
+    const names = { split: "split balls landing", bounce1: "first bounce", bounce2: "second bounce", bounce3: "third bounce" };
+    const jumpDamage = landings.input.sources.filter((item) => item.kind === "jumpDamage");
+    for (const component of [...components]) {
+      if (component.addedOnly || component.recalled) continue;
+      for (const { key, jump, count } of landings.groups) {
+        if (key === "main" || !(count > 0)) continue;
+        const lines = jump ? jumpDamage.map((item) => ({ source: item.source, text: `${item.text} × ${jump} (game record ${item.recipe})`, value: item.value * jump })) : [];
+        components.push({ ...component, componentKey: `${component.componentKey}:${key}`, strikeKey: `${component.strikeKey ?? component.componentKey}:${key}`, label: `${component.label} (${names[key] || `bounce ${jump}`})`, hitsPerUse: component.hitsPerUse * count, hitsDetail: `${round(count)} of these explosions reach the dummy per cast`, shotgun: null, landing: key, extraAdditional: [...(component.extraAdditional || []), ...lines], added: { min: 0, max: 0 }, addedSources: [] });
+      }
+    }
+    const { input, states, count, outcomes } = landings, balls = outcomes.map((item) => `${item.splits}${item.share < 1 ? ` (${round(item.share * 100)}% of casts)` : ""}`).join(" or ");
+    notes.push(`${profile.name}: ${round(count)} explosions of a cast reach the dummy: the ball aimed at it, ${balls} split ball${balls === "1" ? "" : "s"} (at most ${input.cap}), ${input.jumps} bounce${input.jumps === 1 ? "" : "s"} each${input.targeted ? ", every bounce aimed at the dummy" : ""}; explosion radius ${states.map((state) => `${round(state.radiusMeters)} m${state.share < 1 ? ` ${round(state.share * 100)}% of the time` : ""}`).join(", ")} at +${states.map((state) => round((state.areaFactor - 1) * 100)).join("% / +")}% Skill Area (provisional, open question thunderbolt-overload-landings).`);
   }
   // Added flat damage joins its type's list before the gain and conversion passes (game code, SS14 0x141fbe3a0 → 0x141fc3a80;
   // research/core-formulas-chunk0-2026-10-31.md §1), so added damage of a type the skill's own conversion takes ("Converts 100% of
@@ -3218,7 +3241,7 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     })() : null;
     const targetFactor = converted ? (1 - converted.share) * takenFactor * armourFactor * resistanceFactor + converted.share * converted.factor : takenFactor * armourFactor * resistanceFactor;
     const perHit = perHitBeforeTarget * targetFactor;
-    return { key: component.componentKey, strikeKey: component.strikeKey ?? component.componentKey, ...(component.ridesStrike ? { ridesStrike: component.ridesStrike } : {}), ...(profileComponentOf(component).lingerReactivation ? { lingerReactivation: profileComponentOf(component).lingerReactivation } : {}), label: component.label, ...(component.steepRetriggerRelative ? { steepRetriggerRelative: component.steepRetriggerRelative } : {}), ...(component.steepRetriggerTriggeredFactor ? { steepRetriggerTriggeredFactor: component.steepRetriggerTriggeredFactor } : {}), ...(component.recalled ? { recalled: true, landingsPerUse: component.landingsPerUse } : {}), ...(component.parabolicSplit ? { parabolicSplit: true } : {}), ...(component.shadow ? { shadow: true, landingsPerUse: component.landingsPerUse } : {}), ...(component.rebound ? { rebound: true, landingsPerUse: component.landingsPerUse } : {}), ...(component.explosionLandings && Number.isFinite(component.landingsPerUse) ? { landingsPerUse: component.landingsPerUse, ...(profileComponentOf(component).perUse?.consumingExplosions?.perExtraProjectile ? { projectileQuantityCount: true } : {}) } : {}), ...(profileComponentOf(component).demolisher?.gated ? { demolisherGated: true } : {}), ...(profileComponentOf(component).afterLastLanding ? { afterLastLanding: profileComponentOf(component).afterLastLanding } : {}), type: component.type, originalType: component.originalType, converted: component.converted, ...(component.obliterateShare ? { obliterateShare: component.obliterateShare } : {}), ...(component.scopeTypes ? { scopeTypes: [...component.scopeTypes] } : {}), addedOnly: Boolean(component.addedOnly), splitPart: Boolean(component.splitPart), hitsPerUse: component.hitsPerUse, hitsDetail: component.hitsDetail, shotgun: component.shotgun || null, basis: component.basis, note: component.note, effectiveness: component.effectiveness, base: { min: component.min, max: component.max }, added: component.added, addedSources: component.addedSources, roll, increased, additional, combatAdditional, taken, maxOnly, minOnly, penetration, armourPenetration, armourPercent: armour.before, armourPenetrationPercent: armour.penetrationPercent, armourAfterPenetrationPercent: armour.after, ...(converted ? { takenConversion: converted } : {}), increasedFactor, additionalFactor, townAdditionalFactor, takenFactor, penetrationPercent, resistancePercent, resistanceFactor, armourFactor, maxFactor, minFactor, handRolls, mainHandOnly: mainHandOnlyLines, ...(joined ? { joinedShare: { ...joined }, joinedMainHandFactor } : {}), townPerHit, townPerHitNoCrit, perHitBeforeTarget, perHit, perUse: perHit * component.hitsPerUse, townPerUse: townPerHit * component.hitsPerUse };
+    return { key: component.componentKey, strikeKey: component.strikeKey ?? component.componentKey, ...(component.ridesStrike ? { ridesStrike: component.ridesStrike } : {}), ...(profileComponentOf(component).lingerReactivation ? { lingerReactivation: profileComponentOf(component).lingerReactivation } : {}), label: component.label, ...(component.steepRetriggerRelative ? { steepRetriggerRelative: component.steepRetriggerRelative } : {}), ...(component.steepRetriggerTriggeredFactor ? { steepRetriggerTriggeredFactor: component.steepRetriggerTriggeredFactor } : {}), ...(component.recalled ? { recalled: true, landingsPerUse: component.landingsPerUse } : {}), ...(component.parabolicSplit ? { parabolicSplit: true } : {}), ...(component.landing ? { landing: component.landing } : {}), ...(component.shadow ? { shadow: true, landingsPerUse: component.landingsPerUse } : {}), ...(component.rebound ? { rebound: true, landingsPerUse: component.landingsPerUse } : {}), ...(component.explosionLandings && Number.isFinite(component.landingsPerUse) ? { landingsPerUse: component.landingsPerUse, ...(profileComponentOf(component).perUse?.consumingExplosions?.perExtraProjectile ? { projectileQuantityCount: true } : {}) } : {}), ...(profileComponentOf(component).demolisher?.gated ? { demolisherGated: true } : {}), ...(profileComponentOf(component).afterLastLanding ? { afterLastLanding: profileComponentOf(component).afterLastLanding } : {}), type: component.type, originalType: component.originalType, converted: component.converted, ...(component.obliterateShare ? { obliterateShare: component.obliterateShare } : {}), ...(component.scopeTypes ? { scopeTypes: [...component.scopeTypes] } : {}), addedOnly: Boolean(component.addedOnly), splitPart: Boolean(component.splitPart), hitsPerUse: component.hitsPerUse, hitsDetail: component.hitsDetail, shotgun: component.shotgun || null, basis: component.basis, note: component.note, effectiveness: component.effectiveness, base: { min: component.min, max: component.max }, added: component.added, addedSources: component.addedSources, roll, increased, additional, combatAdditional, taken, maxOnly, minOnly, penetration, armourPenetration, armourPercent: armour.before, armourPenetrationPercent: armour.penetrationPercent, armourAfterPenetrationPercent: armour.after, ...(converted ? { takenConversion: converted } : {}), increasedFactor, additionalFactor, townAdditionalFactor, takenFactor, penetrationPercent, resistancePercent, resistanceFactor, armourFactor, maxFactor, minFactor, handRolls, mainHandOnly: mainHandOnlyLines, ...(joined ? { joinedShare: { ...joined }, joinedMainHandFactor } : {}), townPerHit, townPerHitNoCrit, perHitBeforeTarget, perHit, perUse: perHit * component.hitsPerUse, townPerUse: townPerHit * component.hitsPerUse };
   });
 
   if (typeRestriction) {
@@ -3458,7 +3481,7 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
   // Attack panels read one hit of the primary component per attack (Hammer of Ash 298 = the Pummel alone, no Explosion;
   // Whirlwind 358 = the Sweep Slash alone; Split Shot 472 = one arrow), the same shape as the channel rule. An added-only part riding a
   // strike (added damage of a type that strike does not deal) counts with its strike: the primary's, once.
-  const townHits = (component) => (channel && !release) || attackProfile ? (component.key === primaryKey || (component.addedOnly && (!component.ridesStrike || component.ridesStrike === primaryPart?.strikeKey)) ? bombsPerUse : 0) : component.hitsPerUse;
+  const townHits = (component) => (channel && !release) || attackProfile ? (component.key === primaryKey || (component.addedOnly && (!component.ridesStrike || component.ridesStrike === primaryPart?.strikeKey)) ? bombsPerUse : 0) : component.landing ? 0 : component.hitsPerUse;
   const townPerUse = perType.reduce((total, component) => total + component.townPerHit * townHits(component), 0);
   // Panel readout without the crit expectation: the Flame Jet Lv16 panel showed 170 against 175.0 with crit and 170.7
   // without (one observation; the DoT panel figures never carry crit either).
@@ -3579,6 +3602,8 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     ...(projectileLanding ? { projectileLanding } : {}),
     // Frost Spike's per-Projectile-Quantity line (user decision 2026-11-23): the count it read; a build-wide Projectile Quantity line's badge reads it.
     ...(perProjectileQuantity ? { perProjectileQuantity } : {}),
+    // Thunderbolt Overload's landings on the dummy, with what they were read from (the badges of its lines read them again without one).
+    ...(landings ? { landings } : {}),
     // Blazing Bullet's per-Penetration bonus: the count it read; the Penetration lines' badges read it.
     ...(projectilePenetration ? { projectilePenetration } : {}),
     // Extreme Coldness (src/damage-type-restriction.js): the typed parts this hit loses.

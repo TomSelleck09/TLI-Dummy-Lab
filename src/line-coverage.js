@@ -24,6 +24,7 @@ import { resolveHeroModules, heroModuleFor } from "./hero-trait-modules.js";
 import { classifyWeaponAttackLine } from "./weapon-damage-model.js";
 import { SAINTS_ELEMENTS, saintsPerLevelRead } from "./three-saints.js";
 import { skillLevelLineApplies, withoutDisabledLevelTags, emptySlotLevelLine, emptySlotLevelApplies, isDerivedLevelLine, derivedLevelLine } from "./skill-level-bonuses.js";
+import { landingsMove } from "./thunderbolt-overload-landings.js";
 import { familyOf, hasDamageSignal, isNonDamageBody, residualNonDamageStatus } from "./line-families.js";
 import { grantedCoreLine, nameReadCoreGrant, stripGrantedCore } from "./granted-core-lines.js";
 import { classifyPassiveSupportLine, PHYSICAL_NO_CONVERSION_LINE } from "./passive-support-lines.js";
@@ -971,6 +972,8 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
   // skillAreaAtLeast): In calc where such a clause is active, else the No DPS effect rule below (2026-11-18: Mercury Purged's Impassive moved
   // the 5 T build ×1.090 while it read No DPS effect).
   if (/^\+[\d.]+% Skill Area$/i.test(normalizePercentageText(String(text)).trim()) && skillAreaClauseRead(planner)) return "In calc";
+  // Thunderbolt Overload reads it as how many of its explosions reach the dummy: In calc where taking the line out changes that (else another reader decides).
+  if (landingAreaMoves(planner, text)) return "In calc";
   // Crowd control held from the game recipes (src/crowd-control-recipes.js, wiring audit gap 1, 2026-11-03): the planner's combat entry
   // decides (In calc where its Paralysis adds damage taken or a reader counts its types, No DPS effect where nothing reads them).
   {
@@ -1365,8 +1368,8 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
     // profile's `parabolicSplit`, src/skill-hit-model.js). Thunderbolt Overload's own "+30% additional damage for each
     // additional Split" above 3 (record 753715648) reads the field itself, not a base count: In calc where a modeled Thunderbolt
     // Overload hit takes it (the build's untagged Split Quantity above 3; MIA sheet check P1, 2026-11-24). At 3 or fewer the line
-    // only adds split landings, which the one-hit Thunderbolt Overload profile does not count (open question
-    // thunderbolt-overload-landings): Not modeled there, and on any parabolic skill whose profile names no landing component.
+    // adds that skill's split balls (src/thunderbolt-overload-landings.js): In calc where they change its landings. Not modeled on a parabolic skill whose
+    // profile names no landing component.
     // "Max Terra Charge Stacks +N" (gear affix audit 2026-10-22: read Not modeled while it moved Flame Jet): a Terra skill consumes up to
     // its Max Terra Charge Stacks per cast (src/selena-dance.js resolveTerraCharges). In calc where a modeled Terra hit or DoT carries a
     // Terra Charge bonus, Inactive without one.
@@ -1378,13 +1381,15 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
       const terra = (planner.skillHits || []).some((hit) => hit.modeled && hit.profile?.terraCharge) || (planner.skillDots || []).some((dot) => dot.profile?.terraCharge || dot.terraCharge || terraDot(dot));
       return terra ? "In calc" : "Inactive";
     }
-    if (BUILD_SPLIT_QUANTITY_LINE.test(text) && (planner.skillHits || []).some((hit) => hit.modeled && (hit.components || []).some((component) => (component.additional || []).some((line) => String(line.source || "").endsWith(": Split Quantity") && /game record 753715648/.test(String(line.text || "")))))) return "In calc";
+    const splitLine = text.match(BUILD_SPLIT_QUANTITY_LINE), splitMoves = splitLine ? landingLineMoves(planner, ({ splits }) => ({ splits: splits - Number(splitLine[1]) })) : null;
+    if (splitMoves) return "In calc";
+    if (splitLine && (planner.skillHits || []).some((hit) => hit.modeled && (hit.components || []).some((component) => (component.additional || []).some((line) => String(line.source || "").endsWith(": Split Quantity") && /game record 753715648/.test(String(line.text || "")))))) return "In calc";
     if (/^\+\d+ (?:to )?Parabolic Projectile Splits? quantity$/i.test(text)) {
       const active = planner.activation.activeNames || new Set();
       const parabolic = (planner.activation.setups || []).filter((setup) => setup.enabled !== false && active.has(setup.name) && (setup.tags || []).includes("Parabolic"));
       if (!parabolic.length) return "Inactive";
       const split = (planner.skillHits || []).some((hit) => hit.modeled && (hit.components || []).some((component) => component.parabolicSplit));
-      return split ? (parabolic.some((setup) => setup.name === "Thunderbolt Overload") ? "Partly modeled" : "In calc") : "Not modeled";
+      return split ? "In calc" : splitMoves === false && parabolic.length === 1 ? "No DPS effect" : "Not modeled";
     }
     // Core audit batch B6 (src/skill-hit-model.js). "+N initial Multistrike Count" (Preemptive Strike): In calc where a modeled
     // attack Multistrikes with a damage increment (or a Finisher takes Unstoppable Force); a Multistrike without increment gains
@@ -1467,6 +1472,11 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
       : passive.family === "projectileQuantity" ? hits.some((hit) => hit.rate?.extraProjectiles || hit.perProjectileQuantity || (hit.components || []).some((component) => component.projectileQuantityCount)) || (planner.modifierTexts || []).some((line) => /^For every \+1 Projectile Quantity or \+1 Split Quantity, \+\d+ Magazine Capacity/i.test(normalizePercentageText(String(line?.text ?? "")).replace(/\s+/g, " ").trim()))
       : carried ? hits.some(labelled)
       : hits.some((hit) => (hit.components || []).some((component) => sourceTypes.includes(component.type)));
+    // Thunderbolt Overload fires one ball whatever the Projectile Quantity: each one widens its explosions (src/thunderbolt-overload-landings.js).
+    if (!used && passive.family === "projectileQuantity") {
+      const moves = landingLineMoves(planner, ({ projectileQuantity }) => ({ projectileQuantity: projectileQuantity - (Number(passive.value) || 0) }));
+      if (moves !== null) return moves ? "In calc" : "No DPS effect";
+    }
     return used ? "In calc" : "Inactive";
   }
   // "+X% additional Steep Strike Damage" (2026-10-14; src/skill-hit-model.js, user-supplied reading: an independent multiplier on
@@ -1794,7 +1804,7 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
     if (heldMovementSpeedRead(text, planner, lineEffect)) return "In calc";
     // A held increased Skill Area body joins the combat Skill Area pool (src/planner.js heldSkillArea → combatSkillArea; 3 T Berserking G4,
     // 2026-11-24): In calc where a Skill Area reader (Rampage, Ignition Point) is active, the No DPS effect rule below otherwise.
-    if (lineEffect.active && lineEffect.status !== "Inactive" && lineEffect.bodies?.length && lineEffect.bodies.every((body) => /^\+[\d.]+% Skill Area$/i.test(normalizePercentageText(String(body.derivedText || body.body || "")).trim())) && skillAreaClauseRead(planner)) return "In calc";
+    if (lineEffect.active && lineEffect.status !== "Inactive" && lineEffect.bodies?.length && lineEffect.bodies.every((body) => /^\+[\d.]+% Skill Area$/i.test(normalizePercentageText(String(body.derivedText || body.body || "")).trim())) && (skillAreaClauseRead(planner) || lineEffect.bodies.some((body) => landingAreaMoves(planner, body.derivedText || body.body)))) return "In calc";
     // A held Max Mana body (Keen Intellect's "For every Active Defensive Skill equipped, +13% additional Max Mana (multiplies)": a static fold
     // into the one Max Mana pool, src/static-held-stats.js; Rosa bug report check 2026-12-07): In calc where a Max Mana reader moves damage,
     // the stat rule below otherwise.
@@ -2366,6 +2376,18 @@ function weaponHitModeled(planner) {
 export function weaponSpeedOnlyBombs(planner) {
   const users = (planner?.skillHits || []).filter((hit) => hit.modeled && hit.rate?.speedType === "attack-speed");
   return users.length > 0 && users.every((hit) => hit.rate?.bombs);
+}
+
+// Whether taking a line out of a skill's landing input changes its damage (Thunderbolt Overload: its Skill Area, Projectile Quantity and Splits;
+// src/thunderbolt-overload-landings.js). Null without such a skill.
+function landingLineMoves(planner, change) {
+  const hits = (planner?.skillHits || []).filter((hit) => hit.modeled && hit.landings);
+  return hits.length ? hits.some((hit) => landingsMove(hit.landings.input, change(hit.landings.input))) : null;
+}
+function landingAreaMoves(planner, text) {
+  const match = normalizePercentageText(String(text ?? "")).trim().match(/^([+-]?[\d.]+)% (additional )?Skill Area$/i), value = Number(match?.[1]);
+  if (!match || !(1 + value / 100 > 0)) return null;
+  return landingLineMoves(planner, ({ area }) => ({ area: match[2] ? { ...area, additionalFactor: area.additionalFactor / (1 + value / 100) } : { ...area, increasedPercent: area.increasedPercent - value } }));
 }
 
 // An active support clause that reads the hit's Skill Area (src/support-conditional-batch4.js) on an enabled setup.

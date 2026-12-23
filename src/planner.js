@@ -97,6 +97,7 @@ import { afflictionFireHitState, afflictionFireHitLines } from "./affliction-fir
 import { AFFLICTION_DAMAGE_PER_POINT } from "./game-attribute-defaults.js";
 import { auraTagLines, calculateSkillHit, landingsPerUse, supportLayers, INSATIABLE_GREED_LINE, MOVEMENT_ATTACK_SPEED_SKILLS, MOBILITY_MOVEMENT_SHARE_LINE } from "./skill-hit-model.js";
 import { withPartTimeQuantity } from "./part-time-quantity.js";
+import { landingPartTimes, settleLandingBadges } from "./thunderbolt-overload-landings.js";
 import { skillHitDotComponents, skillHitTiming } from "./skill-hit-profiles.js";
 import { DOT_TICKS_PER_SECOND, lineTriggerRows, rowTagsFit } from "./trigger-rows.js";
 import { regainBlessingSpends, supportRecipeCrowdControl } from "./crowd-control-recipes.js";
@@ -1819,7 +1820,8 @@ function setupsReadSkillArea(setups, activeNames) {
   return setupsReadingSkillArea(setups, activeNames).length > 0;
 }
 function setupsReadingSkillArea(setups, activeNames) {
-  return setups.filter((setup) => setup.enabled !== false && activeNames.has(setup.name) && (setup.supports || []).some((support) => support.enabled !== false && /bonus(?:es)? and additional bonus(?:es)? to Skill Area/i.test([...(support.effects || []), supportProgressionSs13[support.name]?.baseEffect || ""].join("\n"))));
+  // Thunderbolt Overload reads it itself: how many of its explosions reach the dummy (src/thunderbolt-overload-landings.js).
+  return setups.filter((setup) => setup.enabled !== false && activeNames.has(setup.name) && (inferDamageProfile(setup)?.landings || (setup.supports || []).some((support) => support.enabled !== false && /bonus(?:es)? and additional bonus(?:es)? to Skill Area/i.test([...(support.effects || []), supportProgressionSs13[support.name]?.baseEffect || ""].join("\n")))));
 }
 
 // An active setup whose speed reads the combat Movement Speed (line sweep 2026-11-24): the Mobility attacks' own 75% share (recipe 811059904,
@@ -4549,18 +4551,18 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // additional), "auraBuff" (an active Aura's crowd-gated Skill Area). Each setup's own supports and own buff stay in its reader (skillAreaState).
   const skillAreaFields = supportSkillAreaAt(statPool, {
     sheet: lineConditionState.stats?.skillArea || 0, sheetAdditional: lineConditionState.stats?.skillAreaAdditional,
-    combat: [...[...(lineEffects.combat?.buffs?.fervorSkillArea || []), ...(lineEffects.combat?.buffs?.godOfWarSkillArea || [])].map((item) => ({ source: item.source, value: item.value, text: item.text })),
-      ...(lineConditionState.rosa?.purged || []).filter((item) => item.active && /Skill Area/.test(item.body)).map((item) => ({ source: `Baptism: ${item.name} (Mercury Purged)`, value: (Number(String(item.body).match(/([\d.]+)%/)?.[1]) || 0) * (item.uptime ?? 1), text: `${item.body}${item.uptime != null && item.uptime < 1 ? ` × ${Math.round(item.uptime * 1000) / 1000} uptime` : ""} while held` })),
+    combat: [...[...(lineEffects.combat?.buffs?.fervorSkillArea || []), ...(lineEffects.combat?.buffs?.godOfWarSkillArea || [])].map((item) => ({ source: item.source, value: item.value, text: item.text, ...(item.share < 1 ? { full: item.full, share: item.share, projectileQuantity: item.projectileQuantity, part: item.part } : {}) })),
+      ...(lineConditionState.rosa?.purged || []).filter((item) => item.active && /Skill Area/.test(item.body)).map((item) => ({ source: `Baptism: ${item.name} (Mercury Purged)`, value: (Number(String(item.body).match(/([\d.]+)%/)?.[1]) || 0) * (item.uptime ?? 1), text: `${item.body}${item.uptime != null && item.uptime < 1 ? ` × ${Math.round(item.uptime * 1000) / 1000} uptime` : ""} while held`, ...(item.uptime < 1 ? { share: item.uptime } : {}) })),
       // 3 T Berserking G4 (2026-11-24): Seething Silhouette's "+45% Skill Area while Berserk is active" (record 14801477) at its Berserk share
       // (src/rehan-traits.js), and every held conditional increased Skill Area line no engine reads (src/character-stats.js
       // heldConditionalPoolExtra; the hero modules' derived lines are left out: Rosa's and Rehan's come in above at their own shares).
-      ...(lineConditionState.rehan?.combatSkillArea || []).map((item) => ({ source: item.source, value: item.value, text: item.text })),
+      ...(lineConditionState.rehan?.combatSkillArea || []).map((item) => ({ source: item.source, value: item.value, text: item.text, ...(item.share < 1 ? { full: item.percent, share: item.share } : {}) })),
       // The follower's ally Skill Area buffs (Raging Warcry 2278685 on the Attack tag, Leap Attack 1593589, Momentum Sweep 1033360266; 4.5 T Berserking,
       // user-approved 2026-11-29; src/follower-model.js followerSkillAreaReading): their time average, the record's tags (skillAreaState admits an
       // item only on a skill carrying them) and the schedule from the follower's first cast the loop reads (src/tick-layers.js).
       ...(lineEffects.follower?.skillArea || []).map((item) => ({ source: item.source, value: item.value, text: item.text, tags: item.tags, full: item.full, schedule: item.schedule, follower: true })),
       // Dying Dragon's Skill Area on the Main Skill's buffed casts (src/devour.js), at their share of its casts: that skill's readers alone.
-      ...(lineConditionState.devour?.dragon?.active ? [{ source: DYING_DRAGON_SOURCE, value: lineConditionState.devour.dragon.skillAreaPercent * lineConditionState.devour.dragon.share, text: `+${lineConditionState.devour.dragon.skillAreaPercent}% on ${Math.round(lineConditionState.devour.dragon.share * 1000) / 10}% of its casts`, setupKey: resolvedMain.setupKey, buffedCasts: true }] : [])],
+      ...(lineConditionState.devour?.dragon?.active ? [{ source: DYING_DRAGON_SOURCE, value: lineConditionState.devour.dragon.skillAreaPercent * lineConditionState.devour.dragon.share, text: `+${lineConditionState.devour.dragon.skillAreaPercent}% on ${Math.round(lineConditionState.devour.dragon.share * 1000) / 10}% of its casts`, setupKey: resolvedMain.setupKey, buffedCasts: true, ...(lineConditionState.devour.dragon.share < 1 ? { full: lineConditionState.devour.dragon.skillAreaPercent, share: lineConditionState.devour.dragon.share } : {}) }] : [])],
     held: heldSkillArea,
     // An active Aura's crowd-gated Skill Area (Precise: Domain Expansion's buff 15193 affix 495834240 [10, 5, 20]: gate node 4 "at least P2
     // enemies within P1 m" with calcCountByRarity, attr 6201 mod 3 = P3 × GetEffectScale; proven): the Boss dummy counts as 5 enemies
@@ -5445,11 +5447,11 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Banishment's Steep Strike Bonus Effect on the board (its line in the modifier list; src/main-skill-retriggers.js), read by the Main Skill's hit.
   const steepTriggerSpec = steepStrikeTriggerSpec(modifierTexts);
   // God of War's Blessing's Projectile Quantity from Miraculous Gain, up for a share of the time (src/part-time-quantity.js): on every hit, from the arguments
-  // of its last computation (`lastHitArgs`). A support that counts the added projectiles (Split Shot: Collaboration) settles again with them.
+  // of its last computation (`lastHitArgs`). A skill whose landings depend on its Skill Area takes the Blessing's Skill Area with it. A support that counts the added projectiles (Split Shot: Collaboration) settles again with them.
   let lastHitArgs = null;
   const partTimeQuantity = (hit) => {
     const war = miraculousGain?.godOfWar;
-    if (!(war?.quantity > 0) || !lastHitArgs) return hit;
+    if (!(war?.quantity > 0 || (hit?.landings && war?.skillAreaPercent > 0)) || !lastHitArgs) return hit;
     const settleSetup = (setup) => !(setup.supportEffects?.clauses || []).some((clause) => clause.condition === "perProjectileQuantity") ? setup
       : { ...setup, supportEffects: resolveSupportEffects(setup, { ...supportEffectsContext(setup, focusBlessingStacks), conditions: { ...supportConditions, projectileQuantityBuild: supportConditions.projectileQuantityBuild + war.quantity } }) };
     return withPartTimeQuantity(hit, lastHitArgs, war, "God of War's Blessing (Miraculous Gain)", settleSetup);
@@ -6674,9 +6676,11 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const uses = Number(hit.rate?.usesPerSecond) || 0, extra = hit.setupKey === resolvedMain?.setupKey ? Math.min(uses, miraculousMainUses.get(hit.setupKey) || 0) : 0, own = { type: null, reach: "hit", keys: [hit.key], target: "self" };
     const buff = extra > 0 && extra < uses ? steps(MAIN_SKILL_CASTS.seconds) : null;
     return [...(buff ? [{ ...own, percent: 100 * extra / (uses - extra) / buff.share, schedule: buff.schedule, source: "Miraculous Gain: its casts of the Main Skill" }] : []),
-      ...(hit.partTimeQuantity ? [{ ...own, percent: hit.partTimeQuantity.percent, schedule: steps(GOD_OF_WAR.seconds, { refused: true }).schedule, source: `${hit.partTimeQuantity.source}: +${hit.partTimeQuantity.quantity} Projectile Quantity` }] : [])];
+      ...(hit.partTimeQuantity ? [{ ...own, percent: hit.partTimeQuantity.percent, schedule: steps(GOD_OF_WAR.seconds, { refused: true }).schedule, source: `${hit.partTimeQuantity.source}: +${hit.partTimeQuantity.quantity} Projectile Quantity${hit.partTimeQuantity.skillAreaPercent ? ` and +${hit.partTimeQuantity.skillAreaPercent}% Skill Area` : ""}` }] : [])];
   }) : [];
-  const timedParts = [...(lineEffects.combat?.timedEffects || []).filter((effect) => effect.active).flatMap((effect) => sided((effect.parts || []).flatMap((part) => followerTimedPart(part, effect.target ?? "enemy")), effect.target ?? "enemy")), ...recentCritParts, ...sided(windStalker?.timedParts || [], "self"), ...sided(yougaTimedParts, "self"), ...sided(empowerTimedParts(empowerEffects.entries, skillHits), "self"), ...standStillParts, ...(rotatingMix?.parts || []), ...miraculousParts];
+  // The other part-time Skill Area a landing skill reads (the follower's buffs): from their first cast, where the landings hold them at their mean.
+  const landingParts = modeledSkillHits.flatMap((hit) => (hit.landings ? landingPartTimes(hit.landings.input) : []).map((part) => ({ type: null, reach: "hit", keys: [hit.key], target: "self", percent: part.percent, schedule: part.schedule, source: `${part.source}: ${hit.name}'s landings` })));
+  const timedParts = [...(lineEffects.combat?.timedEffects || []).filter((effect) => effect.active).flatMap((effect) => sided((effect.parts || []).flatMap((part) => followerTimedPart(part, effect.target ?? "enemy")), effect.target ?? "enemy")), ...recentCritParts, ...sided(windStalker?.timedParts || [], "self"), ...sided(yougaTimedParts, "self"), ...sided(empowerTimedParts(empowerEffects.entries, skillHits), "self"), ...standStillParts, ...(rotatingMix?.parts || []), ...miraculousParts, ...landingParts];
   const beamShare = { hit: true, types: { Fire: 1 } }, igniteShare = { hit: false, types: { Fire: 1 } };
   // A part keyed to the beam or its Ignite (`keys` "beam" / "ignite") reaches them: their shares carry the key when a part is read against them
   // (2026-12-07; before, only the hits' and DoTs' shares carried one, so a keyed part never reached the beam paths). The recount's shares stay
@@ -7275,6 +7279,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   const reapTriggeredCasts = reapCastLines.length ? reapCastReport(reapCastLines, damagePaths?.sustained?.reaping || null) : null;
   // Hasty Howl's badge (src/follower-model.js): In calc where one of your Warcries reads it.
   settleHastyHowlBadge(lineEffects.follower, empowerEffects?.entries || []);
+  settleLandingBadges(skillHits, setups);
   // Ignite-only builds (no damagePaths): the same Ill Omen definition, factor × (DoT + Reaping), on the Ignite path's 5 s / 20 s
   // windows, with Ignite as the DoT and the Ignite Reaps as the Reaping (src/ill-omen.js). The recount already adds it.
   const igniteIllOmen = !damagePaths && illOmen?.main.factor > 0 ? (() => {

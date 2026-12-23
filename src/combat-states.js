@@ -1106,7 +1106,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     Object.assign(war, { stacks, quantity, movementSpeedPercent: speed, skillAreaPercent: area });
     const when = `Miraculous Gain: ${stacks} stacks ${round(war.share * 100)}% of the time (provisional)`;
     if (speed > 0) derive(`+${speed}% Movement Speed`, `${values.source}, from Miraculous Gain`, when, true, war.share);
-    if (area > 0) godOfWarSkillArea.push({ source: `${values.source}, from Miraculous Gain`, value: area, text: `+${area}% Skill Area (${when})` });
+    if (area > 0) godOfWarSkillArea.push({ source: `${values.source}, from Miraculous Gain`, value: area, text: `+${area}% Skill Area (${when})`, full: round(stacks * values.skillAreaPerStack), share: war.share, projectileQuantity: quantity, part: "godOfWar" });
   }
   for (const line of find(PATTERNS.miraculousGain)) {
     if (!hasElixir || !elixirs.setups.length) entry(line, false, "no Elixir Skill on the skill board", { status: "Inactive" });

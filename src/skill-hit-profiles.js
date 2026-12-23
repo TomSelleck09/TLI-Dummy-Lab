@@ -55,7 +55,10 @@ const DEFINITIONS = [
     // Quantity provided by the Support Skill)": record 753715648 (1000069 on this skill; node 624 attr 57191 mod 4 = max(0,
     // GetField(2006214, no tags) − P0) × P1, linear). 3 and 30 from the skill text (constant over its level table). MIA sheet check P1.
     splitQuantityAdditional: { above: 3, perSplitPercent: 30, recipe: 753715648, text: "+30% additional damage for each Split above 3 (Split Quantity from Support Skills excluded)" },
-    components: [{ key: "hit", label: "Thunderbolt Overload", groupId: 531, perUse: 1, ...text("splits beyond the first need other targets: one hit per cast") }], conversion: [{ from: "Physical", to: "Lightning", percent: 100, source: "Reference data: Converts 100% of the skill's Physical Damage to Lightning Damage" }], notes: ["Thunderbolt Overload: the Physical base is dealt as Lightning; both Physical and Lightning modifiers are applied to the converted component (provisional rule, not yet checked in game)."] },
+    // The explosions of a cast that reach the dummy: the main ball's, each split ball's and each bounce's (src/thunderbolt-overload-landings.js; user-approved
+    // 2026-12-23). `maxSplits`: "This skill's Max Split Quantity is 3" (record 176793728 on its stone). One ball a cast: no Config row for its projectiles.
+    landings: { maxSplits: 3, recipe: 176793728, text: "This skill's Max Split Quantity is 3" }, noProjectileControl: true,
+    components: [{ key: "hit", label: "Thunderbolt Overload", groupId: 531, perUse: 1, ...text("the ball flies to the target and explodes on it") }], conversion: [{ from: "Physical", to: "Lightning", percent: 100, source: "Reference data: Converts 100% of the skill's Physical Damage to Lightning Damage" }], notes: ["Thunderbolt Overload: the Physical base is dealt as Lightning; both Physical and Lightning modifiers are applied to the converted component (provisional rule, not yet checked in game)."] },
   { name: "Whirlwind Blade", delivery: "spell-projectile", heldProjectile: { seconds: 5, note: "one blade at a time (game description: \"Projectiles can only be fired again after all previous Projectiles have been recalled\"; auto-recalled after 5 s; the blade stops on an Elite, so it stays on the dummy): a cycle is the blade's 5 s plus the cast (Split 537296, 0.65 s, 0.8 s cooldown)" }, components: [{ key: "hit", label: "Whirlwind Blade", groupId: 910, perUse: 20, ...provisional("Reference data: one projectile dealing damage every 0.25 s, recovered after 5 s = 20 hits per blade; best case assumes the blade stays on the dummy (projectiles can hit the same enemy)") }] },
   // --- batch 2a, part 2 (2026-10-11): multi-component, Terra, Combo, built-in Reap ---
   { name: "Blizzard", delivery: "spell-area", components: [{ key: "waves", label: "Blizzard waves", groupId: 141, perUse: 3, ...text("Reference data: 1 wave + 2 total waves; game description (group 141): the three waves can hit the same enemy") }],
@@ -356,6 +359,8 @@ function buildProfile(definition) {
     parabolicSplit: definition.parabolicSplit || null,
     // Thunderbolt Overload's per-Split-above-N additional damage (record 753715648; src/skill-hit-model.js).
     ...(definition.splitQuantityAdditional ? { splitQuantityAdditional: { ...definition.splitQuantityAdditional } } : {}),
+    // Thunderbolt Overload's landings on the dummy (src/thunderbolt-overload-landings.js).
+    ...(definition.landings ? { landings: { ...definition.landings } } : {}),
     // Blazing Bullet's additional damage per Projectile Penetration (record 777825; src/penetration-quantity.js).
     ...(definition.penetrationAdditional ? { penetrationAdditional: { ...definition.penetrationAdditional } } : {}),
     heldProjectile: definition.heldProjectile || null,

@@ -20,7 +20,8 @@ export const level85DummyDefenses = Object.freeze({
 // 2026-10-13 for resistances). Proven on SS14 for the Physical part (6 T claim audit R1, 2026-12-21, static REA of 0x141fc1950:
 // armour reduction × field 0x1e9ce2, min(…, cap 0x1e9ce1), minus penetration field 0x1e9ce7 as a plain double subtract
 // (0x14291d600), × 0.01, 1 − x; the only clamp is max(0, ·) on the final product after the taken attributes 0x138b / 0x1658). The
-// elemental helper 0x141f85d70 was not read, so the Fire / Cold / Lightning / Erosion parts keep the same reading unproven.
+// elemental helper 0x141f85d70 (read 2026-12-23) does the same for Fire, Cold and Lightning: scaled armour, the cap, minus penetration, × 0.01, 1 − x,
+// no lower limit. Erosion's own helper 0x141f86920 was not read for its armour step.
 export function armourMitigationPercent({ physical = false, armourPercent = level85DummyDefenses.armourPercent, nonPhysicalArmourPercent = level85DummyDefenses.nonPhysicalArmourPercent, penetrationPercent = 0 } = {}) {
   const before = Math.max(0, Math.min(80, Number(physical ? armourPercent : nonPhysicalArmourPercent) || 0));
   const after = before - (Number(penetrationPercent) || 0);

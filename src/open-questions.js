@@ -861,30 +861,33 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "core-three-birds-splits",
     title: "Three Birds with One Stone: do the extra splits hit the dummy?",
-    question: "\"+2 to Parabolic Projectile Splits quantity\": do the split projectiles land on the same single target, and how many Splits does Thunderbolt Overload have before the +2?",
+    question: "\"+2 to Parabolic Projectile Splits quantity\": do the split projectiles land on the same single target?",
     evidence: "user-supplied",
-    current: "Manual 1001011122 (chunk 4, 2026-11-01): a Parabolic projectile that lands fires one identical Projectile per remaining Split around itself, and those do not Split again, so +2 is 2 more landings per projectile. Whether they reach one dummy is not read in the files; user-supplied 2026-10-19 (Google AI Mode answer): they land as area explosions on the same target at the skill's after-split damage (−50% on Bombard, Corrosive Shot, Flame Jet's bombs), with no Shotgun falloff. Thunderbolt Overload's own per-Split bonus needs no base count: record 753715648 reads the field (2026-11-24, applied; its landings are the open question thunderbolt-overload-landings).",
+    current: "Manual 1001011122 (chunk 4, 2026-11-01): a Parabolic projectile that lands fires one identical Projectile per remaining Split around itself, and those do not Split again, so +2 is 2 more landings per projectile. Whether they reach one dummy is not read in the files; user-supplied 2026-10-19 (Google AI Mode answer): they land as area explosions on the same target at the skill's after-split damage (−50% on Bombard, Corrosive Shot, Flame Jet's bombs), with no Shotgun falloff. Thunderbolt Overload's split balls are read by their distances instead (open question thunderbolt-overload-landings).",
     alternatives: [
       { reading: "The splits fly off and need other targets", effect: "no extra damage on one dummy (the reading before 2026-10-19)" },
       { reading: "The splits take Shotgun falloff on the same target", effect: "less than 1 hit per split" }
     ],
     test: "Cast Bombard or Flame Jet at the dummy with and without the core, and count the damage numbers per cast.",
     source: "research/google-ai-mode-answers-2026-10-19.md; src/skill-hit-model.js parabolicSplit",
-    appliesWhen: (ctx) => hasCore(ctx, "Three Birds with One Stone") && ctx.setups.some((setup) => (setup.tags || []).includes("Parabolic"))
+    appliesWhen: (ctx) => hasCore(ctx, "Three Birds with One Stone") && ctx.setups.some((setup) => (setup.tags || []).includes("Parabolic") && setup.name !== "Thunderbolt Overload")
   },
-  // MIA sheet check (2026-11-24, research/mia-sheet-check-2026-11-24.md P1 / P2).
+  // Its landings read from the Splits and the client (2026-12-23, research/thunderbolt-overload-landings-2026-12-23.md).
   {
     id: "thunderbolt-overload-landings",
-    title: "Thunderbolt Overload: how many landings reach one dummy, and which Splits its per-Split bonus counts",
-    question: "Does each bounce and each Split of Thunderbolt Overload explode on the same single target (the sheet's 1 + Splits × Jumps), and does its \"+30% additional damage for each additional Split\" above 3 count every non-support Split Quantity line past the skill's cap of 3?",
-    evidence: "provisional",
-    current: "The planner counts one hit per cast (the profile's reading, unchanged). The per-Split bonus is applied: record 753715648 (proven) writes max(0, GetField(2006214) − 3) × 30% as one additional factor on the cast's hits; that its GetField, with no tags, reads only the build's untagged Split Quantity lines (gear, talents, Three Birds) and not the Support Skills' \"this skill\" writes or the skill's own cap of 3 (record 176793728) is inferred. Split 891918's explosion hit rules have an empty falloff table (proven): a landing that reaches the dummy deals 100%.",
+    title: "Thunderbolt Overload: how many of a cast's explosions land on one dummy",
+    question: "How many damage numbers does one cast of Thunderbolt Overload show on a single training dummy: with no Splits, with 1, 3 and 4 Splits, and with more Skill Area?",
+    evidence: "game code (not tested)",
+    current: "The ball explodes on the dummy, then breaks into its Splits (at most 3, record 176793728), and every ball bounces once, + 1 with Leap or + 2 with Retribution (field 2600161). A split ball lands 4 m away: its explosion reaches the dummy when its radius is 3.6 m or more, from +17.3% Skill Area with no added Projectile Quantity. Its first bounce always comes back onto the dummy, which stands between 4 and 6 m from it. A bounce that starts on the dummy lands at a random spot 3.5 to 5.5 m away, so it reaches the dummy (radius + 0.4 m − 3.5 m) ÷ 2 m of the time. With Retribution every bounce flies to the dummy. Each explosion is a full hit. Radius: 2.5 m × (133% + what Projectile Quantity adds) × √Skill Area. So a cast lands 1.11 times with no gear, 2 times with 1 Split and 3 with 1 Split and +17.3% Skill Area. Augmentation's area and damage for every Jump count the bounces the ball has made. A Skill Area held part of the time (God of War's Blessing) is read as on and off. Observed in game: one number, sometimes two, whatever the distance; a support that adds Splits by chance shows more, some of them from balls that come back. Inferred: that the limit of 3 holds the number of balls, that each ball counts its own bounces, the dummy's 0.4 m radius, and that a Tangle's cast lands on its host. All explosions are read as landing on the cast's own frame (a bounce flies about 0.13 s). The \"+30% additional damage for each additional Split\" above 3 reads the build's own Splits past that limit and is on every explosion (record 753715648).",
     alternatives: [
-      { reading: "Every bounce and Split explodes on the dummy (1 + min(3, Splits) × Jumps landings)", effect: "up to ×10 on the hits" },
-      { reading: "The bonus reads the capped Split Quantity (at most 3)", effect: "the bonus never applies (×1)" }
+      { reading: "the limit of 3 does not hold the number of balls: 4 Splits give 4 balls", effect: "×1.307 on a build with 4 Splits, Leap and Augmentation" },
+      { reading: "Augmentation's damage for every Jump does not count each ball's own bounces", effect: "×0.767 there without it" },
+      { reading: "the crowd part of Precise: Domain Expansion's Skill Area does not count the dummy as 5 enemies", effect: "×0.780 there" },
+      { reading: "the dummy's radius is 0.3 m or 0.6 m", effect: "×0.989 or ×1.022 there; with no gear 1.06 or 1.21 explosions a cast" },
+      { reading: "one explosion per cast (the reading until 2026-12-23)", effect: "×0.080 there" }
     ],
-    test: "No-gear Thunderbolt Overload at the training dummy with 0, 1, 3 and 5 Splits from gear or talents, with and without Retribution: count the damage numbers per cast and compare each number's size.",
-    source: "research/mia-sheet-check-2026-11-24.md P1 / P2; src/skill-hit-model.js splitQuantityAdditional",
+    test: "Thunderbolt Overload alone at the training dummy, the dummy selected, one cast at a time, counting the numbers of each cast. With no gear and no support, 30 casts: 1 number, a second on about 3 of the 30. With +1 Split from gear (a Wand's base affix) and no Skill Area: 2 on every cast; with +30% Skill Area as well: 3 on every cast. With 4 Splits from gear and +30% Skill Area: 7 if the limit of 3 holds, 9 if not. With Retribution alone: 4 on every cast.",
+    source: "research/thunderbolt-overload-landings-2026-12-23.md; src/thunderbolt-overload-landings.js; src/skill-hit-model.js splitQuantityAdditional",
     appliesWhen: (ctx) => ctx.setups.some((setup) => setup.name === "Thunderbolt Overload" && setup.enabled !== false)
   },
   // A Lonely Hunter's Bow on Blazing Bullet (2026-12-14; src/penetration-quantity.js).

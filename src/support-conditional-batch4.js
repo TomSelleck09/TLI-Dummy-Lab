@@ -362,6 +362,24 @@ function skillAreaState(full, state, hitsRate = null, steepShare = null, setupKe
   const total = ((1 + increased / 100) * additionalProduct - 1) * 100;
   return { sheet, supportIncreased, combat, scheduled: combat.filter((item) => item.schedule), combatIncreased, increased, additional, own, ownAdditional, additionalSum: additional.reduce((a, b) => a + b, 0), additionalCombined: (additionalProduct - 1) * 100, total };
 }
+const SUPPORT_ALTERNATE_AREA = /^[+-]?\d+(?:\.\d+)?% additional damage and ([+-]?\d+(?:\.\d+)?)% Skill Area for every 2nd cast of the supported skill$/i;
+/**
+ * The Skill Area of a skill whose landings on the dummy depend on it (Thunderbolt Overload: src/thunderbolt-overload-landings.js areaStates): the pool every
+ * Skill Area reader takes (skillAreaState), with each part held for a share of the time or of the casts kept apart at its full value (`partTime`).
+ * An item is part-time by its `share`, or by a time average below its `full` value (the follower's buffs).
+ */
+export function landingSkillArea(full, setupKey = null) {
+  const state = full.conditions || {}, area = skillAreaState(full, state, null, null, setupKey), partTime = [];
+  let held = 0;
+  for (const item of area.combat) {
+    const share = Number(item.share) > 0 ? Number(item.share) : Number(item.full) > 0 ? item.value / item.full : 1;
+    if (share >= 1 - 1e-9) { held += item.value; continue; }
+    partTime.push({ source: item.source, percent: Number(item.full) || item.value / share, share, projectileQuantity: Number(item.projectileQuantity) || 0, ...(item.schedule ? { schedule: item.schedule } : {}), ...(item.part ? { part: item.part } : {}) });
+  }
+  // Dual Onslaught: "+X% additional damage and +Y% Skill Area for every 2nd cast" while Dual Wielding (its damage half: src/skill-hit-model.js).
+  if (state.dualWielding) for (const text of setupTexts(full)) { const match = String(text).match(SUPPORT_ALTERNATE_AREA); if (match) partTime.push({ source: "Support: Dual Onslaught", percent: num(match[1]), share: 0.5, projectileQuantity: 0 }); }
+  return { increasedPercent: area.sheet + area.supportIncreased + held, additionalFactor: 1 + area.additionalCombined / 100, partTime, text: `stat sheet ${round(area.sheet)}% + this skill's supports ${round(area.supportIncreased)}%${combatAreaText(area)}` };
+}
 const combatAreaText = (area) => area.combat.length ? ` + combat ${area.combat.map((item) => `${round(item.value)}% (${item.text || item.source})`).join(" + ")}` : "";
 // Own-buff stacks: at their cap with own buffs built before engaging; else the 20 s window's average of a linear build from 0 at
 // `perSecond` stacks per second (provisional).

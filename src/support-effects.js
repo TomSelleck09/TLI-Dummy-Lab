@@ -17,7 +17,8 @@ import { BASE_PLAYER_MOVE_SPEED } from "./dummy-target.js";
 import { amEventInterval, AM_EVENT_LABELS } from "./activation-medium-events.js";
 import { consumedStacks } from "./resource-consumption.js";
 // Skill-mechanics census batch 4 (B2, 2026-10-28): Magnificent / Noble conditional additional damage (src/support-conditional-batch4.js).
-import { BATCH4_RULES, resolveBatch4Condition } from "./support-conditional-batch4.js";
+import { BATCH4_RULES, landingSkillArea, resolveBatch4Condition } from "./support-conditional-batch4.js";
+import { landingClause } from "./thunderbolt-overload-landings.js";
 // Skill-mechanics census batch 5 (B3, 2026-10-28): hit-count and cadence changes (src/support-hit-count-batch5.js).
 import { BATCH5_RULES, resolveBatch5Clause, batch5Status, BATCH5_DURATION_SKILLS, batch5ProjectileVolleyStatus } from "./support-hit-count-batch5.js";
 // Census batch 6 (Minion, Spirit Magus, module and Sentry mechanics; src/minion-sentry-batch6.js).
@@ -444,6 +445,8 @@ export const SUPPORT_CLAUSE_RULES = [
   { family: "supportJumps", pattern: /^\+\d+ Jumps for the supported skill$/i, build: () => ({}) },
   // Projectile Penetration (record 101080132: field 2006213 on [this skill, Horizontal]): a count Blazing Bullet's damage reads (src/penetration-quantity.js).
   { family: "supportPenetration", pattern: SUPPORT_PENETRATION_CLAUSE, build: (m) => ({ value: num(m[1]) }) },
+  // Thunderbolt Overload's bounces and split balls (user-approved 2026-12-23; src/thunderbolt-overload-landings.js reads the clauses by their records).
+  { family: "landing", pattern: /^(?:[+-]?\d+ Jump\(s\) for the supported skill|.* for every time the supported skill Jumps|After the supported skill's Projectiles land, they target an enemy .*|When casting the supported skill, .* Split Quantity for that cast)$/i, build: (m) => landingClause(m[0]) || { kind: null } },
   { family: "perJump", pattern: new RegExp(`^\\+?${N}% additional Hit Damage \\(multiplies\\) for the supported skill for every Jump$`, "i"), build: (m) => ({ value: num(m[1]) }) },
   // Conditional additional damage resolved from planner state (chunk 2; research/support-batch-2026-10-12.md §5.7).
   { family: "conditionalAdditional", pattern: new RegExp(`^The supported skill deals ${N}% additional damage to Cursed enemies$`, "i"), build: (m) => ({ value: num(m[1]), condition: "cursed" }) },
@@ -974,6 +977,14 @@ function clauseStatus(clause, support, ctx) {
     if (webMerge && jumps > 0) return s("In calc", `Chain Lightning: +${jumps} Jumps: Web of Lightning releases 1 + Jumps Chain Lightnings and Merge lets each hit the dummy, each after the first keeping 20% (1 + 0.2 × Jumps hits; research/chain-lightning-jumps-2026-12-01.md, the ring fill inferred: open question hit-count-batch5-shotgun)`, ["skill-hit"]);
     if (rebound && jumps >= 2) return s("In calc", `Ice Lances: Rebound: +${jumps} Jumps, 1 + floor(Jumps ÷ 2) hits per lance on the dummy (src/ice-lances-rebound.js; the field read admitting a support's "this skill" write is inferred, open question ice-lances-rebound-repeat-share)`, ["skill-hit"]);
     return s("Not on dummy", rebound ? `+${jumps} Jump: whether it adds a return depends on the total Jumps' parity (a ground Jump and a Jump back per return); read only for +2 or more` : "a Jump goes to another enemy (game manual: Jumps); the dummy is the only enemy");
+  }
+  // Thunderbolt Overload's own supports and Projectile Split (src/thunderbolt-overload-landings.js): first read by what the clause is; the planner settles it
+  // once the landings are known (settleLandingBadges). Projectile Split's chance on another Parabolic skill has no reader.
+  if (clause.family === "landing") {
+    if (clause.kind === "splitChance" && !ctx.profile?.landings) return s("Not modeled", "the Splits a support adds by chance are read on Thunderbolt Overload only");
+    if (!clause.kind) return s("Not modeled", "no rule reads this clause");
+    if (clause.kind === "jumpSpeed") return s("No DPS effect", `each bounce flies faster and lands the same: the skill's own flight speed reads it, not the Projectile Speed that damage lines convert (game record ${clause.recipe})`);
+    return s("Provisional", `read on the skill's landings on the dummy (game record ${clause.recipe}; src/thunderbolt-overload-landings.js)`, ["skill-hit"]);
   }
   // "+N Horizontal Projectile Penetration(s) of the supported skill": In calc on a skill with damage per Penetration (Blazing Bullet); a Penetration
   // itself only lets the projectile go on to other enemies.
@@ -2209,6 +2220,8 @@ export function resolveSupportEffects(setup, ctx = {}) {
       effects.clauses.push(clause);
     }
   }
+  // A skill whose landings on the dummy depend on its Skill Area (Thunderbolt Overload; src/thunderbolt-overload-landings.js): the hit model reads it here.
+  if (profile?.landings) effects.landingArea = landingSkillArea(full, effectsSetupKey);
   return effects;
 }
 

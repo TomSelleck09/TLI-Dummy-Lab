@@ -194,7 +194,7 @@ export function auraScopeCoverage(entry, planner) {
     if (!scope || scope.kind === "ledger") { notModeled.push(label); continue; }
     if (scope.kind === "resistance") { inCalc.push(`${label} (resistance model)`); continue; }
     if (scope.kind === "skillArea") {
-      const readers = Object.values(planner?.supportEffects || {}).flatMap((effects) => (effects?.clauses || []).filter((clause) => clause.active && clause.skillArea).map((clause) => clause.support));
+      const readers = Object.values(planner?.supportEffects || {}).flatMap((effects) => (effects?.clauses || []).filter((clause) => clause.active && clause.skillArea).map((clause) => clause.support)).concat((planner?.skillHits || []).filter((hit) => hit.modeled && hit.landings).map((hit) => `${hit.name}'s landings`));
       if (readers.length) inCalc.push(`${label} (the Skill Area readers: ${[...new Set(readers)].join(", ")})`);
       else noEffect.push(`${label}: no Skill Area reader on the build (the dummy stands within the area)`);
       continue;

@@ -90,7 +90,9 @@ export const RESIDUAL_C_RULES = [
   // Jumps (game manual 1001011521 / 1001011023 / 1001011027: a Jump goes to another enemy within the Jump area; Penetrate >
   // Jump > Return). One dummy has no other enemy, so Jumps, damage per Jump and Horizontal Penetration change nothing by themselves
   // (Blazing Bullet's damage per Penetration is read before this rule: src/penetration-quantity.js, src/line-coverage.js).
-  R("Not on dummy", "a Jump goes to another enemy (game manual: Jumps); the dummy is the only enemy", /^[+-]?\d+ Jumps?$|Horizontal Projectile Penetration|additional damage for every Jump|after each Jump|for every Jump$|Jump\(s\)(?: when| for the skill)|every time the supported skill Jumps|^Projectiles can Jump off the ground/i),
+  R("Not on dummy", "a Jump goes to another enemy (game manual: Jumps); the dummy is the only enemy", /^[+-]?\d+ Jumps?$|Horizontal Projectile Penetration|additional damage for every Jump|after each Jump|for every Jump$|Jump\(s\)(?: when| for the skill)|^Projectiles can Jump off the ground/i),
+  // Thunderbolt Overload's balls do bounce back onto the dummy (src/thunderbolt-overload-landings.js); its own supports' lines are read there first.
+  R("Not on dummy", "counts the bounces of Thunderbolt Overload's own balls, which are read on that skill only", /every time the supported skill Jumps/i),
   R("No DPS effect", "Combo Finisher movement range", /^The max jump distance of the supported skill's Combo Finisher/i),
   // Enemy damage dealt (the dummy never attacks).
   R("No DPS effect", "changes the enemy's damage or accuracy; the dummy never attacks", /^(?:[+-]?[\d.]+% additional damage dealt by Nearby enemies|Nearby enemies are guaranteed to land Critical Strikes)$/i),

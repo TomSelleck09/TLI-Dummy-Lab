@@ -42,6 +42,7 @@ import { collectBlurSources, BLUR_TARGET_TRIGGER } from "./blur-sources.js";
 import { agilityRecordNeeds, blessingGainEvents, resolveConsumption, blurHeldShare, blurGainRate, BANQUET } from "./consumption-procs.js";
 import { blessingGainRecord } from "./blessing-gain-records.js";
 import { REPENTANCE_PATTERNS, resolveRepentance } from "./repentance.js";
+import { BROKEN_DREAM_SOURCE, DEVOUR, DYING_DRAGON_SOURCE, anyBlessingShare, devourBarrier, devourBlur, devourLines, devourOverrides, resolveDevour } from "./devour.js";
 import { calculateCoreTalents } from "./core-talent-model.js";
 import { calculateHeroMemories } from "./hero-memory-model.js";
 import { artificialMoonGate } from "./hero-memory-rules.js";
@@ -87,7 +88,7 @@ import { auraScalingSs13 } from "./data/skills/aura-scaling-ss13.js";
 import { auraAllyMinionLines, auraDamageModifierTexts } from "./aura-damage.js";
 import { collectSkillDamageSources, inferDamageProfile } from "./skill-damage-profiles.js";
 import { MINION_PROFILES } from "./minion-profiles.js";
-import { moduleElementalProtocol, resolveModuleProtocols, savedModuleAffixes, settleModuleMaxLifeParts, settleModuleProjectileSpeedParts } from "./module-protocols.js";
+import { moduleElementalProtocol, resolveModuleProtocols, savedModuleAffixes, settleModuleMaxLifeParts, settleModuleProjectileSpeedParts, settleModuleResistanceParts } from "./module-protocols.js";
 import { calculateSkillDot, skillDotAfflictionPerSecond } from "./skill-dot-model.js";
 import { permafrostTerraState, permafrostTrigger, permafrostTerraSetup, permafrostTerraProfile, permafrostTerraChargeLine, PERMAFROST_TERRA_LEVEL } from "./permafrost-terra.js";
 import { cataclysmHitAilments, cataclysmEffectPercent } from "./cataclysm-hit-ailments.js";
@@ -142,7 +143,7 @@ import { maxAfflictionUptime } from "./max-affliction-resistance.js";
 import { defaultConfigurableSupportConfig, specialSupportStarBonusFor, progressionSupportTierData, progressionSupportText, normalizeProgressionSupportConfig, isActivationMedium } from "./data/skills/special-support-tiers-ss13.js";
 import { refdataSkillCatalogSs13, refdataSupportCatalogSs13 } from "./data/catalogs/refdata-ss13.js";
 import { installedSupportRejected, supportRuleText, setupEventTagIds, skillTagsWithSupportChanges, supportAddedTagNames, supportRemovedTagNames } from "./support-compatibility.js";
-import { isDerivedLevelLine, skillLevelAt, registerSkillLevelCandidates, stoneCarriesMinionTag, stoneTagIdsFor } from "./skill-level-bonuses.js";
+import { isDerivedLevelLine, skillLevelAt, tagOnlyLevels, registerSkillLevelCandidates, stoneCarriesMinionTag, stoneTagIdsFor } from "./skill-level-bonuses.js";
 import { supportEffectsAtLevel } from "./skill-effect-progression.js";
 // Saved base levels stay within the selector's 1–40 range; "+N level" sources are added on top.
 import { clampBaseLevel } from "./skill-level-input.js";
@@ -170,12 +171,13 @@ import { speedPoolMode, speedListHandle, scopedSpeedAt, chargePoolAt, castRateHa
 import { SKILL_TAG_IDS } from "./recipe-hit-layers.js";
 import { scorchingBeamAddedDamage, beamAddedTypedParts, beamFlatAdded } from "./scorching-beam-added-damage.js";
 import { trinityState } from "./trinity.js";
+import { SAINTS_ELEMENTS, saintsEffect, saintsNote, saintsReadsResistances, saintsState } from "./three-saints.js";
 import { combineBeamAndIgnite, estimateBardBeamDelivery, estimateFiveSecondOpening, estimateNeutralBeamDelivery, simulateFiveSecondVariation, sustainedBeamDps } from "./scorching-beam-delivery.js";
 import { calibratedBeamTargetFactors, fireHitMitigation, level85DummyDefenses } from "./target-hit-mitigation.js";
 import { ignitedFireResistance } from "./ignited-fire-resistance.js";
 import { calculateDummyRecount } from "./dummy-recount.js";
 import { collectDummyRecountInputs } from "./dummy-recount-inputs.js";
-import { demolisherChargeOnLoop, driveWithTickEngine, withFullDummyRecount } from "./tick-recount.js";
+import { demolisherChargeOnLoop, devourSustainedFactors, driveWithTickEngine, withFullDummyRecount } from "./tick-recount.js";
 import { skillUptime as skillUptimeOf } from "./skill-uptime.js";
 import { deriveAfflictionRating } from "./affliction-rating.js";
 import { speedScaledTimerFrames, TICKS_PER_SECOND } from "./tick-frames.js";
@@ -2331,6 +2333,12 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   levelSources.emptySkillSlots = { passive: Math.max(0, 4 - boardEnabled.filter((item) => setupBoardTab(item) === "auras").length), active: Math.max(0, 5 - boardEnabled.filter((item) => setupBoardTab(item) === "skills" && item.role !== "support").length - traitFilledRows) };
   // Levels a line derives from the resistances or the sealed Life (chunk 12, src/skill-level-bonuses.js): the first pass's figures.
   levelSources.levelFacts = hitRateFacts?.levelFacts || null;
+  // The Three Saints (src/three-saints.js): the three elements' skill levels raise no skill, Aura or support any more; each element's level count goes to
+  // the chest's per-level line and its pick on your Spell hits (the chest's own levels from the resistances included, so from the second pass on).
+  const saintsLineEffect = saintsEffect(modifierTexts);
+  if (saintsLineEffect?.levelsOff) levelSources.disabledLevelTags = [...SAINTS_ELEMENTS];
+  const saintsLevelReads = saintsLineEffect ? Object.fromEntries(SAINTS_ELEMENTS.map((element) => [element, tagOnlyLevels(element, levelSources)])) : null;
+  const threeSaints = saintsLineEffect ? saintsState(saintsLineEffect, Object.fromEntries(SAINTS_ELEMENTS.map((element) => [element, saintsLevelReads[element].total])), Object.fromEntries(SAINTS_ELEMENTS.map((element) => [element, saintsLevelReads[element].contributions]))) : null;
   // A skill an item (or a support) triggers takes the build's skill level lines from its printed level (user decision 2026-11-16;
   // src/item-triggered-skills.js triggeredSkillLevel): All Skills, Active and its own tag levels, as an active skill that is not the Main
   // Skill. TOWER Sequence and hero trait lines keep the printed level. `line` is the triggering line (null: no line, e.g. a support's record).
@@ -2914,10 +2922,12 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   const lowResources = calculateLowResourceDefenses({ aura, equipment, talents: levelSources.talents, slates: levelSources.slates, memories: heroMemories });
   // Slice 2.13 (src/resistance-model.js resistancesAt): the resistance walk once (its per-Armor closure, the switched Armor (a) site, inside it),
   // its lists registered in the stat pool; planner.resistances is their reduction.
+  // A module's ally buff on you is a plain resistance line of yours too (Resistance Protocol: buff affix 560655, attr 5741 mod 1; the Three
+  // Saints Sage panel's Fire Resistance 79 holds its +10%).
   // `gateArmorPool`: the "when Armor is no lower than N" lines (src/armor-gates.js) read that sheet with the Auras at their town Aura Effect; they
   // are settled again at the final combat and town Armor (settleArmorGates, after the line resolver).
   const resistanceArmorSheet = () => sheetAt(statPool, "resistanceArmorPool", { list: modifierTexts, planner: { state, heroMemories, equipment }, legacy: () => characterStatTotals({ modifierTexts, state, heroMemories, equipment }, { intake: lineIntake }) });
-  const resistances = resistancesAt(statPool, collectResistanceSources({ gateArmorPool: () => resourcePool(resistanceArmorSheet(), "armor", 0, { defense: true, extra: auraArmorExtra(aura.town?.entries || []) }).value, traitLines: modifierTexts.filter((line) => line.origin === "trait"), armorPool: () => { const totals = resistanceArmorSheet(); const value = layeredStatAt(statPool, "armor", "resistanceArmorPool", { legacy: () => resourcePool(totals, "armor", 0, { defense: true }), reduce: () => resourcePool(totals, "armor", 0, { defense: true }) }).value; statOracle?.observe("armor", "resistanceArmorPool", value, { list: modifierTexts, sheet: totals, defense: true, note: "Armor (a): the sheet with no static held lines, before combat Armor exists" }); return value; }, equipment, talents: levelSources.talents, slates: levelSources.slates, memories: heroMemories, pact, pactState: state.pacts, talentState: state.talents, aura }));
+  const resistances = resistancesAt(statPool, collectResistanceSources({ gateArmorPool: () => resourcePool(resistanceArmorSheet(), "armor", 0, { defense: true, extra: auraArmorExtra(aura.town?.entries || []) }).value, traitLines: modifierTexts.filter((line) => line.origin === "trait" || (moduleProtocols.playerLines.includes(line) && /Resistance/i.test(line.text))), armorPool: () => { const totals = resistanceArmorSheet(); const value = layeredStatAt(statPool, "armor", "resistanceArmorPool", { legacy: () => resourcePool(totals, "armor", 0, { defense: true }), reduce: () => resourcePool(totals, "armor", 0, { defense: true }) }).value; statOracle?.observe("armor", "resistanceArmorPool", value, { list: modifierTexts, sheet: totals, defense: true, note: "Armor (a): the sheet with no static held lines, before combat Armor exists" }); return value; }, equipment, talents: levelSources.talents, slates: levelSources.slates, memories: heroMemories, pact, pactState: state.pacts, talentState: state.talents, aura }));
   // Oracle (§3.12): each element's resistance walk (gear, talents, prisms, cores, slates, memories, traits, the pact totals and nodes, the
   // Auras) against the record view's writes on it and on Elemental 5741 (mod 1; no held buffs yet), its Max apart.
   if (statOracle) for (const entry of resistances.entries || []) {
@@ -3214,7 +3224,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Consumption cores (core audit batch B3, src/consumption-procs.js): Thunderclap / Waiting Attack (Agility) and Stab In The Back
   // (Blur) settle the share of Main Skill casts that find a stack = min(1, gain rate ÷ cast rate) (Q5, user-confirmed 2026-10-18)
   // from the early Blessing model, the Blur sources and the hit pass's measured rates; Agility's held stacks drop with them (Q14).
-  let blessingRepentance = null;
+  let blessingRepentance = null, devourNeeds = null, devourOf = null;
+  const devourRead = devourLines(modifierTexts);
   {
     const hasReapingEarly = collectAllReapingSources(modifierTexts).length > 0 || cycleResistReaps(modifierTexts, resolvedMain, activeNames);
     const earlyBlurSources = [...collectBlurSources({ equipment, talents: levelSources.talents, slates: levelSources.slates, setups, prismLines, activeNames, hasReaping: hasReapingEarly, inflictsWilt: enemyBuffSet(mechanics.enemyAilments)?.holds("Wilt", { by: BY_YOU_OR_FOLLOWER }) ?? mechanics.enemyAilments.types.filter((type) => !type.byMinions).some((type) => type.name === "Wilt") }), ...followerBlurSources(followerSelection(state)),
@@ -3274,10 +3285,51 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       blessingRepentance = { needs: new Set(entries.flatMap((entry) => agilityRecordNeeds(entry))) };
       lineConditionState.repentance = resolveRepentance({ texts: lineTexts, gains: blessingGainEvents(entries, gainFacts(measured)), firstSeconds: measured?.firstDamageSeconds ?? null });
     }
+    // The New God talents' Devour (src/devour.js): every 4 s all your Blessings go, and come back by their gains' own rates. The line resolver reads the
+    // cycle's averages and time shares here, the Blessing model below (`devourOf` again on its own entries).
+    if (devourRead) {
+      const measured = hitRateFacts?.blessingGains ?? null, tags = new Set([...(resolvedMain?.tags || [])]);
+      // (The gear gains the model names with their Blessing in front, "[Tenacity] +100% chance …", find their records too.)
+      const ownText = (text) => bareText(text).replace(/^\[(?:Tenacity|Agility|Focus)\] /, "");
+      devourNeeds = new Set(earlyBlessings.entries.flatMap((entry) => agilityRecordNeeds(withGainRecords(entry, ownText))));
+      // A gain on your own uses of some skills (a row on trigger 1000074, "when using a Non-Main Skill"): those skills' measured uses a second.
+      const usesOf = (text) => {
+        const line = measured?.skillUses ? modifierTexts.find((item) => item.origin !== "derived" && normText(item.text) === normText(text)) : null, rows = line ? (lineTriggerRows(line)?.rows || []).filter((row) => row.trigger === 1000074) : [];
+        if (!rows.length) return null;
+        const fitting = measured.skillUses.filter((use) => { const setup = setups.find((item) => item.setupKey === use.setupKey); return setup && rows.some((row) => rowTagsFit(row, setupEventTagIds(setup, [], { mainSkill: setup.setupKey === resolvedMain?.setupKey }))); });
+        return { perSecond: fitting.reduce((sum, use) => sum + use.perSecond, 0), how: fitting.map((use) => `${use.name} ${Math.round(use.perSecond * 1e4) / 1e4} uses/s`).join(", ") || "no fitting skill of yours is used" };
+      };
+      devourOf = (entries, others = {}) => {
+        const spent = Object.fromEntries(Object.keys(others).map((name) => [name, others[name].by || "another line of the build"]));
+        const state = resolveDevour({ lines: devourRead, entries: entries.map((entry) => withGainRecords(entry, ownText)), facts: { ...gainFacts(measured), usesOf }, firstSeconds: measured?.firstDamageSeconds ?? null, spent,
+          main: resolvedMain && activeNames.has(resolvedMain.name) ? { name: resolvedMain.name, tags: [...tags], castsPerSecond: Number.isFinite(hitRateFacts?.mainInstancesPerSecond) ? hitRateFacts.mainInstancesPerSecond * (hitRateFacts.mainInstancesPerUse ?? 1) : hitRateFacts ? null : lineConditionState.mainUsesPerSecond ?? null, channelled: tags.has("Channeled"), ...(hitRateFacts?.mainThrows ? { unit: "throws" } : {}) } : null });
+        return { ...state, ...(resolvedMain ? { mainKey: resolvedMain.setupKey } : {}), hitsPerSecond: Number.isFinite(hitRateFacts?.hitsPerSecond) ? hitRateFacts.hitsPerSecond : null };
+      };
+      const others = lineConditionState.consumption.agilityHeld ? { Agility: lineConditionState.consumption.agilityHeld } : {}, devour = devourOf(earlyBlessings.entries, others);
+      for (const [name, held] of Object.entries(devourOverrides(devour, others))) {
+        if (!held.devour) continue;
+        if (lineConditionState.blessingStacks) lineConditionState.blessingStacks[name] = Math.min(lineConditionState.blessingStacks[name] ?? 0, held.stacks);
+        if (held.layers && lineConditionState.blessingLayers) lineConditionState.blessingLayers[name] = { reading: "periodic", maxStacks: held.layers.maxStacks, peak: held.layers.peak, shares: held.layers.shares, own: earlyBlessings.entries.find((entry) => entry.name === name)?.ownStacks || 0 };
+        lineConditionState.playerBuffs?.setStacks(name, lineConditionState.blessingStacks?.[name] ?? held.stacks, { stage: "blessing" });
+      }
+      const counts = [...new Set(blessingLines.map((line) => Number(normText(line.text).match(/when any Blessing is at least at (\d+) stack\(s\)$/)?.[1])).filter((count) => count > 0))];
+      if (counts.length) devour.anyBlessingShares = Object.fromEntries(counts.map((count) => [count, anyBlessingShare(devour, lineConditionState.blessingStacks, count)]));
+      // Blur and a Barrier go with them. (With Stab In The Back every Main Skill cast already takes Blur: its own cycle stays.)
+      if (requestedConditions.blur !== false && earlyBlurSources.some((source) => source.available) && !lineConditionState.consumption.blur?.active) {
+        devour.blur = devourBlur(earlyBlurSources, gainFacts(measured));
+        if (lineConditionState.blurHeld) {
+          const old = lineConditionState.blurHeld, oldShare = old.ratingShare ?? old.heldShare ?? 1;
+          lineConditionState.blurHeld = { ...old, rating: (oldShare > 0 ? old.rating / oldShare : old.rating) * devour.blur.ratingShare, heldShare: devour.blur.held, ratingShare: devour.blur.ratingShare };
+          putBlur(lineConditionState.playerBuffs, { ...lineConditionState.blurHeld, active: true });
+        }
+      }
+      if (lineConditionState.barrier) devour.barrier = devourBarrier(barrierGainRate({ modifierTexts, guardSources: barrierSources, moving: conditions.moving !== false, hitRecently: requestedConditions.blockedRecently !== false, usesPerSecondFor: (key) => hitRateFacts?.guardUses?.[key] ?? null, moveSpeed: lineConditionState.playerMoveSpeed }).sources.filter((source) => source.active));
+      lineConditionState.devour = devour;
+    }
   }
   // Repentance (src/repentance.js): a stack on every gain of any Blessing, so its held stacks read each gain's event rate from its record, as the
   // consumption cores read Agility's, for all three Blessings. Absent on a build without the line.
-  const repentanceNeeds = blessingRepentance?.needs ?? null;
+  const repentanceNeeds = blessingRepentance || devourNeeds ? new Set([...(blessingRepentance?.needs || []), ...(devourNeeds || [])]) : null;
   // (a core with no source or no Main Skill reads no rate: no measuring pass for it)
   const consumptionCores = [lineConditionState.consumption.agility, lineConditionState.consumption.blur, lineConditionState.consumption.waitingAttack, lineConditionState.consumption.regainSpend, lineConditionState.consumption.banquet].some((item) => item && item.active !== false);
   // Rate-driven enemy debuffs (core audit batch B4, src/combat-states.js): Juggernaut's stacks follow the player's crit hits per
@@ -3312,7 +3364,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // "+X% … for the next Main Skill (used) every P s" (src/line-conditions.js nextMainSkill; M1 of research/next-loop-action-rows-2026-12-03.md):
   // the hit pass's Main Skill cast instances that happen; null before the pass (the early estimate meanwhile).
   if (Number.isFinite(hitRateFacts?.mainInstancesPerSecond)) lineConditionState.mainInstancesPerSecond = hitRateFacts.mainInstancesPerSecond;
-  const nextMainSkillRates = modifierTexts.some((line) => line.origin !== "derived" && /for the next Main Skill(?: used)?/i.test(String(line.text ?? "")));
+  const nextMainSkillRates = Boolean(devourRead?.dragon || devourRead?.dream) || modifierTexts.some((line) => line.origin !== "derived" && /for the next Main Skill(?: used)?/i.test(String(line.text ?? "")));
   const mainCastRates = modifierTexts.some((line) => line.origin !== "derived" && /Spell Aggression Effect for every Main Spell Skill cast recently/i.test(String(line.text ?? "")));
   // A Blessing gained when consuming Spell Burst (record 816003904) reads the hit pass's Spell Burst activations.
   const spellBurstBlessingRates = modifierTexts.some((line) => line.origin !== "derived" && /Blessing when consuming Spell Burst/i.test(String(line.text ?? "")));
@@ -3548,6 +3600,11 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     activationMediumTerra, amIntervalSeconds: activationMediumTerra.active ? activationMediumTerraInterval(danceOfTheDeep.charges) : 0 });
   const theaFocus = lineConditionState.thea?.wisdom?.cycle ? lineConditionState.thea.wisdom.cycle.averageFocus : null;
   if (theaFocus !== null && lineConditionState.blessingStacks) { lineConditionState.blessingStacks.Focus = Math.min(lineConditionState.blessingStacks.Focus ?? 0, theaFocus); lineConditionState.playerBuffs?.setStacks("Focus", lineConditionState.blessingStacks.Focus, { stage: "blessing" }); }
+  // (Under a Devour God's Boon spends the Focus too: src/devour.js reads the two apart, and Broken Dream not at all.)
+  if (theaFocus !== null && lineConditionState.devour) {
+    const { anyBlessingShares, blur, barrier } = lineConditionState.devour, others = { ...(lineConditionState.consumption.agilityHeld ? { Agility: lineConditionState.consumption.agilityHeld } : {}), Focus: { stacks: theaFocus, by: "God's Boon", reason: "God's Boon consumes it" } };
+    lineConditionState.devour = { ...devourOf(earlyBlessings.entries, others), ...(anyBlessingShares ? { anyBlessingShares } : {}), ...(blur ? { blur } : {}), ...(barrier ? { barrier } : {}) };
+  }
   // Lightning Shadow: the hit pass measures her Lightning hits (the store that keeps Feline Figure's Numbed, src/erika-traits.js storeKept).
   const erikaRates = Boolean(lineConditionState.felineFigure?.tail || lineConditionState.felineFigure?.active || lineConditionState.erikaVendetta?.granted);
   const yougaIllusionRates = lineConditionState.heroId === "youga-spacetime-illusion" && modifierTexts.some((line) => line.origin === "trait" && /^The Spacetime Illusion uses your Main Skill once every/i.test(String(line.text ?? "").trim()));
@@ -3644,6 +3701,21 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const value = Number(String(item.derivedText || "").match(/^\+?([\d.]+)% additional damage$/i)?.[1]);
     return Number.isFinite(value) && value > 0 ? { source: /Stab In The Back/.test(entry.source) ? entry.source : `${entry.source}: Stab In The Back`, text: `${item.derivedText} for each Main Skill cast that finds Blur (${Math.round((entry.factor ?? 1) * 1000) / 10}% of casts; game record 112064 node 624: the cast's own hits and damage over time; provisional)`, value, category: "Additional damage" } : null;
   })).filter(Boolean);
+  // The Devour's buffed casts (src/devour.js) on the Main Skill's own ledgers, at their share of its casts: Dying Dragon's additional damage on the cast's
+  // whole instance (node 624 with no damage tag: its hits and their Deterioration, its damage over time and the ailments it inflicts, as Stab In The
+  // Back's and Rhythm's; the town panel shows no cast's own writes), Broken Dream's +100% Double Damage chance on its hits (the whole-percent roll at the raised chance over the plain one).
+  const devourCastLines = (setupKey, { hits = false } = {}) => {
+    const devour = lineConditionState.devour, lines = [];
+    if (!devour || !setupKey || setupKey !== resolvedMain?.setupKey) return lines;
+    const share = (item) => `${Math.round(item.share * 1000) / 10}% of ${resolvedMain.name}'s ${item.unit || "casts"} (${item.reason}`;
+    if (devour.dragon?.active) lines.push({ source: DYING_DRAGON_SOURCE, text: `+${devour.dragon.additionalPercent}% additional damage on ${share(devour.dragon)}; game record 88016; provisional)`, value: devour.dragon.additionalPercent * devour.dragon.share, category: "Additional damage", castInstance: true, townValue: 0 });
+    if (hits && devour.dream?.active) {
+      const at = (lines) => doubleDamageForSkill(lines, { tags: skillTagsWithSupportChanges(resolvedMain.tags || [], resolvedMain), stats: lineConditionState.stats || {}, main: true }).factor;
+      const gain = at([...modifierTexts, { text: `+${devour.dream.chancePercent}% chance to deal Double Damage`, source: BROKEN_DREAM_SOURCE }]) / at(modifierTexts) - 1;
+      if (gain > 1e-12) lines.push({ source: BROKEN_DREAM_SOURCE, text: `+${devour.dream.chancePercent}% chance to deal Double Damage on ${share(devour.dream)}; game record 125004; provisional)`, value: gain * 100 * devour.dream.share, category: "Additional damage (Double Damage)", townValue: 0 });
+    }
+    return lines;
+  };
   // Prophecy of Punishment (Thea – Wisdom of The Gods; src/thea-traits.js): Lucky Damage (label 3000090) for the share of time Focus
   // equals Agility: a part-time Lucky window, which the luck count reads (src/lucky-damage.js luckyRollFraction; a fractional roll count
   // no longer reaches it since the count replaced the rolls).
@@ -3663,6 +3735,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Periodic Burst's time-averaged Attack and Cast Speed (src/periodic-burst.js): a derived line, which the line resolver leaves
   // out, so its Cast Speed half joins the cast-rate ledger here (the weapon Attack Speed model reads the line itself).
   for (const line of periodicBurst.lines) { const value = Number(line.text.match(/^\+([\d.]+)%/)?.[1]) || 0; lineEffects.castSpeed.increasedPercent += value; lineEffects.castSpeed.sources.push(markCastSpeedSource({ source: line.source, text: line.text, value, origin: "derived" }, "heldBuff")); }
+  // A module's ally buff on you (Agile Protocol "+30% Attack and Cast Speed", buff affix 200000020: attrs 6001 / 6002 mod 3): a planner-made plain line,
+  // which the ledger's own-line readers leave out, so its Cast Speed half joins here; the weapon model reads the line itself.
+  for (const line of moduleProtocols.playerLines) { const speed = String(line.text).match(/^\+([\d.]+)% (?:Attack and )?Cast Speed$/); if (!speed) continue; lineEffects.castSpeed.increasedPercent += Number(speed[1]); lineEffects.castSpeed.sources.push(markCastSpeedSource({ source: line.source, text: line.text, value: Number(speed[1]), origin: "derived" }, "heldBuff")); }
   // The Aura's other added-effect clauses without an Aura stat key (src/aura-gained-effects.js): derived plain lines scaled by its
   // Aura Effect (provisional), read by every engine like a resolved conditional body.
   lineEffects.auraGained = auraGainedEffectLines(aura.entries);
@@ -4240,7 +4315,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // the dummy (evading, Energy Shield charging, defeats) or no modeled rate counts none. Stab In The Back's removals are its casts that find Blur.
   // Before the measuring pass has the rates (its own pass) a Reap gain reads as held (provisional), as the other rate-driven effects.
   const blurLoss = (() => {
-    if (!blurLossRates || !conditions.blur) return null;
+    const devoured = conditions.blur ? lineConditionState.devour?.blur ?? null : null;
+    if (!(blurLossRates || devoured) || !conditions.blur) return null;
     const removers = [], unread = [];
     const blurFacts = hitRateFacts?.blurLoss || null;
     if (blurLossLines.refreshGateSeconds != null) {
@@ -4256,6 +4332,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       const firstSeconds = Number(blurFacts?.firstMainCastSeconds);
       if (removals > 0) removers.push({ kind: "consume", removalsPerSecond: removals, ...(Number.isFinite(firstSeconds) ? { firstSeconds } : {}), how: `Stab In The Back removes Blur (node 302) on ${Math.round(removals * 10000) / 10000} Main Skill casts a second that find it` });
     }
+    // The Devour (src/devour.js) takes the Blur it finds, every 4 s.
+    if (devoured?.findShare > 0) removers.push({ kind: "consume", removalsPerSecond: devoured.findShare / DEVOUR.seconds, firstSeconds: DEVOUR.seconds, how: `the Devour takes Blur every ${DEVOUR.seconds} s` });
     return { removers, unread, unmeasured: !blurFacts };
   })();
   const blurEffects = calculateBlurEffects({ equipment, talents: levelSources.talents, slates: levelSources.slates, prismLines, active: conditions.blur, hasSource: blurSources.some(source => source.available), recentlyEnded: requestedConditions.blurRecentlyEnded === true, loss: blurLoss });
@@ -4277,13 +4355,20 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // The after-end damage of a Blur lost and held again is up whether Blur is held or not (its share is its own).
     blurEffects.damageSources = blurEffects.damageSources.map((source) => source.blurLoss ? source : source.perRating && stabCycle ? markPerRating({ ...source, value: source.value * stabRatingShare, source: `${source.source} (held ${Math.round(stabBlurShare * 1000) / 10}% of the time at Rating ${Math.round(stabRatingShare / Math.max(1e-12, stabBlurShare) * 1000) / 10} on average: Stab In The Back)` }) : ({ ...source, value: source.value * stabBlurShare, source: `${source.source} (held ${Math.round(stabBlurShare * 1000) / 10}% of the time: Stab In The Back)` }));
   }
+  // Blur a Devour takes every 4 s: its lines at the share of the time it is back, a per-Rating one at its average Rating (src/devour.js).
+  const devouredBlur = blurEffects.active ? lineConditionState.devour?.blur ?? null : null;
+  if (devouredBlur && devouredBlur.held < 1) {
+    const percent = (share) => Math.round(share * 1000) / 10;
+    Object.assign(blurEffects, { heldShare: devouredBlur.held, ratingShare: devouredBlur.ratingShare });
+    blurEffects.damageSources = blurEffects.damageSources.map((source) => source.blurLoss ? source : source.perRating ? markPerRating({ ...source, value: source.value * devouredBlur.ratingShare, source: `${source.source} (Rating ${percent(devouredBlur.ratingShare)} on average: the Devour)` }) : { ...source, value: source.value * devouredBlur.held, source: `${source.source} (held ${percent(devouredBlur.held)}% of the time: the Devour)` });
+  }
   // Every other per-Blur-Rating reader (Valerie's, Folklore's and the Vorax damage over time lines, Affliction Effect and Movement Speed per Rating,
   // Phantom Trace's clause) at the average Rating of the held Blur between its renewals, not 100 (src/stab-blur-cycle.js renewedBlurRating; F3 of
   // research/build-30t-serpent-beam-audit-2-2026-12-22.md, user-approved 2026-12-22). Blur itself stays held as it was. `facts`: the hit pass's.
   const perBlurRatingRead = blurEffects.damageSources.some((source) => source.perRating) || modifierTexts.some((line) => /(?:for each|for every 1|for every point of) Blur Rating$/i.test(String(line.text ?? "").trim()))
     || setups.some((setup) => setup.enabled !== false && activeNames.has(setup.name) && (setup.supportEffects?.clauses || []).some((clause) => clause.condition === "perBlurRating"));
   const blurRenewal = (facts) => {
-    if (!blurEffects.active || blurEffects.fixedRating || !perBlurRatingRead || stabBlur?.active) return null;
+    if (!blurEffects.active || blurEffects.fixedRating || !perBlurRatingRead || stabBlur?.active || lineConditionState.devour?.blur) return null;
     const attempts = blurLossLines.refreshGateSeconds == null ? 0 : blurGainRate(blurSources, facts?.blurLoss ? { reapsPerSecond: Number(facts.ownReapsPerSecond) || 0, wiltSuccessesPerSecond: facts.blurLoss.wiltSuccessesPerSecond } : null).perSecond;
     const speed = conditions.moving !== false ? lineConditionState.playerMoveSpeed?.metersPerSecond || 0 : 0;
     const gains = [...blurEffects.ratingGainSources.map((source) => ({ points: source.value, periodSeconds: 1, source: source.source })),
@@ -4397,7 +4482,13 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // often than every duration, else what builds up between lapses; triggered uses count none (the damage-window rule's own reading). Only on a build with a choice set.
   if (skillUse.any) {
     const overrides = skillUseBlessingOverrides(blessings, { skillUse, setups, activeNames, modifierTexts, mainKey: resolvedMain?.setupKey ?? null, tangleKeys: new Set((tangles.setups || []).map((item) => item.setupKey)), mobilityHolders, mobilityPresses });
-    if (Object.keys(overrides).length) blessings = calculateBlessings({ ...blessingArgs, stackOverrides: { ...overrides, ...blessingArgs.stackOverrides } });
+    if (Object.keys(overrides).length) { blessingArgs.stackOverrides = { ...overrides, ...blessingArgs.stackOverrides }; blessings = calculateBlessings(blessingArgs); }
+  }
+  // The Devour on this pass's own Blessings (their gains may differ from the early pass's: Reaps, Elixir casts).
+  if (devourOf) {
+    const { anyBlessingShares, blur, barrier } = lineConditionState.devour;
+    lineConditionState.devour = { ...devourOf(blessings.entries, blessingArgs.stackOverrides), ...(anyBlessingShares ? { anyBlessingShares } : {}), ...(blur ? { blur } : {}), ...(barrier ? { barrier } : {}) };
+    blessings = calculateBlessings({ ...blessingArgs, stackOverrides: devourOverrides(lineConditionState.devour, blessingArgs.stackOverrides) });
   }
   // Your unit buff set for the support conditions and the planner result (W9 step 2, src/unit-buff-set.js): the line state's set (the
   // combat pass's held buffs, the Auras, the combat Armor and block, Barrier, the Empower skills, the counts) with the final Blessing pass,
@@ -4452,7 +4543,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       // The follower's ally Skill Area buffs (Raging Warcry 2278685 on the Attack tag, Leap Attack 1593589, Momentum Sweep 1033360266; 4.5 T Berserking,
       // user-approved 2026-11-29; src/follower-model.js followerSkillAreaReading): their time average, the record's tags (skillAreaState admits an
       // item only on a skill carrying them) and the schedule from the follower's first cast the loop reads (src/tick-layers.js).
-      ...(lineEffects.follower?.skillArea || []).map((item) => ({ source: item.source, value: item.value, text: item.text, tags: item.tags, full: item.full, schedule: item.schedule, follower: true }))],
+      ...(lineEffects.follower?.skillArea || []).map((item) => ({ source: item.source, value: item.value, text: item.text, tags: item.tags, full: item.full, schedule: item.schedule, follower: true })),
+      // Dying Dragon's Skill Area on the Main Skill's buffed casts (src/devour.js), at their share of its casts: that skill's readers alone.
+      ...(lineConditionState.devour?.dragon?.active ? [{ source: DYING_DRAGON_SOURCE, value: lineConditionState.devour.dragon.skillAreaPercent * lineConditionState.devour.dragon.share, text: `+${lineConditionState.devour.dragon.skillAreaPercent}% on ${Math.round(lineConditionState.devour.dragon.share * 1000) / 10}% of its casts`, setupKey: resolvedMain.setupKey, buffedCasts: true }] : [])],
     held: heldSkillArea,
     // An active Aura's crowd-gated Skill Area (Precise: Domain Expansion's buff 15193 affix 495834240 [10, 5, 20]: gate node 4 "at least P2
     // enemies within P1 m" with calcCountByRarity, attr 6201 mod 3 = P3 × GetEffectScale; proven): the Boss dummy counts as 5 enemies
@@ -4856,7 +4949,11 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   const beamTypedSupportClauses = activeNames.has("Scorching Beam") && main?.name === "Scorching Beam" ? (main.supportEffects?.clauses || []).filter((clause) => ["additional", "conditionalTyped"].includes(clause.family) && ["Physical", "Cold", "Lightning", "Erosion"].includes(clause.typed) && clause.value) : [];
   const beamTypedSupportHit = beamTypedSupportClauses.map((clause) => ({ source: `Support: ${clause.support}`, bucket: "additional", percent: clause.value, types: [clause.typed] }));
   const beamAfflictionFireHit = (beamAfflictionFire?.lines || []).map((line) => ({ source: line.source, bucket: "additional", percent: Number(line.text.match(/^([+-]?[\d.]+)%/)[1]), types: ["Fire"] }));
-  const beamTypedAdded = activeNames.has("Scorching Beam") ? beamAddedTypedParts(beamAddedDamage, { conversions: [...(main?.supportEffects?.conversion || []), ...passiveSupportLines(modifierTexts).conversion], noConversion: Boolean(trinityState(modifierTexts)?.noConversion) }) : [];
+  // The Three Saints (src/three-saints.js): the beam's hits are Spell hits, so each one is dealt as one element: no added part keeps a type of its own;
+  // the packets take every type's added damage and one factor, the picks' ledgers at their chances (beamSaintsPick below). A Lightning and a Cold
+  // ledger are read here beside Fire's.
+  const beamSaints = threeSaints?.pick && activeNames.has("Scorching Beam") ? threeSaints : null;
+  const beamTypedAdded = beamSaints ? SAINTS_ELEMENTS.filter((element) => element !== "Fire").map((element) => ({ key: `saints:${element}`, chain: [element], type: element, added: { min: 0, max: 0 }, sources: [], conversions: [] })) : activeNames.has("Scorching Beam") ? beamAddedTypedParts(beamAddedDamage, { conversions: [...(main?.supportEffects?.conversion || []), ...passiveSupportLines(modifierTexts).conversion], noConversion: Boolean(trinityState(modifierTexts)?.noConversion) }) : [];
   const hitModifiers = scorchingBeamHitModifiers({ modifierTexts, beamActive: activeNames.has("Scorching Beam"), typedScopes: beamTypedAdded.map((part) => ({ key: part.key, types: part.chain })), recipeState: { targetCursed, sealedLifeAndMana: aura.entries.some((entry) => entry.reservation?.resource === "life") && aura.entries.some((entry) => entry.reservation?.resource === "mana") }, extraSources: beamAfflictionFireHit.length || beamTypedSupportHit.length ? [...mechanics.hit, ...beamAfflictionFireHit, ...beamTypedSupportHit] : mechanics.hit, intelligenceAdjustment: mechanics.intelligence, blurEffects, curses, blessings, aim, coreTalents, enemyOnTideDamageTakenPercent, tideEffectFactor, waveAriaPercent, idyllPerStackPercent, heroMemories, main, talentSlate, equipment, pact, aura, heroId: state.hero.selectedHeroId, conditions, idyllStacks: damageCombat.idyllStacks, fireInfiltrationPercent: damageCombat.fireInfiltrationPercent });
   const levelFactor = main.effectiveLevel >= 20 ? skillLevelDamageMultiplier(main.effectiveLevel) / skillLevelDamageMultiplier(20) : 1;
   // The beam's strikes count only while its setup is on the board and counted (activeNames, the test every beam reader uses): an absent or
@@ -4912,6 +5009,14 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const restricted = Boolean(mechanics.typeRestriction && removesType(mechanics.typeRestriction, part.type));
     return { ...part, damageFactor: restricted ? 0 : ledger?.damageFactor ?? 1, increasedFactor: ledger?.increasedFactor ?? 1, additionalFactor: ledger?.additionalFactor ?? 1, maxDamageFactor: ledger?.maxDamageFactor ?? 1, minDamageFactor: ledger?.minDamageFactor ?? 1, targetFactor, resistancePercent, penetrationPercent: part.type === "Physical" ? 0 : part.type === "Fire" ? (mechanics.penetration?.firePercent || 0) : penetrationPercent, armourPercent, restricted };
   });
+  if (beamSaints) {
+    const parts = [{ type: "Fire", damageFactor: hitModifiers.damageFactor, targetFactor: 1 }, ...beamTypedParts];
+    const blended = parts.reduce((total, part) => total + beamSaints.chances[part.type] * (1 + beamSaints.bonusPercent[part.type] / 100) * part.damageFactor * part.targetFactor, 0);
+    const factor = hitModifiers.damageFactor > 0 ? blended / hitModifiers.damageFactor : 0;
+    hitModifiers.ledger.push({ source: `${beamSaints.source}: one element per hit`, bucket: "additional", percent: (factor - 1) * 100, saints: true, matchText: saintsNote(beamSaints) });
+    hitModifiers.additionalFactor *= factor; hitModifiers.damageFactor = blended;
+  }
+  const beamPacketAdded = beamSaints ? Object.values(beamAddedDamage.typed || {}).reduce((total, part) => ({ min: total.min + part.raw.min, max: total.max + part.raw.max }), { ...beamAddedDamage.raw }) : beamAddedDamage.raw;
   for (const clause of beamTypedSupportClauses) {
     const parts = beamTypedParts.filter((part) => part.chain.includes(clause.typed) && part.damageFactor > 0 && part.targetFactor > 0);
     Object.assign(clause, parts.length ? { status: clause.family === "conditionalTyped" ? "Provisional" : "In calc", reason: `on the beam's ${[...new Set(parts.map((part) => part.chain.join(" → ")))].join(", ")} added-damage hit part only, never its Fire packets or Ignite${clause.family === "conditionalTyped" ? "; full value assumed (the dummy's Life share is not tracked)" : ""}`, consumers: ["scorching-beam"] }
@@ -4930,7 +5035,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       damageFactor: hitModifiers.damageFactor,
       maxDamageFactor: hitModifiers.maxDamageFactor,
       minDamageFactor: hitModifiers.minDamageFactor,
-      addedFireDamage: beamAddedDamage.raw,
+      addedFireDamage: beamPacketAdded,
       typedParts: beamTypedParts,
       castsPerSecond: beamCastRate.castsPerSecond,
       criticalChancePercent: beamCritical.criticalChancePercent,
@@ -5366,7 +5471,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const hitOnlyLines = [...blessingHitLines, ...singWithTheTide.hitLines, ...(pureHeart?.hitLines || []), ...afflictionFire.lines];
     // A buff for the character's "other skills" (Ice Bond's Euphoria, src/empower-effects.js) skips the skill that grants it.
     const ownLines = sourceTexts.some((line) => line.exceptSetupKey === setup.setupKey) ? sourceTexts.filter((line) => line.exceptSetupKey !== setup.setupKey) : sourceTexts;
-    const common = { ...(source.profile?.ownAreaDebuff ? { skillEffectDurationPercent: lineConditionState.skillEffectDurationPercent || 0 } : {}), rotation: pressRotationState?.bySetup?.get(source.setupKey) || firstPassMobilityRotation.get(source.setupKey) || null, spellTagOnAttack: spellToAttack.sources.length > 0, measuredDealtTypes: hitRateFacts?.bySetup?.get(source.setupKey)?.scopeTypes || null, setup, profile: stabInTheBackLines(source.setupKey).length ? { ...source.profile, grantedAdditional: [...(source.profile.grantedAdditional || []), ...stabInTheBackLines(source.setupKey)] } : source.profile, modifierTexts: hitOnlyLines.length ? [...ownLines, ...hitOnlyLines] : ownLines, castSpeed, burstChargeTrigger: resolvedMain?.setupKey && source.setupKey === resolvedMain.setupKey ? solidRiverTriggers(modifierTexts)[0] || null : null, takenConversion: lineEffects.hero?.takenConversion || null, movedRecently: requestedConditions.movedRecently !== false, multistrikeEventsPerSecond: hitRateFacts?.multistrikeEventsPerSecond ?? null,luckyDamageRolls: lineEffects.combat?.lucky?.damageRolls || 1, luckyState: lineEffects.combat?.lucky || null, deterioration: lineEffects.combat?.deterioration || null, auraEntries: aura.entries.filter((entry) => activeNames.has(entry.name)), aim, intelligenceAdditionalPercent: intelligenceLine?.percent || 0, mainStatPoints: mechanics.intelligence?.removed ? null : lineEffects.state?.stats || null, intelligenceSource: intelligenceLine?.source || null, target: { resistancePercent: { Fire: damageCombat.targetFireResistancePercent, Cold: damageCombat.targetColdResistancePercent ?? 30, Lightning: damageCombat.targetLightningResistancePercent ?? 30, Erosion: damageCombat.targetErosionResistancePercent ?? 30 }, ...(juggernaut ? { armourPercent: juggernaut.armourPercent, nonPhysicalArmourPercent: juggernaut.nonPhysicalArmourPercent } : {}), frostbiteRating: Number(enemyBuffSet(lineConditionState)?.level("Frostbite") ?? lineEffects.combat?.debuffs?.frostbiteRating) || 0 }, targetCursed,
+    const common = { ...(threeSaints ? { saints: threeSaints } : {}), ...(source.profile?.ownAreaDebuff ? { skillEffectDurationPercent: lineConditionState.skillEffectDurationPercent || 0 } : {}), rotation: pressRotationState?.bySetup?.get(source.setupKey) || firstPassMobilityRotation.get(source.setupKey) || null, spellTagOnAttack: spellToAttack.sources.length > 0, measuredDealtTypes: hitRateFacts?.bySetup?.get(source.setupKey)?.scopeTypes || null, setup, profile: stabInTheBackLines(source.setupKey).length || devourCastLines(source.setupKey, { hits: true }).length ? { ...source.profile, grantedAdditional: [...(source.profile.grantedAdditional || []), ...stabInTheBackLines(source.setupKey), ...devourCastLines(source.setupKey, { hits: true })] } : source.profile, modifierTexts: hitOnlyLines.length ? [...ownLines, ...hitOnlyLines] : ownLines, castSpeed, burstChargeTrigger: resolvedMain?.setupKey && source.setupKey === resolvedMain.setupKey ? solidRiverTriggers(modifierTexts)[0] || null : null, takenConversion: lineEffects.hero?.takenConversion || null, movedRecently: requestedConditions.movedRecently !== false, multistrikeEventsPerSecond: hitRateFacts?.multistrikeEventsPerSecond ?? null,luckyDamageRolls: lineEffects.combat?.lucky?.damageRolls || 1, luckyState: lineEffects.combat?.lucky || null, deterioration: lineEffects.combat?.deterioration || null, auraEntries: aura.entries.filter((entry) => activeNames.has(entry.name)), aim, intelligenceAdditionalPercent: intelligenceLine?.percent || 0, mainStatPoints: mechanics.intelligence?.removed ? null : lineEffects.state?.stats || null, intelligenceSource: intelligenceLine?.source || null, target: { resistancePercent: { Fire: damageCombat.targetFireResistancePercent, Cold: damageCombat.targetColdResistancePercent ?? 30, Lightning: damageCombat.targetLightningResistancePercent ?? 30, Erosion: damageCombat.targetErosionResistancePercent ?? 30 }, ...(juggernaut ? { armourPercent: juggernaut.armourPercent, nonPhysicalArmourPercent: juggernaut.nonPhysicalArmourPercent } : {}), frostbiteRating: Number(enemyBuffSet(lineConditionState)?.level("Frostbite") ?? lineEffects.combat?.debuffs?.frostbiteRating) || 0 }, targetCursed,
       // Curses on the dummy (skill curses within the limit + gear-triggered curses) and the enemy-ailment model's types, for
       // components gated on a Cursed target (Shackles of Malice) and triggers gated on an ailment (Ice Focus: Frostbite).
       targetCurseCount: curseLimit.active.length + mechanics.curses.active.length, enemyAilments: mechanics.enemyAilments,
@@ -5485,7 +5590,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     }
     // Item-granted Main Skill (src/item-main-skill-replacement.js; 2026-10-26): a rate model from its triggers and the runtime base.
     const itemMain = setup.itemGranted ? itemMainSkillProfile(source, { castSpeedFactor: common.castSpeed?.factor || 1, miraculous: common.extraTriggeredUses, guardUses: extra.itemMainGuardUses || null }) : null;
-    if (itemMain) { common.profile = itemMain.profile; common.extraTriggeredUses = null; }
+    // (The Devour's buffed casts on a Main Skill an item grants: its profile is the item's.)
+    const withBuffedCasts = (profile) => { const buffed = devourCastLines(source.setupKey, { hits: true }); return buffed.length ? { ...profile, grantedAdditional: [...(profile.grantedAdditional || []), ...buffed] } : profile; };
+    if (itemMain) { common.profile = withBuffedCasts(itemMain.profile); common.extraTriggeredUses = null; }
     const { itemMainGuardUses: _itemMainGuardUses, ...restExtra } = extra;
     extra = restExtra;
     Object.assign(common, extra);
@@ -5528,7 +5635,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     }
     const first = calculateSkillHit({ ...common, crit: critFor(0) });
     // True Flame Immolation's stacks consumed follow the skill's Cooldown Recovery Speed (the hit model's cooldown factor).
-    if (itemMain?.refill) common.profile = itemMain.refill(first.rate.cooldownFactor);
+    if (itemMain?.refill) common.profile = withBuffedCasts(itemMain.refill(first.rate.cooldownFactor));
     const settled = calculateSkillHit({ ...common, crit: critFor(first.rate.critEventsPerSecond ?? first.rate.hitsPerSecond) });
     return itemMain ? { ...settled, itemMainSkill: itemMain.summary(common.profile) } : settled;
   };
@@ -6703,7 +6810,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // (src/build-mechanics.js follows the resolved main skill's supports, so other setups keep the base count).
     // The channel rate is the DoT setup's own (its Quick Decision), not the Scorching Beam setup's (B5).
     castsPerSecond: dotCastsPerSecond(source), firstApplicationSeconds: dotFirstApplication(source), castPattern: dotCastPattern(source), crit: beamCritical, aim, triggered: Boolean(windRhythmFor(source)), triggerSeconds: windRhythmFor(source)?.intervalSeconds ?? null, lucky: lineEffects.combat?.lucky || null, dotTicksPerSecond: DOT_TICKS_PER_SECOND, skillEffectDurationPercent: lineConditionState.skillEffectDurationPercent || 0, maxAfflictionShare,
-    extraAdditional: [...grantedSetupLines(source.setupKey).filter((line) => !line.increased), ...stabInTheBackLines(source.setupKey), ...bardDotLines(source), ...maxLifeDotLines(source), ...gashDotLines(source, 1 / Math.max(1e-9, dotCastsPerSecond(source)), windRhythmFor(source) ? 0 : 1), ...(windRhythmFor(source) || (tangles.setups || []).some((item) => item.setupKey === source.setupKey) ? (lineEffects.combat?.buffs?.triggeredSkillAdditional || []).filter((line) => !line.increased) : []), ...(source.profile.extraAdditional || []).map((line) => { if (!(source.profile.recast && /Terra Charge/.test(line.source || ""))) return line; if (terraSupportsFor(source).dropsChargeLine) return null; const interval = 1 / Math.max(1e-9, dotCastsPerSecond(source)), minimum = windRhythmFor(source) ? 0 : 1; const charges = terraChargesAtInterval(terraChargesFor(source.setup), interval, { minimum }); return terraChargeLine(line, charges, terraChargesConsumed(charges, interval, { minimum })); }).filter(Boolean), ...terraSupportsFor(source).lines, ...(source.profile.perAdditionalMaxStackAdditionalPercent && source.setupKey === resolvedMain?.setupKey && mechanics.channel.additionalMaxStacks > 0 ? [{ source: `${source.name}: additional Max Channeled Stacks`, text: `+${source.profile.perAdditionalMaxStackAdditionalPercent}% additional damage for every +1 additional Max Channeled Stack(s) (${mechanics.channel.additionalMaxStacks} additional; skill text)`, value: source.profile.perAdditionalMaxStackAdditionalPercent * mechanics.channel.additionalMaxStacks, category: "Additional damage" }] : [])]
+    extraAdditional: [...grantedSetupLines(source.setupKey).filter((line) => !line.increased), ...stabInTheBackLines(source.setupKey), ...devourCastLines(source.setupKey), ...bardDotLines(source), ...maxLifeDotLines(source), ...gashDotLines(source, 1 / Math.max(1e-9, dotCastsPerSecond(source)), windRhythmFor(source) ? 0 : 1), ...(windRhythmFor(source) || (tangles.setups || []).some((item) => item.setupKey === source.setupKey) ? (lineEffects.combat?.buffs?.triggeredSkillAdditional || []).filter((line) => !line.increased) : []), ...(source.profile.extraAdditional || []).map((line) => { if (!(source.profile.recast && /Terra Charge/.test(line.source || ""))) return line; if (terraSupportsFor(source).dropsChargeLine) return null; const interval = 1 / Math.max(1e-9, dotCastsPerSecond(source)), minimum = windRhythmFor(source) ? 0 : 1; const charges = terraChargesAtInterval(terraChargesFor(source.setup), interval, { minimum }); return terraChargeLine(line, charges, terraChargesConsumed(charges, interval, { minimum })); }).filter(Boolean), ...terraSupportsFor(source).lines, ...(source.profile.perAdditionalMaxStackAdditionalPercent && source.setupKey === resolvedMain?.setupKey && mechanics.channel.additionalMaxStacks > 0 ? [{ source: `${source.name}: additional Max Channeled Stacks`, text: `+${source.profile.perAdditionalMaxStackAdditionalPercent}% additional damage for every +1 additional Max Channeled Stack(s) (${mechanics.channel.additionalMaxStacks} additional; skill text)`, value: source.profile.perAdditionalMaxStackAdditionalPercent * mechanics.channel.additionalMaxStacks, category: "Additional damage" }] : [])]
   });
   const skillDots = skillDotSources.map((source) => stabBlurRecordDot(source, skillDotArgs(source)));
   // Ground-effect DoTs of generic spell hits (src/skill-hit-profiles.js skillHitDotComponents): a status refreshed
@@ -6713,7 +6820,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     shared: skillDotShared(source),
     auraEntries: aura.entries.filter((entry) => activeNames.has(entry.name)),
     // A DoT laid by every use of a cast skill (Corrosive Shot's Corrosion Terra) is applied at the hit's own use rate.
-    castsPerSecond: source.profile.refreshPerSecond ?? modeledSkillHits.find((hit) => hit.setupKey === source.setupKey)?.rate.usesPerSecond ?? 0, crit: beamCritical, aim, lucky: lineEffects.combat?.lucky || null, dotTicksPerSecond: DOT_TICKS_PER_SECOND, skillEffectDurationPercent: lineConditionState.skillEffectDurationPercent || 0, maxAfflictionShare, extraAdditional: [...grantedSetupLines(source.setupKey).filter((line) => !line.increased), ...stabInTheBackLines(source.setupKey), ...bardDotLines(source), ...gashDotLines(source, modeledSkillHits.find((hit) => hit.setupKey === source.setupKey)?.profile?.useModel?.durationSeconds || 6), ...(source.profile.extraAdditional || [])]
+    castsPerSecond: source.profile.refreshPerSecond ?? modeledSkillHits.find((hit) => hit.setupKey === source.setupKey)?.rate.usesPerSecond ?? 0, crit: beamCritical, aim, lucky: lineEffects.combat?.lucky || null, dotTicksPerSecond: DOT_TICKS_PER_SECOND, skillEffectDurationPercent: lineConditionState.skillEffectDurationPercent || 0, maxAfflictionShare, extraAdditional: [...grantedSetupLines(source.setupKey).filter((line) => !line.increased), ...stabInTheBackLines(source.setupKey), ...devourCastLines(source.setupKey), ...bardDotLines(source), ...gashDotLines(source, modeledSkillHits.find((hit) => hit.setupKey === source.setupKey)?.profile?.useModel?.durationSeconds || 6), ...(source.profile.extraAdditional || [])]
   })));
   // A skill's own debuff that its first hit finds missing (hit.ownMark / hit.ownAreaDebuff `cleanUntil`): that hit without it, on the windows and the loop.
   for (const hit of skillHits) for (const own of [hit.ownMark, hit.ownAreaDebuff]) if (hit.modeled && hit.key && own && Number.isFinite(own.cleanUntil)) timedParts.push({ type: null, reach: "hit", keys: [hit.key], percent: own.percent, target: "enemy", schedule: { kind: "steps", points: [[0, 0], [own.cleanUntil + 1 / 60, 1]], sustained: 1 } });
@@ -6941,6 +7048,11 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Approaching Nightfall (src/approaching-nightfall.js) is run on the damage paths: an Ignite-only beam build carrying it takes them too, so its
   // Ignite and Reaps answer the affix as every other DoT does.
   const nightfallLine = approachingNightfall(modifierTexts);
+  // Under a Devour the Main Skill's buffed casts are the ones that meet the lowest Blessings: each sustained row at the mean of the product over a cycle,
+  // not the product of its lines' averages (src/tick-devour.js; the windows and the recount read the frames).
+  const devourFactors = lineConditionState.devour ? devourSustainedFactors({ devour: lineConditionState.devour, blessings, lineEffects, skillDots, ailments, theoretical, supportEffects: Object.fromEntries(setups.map((setup) => [setup.setupKey, setup.supportEffects])) },
+    skillHits.filter((hit) => hit.modeled && hit.key), [...Object.values(ailments).filter((item) => item?.modeled && item.key).map((item) => item.key), ...(canIgnite ? ["ignite"] : [])]) : {};
+  const devourRow = (key, seconds) => seconds ? 1 : devourFactors[key] ?? 1;
   const damagePaths = (() => {
     if (!otherAilments.length && !modeledSkillHits.length && !modeledMinions.length && !modeledTriggers.length && !((nightfallLine || rotatingSupportsRead) && canIgnite) && !(rotatingSupportsRead && activeNames.has("Scorching Beam"))) return null;
     const igniteDps = (seconds) => seconds === 5 ? recountFiveSeconds?.igniteDps || 0 : seconds === 20 ? recountOpening?.igniteDps || 0 : theoretical.combat.expectedActiveIgnite?.expectedDps || 0;
@@ -7036,6 +7148,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       const igniteReapDps = steadyReapedIgnite * dotRamp * timedWindowFactor(timedParts, igniteShareKeyed, seconds);
       const baseDots = [...otherAilments.map((ailment) => ({ key: ailment.key, name: ailment.name, dps: ailmentDps(ailment, seconds) * dotRamp * timedDot(ailment.key), reapDps: reapBasisDps(ailment, seconds) * dotRamp * timedDot(ailment.key), fullAfflictionDps: reapBasisDps(ailment, seconds) * dotRamp * timedDot(ailment.key) * ailment.fullAfflictionScale * (ailment.fullAfflictionResistanceScale ?? 1) / (ailment.maxAfflictionWindowScale?.[seconds] || 1), typedDurationPercent: typedReapPercent(ailment) })),
         ...(canIgnite ? [{ key: "ignite", name: "Ignite", dps: igniteDps(seconds) * timedDotWindowFactor(seconds), reapDps: igniteReapDps, fullAfflictionDps: igniteReapDps * (theoretical.combat.fullAfflictionScale || 1) * (theoretical.combat.fullAfflictionResistanceScale || 1), typedDurationPercent: igniteTypedReapPercent }] : [])]
+        .map((dot) => { const devoured = devourRow(dot.key, seconds); return devoured === 1 ? dot : { ...dot, dps: dot.dps * devoured, reapDps: dot.reapDps * devoured, fullAfflictionDps: dot.fullAfflictionDps * devoured }; })
         .map((dot) => ({ ...dot, skillDot: Boolean(ailments[dot.key]?.skillDot), trueDamageScale: reapTrueDamage.scale }));
       // Scorching Pulse's stacks build from 0 on the clean start (src/follower-model.js scorchingPulseStacks): the 5 s / 20 s windows
       // read the window averages for your Reaping Duration line and the follower's own Reap; the sustained figure the steady count.
@@ -7069,7 +7182,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       const beamDps = seconds === 5 ? recountFiveSeconds?.beamDps || 0 : seconds === 20 ? recountOpening?.beamDps || 0 : sustainedBeamDps(beamDelivery, nativeHitCycle) * channelRamp;
       // Generic spell hits (src/skill-hit-model.js): no channel ramp; a cooldown-bound skill's window counts whole uses.
       const hits = [
-        ...modeledSkillHits.map((hit) => ({ key: hit.key, name: `${hit.name} hits`, skillHit: true, dps: (seconds === 5 ? hit.combat.fiveSecondAverageDps : seconds === 20 ? hit.combat.twentySecondAverageDps : hit.combat.dps) * timedWindowFactor(timedParts, hitTypeShares(hit), seconds) })),
+        ...modeledSkillHits.map((hit) => ({ key: hit.key, name: `${hit.name} hits`, skillHit: true, dps: (seconds === 5 ? hit.combat.fiveSecondAverageDps : seconds === 20 ? hit.combat.twentySecondAverageDps : hit.combat.dps) * timedWindowFactor(timedParts, hitTypeShares(hit), seconds) * devourRow(hit.key, seconds) })),
         // Minions (src/minion-damage-model.js): their cycle's hits from the summon cast on; windows follow the scheduled events.
         ...modeledMinions.map((minion) => ({ key: minion.key, name: `${minion.name} (Minion)`, minion: true, dps: seconds === 5 || seconds === 20 ? minionWindowDps(minion, seconds) : minion.combat.dps })),
         // Main Skill triggers (src/vendetta-model.js): the net gain of the triggered uses over the attacks their casts replace.
@@ -7183,6 +7296,11 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     for (const [medium, names] of movementTriggered) { const stops = !/Start$/.test(medium); inputs.assumptions.push({ id: `movementTrigger:${medium}`, value: "best case", text: `${medium} needs you to ${stops ? "stop" : "start"} moving: ${[...new Set(names)].join(", ")} ${new Set(names).size === 1 ? "is" : "are"} cast as soon as ready, as if you ${stops ? "stop" : "start"} moving each time (best case).${heldLeap ? ` Holding ${heldLeap} meets it at every landing.` : ` Standing still all fight, ${stops ? "it triggers once at most" : "it never triggers"}.`}` }); }
     // Provisional line readings of talent batch chunk 1 (Q13): per-level lines and "additional damage for Weapons".
     inputs.assumptions.push(...provisionalLineReadings);
+    if (lineConditionState.devour) {
+      const { source, blessings: devoured, refilled = [], dragon, dream } = lineConditionState.devour, two = (value) => Math.round(value * 100) / 100;
+      const taken = [...devoured.map((item) => `every ${item.name} Blessing stack (${two(item.devoured)} of ${item.maxStacks}, ${two(item.mean)} held on average)`), ...refilled.map((item) => `every ${item.name} Blessing stack (${item.by}'s next cast finds none and grants them back)`)];
+      inputs.assumptions.push({ id: "devour", value: DEVOUR.seconds, text: `${source}: a Devour every ${DEVOUR.seconds} s, the first ${DEVOUR.seconds} s in with nothing held at engagement, takes ${taken.join(", ") || "none of your Blessings"}${dragon?.active ? `; Dying Dragon: ${dragon.reason}` : ""}${dream?.active ? `; Broken Dream: ${dream.reason}` : ""} (provisional: open question new-god-devour).` });
+    }
     for (const choice of grantedAuraChoices) inputs.assumptions.push({ id: `grantedAura:${choice.name}`, value: choice.kept, text: choice.text });
     if (auraAllies.derived && safetyInNumbersActive) inputs.assumptions.push({ id: "safetyInNumbersAllies", value: auraAllies.count, text: `Precise: Safety in Numbers counts your Minions as allies affected by the Aura: ${auraAllies.minionsOut} Minion${auraAllies.minionsOut === 1 ? "" : "s"} out, all inside the Aura (best case), ${auraAllies.count} counted (up to 7; user decision 2026-11-12). The Config allies value is not used while Minions are out.` });
     if (modeledSkillHits.some((hit) => hit.rate?.speedType === "attack-speed")) for (const line of weaponAttack.additional.filter((item) => item.provisional)) inputs.assumptions.push({ id: `weaponsDamage:${line.source}`, value: line.value, text: `${line.source}: "${line.text}" applied to every Weapon Attack Damage hit (provisional, talent batch Q13).` });
@@ -7584,7 +7702,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       statOracle?.observe("maxSpellBurst", "amEvents", maxSpellBurstTotal(modifierTexts), { list: modifierTexts, mods: [1, 4, 5], total: "final", playerBuffs });
     }
     // The Demolisher Charges as events (src/demolisher-events.js): only where every source's charge runs on the loop; else the listeners keep their
-    // cooldown reading (a throw's bombs, a proc pressed once per charge).
+    // cooldown reading (a proc pressed once per charge).
     if (demolisherEventListener) {
       const charged = skillHits.filter((hit) => hit?.modeled && hit.rate?.demolisherShare > 0);
       if (charged.length && charged.every((hit) => hit.rate.demolisherWalk && demolisherChargeOnLoop(hit))) {
@@ -7697,6 +7815,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
           const castShare = Math.min(1, triggerSkills.filter((trigger) => trigger.modeled && trigger.main?.setupKey === resolvedMain?.setupKey && trigger.rate?.cycleSeconds > 0).reduce((sum, trigger) => sum + (trigger.rate.sequenceSeconds || 0) / trigger.rate.cycleSeconds, 0));
           return Math.max(0, uses - handsUses * castShare) + mainTriggers;
         })() : null;
+        // (The Devour's counters, src/devour.js, count cast instances: each step of a Combo skill is one. A Blast Nova throw is one use already.)
+        if (devourRead && mainHit?.rate?.bombs) facts.mainThrows = true;
+        else if (devourRead && mainHit?.rate?.useModel === "combo cycle") facts.mainInstancesPerUse = Math.max(1, (mainHit.profile?.cycle?.steps?.length || 1) - 1 + (Number(mainHit.combo?.finishersPerCycle) || 1));
         const hitKeys = new Set(skillHits.filter((hit) => hit.modeled).map((hit) => hit.setupKey));
         const dotTriggered = new Set([...[...windRhythmTerra].filter(([, value]) => value).map(([key]) => key), ...[...dotTriggers].filter(([, value]) => value).map(([key]) => key), ...(activationMediumTerra.active && resolvedMain?.setupKey ? [resolvedMain.setupKey] : []), ...(skillDots || []).filter((dot) => dot.triggeredBy).map((dot) => dot.setupKey)]);
         const used = [...skillHits.filter((hit) => hit.modeled && (hit.rate?.playerUsesPerSecond || 0) > 0).map((hit) => hit.setupKey), ...(activeNames.has("Scorching Beam") ? setups.filter((setup) => setup.name === "Scorching Beam").map((setup) => setup.setupKey) : []),
@@ -7938,7 +8059,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     if (repentanceNeeds) {
       const reaps = damagePaths?.sustained?.reaping?.sources || theoretical.combat.reaping?.sources || [];
       const firsts = [...(activeNames.has("Scorching Beam") ? [0] : []), ...skillHits.filter((hit) => hit.modeled && hit.rate?.hitsPerSecond > 0).map((hit) => hit.rate.firstUseSeconds), ...(skillDots || []).filter((dot) => dot.modeled && dot.applicationsPerSecond > 0).map((dot) => dot.firstApplicationSeconds)].filter(Number.isFinite);
-      facts.blessingGains = { ...blessingEventFacts(repentanceNeeds), ownReapsPerSecond: reaps.filter((source) => !source.follower && source.holder !== "follower").reduce((sum, source) => sum + (Number(source.reapsPerSecond ?? source.minimum?.triggersPerSecond) || 0), 0), firstDamageSeconds: firsts.length ? Math.max(0, Math.min(...firsts)) : null };
+      facts.blessingGains = { ...blessingEventFacts(repentanceNeeds), ...(devourRead ? { skillUses: playerSkillUses(triggeredDotKeys(), pressInputs?.skills || []).filter((use) => use.usesPerSecond > 0).map((use) => ({ setupKey: use.setupKey, name: use.name, perSecond: use.usesPerSecond * (use.stepsPerUse || 1) })) } : {}), ownReapsPerSecond: reaps.filter((source) => !source.follower && source.holder !== "follower").reduce((sum, source) => sum + (Number(source.reapsPerSecond ?? source.minimum?.triggersPerSecond) || 0), 0), firstDamageSeconds: firsts.length ? Math.max(0, Math.min(...firsts)) : null };
     }
     // Chunk 12: what the derived level lines and the Blur Rating lines read, resolved after them on this pass.
     // Life sealed is clamped at 100% (Rosa bug report check 2026-12-07, item 1's side finding): the Auras' summed seal can pass 100% in the
@@ -8008,7 +8129,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   })() : null;
   // Projectile Protocol's Projectile Speed on you: In calc where a final hit reads it through a Gale-type conversion (badge only).
   settleModuleProjectileSpeedParts(moduleProtocols.modules, skillHits);
-  const result = { ...(mobilityUse ? { mobilityUseSet: mobilityUse } : {}), ...(copies.groups.length ? { summonCopies: copies.groups } : {}), ...(rotatingSummary ? { rotatingSupports: rotatingSummary } : {}), ...(standStillSummary ? { standStillBreak: standStillSummary } : {}), ...(chargingArmor ? { followerChargingArmor: chargingArmor } : {}), ...(offHandBlock?.stored ? { offHandBlocked: { mainHand: offHandBlock.mainHand.name, stored: offHandBlock.stored.name, reason: `${offHandBlock.stored.name} kept in Weapon 2 but not counted: Weapon 1 (${offHandBlock.mainHand.name}) is two-handed` } } : {}), ...(skillHitDebuffs.entries.length ? { skillHitDebuffs: skillHitDebuffs.entries } : {}), ...(heartOfTheStorm ? { heartOfTheStorm: (({ lines, ...rest }) => ({ ...rest, lines: lines.map((line) => line.text) }))(heartOfTheStorm) } : {}), ...(returnChance ? { projectileReturnChance: returnChance } : {}), ...((() => { const readers = [...(heartOfTheStorm?.readsDistance ? ["Heart of the Storm"] : []), ...(lineConditionState.carino?.returning?.readsDistance && lineConditionState.carino.returning.on ? ["Evil Ouroboros"] : [])]; return readers.length ? { standingDistanceReaders: readers } : {}; })()), pressRotation: pressRotationState ? { assumptions: pressRotationState.assumptions, bySetup: Object.fromEntries(pressRotationState.bySetup) } : null, state, playerBuffs, playerMoveSpeed: lineConditionState.playerMoveSpeed || null, prophecyOfRevelation, minionAilmentTypes, ...(minionFrostbite ? { minionFrostbite: (({ schedules, types, ...rest }) => rest)(minionFrostbite) } : {}), beamTypedTypes: [...new Set(beamTypedAdded.flatMap((part) => part.chain))], levelFacts: hitRateFacts?.levelFacts || null,pactLimits: pactLimitsSummary, moduleProtocols: moduleProtocols.modules, coreCopies: { active: Object.fromEntries([...coreCopies.active].map(([name, copy]) => [name, { kind: copy.kind, source: copy.source, label: copy.label }])), duplicates: coreCopies.duplicates.map(({ name, kind, source, activeFrom, affix, lines, slot, slateId }) => ({ name, kind, source, activeFrom, affix: affix ?? null, lines: lines ?? null, slot: slot ?? null, slateId: slateId ?? null })) }, damageTypeRestriction, enemyDebuffCores, weaponToSpells, critNumbedBuffs, periodicBurst, hitRateFacts, modifierTexts, lineEffects, follower: lineEffects.follower, mechanics: mechanicsSummary, supportEffects, afflictionRating, initialAffliction, cataclysmAilments: cataclysmAilments.setups, afflictionFireHits: { state: afflictionFireState, bySetup: { ...Object.fromEntries(skillHits.filter((hit) => hit.setupKey).map((hit) => { const setup = setups.find((item) => item.setupKey === hit.setupKey); return [hit.setupKey, setup ? afflictionFireHitLines(afflictionFireState, { ownAdditionalPercent: cataclysmEffectPercent(setup), label: setup.name }).entries : []]; })), ...(beamAfflictionFire?.entries.length && main?.setupKey ? { [main.setupKey]: beamAfflictionFire.entries } : {}) }, ...(beamAfflictionFire?.entries.length ? { beam: { setupKey: main?.setupKey ?? null, entries: beamAfflictionFire.entries, typedParts: beamTypedParts.some((part) => part.added?.min > 0 || part.added?.max > 0) } } : {}) }, ailments, igniteAppliers, igniteAttemptsPerSecond, skillDots, skillHits, triggerSkills, minions, minionCores: { commanderGambit, spiritMagiLimit, darkGate: lineConditionState.darkGate, bond: { canObtain: minionBond.canObtain, maxStacks: minionBond.maxStacks, intervalSeconds: minionBond.intervalSeconds, prebuilt: minionBond.prebuilt, any: minionBond.any, lineCounts: Object.fromEntries(Object.entries(minionBond.sources).map(([key, list]) => [key, list.length])) }, summonCastSpeed: minionSummonCast, overlyModified, isomorphicArms: isomorphicArms ? { weapon: isomorphicArms.weapon, read: isomorphicArms.read || [], unread: isomorphicArms.unread, lines: isomorphicArms.lines.length, reason: isomorphicArms.reason } : null, comradeship: comradeship ? { belt: comradeship.belt, read: comradeship.read, unread: comradeship.unread, ...(comradeship.neutral?.length ? { neutral: comradeship.neutral } : {}), lines: comradeship.lines.length, reason: comradeship.reason } : null, command: minionCommand ? { perSecond: minionCommand.perSecond, returnPerSecond: minionCommand.returnPerSecond, returnPerPoint: minionCommand.returnPerPoint, full: minionCommand.full, points: minionCommand.points, value: minionCommand.value, sources: minionCommand.sources.map((item) => item.source), gated: minionCommand.gated || [] } : null }, weaponAttack, damageSources, mainSkill: resolvedMain, timedDotLayers, fullLife, damagePaths, dummyRecount, firesAllure, lowResources, resistances, curseLimit, resolvedSlates: slate.setup.slates, netherKingAuthority: slate.setup.netherKingAuthority || null, blessings, aim, block, barrierSources, blurSources, blurEffects, effectiveTargetFireResistancePercent: damageCombat.targetFireResistancePercent, ...(ignitedResistance.lines.length ? { ignitedFireResistance: { applies: ignitedResistance.applies, ignited: ignitedResistance.ignited, reading: ignitedResistance.reading, multiplier: ignitedResistance.multiplier, unmultipliedPercent: ignitedResistance.unmultipliedPercent, dotPercent: ignitedResistance.dotPercent, hitPercent: ignitedResistance.hitPercent, capped: ignitedResistance.capped } } : {}), coreTalents, murmursTideEffectPercent, seaFoamNocturne, tideEffectFactor, singWithTheTide, danceOfTheDeep, windStalker, yougaUltimateOne: yougaPlainState(yougaUltimateOne), mark, pureHeart: pureHeartWithPresses(pureHeart, hitRateFacts?.pressInputs?.skills), activationMediumTerra, cycleResist, ...(reapTriggeredCasts ? { reapTriggeredCasts } : {}), illOmen, tangles, miraculousGain, igniteIllOmen, windRhythmTerra: Object.fromEntries([...windRhythmTerra].filter(([, value]) => value)), dotTriggers: Object.fromEntries([...dotTriggers].filter(([, value]) => value)), empowerEffects, defensiveBuffs, ...(terrainCurses.length ? { terrainCurses, curseState: { share: curseState.share, terrainOnly: curseState.terrainOnly } } : {}), heroMemories, support, townSupportPrediction, talentSlate, equipment, pact, activation, aura, igniteLimit, igniteRecipe: ignitePatchSummary(ignitePatch), skillLevelFactor, sourceDamageMultiplier, theoretical, directHit, beamCastRate, beamCritical, beamAddedDamage, nativeHitCycle, bardDelivery, beamDelivery, combatProjection, recountFiveSeconds, recountOpening, recountVariation, configured, conditions, ...(auraAllies.derived && safetyInNumbersActive ? { auraAllies } : {}), ...(itemTriggeredSkills.length ? { itemTriggeredSkills } : {}), ...(notCastByYou.size ? { notCastByYou: [...notCastByYou].map(([setupKey, entry]) => ({ setupKey, name: entry.name, castBy: entry.castBy, ...(entry.heldOff ? { heldOff: entry.heldOff } : {}) })) } : {}), ...(ignitedFirePenetration ? { ignitedFirePenetration } : {}), ...(ignitedFireInfiltration ? { ignitedFireInfiltration } : {}), ...(mercuryInfiltration ? { mercuryInfiltration } : {}), ...(beamAilmentCrit && activeNames.has("Scorching Beam") ? { beamAilmentCrit } : {}), ...(heroTraitSlot ? { heroTraitSlot: { heroId: heroTraitSlot.heroId, skill: heroTraitSlot.skill, stone: heroTraitSlot.stone, tags: heroTraitSlot.tags, support: heroTraitSlot.supportName, baseLevel: heroTraitSlot.support?.baseLevel ?? null, effectiveLevel: heroTraitSlot.support?.effectiveLevel ?? null, fits: heroTraitSlot.fits, active: heroTraitSlot.active, reason: heroTraitSlot.reason, barrierHeld: Boolean(heroTraitSlot.barrierHeld), barrierReaders: heroTraitSlot.barrierReaders || [] } } : {}), warnings: [...new Set(warnings)] };
+  const result = { ...(threeSaints ? { threeSaints } : {}), ...(lineConditionState.devour ? { devour: lineConditionState.devour } : {}), ...(mobilityUse ? { mobilityUseSet: mobilityUse } : {}), ...(copies.groups.length ? { summonCopies: copies.groups } : {}), ...(rotatingSummary ? { rotatingSupports: rotatingSummary } : {}), ...(standStillSummary ? { standStillBreak: standStillSummary } : {}), ...(chargingArmor ? { followerChargingArmor: chargingArmor } : {}), ...(offHandBlock?.stored ? { offHandBlocked: { mainHand: offHandBlock.mainHand.name, stored: offHandBlock.stored.name, reason: `${offHandBlock.stored.name} kept in Weapon 2 but not counted: Weapon 1 (${offHandBlock.mainHand.name}) is two-handed` } } : {}), ...(skillHitDebuffs.entries.length ? { skillHitDebuffs: skillHitDebuffs.entries } : {}), ...(heartOfTheStorm ? { heartOfTheStorm: (({ lines, ...rest }) => ({ ...rest, lines: lines.map((line) => line.text) }))(heartOfTheStorm) } : {}), ...(returnChance ? { projectileReturnChance: returnChance } : {}), ...((() => { const readers = [...(heartOfTheStorm?.readsDistance ? ["Heart of the Storm"] : []), ...(lineConditionState.carino?.returning?.readsDistance && lineConditionState.carino.returning.on ? ["Evil Ouroboros"] : [])]; return readers.length ? { standingDistanceReaders: readers } : {}; })()), pressRotation: pressRotationState ? { assumptions: pressRotationState.assumptions, bySetup: Object.fromEntries(pressRotationState.bySetup) } : null, state, playerBuffs, playerMoveSpeed: lineConditionState.playerMoveSpeed || null, prophecyOfRevelation, minionAilmentTypes, ...(minionFrostbite ? { minionFrostbite: (({ schedules, types, ...rest }) => rest)(minionFrostbite) } : {}), beamTypedTypes: [...new Set(beamTypedAdded.flatMap((part) => part.chain))], levelFacts: hitRateFacts?.levelFacts || null,pactLimits: pactLimitsSummary, moduleProtocols: moduleProtocols.modules, coreCopies: { active: Object.fromEntries([...coreCopies.active].map(([name, copy]) => [name, { kind: copy.kind, source: copy.source, label: copy.label }])), duplicates: coreCopies.duplicates.map(({ name, kind, source, activeFrom, affix, lines, slot, slateId }) => ({ name, kind, source, activeFrom, affix: affix ?? null, lines: lines ?? null, slot: slot ?? null, slateId: slateId ?? null })) }, damageTypeRestriction, enemyDebuffCores, weaponToSpells, critNumbedBuffs, periodicBurst, hitRateFacts, modifierTexts, lineEffects, follower: lineEffects.follower, mechanics: mechanicsSummary, supportEffects, afflictionRating, initialAffliction, cataclysmAilments: cataclysmAilments.setups, afflictionFireHits: { state: afflictionFireState, bySetup: { ...Object.fromEntries(skillHits.filter((hit) => hit.setupKey).map((hit) => { const setup = setups.find((item) => item.setupKey === hit.setupKey); return [hit.setupKey, setup ? afflictionFireHitLines(afflictionFireState, { ownAdditionalPercent: cataclysmEffectPercent(setup), label: setup.name }).entries : []]; })), ...(beamAfflictionFire?.entries.length && main?.setupKey ? { [main.setupKey]: beamAfflictionFire.entries } : {}) }, ...(beamAfflictionFire?.entries.length ? { beam: { setupKey: main?.setupKey ?? null, entries: beamAfflictionFire.entries, typedParts: beamTypedParts.some((part) => part.added?.min > 0 || part.added?.max > 0) } } : {}) }, ailments, igniteAppliers, igniteAttemptsPerSecond, skillDots, skillHits, triggerSkills, minions, minionCores: { commanderGambit, spiritMagiLimit, darkGate: lineConditionState.darkGate, bond: { canObtain: minionBond.canObtain, maxStacks: minionBond.maxStacks, intervalSeconds: minionBond.intervalSeconds, prebuilt: minionBond.prebuilt, any: minionBond.any, lineCounts: Object.fromEntries(Object.entries(minionBond.sources).map(([key, list]) => [key, list.length])) }, summonCastSpeed: minionSummonCast, overlyModified, isomorphicArms: isomorphicArms ? { weapon: isomorphicArms.weapon, read: isomorphicArms.read || [], unread: isomorphicArms.unread, lines: isomorphicArms.lines.length, reason: isomorphicArms.reason } : null, comradeship: comradeship ? { belt: comradeship.belt, read: comradeship.read, unread: comradeship.unread, ...(comradeship.neutral?.length ? { neutral: comradeship.neutral } : {}), lines: comradeship.lines.length, reason: comradeship.reason } : null, command: minionCommand ? { perSecond: minionCommand.perSecond, returnPerSecond: minionCommand.returnPerSecond, returnPerPoint: minionCommand.returnPerPoint, full: minionCommand.full, points: minionCommand.points, value: minionCommand.value, sources: minionCommand.sources.map((item) => item.source), gated: minionCommand.gated || [] } : null }, weaponAttack, damageSources, mainSkill: resolvedMain, timedDotLayers, fullLife, damagePaths, dummyRecount, firesAllure, lowResources, resistances, curseLimit, resolvedSlates: slate.setup.slates, netherKingAuthority: slate.setup.netherKingAuthority || null, blessings, aim, block, barrierSources, blurSources, blurEffects, effectiveTargetFireResistancePercent: damageCombat.targetFireResistancePercent, ...(ignitedResistance.lines.length ? { ignitedFireResistance: { applies: ignitedResistance.applies, ignited: ignitedResistance.ignited, reading: ignitedResistance.reading, multiplier: ignitedResistance.multiplier, unmultipliedPercent: ignitedResistance.unmultipliedPercent, dotPercent: ignitedResistance.dotPercent, hitPercent: ignitedResistance.hitPercent, capped: ignitedResistance.capped } } : {}), coreTalents, murmursTideEffectPercent, seaFoamNocturne, tideEffectFactor, singWithTheTide, danceOfTheDeep, windStalker, yougaUltimateOne: yougaPlainState(yougaUltimateOne), mark, pureHeart: pureHeartWithPresses(pureHeart, hitRateFacts?.pressInputs?.skills), activationMediumTerra, cycleResist, ...(reapTriggeredCasts ? { reapTriggeredCasts } : {}), illOmen, tangles, miraculousGain, igniteIllOmen, windRhythmTerra: Object.fromEntries([...windRhythmTerra].filter(([, value]) => value)), dotTriggers: Object.fromEntries([...dotTriggers].filter(([, value]) => value)), empowerEffects, defensiveBuffs, ...(terrainCurses.length ? { terrainCurses, curseState: { share: curseState.share, terrainOnly: curseState.terrainOnly } } : {}), heroMemories, support, townSupportPrediction, talentSlate, equipment, pact, activation, aura, igniteLimit, igniteRecipe: ignitePatchSummary(ignitePatch), skillLevelFactor, sourceDamageMultiplier, theoretical, directHit, beamCastRate, beamCritical, beamAddedDamage, nativeHitCycle, bardDelivery, beamDelivery, combatProjection, recountFiveSeconds, recountOpening, recountVariation, configured, conditions, ...(auraAllies.derived && safetyInNumbersActive ? { auraAllies } : {}), ...(itemTriggeredSkills.length ? { itemTriggeredSkills } : {}), ...(notCastByYou.size ? { notCastByYou: [...notCastByYou].map(([setupKey, entry]) => ({ setupKey, name: entry.name, castBy: entry.castBy, ...(entry.heldOff ? { heldOff: entry.heldOff } : {}) })) } : {}), ...(ignitedFirePenetration ? { ignitedFirePenetration } : {}), ...(ignitedFireInfiltration ? { ignitedFireInfiltration } : {}), ...(mercuryInfiltration ? { mercuryInfiltration } : {}), ...(beamAilmentCrit && activeNames.has("Scorching Beam") ? { beamAilmentCrit } : {}), ...(heroTraitSlot ? { heroTraitSlot: { heroId: heroTraitSlot.heroId, skill: heroTraitSlot.skill, stone: heroTraitSlot.stone, tags: heroTraitSlot.tags, support: heroTraitSlot.supportName, baseLevel: heroTraitSlot.support?.baseLevel ?? null, effectiveLevel: heroTraitSlot.support?.effectiveLevel ?? null, fits: heroTraitSlot.fits, active: heroTraitSlot.active, reason: heroTraitSlot.reason, barrierHeld: Boolean(heroTraitSlot.barrierHeld), barrierReaders: heroTraitSlot.barrierReaders || [] } } : {}), warnings: [...new Set(warnings)] };
+  if (threeSaints) settleModuleResistanceParts(result.moduleProtocols, { reads: saintsReadsResistances(result), reason: `${threeSaints.source} takes element levels from your Elemental Resistance` });
   // A second pass of a build whose consumption the hit pass measured: its consume uses again, on its own final hits (settleConsumeUses). With
   // Disarmed (Ritual of Offering, rehanPlayer) the player's Attack hits carry this pass's own use-rate factor and player-phase lines, which the
   // Rage cycle applies again to the rates it reads, so its Rehan facts stay the hit pass's (no fixture has it; the Disarmed uses are the

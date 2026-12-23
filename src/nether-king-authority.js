@@ -87,6 +87,7 @@ export function touchingSlateIds(slate, others, placements, { diagonal = false }
 // server_affix|desc|10047 text and no recipe rows, and hyperlink 15000401 says "The Effect Increase Multiplier affects the value of
 // the effect boost".
 const EIM = /When Judgment is active, \+?([\d.]+)% Effect Increase Multiplier for (.+?) along the connecting line/i;
+export const isEffectIncreaseMultiplier = (line) => EIM.test(String(line));
 export function effectIncreaseMultipliers(lines) {
   const totals = { all: 0, cornerFallen: 0, nonLegendary: 0 };
   for (const line of lines) {

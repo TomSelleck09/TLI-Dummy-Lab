@@ -57,6 +57,7 @@ import { skillTagsWithSupportChanges } from "./support-compatibility.js";
 import { normalizePercentageText } from "./percentage-text.js";
 import { canonical } from "./line-intake.js";
 import { CAST_SPEED_LAYERS } from "./cast-speed-producers.js";
+import { quickDecisionCastSpeed } from "./scorching-beam-cast-rate.js";
 import { HIT_SPEED_LAYERS, HIT_CRIT_LAYERS, HIT_SEQUENCE_LAYERS, TRIGGER_SPEED_LAYERS, TRIGGER_CRIT_LAYERS } from "./hit-level-terms.js";
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -883,7 +884,7 @@ export function castRateListing(args = {}, result = {}, { list = [], heroMemorie
   const beamSpeed = main?.name === "Scorching Beam" && Array.isArray(main?.supportEffects?.speed) ? main.supportEffects.speed.filter((line) => line.kind === "cast" || line.kind === "both") : null;
   if (beamSpeed) for (const line of beamSpeed) entries.push({ source: line.source || `Support: ${line.support ?? "?"}`, text: line.text ?? "", value: line.value, mod: line.additional ? 4 : 3, model: true, support: true });
   else for (const support of (main?.supports || []).filter((item) => item.enabled !== false && item.name === "Quick Decision")) {
-    const value = Number(support.effects?.join(" ").match(/([+-]\d+(?:\.\d+)?)\s*%\s+additional Attack and Cast Speed/i)?.[1]) || 0;
+    const value = quickDecisionCastSpeed(support, main);
     if (value) entries.push({ source: `Support: ${support.name}`, text: `${value > 0 ? "+" : ""}${value}% additional Attack and Cast Speed`, value, mod: 4, model: true, support: true });
   }
   if (args.ceaselessTide) entries.push({ source: "Ceaseless Tide (hero memory)", text: "×0.8 Cast Speed", value: -20, mod: 4, model: true });

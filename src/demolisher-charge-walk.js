@@ -38,15 +38,14 @@ const cache = new Map();
  * The share of a Demolisher skill's uses that find a whole charge.
  * @param {object} p
  * @param {number} p.readyFrames demolisherReadyFrames
- * @param {{ intervalFrames: number, size?: number }[]} p.streams the skill's own use streams; `size` casts that land together (a burst spends at most
- *   one charge, on its first cast)
+ * @param {{ intervalFrames: number }[]} p.streams the skill's own use streams
  * @param {{ gateFrames: number, intervals: number[] }[]} [p.gains] charges gained on other skills' uses: each line's use streams (frames apart) behind one gate
  * @param {{ lifeFrames: number, joinFrames: number }} [p.linger] entities a consuming cast leaves (Groundshaker's lingering fissures)
  * @returns {{ share, consumesPerFrame, standing }} share: consuming casts ÷ casts; standing: earlier entities up at a consuming cast, on average
  */
 export function demolisherChargeShare({ readyFrames, streams = [], gains = [], linger = null }) {
-  const uses = streams.filter((stream) => stream.intervalFrames > 0 && Number.isFinite(stream.intervalFrames)).map((stream) => ({ intervalFrames: stream.intervalFrames, size: stream.size > 0 ? stream.size : 1 }));
-  const castsPerFrame = uses.reduce((total, stream) => total + stream.size / stream.intervalFrames, 0);
+  const uses = streams.filter((stream) => stream.intervalFrames > 0 && Number.isFinite(stream.intervalFrames)).map((stream) => ({ intervalFrames: stream.intervalFrames }));
+  const castsPerFrame = uses.reduce((total, stream) => total + 1 / stream.intervalFrames, 0);
   if (!(castsPerFrame > 0)) return { share: 0, consumesPerFrame: 0, standing: 0 };
   const gained = gains.map((gain) => ({ gateFrames: gain.gateFrames, intervals: (gain.intervals || []).filter((value) => value > 0 && Number.isFinite(value)) })).filter((gain) => gain.intervals.length);
   if (uses.length === 1 && !gained.length && Math.abs(uses[0].intervalFrames - Math.round(uses[0].intervalFrames)) < 1e-6) {
@@ -68,7 +67,7 @@ export function demolisherChargeShare({ readyFrames, streams = [], gains = [], l
 }
 
 function walk({ readyFrames, uses, gained, linger }) {
-  const sources = [...uses.map((stream) => ({ every: stream.intervalFrames, size: stream.size, use: true })), ...gained.flatMap((gain, index) => gain.intervals.map((every) => ({ every, gain: index })))];
+  const sources = [...uses.map((stream) => ({ every: stream.intervalFrames, use: true })), ...gained.flatMap((gain, index) => gain.intervals.map((every) => ({ every, gain: index })))];
   const alone = sources.length === 1, phases = alone ? 1 : WALK_PHASES, fastest = Math.min(...uses.map((stream) => stream.intervalFrames));
   const usesNeeded = Math.min(MAX_USES, Math.max(alone ? SINGLE_USES : WALK_USES, Math.ceil(MIN_CONSUMES * readyFrames / fastest)));
   const burnIn = BURN_IN_USES * Math.max(fastest, readyFrames), horizon = burnIn + usesNeeded * fastest;
@@ -92,7 +91,7 @@ function walk({ readyFrames, uses, gained, linger }) {
         if (frame - lastPass[event.gain] >= gained[event.gain].gateFrames) { lastPass[event.gain] = frame; charged = true; }
         continue;
       }
-      made += event.size;
+      made += 1;
       if (!charged && frame - spentAt < readyFrames) continue;
       charged = false; spentAt = frame;
       if (frame > burnIn) {

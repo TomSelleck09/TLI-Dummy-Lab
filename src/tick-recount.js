@@ -10,7 +10,8 @@
 // - planner.recountFiveSeconds / recountOpening (Ignite-only builds): the beam, Ignite and Reap window DPS from the same series.
 // Nothing here is a user-facing choice: TICK_ENGINE_DRIVES is the one internal seam, and a compile or run failure leaves the planner's own
 // figures with a warning.
-import { compileTickLedger } from "./tick-ledger.js";
+import { compileParts, compileTickLedger } from "./tick-ledger.js";
+import { devourCycleFactors } from "./tick-devour.js";
 import { blessingSeconds } from "./tick-layers.js";
 import { compileTriggerBus } from "./trigger-bus.js";
 import { runTickEngine } from "./tick-engine.js";
@@ -93,6 +94,9 @@ function overlayOpening(opening, totals) {
 
 /** The first bin of a total series with damage, or −1 when nothing lands. */
 const firstDamagedBin = (total) => { for (let bin = 0; bin < total.length; bin += 1) if (total[bin] > 0) return bin; return -1; };
+
+/** Each sustained row's factor under a Devour (src/tick-devour.js), from the hit parts the loop compiles. */
+export const devourSustainedFactors = (planner, hits, dots) => devourCycleFactors(planner, hits.map((hit) => ({ key: hit.key, name: hit.name, parts: compileParts(hit).parts, components: hit.components })), dots);
 
 /**
  * The planner result with the engine's recount in place of the planner's (read-only on its input: every replaced field is a copy).

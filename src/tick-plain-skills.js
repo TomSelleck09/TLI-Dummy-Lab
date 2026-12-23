@@ -165,11 +165,14 @@ function cycleSteps(hit, path, paths) {
 // the engine's `gauges`), by rate.demolisherRestoration: (1 + Restoration Speed) ÷ (30 × base) a frame, a buff's share of the speed (Raging
 // Warcry) only while the buff's own schedule has it up. Each Demolisher skill holds its own charge (buff key per skill: one skill's consume never
 // spends another's). Was a charge every demolisherEverySeconds on a clock of its own.
-/** Whether a Demolisher skill's charge runs live on the loop (its gauge fires on each gain): a cast skill or a single-trigger stream whose charge restores,
- * not a throw's bombs, rate components in lockstep, or a proc pressed once per charge (they keep the steady share). */
+// A static stream is placed as one even stream of uses: true of one rate, and of a bomb skill's throws (a throw is one use, one charge), not of several rate
+// components in lockstep, nor of throws with casts something else triggers between them.
+const oneEvenStream = (rate) => !rate?.rateComponents?.length && !(rate?.bombs && rate.usesPerSecond > rate.bombs.throwsPerSecond * (1 + 1e-9));
+/** Whether a Demolisher skill's charge runs live on the loop (its gauge fires on each gain): a cast skill or one even stream whose charge restores, not a
+ * proc pressed once per charge (the others keep the steady share). */
 export function demolisherChargeOnLoop(hit) {
   const rate = hit?.rate;
-  if (!hit?.modeled || hit.inactiveReason || !(rate?.demolisherRestoration?.baseSeconds > 0) || !(rate.demolisherShare > 0) || rate.bombs || rate.rateComponents?.length) return false;
+  if (!hit?.modeled || hit.inactiveReason || !(rate?.demolisherRestoration?.baseSeconds > 0) || !(rate.demolisherShare > 0) || !oneEvenStream(rate)) return false;
   if (rate.rotation?.onCharge && rate.demolisherShare === 1) return false;
   const kind = plainUseKind(hit);
   return kind === "cast" || kind === null;
@@ -311,9 +314,8 @@ export function compilePlainProgram(planner, hits, staticPaths, readings = {}, a
   // The skills an Activation Medium: Demolisher casts on each charge gained (src/demolisher-events.js), where every charge of the build runs here.
   const listeners = planner.hitRateFacts?.demolisherEvents ? demolisherEventCasts(planner) : [];
   const castEvent = listeners.length ? "demolisher" : null;
-  // The static streams (`streams`, placed by the caller: src/tick-ledger.js) with one rate of their own take it too; a throw's bombs keep the
-  // steady share (their same-cast factor already reads the charge per burst) and so do several rate components in lockstep.
-  for (const hit of [...hits.filter((item) => plainUseKind(item) === "cast"), ...streams.filter((item) => !item.rate?.bombs && !item.rate?.rateComponents?.length)]) {
+  // The static streams (`streams`, placed by the caller: src/tick-ledger.js) with one rate of their own take it too, a bomb skill's throws among them.
+  for (const hit of [...hits.filter((item) => plainUseKind(item) === "cast"), ...streams.filter((item) => oneEvenStream(item.rate))]) {
     const layer = demolisherLayer(planner, hit, layered.get(hit.key)?.path || staticPaths[hit.key], readings.demolisherOpening, castEvent && demolisherChargeOnLoop(hit) ? castEvent : null);
     if (!layer) continue;
     demolisherLayers.set(hit.key, layer);

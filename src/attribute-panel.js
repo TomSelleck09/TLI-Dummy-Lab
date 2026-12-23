@@ -520,7 +520,8 @@ function contextSplit(inputs, suffix, chainTypes) {
 }
 const chainTypesOf = (context) => {
   const primary = context.hit?.primary;
-  if (primary?.converted && primary.originalType && primary.originalType !== primary.type) return [primary.originalType, primary.type];
+  // Every type of the part's conversion chain, in the client's order (the game's rows "Remaining Physical to Fire to Erosion" pool them all).
+  if (primary?.converted && primary.originalType && primary.originalType !== primary.type) return [...new Set([primary.originalType, ...(primary.scopeTypes || []), primary.type])];
   // The primary part's own type (2026-11-05: a Physical-tagged Attack whose weapon deals only Elemental damage has a Fire primary part).
   return [primary?.type ?? context.damageType].filter(Boolean);
 };
@@ -587,8 +588,8 @@ const ratioOf = (game, planner) => (Number.isFinite(game) && Number.isFinite(pla
 const DOT_CHAIN_ROWS = { Physical: 140010, Lightning: 140020, Cold: 140030, Fire: 140040, Erosion: 140050 };
 function hitChainRow(context) {
   const primary = context.hit?.primary;
-  const from = primary?.converted ? primary.originalType : null, to = primary?.type ?? context.damageType;
-  const name = from && from !== to ? new RegExp(`^Remaining ${from} to ${to} \\d+$`) : new RegExp(`^Remaining ${to} Damage \\d+$`);
+  const chain = primary?.converted ? chainTypesOf(context) : [], to = primary?.type ?? context.damageType;
+  const name = chain.length > 1 ? new RegExp(`^Remaining ${chain.join(" to ")} \\d+$`) : new RegExp(`^Remaining ${to} Damage \\d+$`);
   const tag = context.attack ? TAGS.ATTACK : TAGS.SPELL;
   return ATTRIBUTE_FORMULAS.filter((row) => name.test(row.name || "") && row.tags.b.includes(tag)).sort((a, b) => a.id - b.id)[0] ?? null;
 }

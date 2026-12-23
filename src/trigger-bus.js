@@ -154,6 +154,7 @@ import { scheduleLevelAt, sustainedLevel } from "./timed-effects.js";
 import { SCORCHING_PULSE_DATA, scorchingPulseStacks } from "./follower-model.js";
 import { regainsIn } from "./regain-model.js";
 import { BLUR_TARGET_TRIGGER } from "./blur-sources.js";
+import { devourRatingShare } from "./tick-devour.js";
 // No tick module is imported (the engine's one seam, tests/tick-engine-core.test.js): src/tick-recount.js compiles the bus and hands it to
 // src/tick-ledger.js, and the engine hands its timer helpers (buffExpiryFrame, fixedIntervalFrames, the tick rate) to the runtime it creates.
 
@@ -1104,6 +1105,7 @@ export function compileTriggerBus(planner, { mode = undefined, blessingSeconds =
   const profaneDots = new Map(profaneOwned ? dotKeys.map((key) => [key, profaneDotOff(key)]).filter(([, off]) => off) : []);
   // The Fervor Rating's additional damage readers on a DoT (section 12): each reader line in the DoT's additional lists (Ghost Slaughter's Ailment
   // Damage on an ailment's), as the attacker's own buff, fixed at each application. An increased reader there stays the planner's (no pool here).
+  const devouredRating = fervor ? devourRatingShare(planner) : null;
   const fervorDots = new Map(fervor ? dotKeys.map((key) => {
     const dot = (planner?.skillDots || []).find((item) => item?.key === key && item.modeled), ailment = planner?.ailments?.[key];
     const lists = dot ? [dot.ledger?.additional || [], dot.ledger?.combatAdditional || []] : ailment?.shared?.ledger ? [ailment.shared.ledger.additional || [], ailment.shared.ledger.extraTown || [], ailment.shared.ledger.combatOutgoing || [], ailment.shared.ledger.extraCombat || [], ailment.sources?.typed?.additional || []] : [];
@@ -1164,7 +1166,7 @@ export function compileTriggerBus(planner, { mode = undefined, blessingSeconds =
       if (!found) return null;
       const held = found.reduce((factor, reader) => factor * (1 + reader.value / 100), 1);
       return { source: "Fervor Rating (trigger bus)", text: `${found.map((reader) => `${reader.source}: ${reader.text}`).join("; ")} at the Fervor Rating held on the loop (from 0 on your hits), in place of the planner's held ${fervor.rating}, fixed at each application`, liveKey: "triggerBus", layer: "additional", steadyAmount: 0, attacker: true,
-        amount: (world) => { const share = world.bus.useStacks(fervor.key) / fervor.rating; return (found.reduce((factor, reader) => factor * (1 + reader.value * share / 100), 1) / held - 1) * 100; } };
+        amount: (world) => { const share = devouredRating ? devouredRating(world.frame) : world.bus.useStacks(fervor.key) / fervor.rating; return (found.reduce((factor, reader) => factor * (1 + reader.value * share / 100), 1) / held - 1) * 100; } };
     },
     // Step 4b: the buff-application ids the bus raises, each application's events (src/tick-engine.js applyAilment through the runtime's emitInflict).
     inflictIds, inflictEventFor,

@@ -188,7 +188,7 @@ function sentryEntry(hit) {
   const deployed = duration > 0 && uses > 0 ? clamp01(duration * uses) : 0;
   const triggered = rate.trigger ? `triggered by ${String(rate.trigger.source || "").replace(/^Support: /, "")}` : null;
   return { sustained: round(deployed), kind: "sentry", cadence: `${plural(count, "Sentry").replace(/Sentrys$/, "Sentries")} deployed${uses > 0 ? `, ${triggered ? "recast" : "cast"} every ${seconds(1 / uses)}` : ""}`,
-    reason: `a Sentry lasts ${seconds(duration)}; deployed min(1, ${seconds(duration)} × ${round(uses, 3)} uses/s)${triggered ? `; ${triggered}` : rate.autoRecast ? `; recast every ${seconds(rate.autoRecast.intervalSeconds)} by ${String(rate.autoRecast.source || "").replace(/^Support: /, "")} while standing still, each cast replacing the held Sentry (user-stated, provisional)` : "; recast when it expires"} (Sentry use model, provisional)` };
+    reason: `a Sentry lasts ${seconds(duration)}; deployed min(1, ${seconds(duration)} × ${round(uses, 3)} uses/s)${triggered ? `; ${triggered}` : rate.autoRecast ? `; recast every ${seconds(rate.autoRecast.intervalSeconds)} by ${String(rate.autoRecast.source || "").replace(/^Support: /, "")} while standing still, each cast replacing the held Sentry` : "; recast when it expires"} (Sentry use model, provisional)` };
 }
 
 const hasTag = (setup, tag) => (setup?.tags || []).includes(tag);

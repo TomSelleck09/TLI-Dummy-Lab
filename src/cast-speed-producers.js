@@ -13,7 +13,7 @@
 export const CAST_SPEED_LAYERS = Object.freeze([
   "base", // the stripped Scorching Beam baseline's casts per second (every setup's factor is read against it)
   "line", // the build's own lines: the recipe delta Σ(recipe − text), the talent / slate / gear / pact key totals, the gear additional key, the recipe's additional lines
-  "heldBuff", // the Agility Blessing's Cast Speed, Aim's average, Periodic Burst's time-averaged speed
+  "heldBuff", // the Agility Blessing's Cast Speed, Aim's average, Periodic Burst's time-averaged speed, a module's ally buff on you
   "resolver", // a conditional or per-stat line's body the line resolver made active
   "combatState", // a combat state's derived line (src/combat-states.js)
   "follower", // the follower's buff on you (src/follower-model.js)

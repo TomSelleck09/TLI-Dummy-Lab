@@ -55,7 +55,8 @@ import { netherKingNodesSs14, retiredNetherKingNodesSs14 } from "./data/nether-k
 import { craftedSlateShape, legendarySlateShapes } from "./slate-judgment.js";
 import { canPlaceSlate, netherKingFilledBrands, netherKingGrowCount, netherKingGrowthFor, slateCells, slateTransformRules } from "./slate-board.js";
 import { DEFAULT_GAME_DIRECTION, GAME_SLATE_NAME_ALIASES, LEGENDARY_SLATE_GEOMETRY, UNDRAWN_GAME_SLATES, craftedSlateGod, craftedSlateShapeForId, gameDirectionTurn, netherDirectionTurn, plannerGodKey, plannerPlacementForCells, legendaryShapeReading, slatePlacementCandidates, solveSlateBoard, turnKeepsFootprint } from "./slate-shape-ids.js";
-import { isValidPedigreeAffix } from "./pedigree-slots.js";
+import { isValidPedigreeAffix, pedigreeAffixValue } from "./pedigree-slots.js";
+import { newGodPedigreeAffixesSs14 } from "./data/slates/new-god-talents-ss14.js";
 import { etherealPrismBases, prismAffixes, prismHazeBaseAffixes, prismMutationAffix, prismMutationDownsides } from "./prism-crafting.js";
 
 export const GAME_LOG_FOLDER_HINT = "<Torchlight Infinite>\\UE_game\\TorchLight\\Saved\\Logs";
@@ -1247,6 +1248,9 @@ export function netherKingNodeAffix(talentId) {
 
 /** Talent text for a slate talent id ("Tree: Talent type: effect"), or null. Pedigree's core slots take "Lv.N Core Talent". */
 export function slateTalentAffix(talentId, idMap, pedigreeSlot = null) {
+  // The New God talents (700021–700029) sit in no profession tree: only a Pedigree of Gods holds one, in a Core Talent slot.
+  const newGod = pedigreeSlot == null ? null : newGodPedigreeAffixesSs14.find((affix) => affix.gameId === Number(talentId) && isValidPedigreeAffix(pedigreeSlot, pedigreeAffixValue(affix)));
+  if (newGod) return pedigreeAffixValue(newGod);
   const found = talentFromId(talentId, idMap);
   if (!found) return null;
   if (found.core) {

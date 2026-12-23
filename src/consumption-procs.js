@@ -196,6 +196,16 @@ export function blessingSourceEvents(source, facts) {
   return { ratePerSecond: rated.reduce((sum, item) => sum + item.rate, 0), ...(rated.length === 1 && rated[0].sure ? { chance: 1 } : {}), how: rated.map((item) => item.how).join(" + ") };
 }
 
+/** The stacks one gain event of a source adds ("max": fills the Blessing), and whether every event gives them (no chance, crit or random Blessing in it). */
+export function blessingSourceStacks(source, maxStacks) {
+  const text = String(source?.text || "").replace(/\s+/g, " ").trim(), rows = source?.record?.rows || [];
+  return rows.length ? Math.max(...rows.map((row) => row.stacks === "max" ? maxStacks : (row.stacksUnbound ? textStacks(text) : row.stacks) || 1)) : periodicGainStream(source)?.stacks ?? textStacks(text);
+}
+export function blessingSourceCertain(source) {
+  const text = String(source?.text || "").replace(/\s+/g, " ").trim(), rows = source?.record?.rows || [];
+  return rows.length ? rows.every((row) => (row.chancePercent ?? (row.chanceUnbound ? textChance(text) : 100)) >= 100 && !row.crit && (row.share ?? 1) === 1) : !(textChance(text) < 100);
+}
+
 /** Every gain event of the Blessings on this build (src/blessing-model.js entries, each source bound to its record by the caller). */
 export function blessingGainEvents(entries = [], facts = null) {
   return entries.filter((entry) => entry.stacks > 0 || entry.heldBeforeConsumption > 0 || entry.convertedTo || entry.consumptionCycle).flatMap((entry) =>

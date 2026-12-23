@@ -9,7 +9,7 @@ import { craftedSlateShape, judgmentAffectedSlateIds, scaleJudgmentAffix, isActi
 import { PEDIGREE_OF_GODS, isPedigreeSlate, normalizePedigreeAffixes } from "./pedigree-slots.js";
 import { divinitySlateAffixesSs13 } from "./data/divinity-slate-affixes-ss13.js";
 import { netherKingNodesSs14 } from "./data/nether-king-nodes-ss14.generated.js";
-import { overLimitSlates, effectIncreaseMultipliers, judgmentLinkPercentFor, isNetherKingSlate, authorityOf, isAuthorityActive, touchingSlateIds, hasDiagonalProjection, projectionBonusFor, CONTAMINATION_PROJECTION_EFFECT_PERCENT, BANISHMENT_EFFECTS, BANISHMENT_MIN_SLATES, banishmentEffectName } from "./nether-king-authority.js";
+import { overLimitSlates, effectIncreaseMultipliers, isEffectIncreaseMultiplier, judgmentLinkPercentFor, isNetherKingSlate, authorityOf, isAuthorityActive, touchingSlateIds, hasDiagonalProjection, projectionBonusFor, CONTAMINATION_PROJECTION_EFFECT_PERCENT, BANISHMENT_EFFECTS, BANISHMENT_MIN_SLATES, banishmentEffectName } from "./nether-king-authority.js";
 
 // "(Max Active Divinity: 1)" talent nodes count once across the equipped slates (copies and projections included): the god-tree
 // nodes and the Nether King nodes that carry it. Numbers are masked so a Judgment-scaled copy still matches its node.
@@ -126,7 +126,13 @@ export function resolveSlateCandidate(captured, equippedIds, state = {}) {
   const ownJudgment = allSlates.find((slate) => effectiveIds.includes(slate.id) && placements?.[slate.id] && isActiveJudgment(slate));
   const judgmentOwnLines = ownJudgment ? [...(state.affixOverrides?.[ownJudgment.id] ?? ownJudgment.fixed ?? []), ...(ownJudgment.brands || [])]
     .map((affix) => scaleJudgmentAffix(affix, ownJudgment.amplifiedPercent || 0, judgmentAffixTargetPercent(ownJudgment, affix, { ownAuthority: true }))) : [];
-  const multipliers = ownJudgment ? effectIncreaseMultipliers(judgmentOwnLines) : null;
+  // A copy slate's copy of such a node counts too, at the same -30% (user decision 2026-12-23 on the Three Saints Sage panel; open question
+  // judgment-copied-effect-increase-multiplier): the copies are read before the link, as they set it.
+  const placedEffective = ownJudgment ? allSlates.filter((slate) => effectiveIds.includes(slate.id) && placements?.[slate.id]) : [];
+  const writtenTalents = (slate) => [...(state.affixOverrides?.[slate.id] ?? slate.fixed ?? []), ...(slate.brands || [])];
+  const copiedMultipliers = placedEffective.filter(isCopySlate).flatMap((slate) => copiedSlateAffixes(slate, placements, placedEffective, writtenTalents)
+    .filter((copy) => isEffectIncreaseMultiplier(copy.affix)).map((copy) => scaleJudgmentAffix(copy.affix, 0, judgmentAffixTargetPercent(ownJudgment, copy.affix, { ownAuthority: true }))));
+  const multipliers = ownJudgment ? effectIncreaseMultipliers([...judgmentOwnLines, ...copiedMultipliers]) : null;
   const slates = allSlates.map((slate) => {
     const sourcePercent = slate.amplifiedPercent || 0;
     // An active Judgment's own Brand talents take its Authority's -30% (patch notes 2026-10-15); its base affixes do not.

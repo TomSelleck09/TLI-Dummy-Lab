@@ -340,13 +340,14 @@ function ownBuffAdditionalArea(full, own) {
 // Fervor's added base effect, Baptism: Impassive), the skill's own buff and this skill's supports (increased); the supports' additional
 // lines. Node 114 reads the source on the hit's own query, so every write the Steep Strike query holds counts (records in
 // research/oq-rosa-build-2026-11-04.md §6; 2026-11-05).
-function skillAreaState(full, state, hitsRate = null, steepShare = null) {
+function skillAreaState(full, state, hitsRate = null, steepShare = null, setupKey = null) {
   const texts = setupTexts(full);
   const sheet = Number(state.skillAreaPercent) || 0;
   const supportIncreased = lineValue(texts, SUPPORT_AREA);
   const own = ownSkillAreaBuff(full, state, hitsRate, steepShare);
   // An item with `tags` (the follower's Raging Warcry: its record writes on the Attack tag) reaches only a skill carrying every one of them.
-  const admits = (item) => !item.tags?.length || item.tags.every((tag) => full.tags?.has?.(tag));
+  // One with a `setupKey` (Dying Dragon: only the Main Skill's buffed casts, src/devour.js) reaches that skill alone.
+  const admits = (item) => (!item.setupKey || item.setupKey === setupKey) && (!item.tags?.length || item.tags.every((tag) => full.tags?.has?.(tag)));
   const combat = [...(state.combatSkillArea || []).filter((item) => item.value && admits(item)), ...(own?.value ? [own] : [])];
   const combatIncreased = combat.reduce((sum, item) => sum + item.value, 0);
   const additional = texts.flatMap((text) => { const match = String(text).match(SUPPORT_AREA_ADDITIONAL); return match ? [num(match[1])] : []; });
@@ -501,7 +502,7 @@ export function resolveBatch4Condition(clause, full, siblings = [], setupKey = n
       return quantity.total > 0 ? apply(clause.value * quantity.total, `+${quantity.total} Projectile Quantity (this skill's supports ${quantity.own}, the build's lines ${quantity.build}; the skill's own "+N" text is not counted, as the Hound's Fangs reading): +${clause.value}% × ${quantity.total} (${recipe}; provisional)`, { provisional: true }) : off("no Projectile Quantity bonus on the skill or the build");
     }
     case "skillAreaAtLeast": {
-      const area = skillAreaState(full, state, hitsRate, steepShare);
+      const area = skillAreaState(full, state, hitsRate, steepShare, setupKey);
       const text = `Skill Area bonus ${round(area.total)}% ((1 + ${round(area.increased)}% increased: stat sheet ${round(area.sheet)}% + this skill's supports ${round(area.supportIncreased)}%${combatAreaText(area)})${area.additional.length ? ` × ${area.additional.map((value) => `(1 + ${value}%)`).join(" × ")}` : ""} − 1)`;
       return area.total >= clause.threshold ? apply(clause.value, `${text} ≥ ${clause.threshold}% (${recipe}; build-wide additional Skill Area lines are not read: provisional)`, { provisional: true }) : off(`${text} < ${clause.threshold}%`);
     }
@@ -519,7 +520,7 @@ export function resolveBatch4Condition(clause, full, siblings = [], setupKey = n
     case "skillAreaToSteep": {
       // Two node-114 rows (recipe 553331072): row 1 reads Σ increased Skill Area (fromMod 3), row 2 the combined additional (fromMod 4,
       // Π(1 + a) − 1); each writes its own additional factor (toMod 4) on the Steep Strike's hits: (1 + p × increased)(1 + p × additional).
-      const area = skillAreaState(full, state, hitsRate, steepShare);
+      const area = skillAreaState(full, state, hitsRate, steepShare, setupKey);
       const p = clause.value / 100, rows = [p * area.increased, p * area.additionalCombined].filter((value) => value > 0);
       if (!rows.length) return off("no Skill Area bonus on the skill or the build");
       const text = `${clause.value}% × ${round(area.increased)}% increased Skill Area (stat sheet ${round(area.sheet)}% + this skill's supports ${round(area.supportIncreased)}%${combatAreaText(area)}) = +${round(p * area.increased)}%${area.additionalCombined > 0 ? `, and ${clause.value}% × ${round(area.additionalCombined)}% additional${area.ownAdditional?.length ? ` (${area.ownAdditional.map((item) => item.text).join(", ")})` : ""} = +${round(p * area.additionalCombined)}% (a second factor)` : ""} on the Steep Strike's hits (${recipe}; provisional)`;
@@ -531,6 +532,7 @@ export function resolveBatch4Condition(clause, full, siblings = [], setupKey = n
         increasedRow: p * area.increased > 0 ? round(p * area.increased) : null, additionalRow: p * area.additionalCombined > 0 ? round(p * area.additionalCombined) : null,
         // The follower's scheduled Skill Area items (their time average is in increasedPercent; the loop reads full × the schedule's level).
         ...(area.scheduled?.length ? { scheduled: area.scheduled.map((item) => ({ source: item.source, value: item.value, full: item.full, schedule: item.schedule })) } : {}),
+        ...(area.combat.some((item) => item.buffedCasts) ? { buffedCasts: true } : {}),
         ...(area.own?.buff && area.own.gains?.length ? { own: { buff: area.own.buff, cap: area.own.cap, stacks: area.own.stacks, seconds: area.own.seconds, perStackIncreasedPercent: area.own.perStackPercent, perStackAdditionalPercents: (area.ownAdditional || []).map((item) => item.perStack), gains: area.own.gains } } : {}) } });
     }
     case "linksBelowMax": {

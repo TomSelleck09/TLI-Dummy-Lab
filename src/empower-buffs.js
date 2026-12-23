@@ -23,7 +23,7 @@
 //
 //   events  = an Activation Medium: Demolisher casts the skill when a Demolisher Charge is gained (src/demolisher-events.js, 2026-12-13): the uptime, each
 //             line's average, the opening and the loop's casts come from one walk of the charges and the skill's stored charges, not from the period
-//             above. Where a source's charges are not on the loop (a throw's bombs, a proc pressed once per charge) and on every other event medium (Spell
+//             above. Where a source's charges are not on the loop (a proc pressed once per charge) and on every other event medium (Spell
 //             Burst, Resonance, Lock On, Instruction) the skill is read as before: cast whenever its cooldown is ready.
 //
 // One enemy is affected on the dummy, so "for each enemy affected" buffs hold 1 stack. Provisional readings are listed in

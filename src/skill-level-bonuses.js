@@ -160,6 +160,26 @@ function levelDetailUncached(text, skill, origin, source) {
   return { total, activeSlot };
 }
 
+/**
+ * Tags a line takes out of every skill level read (The Three Saints, node 139 on field 2006400: `sources.disabledLevelTags`, src/three-saints.js): the
+ * client drops them from the reader's own tags (0x141dd0c40), so a level line that names one of them, alone or beside other tags, raises nothing.
+ */
+export function withoutDisabledLevelTags(skill, disabled) {
+  if (!disabled?.length || !(skill?.tags || []).some((tag) => disabled.includes(tag))) return skill;
+  return { ...skill, tags: skill.tags.filter((tag) => !disabled.includes(tag)) };
+}
+
+/**
+ * The levels the build's lines give one tag by itself (the client's GetDisabledAFL: the field read with that tag alone, less the same read without it):
+ * { total, contributions }. The lines that name the tag and nothing else, and the derived ones ("+1 to corresponding Elemental Skill Level …").
+ */
+export function tagOnlyLevels(tag, sources, candidates = skillLevelCandidates(sources)) {
+  const read = (tags) => skillLevelFromCandidates({ name: "", role: "support", tags }, candidates, { ...sources, disabledLevelTags: null });
+  const own = read([tag]), base = read([]), rest = base.contributions.map((entry) => `${entry.name}\u0001${entry.text}\u0001${entry.levels}`);
+  const contributions = own.contributions.filter((entry) => { const index = rest.indexOf(`${entry.name}\u0001${entry.text}\u0001${entry.levels}`); if (index < 0) return true; rest.splice(index, 1); return false; });
+  return { total: own.total - base.total, contributions };
+}
+
 export function skillLevelBonus(skill, sources) {
   return skillLevelFromCandidates(skill, skillLevelCandidates(sources), sources);
 }
@@ -194,7 +214,7 @@ export function skillLevelCandidates(sources) {
 /** One skill's levels from the walk's candidates (skillLevelBonus's reduction; the per-line Math.trunc kept). `sources` gives the empty skill
  * slots and the level facts, read at the call. */
 export function skillLevelFromCandidates(skill, candidates, sources) {
-  skill = withStoneLevelTags(skill);
+  skill = withoutDisabledLevelTags(withStoneLevelTags(skill), sources.disabledLevelTags);
   const contributions = [];
   const keyParts = levelKeyParts(skill);
   const add = (text, name, multiplier = 1, origin = "gear") => {

@@ -76,11 +76,12 @@ import { gameRuleDecides, supportCanSupportSkill, exclusiveSupportFits } from ".
 import { scaleJudgmentAffix, judgmentAffixTargetPercent, JUDGMENT_LINK_EFFECT_PERCENT } from "./slate-judgment.js";
 import { netherKingUltimateAffixesSs13 } from "./data/nether-king-ultimate-affixes-ss13.js";
 import { legendarySlateSlotTypesSs14 } from "./data/slates/legendary-slate-slot-types-ss14.js";
-import { BANISHMENT_EFFECTS, AUTHORITY_TEXTS, authorityMarkedSlates, authorityState, judgmentDisplayState } from "./nether-king-authority.js";
+import { BANISHMENT_EFFECTS, AUTHORITY_TEXTS, authorityMarkedSlates, authorityOf, authorityState, judgmentDisplayState } from "./nether-king-authority.js";
 import { authoritySectionMarkup } from "./authority-tooltip.js";
 import { supportSpecialEffectLines, supportSpecialEffectsMarkup } from "./support-special-effects.js";
 import { netherKingLineNote } from "./nether-king-migration.js";
 import { pedigreeCoreAffixesSs13 } from "./data/pedigree-core-affixes-ss13.js";
+import { offeredNewGodPedigreeAffixesSs14 } from "./data/slates/new-god-talents-ss14.js";
 import { PEDIGREE_OF_GODS, pedigreeSlotTypes, normalizePedigreeAffixes } from "./pedigree-slots.js";
 import { selenaScorchingBeamGearSs13 } from "./data/gear/selena-scorching-beam-ss13.js";
 import { equipmentSlots, craftItemTypes, voraxItemTypes } from "./data/gear/crafting-catalog-ss13.js";
@@ -102,7 +103,7 @@ import { panelFamilyGroupsSs14 } from "./data/gear/panel-family-groups-ss14.gene
 import { keptMemoryRow, memoryCardRows, memoryFamilyRow, memoryPanelToggle } from "./memory-craft-panel.js";
 import { keptSlateRow, slatePanelToggle } from "./slate-craft-panel.js";
 import { lunarPhaseHero, lunarPhaseConflict, mismatchedLunarSlots } from "./hero-exclusive-revivals.js";
-import { rolledNumberIndexes, rolledPieceMarker } from "./rolled-numbers.js";
+import { changedNumberIndexes, rolledNumberIndexes, rolledPieceMarker } from "./rolled-numbers.js";
 import { linkedRollLeaders, typedLinkedValues } from "./linked-rolls.js";
 import { isCorrodedLine, markCorrodedChips, slotCorroded } from "./corroded-line.js";
 import { carriedRolls, graftFormChips, storedGraftTier, typedTierChoices, voraxTierChips } from "./vorax-corrosion-view.js";
@@ -442,7 +443,9 @@ const slateAffixFamilyClass=(tree)=>{const god=Object.entries(divinitySlateTreeF
 const slateGodFamilyClass=(god)=>divinitySlateTreeFamiliesSs13[god]?`talent-family-${god.toLowerCase().replaceAll(" ","-")}`:"";
 // A slate affix line as HTML: the tree prefix in its god colour (as coloredSlateAffix) and the rest through modifierTextMarkup,
 // so a core talent named on its own ("Daze"), a named affix or an inline keyword takes the keyword style and Alt expands it.
-const slateAffixMarkup=(affix,lineStatus=null)=>{const colon=affix.indexOf(": "),family=colon<0?"":slateAffixFamilyClass(affix.slice(0,colon));return family?`<b class="slate-affix-tree ${family}">${gameName("talent",affix.slice(0,colon))}</b>: ${modifierTextMarkup(affix.slice(colon+2),lineStatus)}`:modifierTextMarkup(affix,lineStatus);};
+// `plain` is the line before a Nether King effect (Judgment's link or its own -30%, a Contamination's projection): the numbers the effect changed are marked
+// (user request 2026-12-23: in the effect badge's blue); one that rounds back to its own value is not.
+const slateAffixMarkup=(affix,lineStatus=null,plain=null)=>{const colon=affix.indexOf(": "),family=colon<0?"":slateAffixFamilyClass(affix.slice(0,colon)),from=family?colon+2:0,text=affix.slice(from),changed=plain==null?null:changedNumberIndexes(String(plain).slice(from),text),markup=modifierTextMarkup(text,lineStatus,changed);return family?`<b class="slate-affix-tree ${family}">${gameName("talent",affix.slice(0,colon))}</b>: ${markup}`:markup;};
 const coloredSlateAffix=(affix)=>{const colon=affix.indexOf(": ");if(colon<0)return gameLineHtml("slate",affix);const tree=affix.slice(0,colon),family=slateAffixFamilyClass(tree);return family?`<b class="slate-affix-tree ${family}">${gameName("talent",tree)}</b>${escapeHtml(affix.slice(colon,colon+2))}${gameLineHtml("slate",affix.slice(colon+2))}`:gameLineHtml("slate",affix);};
 const netherKingFixedPool=netherKingFixedAffixesSs13.map((affix)=>({...affix,tree:"Nether King",god:"Nether King"}));
 const netherKingUltimatePool=netherKingUltimateAffixesSs13.map((affix)=>({...affix,tree:"Nether King",god:"Nether King"}));
@@ -2633,7 +2636,24 @@ function commitTreeTraits(heroId,rows){
   persistPlannerState(); renderHeroTraitTree(); render(); renderConfiguration();
 }
 
+// The hero card's Character Level (user request 2026-12-22): `hero.characterLevel`, 1 to 100. An empty box is a build that stores none
+// (the calculation assumes 100, src/effective-hp.js storedCharacterLevel), so clearing the box takes the level off again.
+function renderCharacterLevel() {
+  const input=$("#character-level-input"), {level,stored}=buildCharacterLevel(plannerState);
+  input.value=stored?String(level):"";
+  input.title=t(stored?"Sets base Life, Mana, Evasion, Energy and Pact Points.":"No level set: 100 is assumed. Sets base Life, Mana, Evasion, Energy and Pact Points.");
+  for(const button of document.querySelectorAll("[data-character-level-step]")) button.disabled=Number(button.dataset.characterLevelStep)<0?level<=1:level>=100;
+}
+function commitCharacterLevel(value) {
+  const before=plannerState.hero.characterLevel??null, level=value==null?null:Math.max(1,Math.min(100,Math.round(value)));
+  if(before===level){ renderCharacterLevel(); return; }
+  const {characterLevel,...hero}=plannerState.hero;
+  plannerState.hero=level==null?hero:{...hero,characterLevel:level};
+  persistPlannerState(); renderHeroTraitTree(); render(); renderConfiguration();
+}
+
 function renderHeroTraitTree() {
+  renderCharacterLevel();
   const selectedHero=heroById(plannerState.hero.selectedHeroId);
   if(!selectedHero){
     $("#selected-hero-name").textContent=t("No hero selected");
@@ -4536,7 +4556,7 @@ function renderSlateCrafter(){
   }
   const card=`<div class="craft-card-wrap"><article class="craft-item-card slate-craft-item ${cardClass}" data-slate-card><header class="craft-card-head slate-card-head"><span class="slate-card-art" data-slate-card-art></span><div><strong>${cardName}</strong><small>${cardLine}</small></div></header><div class="craft-card-body item-mod-sections" data-slate-card-body></div></article></div>`;
   body.innerHTML=`<div class="item-card-crafter craft-affix-panel-open slate-card-crafter" data-mode="${escapeHtml(activeSlateCrafterTab)}"><div class="craft-card-strip slate-craft-strip">${tiles}${shapes}</div><div class="craft-card-stage">${card}<aside class="craft-affix-panel slate-affix-panel" data-slate-panel aria-label="${escapeHtml(t("Possible Affixes"))}"></aside></div><div class="slate-craft-form" hidden>${form}</div>${actions}</div>`;
-  const legendaryName=selectedLegendarySlateName, optionPool=legendaryName==="Pedigree of Gods"?[...allDivinitySlateAffixes,...pedigreeCoreAffixesSs13]:allDivinitySlateAffixes;
+  const legendaryName=selectedLegendarySlateName, optionPool=legendaryName==="Pedigree of Gods"?[...allDivinitySlateAffixes,...offeredNewGodPedigreeAffixesSs14,...pedigreeCoreAffixesSs13]:allDivinitySlateAffixes;
   [...body.querySelectorAll("[data-legendary-affix]")].forEach((select,index)=>setSlateAffixPool(select,optionPool.filter((affix)=>(legendaryTalentSlotTypes[legendaryName]||[])[index].includes(affix.name)),selectedSlateGod,true));
   if(!legendary)[...body.querySelectorAll(".slate-affix-row select:not([data-banishment-effect])")].forEach((select,index)=>setSlateAffixPool(select,nether?(index<2?netherKingBasePool:netherKingBrandPool):affixPool,selectedSlateGod));
   updateSlateCraftPreview();
@@ -5428,7 +5448,7 @@ function slateTooltipContent(element){
   const affected=judgmentDisplay.linked.has(slate.id);
   const authorityMark=authorityMarkedSlates(slatesForBoard(),slatePlacements,[...equippedSlateIds]).get(slate.id)||null;
   const linkPercent=judgmentLinkPercentOf(slate.id);
-  const judgmentContext={linked:affected,linkPercent,ownAuthority:judgmentDisplay.ownAuthority.has(slate.id)};const displayed=(affix)=>scaleJudgmentAffix(affix,slate.amplifiedPercent||0,judgmentAffixTargetPercent(slate,affix,judgmentContext));
+  const judgmentContext={linked:affected,linkPercent,ownAuthority:judgmentDisplay.ownAuthority.has(slate.id)};const displayed=(affix)=>scaleJudgmentAffix(affix,slate.amplifiedPercent||0,judgmentAffixTargetPercent(slate,affix,judgmentContext)), plain=(affix)=>scaleJudgmentAffix(affix,slate.amplifiedPercent||0,0);
   const limited=new Set(Object.values(divinitySlateAffixesSs13).flat().filter((affix)=>affix.maxDivinityEffect===1).map((affix)=>`${affix.tree}: ${affix.name}: ${affix.effect}`));
   // Max Active copies the calculation left out on this placed slate (the last rows holding each lost key; a whole slate past its count: all).
   const maxOff=equippedSlateIds.has(slate.id)&&slatePlacements[slate.id]?slateMaxActiveOff(slate.id):null, maxOffNotes=maxOff?slateMaxActiveNotes(slate.id):[];
@@ -5436,7 +5456,7 @@ function slateTooltipContent(element){
   const maxOffRow=(affix)=>{ if(maxOff?.whole)return maxOffNotes[0]; const key=[maxActiveDivinityKey(displayed(affix)),maxActiveDivinityKey(affix)].find((candidate)=>maxOffLeft.get(candidate)>0); if(!key)return ""; maxOffLeft.set(key,maxOffLeft.get(key)-1); return maxOffNotes[maxOff.lost.findIndex((entry)=>entry.key===key)]||""; };
   const renderAffixRows=(entries,offs=[])=>entries.filter(Boolean).map((affix,index)=>[affix,offs[index]||""]).map(([affix,off])=>{
     const core=affix.match(/^(.+?): (Lv\.[12] Core Talent): (.+?)(?:\s+[—–]\s+|$)/);
-    return `<li class="${core?"core-slate-affix":""} ${limited.has(affix)?"max-one-divinity":""}${off?" max-active-off":""}">${core?`<strong class="core-slate-badge">${t("Core Talent")}</strong><span class="core-slate-summary">${coloredSlateAffix(`${core[1]}: `)}<span class="keyword-roll-name">${gameName("core",core[3])}</span></span><small class="core-slate-hint">${t("Hold Alt for details")}</small><span class="core-slate-detail">${coloredSlateAffix(displayed(affix))}</span>`:`<span>${slateAffixMarkup(displayed(affix),(line)=>slateLineCoverage(line,equippedSlateIds.has(slate.id)&&!!slatePlacements[slate.id]))}</span>`}<div class="slate-affix-badges">${off?maxActiveOffBadge(off):""}${limited.has(affix)?'<strong class="max-divinity-badge" title="Only one copy of this effect is active across equipped slates">Max active: 1</strong>':""}${netherKingLineNote(affix)?`<strong class="max-divinity-badge" title="${t("Saved before SS14: no SS14 Nether King node has this wording, so it applies as written")}">${escapeHtml(netherKingLineNote(affix))}</strong>`:""}${(()=>{ const placed=equippedSlateIds.has(slate.id)&&!!slatePlacements[slate.id]; if(/^Copies?\b/i.test(affix))return coverageBadge(placed?"In calc":"Not equipped"); const status=slateLineCoverage(displayed(affix),placed,slate.id); const reason=placed&&(status==="Inactive"||status==="No DPS effect")?slateLineCoverageReason(displayed(affix),slate.id):""; return placed?curseLimitedBadge(status,reason?`${status}: ${reason}`:"",displayed(affix)):coverageBadge(status,reason?`${status}: ${reason}`:""); })()}</div></li>`;
+    return `<li class="${core?"core-slate-affix":""} ${limited.has(affix)?"max-one-divinity":""}${off?" max-active-off":""}">${core?`<strong class="core-slate-badge">${t("Core Talent")}</strong><span class="core-slate-summary">${coloredSlateAffix(`${core[1]}: `)}<span class="keyword-roll-name">${gameName("core",core[3])}</span></span><small class="core-slate-hint">${t("Hold Alt for details")}</small><span class="core-slate-detail">${coloredSlateAffix(displayed(affix))}</span>`:`<span>${slateAffixMarkup(displayed(affix),(line)=>slateLineCoverage(line,equippedSlateIds.has(slate.id)&&!!slatePlacements[slate.id]),plain(affix))}</span>`}<div class="slate-affix-badges">${off?maxActiveOffBadge(off):""}${limited.has(affix)?'<strong class="max-divinity-badge" title="Only one copy of this effect is active across equipped slates">Max active: 1</strong>':""}${netherKingLineNote(affix)?`<strong class="max-divinity-badge" title="${t("Saved before SS14: no SS14 Nether King node has this wording, so it applies as written")}">${escapeHtml(netherKingLineNote(affix))}</strong>`:""}${(()=>{ const placed=equippedSlateIds.has(slate.id)&&!!slatePlacements[slate.id]; if(/^Copies?\b/i.test(affix))return coverageBadge(placed?"In calc":"Not equipped"); const status=slateLineCoverage(displayed(affix),placed,slate.id); const reason=placed&&(status==="Inactive"||status==="No DPS effect")?slateLineCoverageReason(displayed(affix),slate.id):""; return placed?curseLimitedBadge(status,reason?`${status}: ${reason}`:"",displayed(affix)):coverageBadge(status,reason?`${status}: ${reason}`:""); })()}</div></li>`;
   }).join("");
   const template=slate.template||slate.name;
   const craftedGroups=slate.affixes&&!legendaryTalentSlotTypes[template]&&!slate.copyRule?slateCraftedAffixGroups(slate):null;
@@ -5450,7 +5470,9 @@ function slateTooltipContent(element){
   const authoritySection=authoritySectionMarkup(authorityState(slate,slatesForBoard(),slatePlacements,equippedSlateIds),{line:(text)=>modifierTextMarkup(text),badge:coverageBadge,name:(text)=>gameName("keyword",text),coverage:(text)=>slateLineCoverage(text,true),escapeHtml});
   // Talents a Contamination projects onto this slate (src/nether-king-authority.js), at their projected strength, under its own lines.
   const projected=placed?(currentPlanner().resolvedSlates.find(item=>item.id===slate.id)?.projectedAffixSources||[]):[];
-  const projectedSection=projected.length?`<section class="slate-copied-affixes slate-projected-affixes"><ul>${projected.map(({affix,effectPercent})=>`<li><div class="copied-affix-meta"><small>${escapeHtml(`Projected from Contamination (${effectPercent<0?"−":"+"}${Math.abs(effectPercent)}%)`)}</small></div><span>${slateAffixMarkup(affix,(line)=>slateLineCoverage(line,placed))}</span>${curseLimitedBadge(slateLineCoverage(affix,placed),"",affix)}</li>`).join("")}</ul></section>`:"";
+  const projector=projected.length?slatesForBoard().find((item)=>equippedSlateIds.has(item.id)&&authorityOf(item)==="Contamination"):null;
+  const projectedFrom=(affix,percent)=>[...(projector?.affixGroups?.brand||[]),...(projector?.brands||[])].filter(Boolean).find((brand)=>scaleJudgmentAffix(brand,0,percent,{sealedManaException:false,projection:true})===affix)??null;
+  const projectedSection=projected.length?`<section class="slate-copied-affixes slate-projected-affixes"><ul>${projected.map(({affix,effectPercent})=>`<li><div class="copied-affix-meta"><small>${escapeHtml(`Projected from Contamination (${effectPercent<0?"−":"+"}${Math.abs(effectPercent)}%)`)}</small></div><span>${slateAffixMarkup(affix,(line)=>slateLineCoverage(line,placed),projectedFrom(affix,effectPercent))}</span>${curseLimitedBadge(slateLineCoverage(affix,placed),"",affix)}</li>`).join("")}</ul></section>`:"";
   const copied=copySlate&&placed?(currentPlanner().resolvedSlates.find(item=>item.id===slate.id)?.copiedAffixSources || []):[];
   // Projected or copied Max Active copies the calculation left out (resolvedSlates drops them from the sources): listed, NOT COUNTED.
   const lostShared=(maxOff?.lost||[]).filter((entry)=>entry.field==="projectedTalents"||entry.field==="copiedTalents").map((entry,index)=>`<section class="slate-copied-affixes slate-projected-affixes max-active-off"><ul><li><div class="copied-affix-meta"><small>${escapeHtml(entry.field==="projectedTalents"?"Projected from Contamination":"Copied")}</small></div><span>${slateAffixMarkup(entry.affix)}</span>${maxActiveOffBadge(maxOffNotes[maxOff.lost.indexOf(entry)]||"")}</li></ul></section>`).join("");
@@ -6779,6 +6801,8 @@ document.addEventListener("click", (event) => {
   if(followerChoice){ const next=pickFollower(plannerState,followerChoice.dataset.selectFollower,followerChoice.dataset.followerRarity); $("#follower-selector").close(); commitFollower(next,`${toastText(followerById(next.followerId)?.displayName||"Follower")} · ${toastText(followerRarityById(next.rarity)?.name||"")} selected`); return; }
   const followerSlot=event.target.closest("[data-follower-skill-slot]");
   if(followerSlot){ if(!followerSlot.disabled){ hidePlannerTooltip(); openFollowerSkillSelector(Number(followerSlot.dataset.followerSkillSlot)); } return; }
+  const characterLevelStep=event.target.closest("[data-character-level-step]");
+  if(characterLevelStep){ commitCharacterLevel(buildCharacterLevel(plannerState).level+Number(characterLevelStep.dataset.characterLevelStep)); return; }
   if(event.target.closest("[data-change-hero]")){ heroSelectorQuery=""; $("#hero-selector-search").value=""; renderHeroSelector(); $("#hero-selector").showModal(); $("#hero-selector-search").focus(); return; }
   if(event.target.closest("[data-close-hero-selector]")){ $("#hero-selector").close(); return; }
   const heroChoice=event.target.closest("[data-select-hero]");
@@ -7856,6 +7880,7 @@ $("#skill-selector-detail").addEventListener("change", (event) => { if (event.ta
 $("#skill-selector-detail").addEventListener("input", (event) => { if (!event.target.matches("[data-progression-roll],[data-progression-roll-number]")) return; const entry=selectorEntries()[selectorChoiceIndex], tier=progressionSupportTierData(entry?.name)?.find((item)=>item.tier===selectorSpecialConfig?.tier), index=Number(event.target.dataset.progressionRoll??event.target.dataset.progressionRollNumber), range=tier?.ranges[index]; if(!range)return; const value=Math.max(range.min,Math.min(range.max,Number(event.target.value))); if(!Number.isFinite(value))return; selectorSpecialConfig=progressionSetRoll(entry.name,selectorSpecialConfig,index,value); const block=event.target.closest(".special-roll-control"); for(const input of block?.querySelectorAll("input")||[])input.value=value; const output=block?.querySelector("output");if(output)output.textContent=String(value); });
 $("#skill-selector-detail").addEventListener("input", (event) => { if (event.target.matches("[data-activation-trigger-roll],[data-activation-trigger-roll-number]")) { const entry=selectorEntries()[selectorChoiceIndex]; const tier=activationMediumSecondaryTierData(entry?.name)?.find((item)=>item.tier===selectorSpecialConfig?.secondaryTier); if(!tier)return; const secondaryRoll=Math.max(tier.min,Math.min(tier.max,Number(event.target.value))); selectorSpecialConfig={ ...selectorSpecialConfig, secondaryRoll }; const range=$("#skill-selector-detail [data-activation-trigger-roll]"), numberInput=$("#skill-selector-detail [data-activation-trigger-roll-number]"), output=range?.closest(".special-roll-control")?.querySelector("output"); if(range)range.value=secondaryRoll;if(numberInput)numberInput.value=secondaryRoll;if(output)output.textContent=`${secondaryRoll} s`; } });
 $("#skill-selector-detail").addEventListener("change", (event) => { if(event.target.matches("[data-affix-choice]")){ const name=selectorEntries()[selectorChoiceIndex]?.name, from=Number(event.target.dataset.affixChoice), to=Number(event.target.value); if(activationMediumLineConfigs(name,selectorSpecialConfig)&&from!==to){ selectorSpecialConfig=amSwapChoice(name,selectorSpecialConfig,from,to); renderSkillSelector(); } return; } if(event.target.matches("[data-activation-roll-kind]")){ selectorSpecialConfig={ ...selectorSpecialConfig, rollKind:event.target.value }; renderSkillSelector(); } });
+$("#character-level-input").addEventListener("change", (event) => { const value=event.target.value.trim(); commitCharacterLevel(value===""||!Number.isFinite(Number(value))?null:Number(value)); });
 $("#skill-selector-detail").addEventListener("change", (event) => { if (event.target.matches("[data-selector-level]")) { selectorLevel = Math.max(1, Math.min(40, Number(event.target.value) || 20)); renderSkillSelector(); } if(event.target.matches("[data-special-roll],[data-special-roll-number],[data-progression-roll],[data-progression-roll-number],[data-activation-trigger-roll],[data-activation-trigger-roll-number]")) renderSkillSelector(); });
 // The support crafter's card (supportCrafterHtml): a slider moving keeps the card's rows and values in step; a typed card value commits
 // on change (leaving the box) or Enter; Esc puts back its last committed value; Tab cycles the card's values only (as the gear and memory

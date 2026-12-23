@@ -24,6 +24,7 @@ import { barrierGainHold, BARRIER_SECONDS } from "./barrier-sources.js";
 import { anyGainStartsFull } from "./gain-start.js";
 import { BANQUET, BANQUET_LINE } from "./consumption-procs.js";
 import { REPENTANCE_PATTERNS, REPENTANCE_SOURCE, repentanceOpening } from "./repentance.js";
+import { DEVOUR, DEVOUR_DEFENCE_LINE, DEVOUR_LINE, BROKEN_DREAM_LINE, DYING_DRAGON_LINE, END_OF_WAR_LINE, ORDER_LINE, devourBarrierHold, devourFervor } from "./devour.js";
 import { memoText } from "./text-memo.js";
 import { recipeDataVersion } from "./recipe-interpreter.js";
 import { sourceKindOfOrigin } from "./config-chips.js";
@@ -635,11 +636,15 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // A fixed Fervor Rating (residual batch A-3) gives Fervor at that Rating; the largest fixed value holds (game code 0x14207d0b0: the sorted list of fixed values sets the largest). A fixed
   // Rating is not capped at the Max Fervor Rating of 100 (user-confirmed 2026-10-14: Unmatched Valor's 130 goes past it).
   const fixedFervor = find(PATTERNS.fervorFixed).map((line) => num(line.clean.match(PATTERNS.fervorFixed)[1]));
-  const hasFervor = fervorSources.length > 0 || fixedFervor.length > 0;
+  // A Devour takes Fervor and its Rating every 4 s (src/devour.js): what gives it back, the average Rating and the Rating each Devour finds. A plain
+  // "Have Fervor" (node 325, mode "only when absent") is looked at every server frame, so it is back on the next one.
+  const fervorBack = (line) => line.fervorGrant ? { perSecond: line.fervorGrant.share * (line.fervorGrant.castsPerSecond || 0), random: line.fervorGrant.share < 1 } : /when there are enemies Nearby$/i.test(line.clean) ? { perSecond: 10 } : /^(?:Have|Has) Fervor$/i.test(line.clean) ? { perSecond: 30, counted: true } : /Gains Fervor when this skill hits/i.test(line.source) ? { perSecond: Infinity } : null;
+  const devourFervorState = state.devour && (fervorSources.length || fixedFervor.length) ? { ...devourFervor({ gains: fervorSources.map(fervorBack).filter((gain) => gain && gain.perSecond > 0), hitsPerSecond: state.devour.hitsPerSecond, max: BUFF_VALUES.fervorMax, fixed: fixedFervor.length ? Math.max(...fixedFervor) : null }), hitsPerSecond: state.devour.hitsPerSecond ?? null, max: BUFF_VALUES.fervorMax, builds: !fixedFervor.length } : null;
+  const hasFervor = devourFervorState ? devourFervorState.rating > 0 : fervorSources.length > 0 || fixedFervor.length > 0;
   // Slice 2.16d: Fervor, Frail, Intimidating and Numbed Effect from the stat pool's family readers (effectAt).
   const fervorEffect = effectAt("fervorEffect", () => sum(values(PATTERNS.fervorEffect)), ["effect:fervor"], ([fervor]) => pickSum(fervor));
   observeEffect("fervorEffect", fervorEffect, [5100201, 5100211]);
-  const heldFervorRating = !hasFervor ? 0 : fixedFervor.length ? Math.max(...fixedFervor) : BUFF_VALUES.fervorMax;
+  const heldFervorRating = !hasFervor ? 0 : devourFervorState ? round(devourFervorState.rating) : fixedFervor.length ? Math.max(...fixedFervor) : BUFF_VALUES.fervorMax;
   // Centralize part 2 ("Consumes half of current Fervor Rating when hit. -0.8% additional damage per 1 point consumed"). Game recipe
   // 570574 (user decision 2026-10-25, "follow the game recipes"; research/recipe-interpreter-step1-2026-10-25.md §17):
   //   row 1: on being hit (trigger 1000037), after 0.04 s, node 627 Fervor Rating -50% of current (the halving);
@@ -666,13 +671,25 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   const fervorReaders = [];
   const centralizeHitText = fixedFervor.length ? `hit (Centralize; condition "Centralize: not hit" off): the fixed ${heldFervorRating} Fervor Rating refuses the halving (game code 0x14207caf0: no change while a fixed value is held), nothing consumed, ${fervorRating} left for every Fervor reader`
     : `hit (Centralize; condition "Centralize: not hit" off): half of the ${heldFervorRating} Fervor Rating consumed (${centralizeConsumed}), ${fervorRating} left for every Fervor reader (provisional)`;
-  const fervorText = (fixedFervor.length
+  const devourFervorText = devourFervorState ? `the Devour takes Fervor every ${DEVOUR.seconds} s: ${devourFervorState.held > 0 ? `back after ${round(devourFervorState.waitSeconds)} s, ${fixedFervor.length ? "the fixed Rating counts while it is held" : "its Rating from 0 on your hits"}, ${round(devourFervorState.rating)} on average` : "nothing on the dummy gives it back"} (provisional: open question new-god-devour)` : "";
+  const fervorText = (devourFervorState ? devourFervorText : fixedFervor.length
     ? `Fervor Rating fixed at ${heldFervorRating} (the fixed-Rating line's value, not capped at ${BUFF_VALUES.fervorMax}: user-confirmed 2026-10-14${fixedFervor.length > 1 ? "; the largest fixed value holds (game code)" : ""})`
     : `Fervor held at ${BUFF_VALUES.fervorMax} Rating (it builds on hitting Elite enemies; the dummy is an Elite; own buffs pre-built: provisional)`)
     + (centralizeConsumed ? `; ${centralizeHitText}` : "");
   // A follower-granted Fervor (F1): held from the follower's first Steep Strike on the loop, at the held Rating on the steady path.
-  for (const line of fervorSources) entry(line, true, line.fervorGrant && !fixedFervor.length ? `granted by ${line.fervorGrant.skill}'s Steep Strikes (${round(line.fervorGrant.share * 100)}% of its casts), held at ${BUFF_VALUES.fervorMax} Rating once granted while you hit the dummy (open question follower-granted-fervor-held); on the loop the Rating builds from 0 from its first Steep Strike${centralizeConsumed ? `; ${centralizeHitText}` : ""}` : fervorText, { provisional: !fixedFervor.length });
-  for (const line of find(PATTERNS.fervorFixed)) entry(line, true, fervorText);
+  for (const line of fervorSources) if (devourFervorState) entry(line, hasFervor && Boolean(fervorBack(line)), devourFervorText, { provisional: true }); else entry(line, true, line.fervorGrant && !fixedFervor.length ? `granted by ${line.fervorGrant.skill}'s Steep Strikes (${round(line.fervorGrant.share * 100)}% of its casts), held at ${BUFF_VALUES.fervorMax} Rating once granted while you hit the dummy (open question follower-granted-fervor-held); on the loop the Rating builds from 0 from its first Steep Strike${centralizeConsumed ? `; ${centralizeHitText}` : ""}` : fervorText, { provisional: !fixedFervor.length });
+  for (const line of find(PATTERNS.fervorFixed)) entry(line, hasFervor || !devourFervorState, fervorText);
+  // The New God talents' lines (src/devour.js): what a Devour takes, its buffed casts, End of War's crit lines and the rest.
+  if (state.devour) {
+    const { devour } = state, taken = [...devour.blessings.map((item) => `${round(item.devoured)} ${item.name}`), ...(devour.refilled || []).map((item) => `${round(item.held)} ${item.name}`), ...(devourFervorState?.held > 0 ? ["Fervor"] : []), ...(devour.blur ? ["Blur"] : []), ...(devour.barrier ? ["Barrier"] : [])];
+    for (const line of find(DEVOUR_LINE)) entry(line, taken.length > 0, taken.length ? `every ${DEVOUR.seconds} s it takes ${taken.join(", ")}, all of them; ${[...devour.blessings.map((item) => `${item.name} back by ${item.how || "nothing on the dummy"}, ${round(item.mean)} of ${item.maxStacks} on average`), ...(devour.refilled || []).map((item) => `${item.name} back at ${item.by}'s next cast, which finds none`)].map((part) => `${part}; `).join("").replace(/; $/, " ")}(provisional: open question new-god-devour)` : "you hold none of the Six Gods' Blessings, so it takes nothing", { provisional: true, ...(taken.length ? {} : { status: "No DPS effect" }) });
+    for (const [pattern, item] of [[DYING_DRAGON_LINE, devour.dragon], [BROKEN_DREAM_LINE, devour.dream]]) for (const line of find(pattern)) if (item) entry(line, item.active, item.active ? `${item.reason} (provisional: open question new-god-devour)` : item.reason, { provisional: true, ...(item.unmodeled ? { status: "Not modeled" } : {}) });
+    const rating = devourFervorState?.devoured || 0, critDamage = devour.war ? round(devour.war.perRatingPercent * rating) : 0;
+    for (const line of find(END_OF_WAR_LINE)) entry(line, critDamage > 0, critDamage > 0 ? `each Devour takes ${round(rating)} Fervor Rating: -${devour.war.critRatingPercent}% additional Critical Strike Rating and +${critDamage}% additional damage on Critical Strike until the next one (provisional: open question new-god-devour)` : fixedFervor.length ? "a fixed Fervor Rating is not devoured" : fervorSources.length ? devourFervorText : "no Fervor source", { provisional: true });
+    if (critDamage > 0) { derive(`-${devour.war.critRatingPercent}% additional Critical Strike Rating`, devour.war.source, "End of War", true); derive(`+${critDamage}% additional damage on Critical Strike`, devour.war.source, "End of War", true); }
+  }
+  for (const line of find(DEVOUR_DEFENCE_LINE)) entry(line, false, "it changes only what you take (Deflection, avoiding damage, Barrier)", { status: "No DPS effect" });
+  for (const line of find(ORDER_LINE)) entry(line, false, "nothing in the game reads Order or Chaos now", { status: "No DPS effect" });
   // "+1% additional damage per 3 Fervor Rating": linear, node 119 from resource 45 (458113, 20638; chunk 12).
   for (const line of find(PATTERNS.damagePerFervor)) {
     const match = line.clean.match(PATTERNS.damagePerFervor);
@@ -927,12 +944,14 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   const elementalOnDummy = buffs ? buffs.holds("ElementalAilment") : (state.enemyAilments || []).some((name) => ["Ignite", "Frostbite", "Frozen", "Freeze", "Numbed", "Shock"].includes(name));
   // Both buffs are one buff each whoever gives them, and need a Barrier up (tag 4011900): Guard's is held (user-confirmed 2026-10-10), another source's runs its
   // 10 s and waits for the next gain (barrierGainHold).
-  const barrierUp = state.barrier ? 1 : barrierGainHold(state.barrierGains, BARRIER_SECONDS).held;
+  // (Under a Devour one Barrier every 4 s, from its first gain after it: src/devour.js.)
+  const barrierHold = (seconds) => state.devour?.barrier ? devourBarrierHold(state.devour.barrier, seconds) : barrierGainHold(state.barrierGains, seconds);
+  const barrierUp = state.devour?.barrier ? state.devour.barrier.held : state.barrier ? 1 : barrierHold(BARRIER_SECONDS).held;
   // A Barrier source that needs no skill use (moving, being hit, a timer) has the Barrier up at engagement; one from a skill's uses (Guard: one per
   // 5 uses) builds from the first gain (skill-built buffs start at 0, user rule 2026-12-17).
   const barrierStartsFull = (gains) => anyGainStartsFull((gains?.sources || []).map((item) => item.skillUse ? { trigger: 1000074 } : { text: item.text }));
   let thrillOff = 1;
-  const bothLines = find(PATTERNS.bothBarriers), bothHold = bothLines.map((line) => barrierGainHold(state.barrierGains, num(line.clean.match(PATTERNS.bothBarriers)[1])));
+  const bothLines = find(PATTERNS.bothBarriers), bothHold = bothLines.map((line) => barrierHold(num(line.clean.match(PATTERNS.bothBarriers)[1])));
   if (bothLines.length) {
     const best = bothHold.reduce((top, hold, index) => (hold.share > bothHold[top].share ? index : top), 0), hold = bothHold[best], line = bothLines[best], seconds = num(line.clean.match(PATTERNS.bothBarriers)[1]);
     const why = hold.cycleSeconds ? `${seconds} s of every ${round(hold.cycleSeconds)} s: a Barrier lasts ${BARRIER_SECONDS} s, no other is gained while it is held, then the next gain` : state.barrierGains?.burst ? "each Barrier Burst is cast with the Barrier it spends, its automatic casts at the Barrier's share of the time" : "each gain renews the Barrier and both buffs";
@@ -2725,7 +2744,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // The Infiltrations' inflicters, settled from the pass's entries (a follower affix's is the follower's).
   const ownInfiltration = new Set(ownInfiltrationTypes(entries));
   for (const hold of passSet.list) if (/ Infiltration$/.test(hold.name)) hold.inflictedBy = ownInfiltration.has(hold.label) ? "you" : "follower";
-  return withDummyHolds({ supportCrowdControl: supportCrowdControlStatus, crowdControl: [...ccSchedules.keys()], ownCrowdControl: [...ccSchedules.keys()].filter((type) => ownCcTypes.has(type)), crowdControlShares: Object.fromEntries([...ccSchedules].map(([type, schedule]) => [type, round(Math.min(1, sustainedLevel(schedule)))])), crowdControlReaders, ailmentReaders, centralize, regain, warcry: stormCommand, elixir: elixirs, numbedRevived: revivedNumbed, entries,derived, buffs: { fervorRating, fervorLive, fervorEffectPercent: fervorEffect, fervorAttackAilment, fervorSkillArea, ...(godOfWarSkillArea.length ? { godOfWarSkillArea } : {}), triggeredSkillAdditional, hasAttackAggression, hasSpellAggression, ...(spellAggressionStatic ? { spellAggressionStatic: true } : {}), attackAggressionEffectPercent: hasAttackAggression ? aggressionEffect("attack") : 0, spellAggressionEffectPercent: hasSpellAggression ? aggressionEffect("spell") + perCastEffect : 0, hasHasten, hasProfane, fortitudeStacks }, debuffs: { ...debuffs, infiltration: [...debuffs.infiltration], ownInfiltration: ownInfiltrationTypes(entries), followerInfiltration: [...debuffs.infiltration].filter(followerOnlyInfiltration) }, lucky, enemyDebuffCores: { selfDelusion, juggernaut, openWounds, escalatingAffliction }, iceCage, timedEffects, ...(arena ? { arena: { window: arena.window, renown: arena.renown, giantism: arena.giantism } } : {}), chanceParalysis, deemedRerun }, passSet.list, Object.fromEntries(ccForeignBy), { crowdControl: Object.fromEntries([...ccSchedules.keys()].map((type) => [type, { schedule: ccSchedules.get(type), scripted: ccScripted.get(type) ?? null, recipe: ccRecipeHolds.get(type) || [] }])), counters: busCounters, intimidated: busIntimidated, paralysis: busParalysis,
+  return withDummyHolds({ supportCrowdControl: supportCrowdControlStatus, crowdControl: [...ccSchedules.keys()], ownCrowdControl: [...ccSchedules.keys()].filter((type) => ownCcTypes.has(type)), crowdControlShares: Object.fromEntries([...ccSchedules].map(([type, schedule]) => [type, round(Math.min(1, sustainedLevel(schedule)))])), crowdControlReaders, ailmentReaders, centralize, regain, warcry: stormCommand, elixir: elixirs, numbedRevived: revivedNumbed, entries,derived, buffs: { fervorRating, fervorLive, ...(devourFervorState ? { devourFervor: devourFervorState } : {}), fervorEffectPercent: fervorEffect, fervorAttackAilment, fervorSkillArea, ...(godOfWarSkillArea.length ? { godOfWarSkillArea } : {}), triggeredSkillAdditional, hasAttackAggression, hasSpellAggression, ...(spellAggressionStatic ? { spellAggressionStatic: true } : {}), attackAggressionEffectPercent: hasAttackAggression ? aggressionEffect("attack") : 0, spellAggressionEffectPercent: hasSpellAggression ? aggressionEffect("spell") + perCastEffect : 0, hasHasten, hasProfane, fortitudeStacks }, debuffs: { ...debuffs, infiltration: [...debuffs.infiltration], ownInfiltration: ownInfiltrationTypes(entries), followerInfiltration: [...debuffs.infiltration].filter(followerOnlyInfiltration) }, lucky, enemyDebuffCores: { selfDelusion, juggernaut, openWounds, escalatingAffliction }, iceCage, timedEffects, ...(arena ? { arena: { window: arena.window, renown: arena.renown, giantism: arena.giantism } } : {}), chanceParalysis, deemedRerun }, passSet.list, Object.fromEntries(ccForeignBy), { crowdControl: Object.fromEntries([...ccSchedules.keys()].map((type) => [type, { schedule: ccSchedules.get(type), scripted: ccScripted.get(type) ?? null, recipe: ccRecipeHolds.get(type) || [] }])), counters: busCounters, intimidated: busIntimidated, paralysis: busParalysis,
     // First Flake of Strange Snow's deemed rating (W10 step 2): the types it counted, its per-type value and cap, and the rating it gave.
     deemedFrostbite: deemedFrostbite ? { ...deemedFrostbite, types: [...deemedFrostbite.types], rating: debuffs.frostbiteRating } : null });
 }

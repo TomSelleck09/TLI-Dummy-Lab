@@ -19,6 +19,7 @@ import { incisiveLayer } from "./tick-trigger-main.js";
 import { mercuryLayer } from "./tick-mercury.js";
 import { anyGainStartsFull } from "./gain-start.js";
 import { randomBlessingProgram } from "./tick-random-blessings.js";
+import { devourMissedCasts, devourProgram, devourRatingShare } from "./tick-devour.js";
 import { preparedWalk } from "./salt-casts.js";
 // Your buffs from your unit buff set (W9 step 2, planner.playerBuffs): the Blessings' entries in the Blessing model's shape (name "Focus",
 // stacks, maxStacks, gainSources, consumptionCycle …), and Aim's and Periodic Burst's series (the planner's own model objects); the
@@ -456,7 +457,8 @@ export function blessingLayer(ctx) {
   let any = false;
   // The Blessings one random pick a cast builds (Dual Kismet: Unholy Grail, record 11275053): all three from the same casts, in expectation over the
   // levels they can hold together (src/tick-random-blessings.js). One the trigger bus renews from another use, or God's Boon or a Regain spends, runs as before.
-  const random = randomBlessingProgram(planner, { seconds: ctx.options.seconds ?? 60, draw: ctx.options.randomBlessingDraw ?? null, held: (name) => busRenews(ctx, name) || (name === "Focus" && godsBoonSpendsFocus(planner)) || (name === "Agility" && planner.lineEffects?.state?.consumption?.regainSpend?.active) });
+  // Under a Devour (src/devour.js) every Blessing goes to 0 each 4 s and comes back: its own walk of the cycle (src/tick-devour.js) is read the same way.
+  const random = devourProgram(planner) ?? randomBlessingProgram(planner, { seconds: ctx.options.seconds ?? 60, draw: ctx.options.randomBlessingDraw ?? null, held: (name) => busRenews(ctx, name) || (name === "Focus" && godsBoonSpendsFocus(planner)) || (name === "Agility" && planner.lineEffects?.state?.consumption?.regainSpend?.active) });
   if (random) any = randomBlessingReaders(ctx, random, perStackLines, bodyOf) || any;
   if (focus?.stacks > 0 && !random?.names.has("Focus")) {
     const seconds = blessingSeconds(planner, "Focus");
@@ -822,7 +824,7 @@ function ownAreaStacksReaders(ctx, own, read, claimKey = "triggerBus") {
 }
 
 function fervorReaders(ctx, fervor, read) {
-  const share = (world) => world.bus.useStacks(fervor.key) / fervor.rating;
+  const devoured = devourRatingShare(ctx.planner), share = devoured ? (world) => devoured(world.frame) : (world) => world.bus.useStacks(fervor.key) / fervor.rating;
   const damage = fervor.readers.filter((reader) => reader.kind === "damage"), critDamage = fervor.readers.filter((reader) => reader.kind === "critDamage");
   const critRating = fervor.readers.filter((reader) => reader.kind === "critRating").reduce((sum, reader) => sum + reader.value, 0);
   const held = [];
@@ -1544,6 +1546,9 @@ export function trueFlameLayer(ctx) {
   if (!(held > 0)) return;
   // The base reads the stacks at the cast: 233 × (Focus + Tenacity) against the planner's held total.
   target.modifiers.push({ source: "True Flame Immolation", text: `233 per Focus and Tenacity stack consumed (${held} held in the planner's cycle)`, liveKey: "trueFlame", layer: "additional", steadyAmount: 0, amount: (world) => ((stacksOf(world, "focus") + stacksOf(world, "tenacity")) / held - 1) * 100 });
+  // A Devour leaves the first cast after it none to consume (src/tick-devour.js).
+  const missed = devourMissedCasts(ctx.planner, "True Flame Immolation");
+  if (missed) target.modifiers.push({ source: missed.source, text: missed.text, liveKey: "trueFlame", layer: "additional", steadyAmount: 0, amount: (world) => missed.percentAt(world.frame) });
   const tenacity = entries.find((entry) => entry.name === "Tenacity"), focus = entries.find((entry) => entry.name === "Focus");
   // Tenacity's per-stack line (Focus's is the Blessing layer's); Overload counts Focus stacks up to its cap.
   for (const line of target.claimPattern("trueFlame", /^Tenacity Blessing \(blessing model\)/)) target.addModifier(line, { buff: "tenacity", perStack: true, percent: line.value / (tenacity.consumptionCycle.held || tenacity.stacks), steadyAmount: line.value });

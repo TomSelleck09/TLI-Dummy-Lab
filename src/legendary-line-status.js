@@ -13,6 +13,7 @@ const INITIAL_AFFLICTION_BADGE_LINE = /^Changes the initially inflicted Afflicti
 
 const FIREBIRD_TRIGGER_LINE = /^When you have a Barrier ?, triggers the Main Skill upon taking damage, then removes Barrier\.?$/i;
 import { TRINITY_MULTIPLE_LINE, TRINITY_RANDOM_LINE, TRINITY_ONLY_ELEMENTAL_LINE, TRINITY_NO_CONVERSION_LINE } from "./trinity.js";
+import { SAINTS_ELEMENTS, saintsLineStatus, saintsReadsResistances } from "./three-saints.js";
 import { TROOP_FAMILIES } from "./moto-iris-traits.js";
 import { STORM_PATTERNS } from "./heart-of-the-storm.js";
 import { sentryMultistrikeLineStatus } from "./sentry-multistrike.js";
@@ -280,9 +281,14 @@ export function legendaryLineStatus(text, planner, engines) {
       const match = String(item.text ?? "").match(/for every \+?[\d.]+ ?% (Fire|Cold|Lightning|Erosion|Elemental) Resistance/i);
       if (match) (/^Elemental$/i.test(match[1]) ? ["Fire", "Cold", "Lightning"] : [match[1][0].toUpperCase() + match[1].slice(1).toLowerCase()]).forEach((element) => read.add(element));
     }
+    // The Three Saints' "+1 to corresponding Elemental Skill Level for every X% Effective Elemental Resistance" (src/three-saints.js).
+    if (saintsReadsResistances(planner)) SAINTS_ELEMENTS.forEach((element) => read.add(element));
     const named = resistance[1].split(/,\s*(?:and\s+)?|\s+and\s+/).flatMap((word) => (/^Elemental$/i.test(word) ? ["Fire", "Cold", "Lightning"] : /^All$/i.test(word) ? ["Fire", "Cold", "Lightning", "Erosion"] : [word.trim()]));
     if (named.some((element) => read.has(element))) return "In calc";
   }
+  // The Three Saints' Mantra / Oracle of the Saints (src/three-saints.js).
+  const saints = saintsLineStatus(line, planner);
+  if (saints) return saints;
   // Law / Edict of Trinity's effect lines (src/trinity.js; chunk 12): the multiple and the pick are tagged Attack, the other two reach every player hit.
   if ([TRINITY_MULTIPLE_LINE, TRINITY_RANDOM_LINE].some((pattern) => pattern.test(line))) return engines ? active(engines.hits.some((hit) => (planner?.activation?.setups || []).find((setup) => setup.setupKey === hit.setupKey)?.tags?.includes("Attack"))) : "In calc";
   if ([TRINITY_ONLY_ELEMENTAL_LINE, TRINITY_NO_CONVERSION_LINE].some((pattern) => pattern.test(line))) return engines ? active(engines.anyHit) : "In calc";

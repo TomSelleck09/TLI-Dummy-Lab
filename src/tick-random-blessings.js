@@ -15,6 +15,8 @@ const NAMES = RANDOM_BLESSINGS.join("|");
 const CONDITIONS = new Set(["blessingPerStack", "blessingActive", "blessingAtMax", "blessingAtLeast", "anyBlessingAtLeast"]);
 const clean = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
 const sum = (values) => values.reduce((total, value) => total + value, 0);
+// Lines held at a share of the time (the resolver's), not at a stack count.
+const STATE_CONDITIONS = new Set(["blessingActive", "blessingAtMax", "blessingAtLeast", "anyBlessingAtLeast"]);
 
 /** The Blessings built by random picks alone: every timed gain one, nothing that spends the stacks, none held from elsewhere. */
 export function randomBlessingEntries(planner) {
@@ -43,7 +45,7 @@ function readersOf(planner, entries) {
     const at = line.condition === "blessingPerStack" ? (stacks) => Math.min(cap, stacks[name]) : line.condition === "blessingActive" ? (stacks) => stacks[name] > EPS ? 1 : 0
       : line.condition === "blessingAtMax" ? (stacks) => stacks[name] >= maxOf[name] - EPS ? 1 : 0 : line.condition === "blessingAtLeast" ? (stacks) => stacks[name] >= least - EPS ? 1 : 0
         : (stacks) => Object.values(stacks).some((value) => value >= least - EPS) ? 1 : 0;
-    for (const { derivedText } of line.bodies || []) if (derivedText) readers.push({ matches: (item) => item.source === line.source && clean(item.text) === clean(derivedText), at });
+    for (const { derivedText } of line.bodies || []) if (derivedText) readers.push({ matches: (item) => item.source === line.source && clean(item.text) === clean(derivedText), at, ...(STATE_CONDITIONS.has(line.condition) ? { state: true } : {}) });
   }
   return readers;
 }
@@ -69,10 +71,23 @@ export function randomBlessingProgram(planner, { seconds = 60, held = () => fals
   if (!casts.length) return null;
   const walk = walkOf({ casts, stacks: streams[0].stacks, outcomes: streams[0].random.outcomes, frames: Math.ceil((seconds + 5) / 10) * 10 * TICKS, ticksPerSecond: TICKS,
     types: entries.map((entry) => ({ name: entry.name, maxStacks: entry.maxStacks, durationFrames: Math.ceil(entry.layers.durationSeconds * TICKS - EPS) })) }, draw);
-  const all = (planner.blessings?.entries || []), steady = Object.fromEntries(all.map((entry) => [entry.name, entry.stacks])), names = new Set(entries.map((entry) => entry.name));
+  const perSecond = Math.round(sum(casts.map((cast) => cast.perSecond)) * 1e4) / 1e4, names = new Set(entries.map((entry) => entry.name));
+  return { names, ...stackReaders(planner, entries, walk, { label: "Random Blessings", how: "at the Blessings a random pick has built by now, from 0 at engagement" }),
+    text: `${[...names].join(", ")} from 0: each of ${perSecond} casts a second (the first at engagement) gives ${streams[0].stacks} stacks of one Blessing out of ${streams[0].random.outcomes} at random, in expectation over what the picks can have built together (game record 11275053; open question elixir-random-blessing-gain)`
+  };
+}
+
+/**
+ * Every reader of some Blessings' stacks on the loop, each as a correction beside the value the planner holds: the mean, over the joint levels `walk`
+ * gives for a frame, of what its lines take at those levels over what they take in the planner. `label` / `how` name it. `more`: readers of the walk's
+ * own states ({ matches, at }, a Devour's buffed casts); `cycle`: the walk repeats and the planner holds a line read as "N stacks or more" at its share
+ * of the cycle; `whole`: the parts outside the ledger too (a hit's Deterioration), at the mean of the parts that make them.
+ */
+export function stackReaders(planner, entries, walk, { label, how, more = [], cycle = false, whole = false, steadyMore = {} }) {
+  const all = (planner.blessings?.entries || []), steady = { ...Object.fromEntries(all.map((entry) => [entry.name, entry.stacks])), ...steadyMore };
   const at = (combo) => ({ ...steady, ...combo });
   // Each reader's value at a level over its steady value; one that does not move with these Blessings is no reader.
-  const readers = readersOf(planner, all).map((reader) => { const full = reader.at(steady); return { ...reader, ratio: full ? (combo) => reader.at(at(combo)) / full : () => 1 }; })
+  const readers = [...readersOf(planner, all), ...more].map((reader) => { const full = cycle && reader.state ? walk.cycleMean((combo) => reader.at(at(combo))) : reader.at(steady); return { ...reader, ratio: full ? (combo) => reader.at(at(combo)) / full : () => 1 }; })
     .filter((reader) => walk.combos.some((combo) => Math.abs(reader.ratio(combo) - 1) > EPS));
   const readerOf = (line) => line && Number(line.value) ? readers.find((reader) => reader.matches(line)) ?? null : null;
   // Lines of a ledger that read the stacks, each once (a line can sit on two lists): [{ value, ratio }].
@@ -82,7 +97,7 @@ export function randomBlessingProgram(planner, { seconds = 60, held = () => fals
     (pool > 0 ? (pool + sum(increased.map((line) => line.value * (line.ratio(combo) - 1)))) / pool : 1)
     * additional.reduce((factor, line) => factor * (1 + line.value * line.ratio(combo) / 100) / (1 + line.value / 100), 1)
     * (base > 0 ? (base + sum(added.map((line) => line.value * (line.ratio(combo) - 1)))) / base : 1);
-  const modifier = (factor, lines, extra = {}) => { const mean = walk.mean(factor); return { source: "Random Blessings", text: `${[...new Set(lines.map((line) => line.source))].join(", ")} at the Blessings a random pick has built by now, from 0 at engagement${extra.attacker ? ", fixed at each application" : ""}`, liveKey: "blessings", layer: "additional", steadyAmount: 0, amount: (world) => (mean(world.frame) - 1) * 100, ...extra }; };
+  const modifier = (factor, lines, extra = {}) => { const mean = walk.mean(factor); return { source: label, text: `${[...new Set(lines.map((line) => line.source))].join(", ")} ${how}${extra.attacker ? ", fixed at each application" : ""}`, liveKey: "blessings", layer: "additional", steadyAmount: 0, amount: (world) => (mean(world.frame) - 1) * 100, ...extra }; };
   const corrected = (reads) => { const lines = [...reads.increased, ...reads.additional, ...(reads.added || [])]; return lines.length ? { factor: factorOf(reads), lines } : null; };
 
   const hitReads = (component) => {
@@ -109,11 +124,18 @@ export function randomBlessingProgram(planner, { seconds = 60, held = () => fals
   }).filter(Boolean) : [];
   const speedOf = speedLines.length ? factorOf({ increased: speedLines, pool: 100 + recovery.percent }) : null, meanSpeed = speedOf ? walk.mean(speedOf) : null;
   const stackMeans = Object.fromEntries(entries.map(({ name }) => [name, walk.mean((combo) => combo[name])]));
-  const perSecond = Math.round(sum(casts.map((cast) => cast.perSecond)) * 1e4) / 1e4;
+  // What the ledger does not split (a hit's Deterioration): the Erosion parts' factor, else every part's, by the damage each deals.
+  const wholeOf = (parts, componentOf) => {
+    const held = parts.filter((part) => componentOf(part)), erosion = held.filter((part) => componentOf(part).type === "Erosion"), makers = (erosion.length ? erosion : held).map((part) => ({ part, reads: hitReads(componentOf(part)), weight: Number(part.perUse) || 0 })), total = sum(makers.map((item) => item.weight));
+    return total > 0 && makers.some((item) => item.reads) ? { factor: (combo) => sum(makers.map((item) => item.weight * (item.reads ? item.reads.factor(combo) : 1))) / total, lines: makers.flatMap((item) => item.reads?.lines || []) } : null;
+  };
   return {
-    names, entries, walk, meanStacks: (name, frame) => stackMeans[name](frame),
+    entries, walk, meanStacks: (name, frame) => stackMeans[name](frame),
     /** The parts of one hit that read the stacks: one modifier each. `componentOf(part)` its ledger. */
-    hitCorrections: (parts, componentOf) => parts.map((part) => { const reads = componentOf(part) ? hitReads(componentOf(part)) : null; return reads ? modifier(reads.factor, reads.lines, { parts: [part.key] }) : null; }).filter(Boolean),
+    hitCorrections: (parts, componentOf) => parts.map((part) => { const reads = componentOf(part) ? hitReads(componentOf(part)) : whole ? wholeOf(parts, componentOf) : null; return reads ? modifier(reads.factor, reads.lines, { parts: [part.key] }) : null; }).filter(Boolean),
+    /** What one hit's parts, and one damage over time, take over a whole cycle against the planner's averages: 1 but for lines that rise and fall together. */
+    hitCycleFactor: (parts, componentOf) => { const total = sum(parts.map((part) => Number(part.perUse) || 0)); return total > 0 ? sum(parts.map((part) => { const reads = componentOf(part) ? hitReads(componentOf(part)) : whole ? wholeOf(parts, componentOf) : null; return (Number(part.perUse) || 0) * (reads ? walk.cycleMean(reads.factor) : 1); })) / total : 1; },
+    dotCycleFactor: (key) => { const reads = dotReads(key); return reads ? walk.cycleMean(reads.factor) : 1; },
     /** One damage over time's modifier (the attacker's own, fixed at each application), or null. */
     dotCorrection: (key) => { const reads = dotReads(key); return reads ? modifier(reads.factor, reads.lines, { attacker: true }) : null; },
     /** A Reap's recovery speed over the steady one on this frame, or null when no stack is in it. */
@@ -124,7 +146,6 @@ export function randomBlessingProgram(planner, { seconds = 60, held = () => fals
       if (!reads) return null;
       const value = walk.mean(reads.factor), both = walk.mean((combo) => reads.factor(combo) * speedOf(combo));
       return (world) => both(world.frame) / (value(world.frame) * meanSpeed(world.frame));
-    },
-    text: `${[...names].join(", ")} from 0: each of ${perSecond} casts a second (the first at engagement) gives ${streams[0].stacks} stacks of one Blessing out of ${streams[0].random.outcomes} at random, in expectation over what the picks can have built together (game record 11275053; open question elixir-random-blessing-gain)`
+    }
   };
 }

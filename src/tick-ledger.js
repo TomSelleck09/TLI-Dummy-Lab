@@ -46,7 +46,7 @@ const TIME_VARYING_LAYERS = Object.freeze([
 
 const copyLines = (lines) => (lines || []).map((line) => ({ source: line.source, text: line.text, value: line.value }));
 
-function compileParts(hit, { ownUse = false } = {}) {
+export function compileParts(hit, { ownUse = false } = {}) {
   const parts = [], dropped = [];
   hit.components.forEach((component, index) => {
     const perUse = component.perHit * component.hitsPerUse;

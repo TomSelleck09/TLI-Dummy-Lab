@@ -49,6 +49,13 @@ export function castRateInputs({ blessings, ceaselessTide = false, main, talentS
 }
 
 const QUICK_DECISION_SPEED = /([+-]\d+(?:\.\d+)?)\s*%\s+additional Attack and Cast Speed/i;
+/**
+ * Quick Decision's additional Cast Speed (record 75564: attr 6002 mod 4 on this skill) from the support's text; an item-granted copy ("Main Skill is
+ * supported by Lv. 10 Quick Decision") carries no text, so its resolved clause at its level is read (src/support-effects.js). The Three Saints Sage
+ * panel's "Cast Speed Additional Bonus 19" is 0.9 × 1.1085 × 1.195.
+ */
+export const quickDecisionCastSpeed = (support, setup) => Number(support.effects?.join(" ").match(QUICK_DECISION_SPEED)?.[1])
+  || (support.granted ? Number((setup?.supportEffects?.speed || []).find((line) => line.support === support.name && line.additional && line.kind === "both")?.value) : 0) || 0;
 // The increased chain's key terms, in the chain's order (after the recipe delta, the Agility Blessing and Aim).
 const KEY_TERMS = Object.freeze([
   ["talent", "attackAndCastSpeedPercent"], ["talent", "castSpeedPercent"], ["talent", "channeledAttackAndCastSpeedPercent"],
@@ -97,7 +104,7 @@ export function castRateTerms(inputs, { lineParts = false } = {}) {
     for (const line of beamSpeed.filter((item) => !item.additional)) add("support", { term: "support", group: "supportIncreased", source: line.source, text: line.text, value: number(line.value) });
     for (const line of beamSpeed.filter((item) => item.additional)) add("support", { term: "support", group: "supportAdditional", source: line.source, text: line.text, value: number(line.value) });
   } else for (const support of (main?.supports || []).filter((item) => item.enabled !== false && item.name === "Quick Decision")) {
-    add("support", { term: "support", group: "supportAdditional", source: `Support: ${support.name}`, value: Number(support.effects?.join(" ").match(QUICK_DECISION_SPEED)?.[1]) || 0 });
+    add("support", { term: "support", group: "supportAdditional", source: `Support: ${support.name}`, value: quickDecisionCastSpeed(support, main) });
   }
   add("line", { term: "gearMore", group: "gearMore", value: number(gear["castSpeedPercent:more"]) });
   if (recipe) {

@@ -33,6 +33,7 @@ import { craftedSlateShape, legendarySlateShapes } from "./slate-judgment.js";
 import { slateCells } from "./slate-board.js";
 import { GAME_SLATE_NAME_ALIASES } from "./slate-shape-ids.js";
 import { NETHER_KING_GROWTH } from "./data/slates/nether-king-growth-ss14.js";
+import { NEW_GOD } from "./data/slates/new-god-talents-ss14.js";
 import { prismBaseEffect, prismHasMutatedCore, prismMutationCoreEffects } from "./prism-crafting.js";
 import { rollValuesFromText, legendaryLineTemplates } from "./legendary-editor-model.js";
 import { legendaryEntriesNamed, legendaryEntryForItem } from "./legendary-catalog.js";
@@ -730,7 +731,11 @@ function slateEntry(slate, slates, equipped, idMap, skipped) {
       if (entry.name === "Space Rift") rotations = [0];
     } else if (legendarySlateShapes[slate.template || slate.name]) {
       const name = slate.template || slate.name;
-      const cores = affixes.map((value) => String(value).match(/Core Talent: ([^—]+?) — /)?.[1]?.trim()).filter(Boolean);
+      // A New God talent belongs to no profession tree and the format's notes name no such talent: left out and said so (this planner's own build
+      // inside the code keeps it).
+      const newGod = affixes.filter((value) => affixTree(value) === NEW_GOD);
+      for (const value of newGod) skipped.push({ part: "slates", item: `${label}: ${String(value).match(/Core Talent: ([^—]+?) — /)?.[1]?.trim() ?? value}`, reason: "a New God talent, which the format has no place for" });
+      const cores = affixes.filter((value) => !newGod.includes(value)).map((value) => String(value).match(/Core Talent: ([^—]+?) — /)?.[1]?.trim()).filter(Boolean);
       entry = { kind: "legendary", name, slate: name, side: "", shape: name, mods: affixes.filter((value) => value && affixEffect(value) !== null).map((value) => ({ god: affixTree(value), kind: KIND_BY_TYPE_LABEL[affixType(value)] || "", name: "", text: slateText(value) })) };
       if (cores.length) { entry.core_talents = cores; entry.core_count = cores.length; }
       formatShape = name;

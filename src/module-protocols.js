@@ -207,7 +207,7 @@ export function moduleAffixReading(record, context = {}) {
       const resistance = buffValue(record, 560655);
       if (resistance) player(`+${resistance}% Elemental Resistance`, record.buffs[0].buff);
       const elemental = ["Fire", "Cold", "Lightning"].some((type) => scaling.has(type));
-      reading.parts.push(elemental ? part(record.text[0], "In calc", `game affix ${record.affix}: attr 5727 additional on this module's Minions`) : part(record.text[0], "Inactive", "this module's Minions deal no Elemental Damage"), part(record.text[1], "No DPS effect", "resistance (stat line counted)"));
+      reading.parts.push(elemental ? part(record.text[0], "In calc", `game affix ${record.affix}: attr 5727 additional on this module's Minions`) : part(record.text[0], "Inactive", "this module's Minions deal no Elemental Damage"), { ...part(record.text[1], "No DPS effect", "resistance (stat line counted)"), playerStat: "elementalResistance" });
       break;
     }
     case 2022: {
@@ -385,12 +385,16 @@ export function resolveModuleProtocols({ setups = [], isActive = () => true, pro
  * (src/line-coverage.js maxLifeFeedsConsumeReader; 6 T claim audit B2, 2026-12-21). Rewrites the part, the affix's status and reason in place.
  */
 export function settleModuleMaxLifeParts(modules = [], { maxLifeFeeds = false, reason = "" } = {}) {
-  if (!maxLifeFeeds) return modules;
+  return maxLifeFeeds ? settlePlayerStatParts(modules, "maxLife", `Max Life on you feeds the Life consumes: ${reason}`) : modules;
+}
+/** Resistance Protocol's "+X% Elemental Resistance to you and allies" on an active module: In calc where a line reads your resistance (`reason`). */
+export const settleModuleResistanceParts = (modules = [], { reads = false, reason = "" } = {}) => reads ? settlePlayerStatParts(modules, "elementalResistance", reason) : modules;
+function settlePlayerStatParts(modules, stat, reason) {
   for (const module of modules) {
     if (!module.active) continue;
     for (const affix of module.affixes || []) {
-      if (!affix.parts?.some((entry) => entry.playerStat === "maxLife")) continue;
-      affix.parts = affix.parts.map((entry) => entry.playerStat === "maxLife" ? { ...entry, status: "In calc", reason: `Max Life on you feeds the Life consumes: ${reason}` } : entry);
+      if (!affix.parts?.some((entry) => entry.playerStat === stat)) continue;
+      affix.parts = affix.parts.map((entry) => entry.playerStat === stat ? { ...entry, status: "In calc", reason } : entry);
       affix.status = moduleAffixStatus(affix.parts);
       affix.reason = affix.parts.map((entry) => `${entry.status}: ${entry.reason}`).join(" · ");
     }

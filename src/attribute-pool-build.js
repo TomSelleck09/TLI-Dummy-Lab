@@ -10,7 +10,8 @@
 //     conversion's `fromMod` 5 reads.
 //   - conversions: node 114 (and 126, the owner's share) records from the lines. A record is evaluated only in mode "traced" and only when
 //     the hit model can drop the line's legacy reading: a "… Projectile Speed bonus is also applied to … Projectile Damage" line (the hit
-//     model's converter) or a line the planner resolved into derived lines (src/line-effects.js `derivedFrom`). Other records are held,
+//     model's converter) or a line the planner resolved into derived lines (src/line-effects.js `derivedFrom`), and never a row behind a gate
+//     (`gatedConversion`: the resolver's derived line holds the one row that runs). Other records are held,
 //     not evaluated (`heldBy` names the reader that still owns the line: a hero module, a channel or ailment model …).
 import { interpretLine, baseId, MOD_BUCKET } from "./recipe-interpreter.js";
 import { normalizePercentageText } from "./percentage-text.js";
@@ -62,6 +63,10 @@ export const staticWrite = (effect) => effect.kind === "attr" && effect.understo
   && effect.node !== "b" && (!effect.triggerId || effect.triggerId === 1000031) && !effect.tagAlt?.length
   // Conditions: only the tag-borne states (no gate node: they are the requirement's own tags) and the per-hit trigger.
   && (effect.conditions || []).every((condition) => condition.kind === "perHit" || (condition.kind === "state" && condition.node === undefined));
+// A conversion (node 114 / 126) whose row sits behind a gate: anything but its own "for every N" source. The pool evaluates no gate, so the row is never
+// read here: its line keeps the reader that settles the gate (src/line-conditions.js: "per 40 of the lowest stat" is seven rows, one per attribute and
+// tie, each behind two attribute comparisons, node 224 or 300, and only one of them runs: False God's Skin 172583, Royal Cycle 748680064).
+export const gatedConversion = (effect) => (effect.conditions || []).some((condition) => condition.kind !== "per");
 
 /**
  * The record layer of a line list, in list order (`tracedParent` reads the conversions of earlier lines, `heldCopy` the held buffs'
@@ -103,7 +108,7 @@ export function compileRecordLines(modifierTexts = [], { heldAttrs = new Map(), 
       }
       if ((effect.kind === "convert" || effect.kind === "share") && effect.understood !== false && Number.isFinite(effect.value)) {
         const droppable = GALE_LINE.test(squash(line.text)) ? "galeConverter" : derivedFrom.has(lineKey) ? "derivedLine" : null;
-        const heldBy = line.origin === "trait" ? "the hero trait module" : droppable ? null : "the line's current reader (no derived line, not the hit model's converter)";
+        const heldBy = line.origin === "trait" ? "the hero trait module" : gatedConversion(effect) ? "the reader that settles its gate" : droppable ? null : "the line's current reader (no derived line, not the hit model's converter)";
         const to = encodedKey(effect.attr), from = encodedKey(effect.from);
         const toMod = MOD_NUMBER[effect.bucket] ?? null, fromMod = MOD_NUMBER[effect.fromBucket] ?? 5;
         // Added flat damage (toMod 2, "Adds X - Y Fire Damage per N Strength", record 101140002): the read is an added-damage entry of
@@ -113,7 +118,7 @@ export function compileRecordLines(modifierTexts = [], { heldAttrs = new Map(), 
         const record = {
           unit: effect.kind === "share" ? "minion" : "player", sourceUnit: "player", to, toMod, toTags: effect.toTagIds ?? null, from, fromMod,
           fromValue: effect.per ?? 1, toLower: effect.value * scale, toUpper: flatSpan && Number.isFinite(effect.upper) ? effect.upper * scale : null, max: Number.isFinite(effect.max) ? effect.max * scale : null,
-          source, heldBy: droppable && line.origin !== "trait" ? null : heldBy, droppable, lineKey,
+          source, heldBy, droppable, lineKey,
           entry: { source: line.source, text: `${line.text} (node 114, read at this hit: ${effect.fromConcept ?? from} ${effect.fromBucket ?? ""} ÷ ${effect.per ?? 1} × ${flatSpan && Number.isFinite(effect.upper) ? `${effect.value * scale} - ${effect.upper * scale}` : effect.value * scale}; game affix ${resolved.chosen.id ?? "?"})`, origin: line.origin ?? null, category: flatSpan ? `Added ${addedType} damage` : toMod === 4 ? "Additional damage" : "Increased damage", conversion: true, ...(flatSpan ? { type: addedType } : {}) }
         };
         items.push({ kind: "conversion", record });

@@ -67,7 +67,7 @@ const walkCache = new Map();
 /**
  * The walk of every Demolisher skill's charge.
  * @param {object} p
- * @param {object[]} p.skills { key, baseSeconds, staticPercent, streams: [{ intervalFrames, size }], firstUseSeconds (of the first stream), gains:
+ * @param {object[]} p.skills { key, baseSeconds, staticPercent, streams: [{ intervalFrames }], firstUseSeconds (of the first stream), gains:
  *   [{ gateFrames, intervals }], opensCharged }
  * @param {object[]} p.feedback what raises the restoration while it is up: an event caster's buff { signature, percent (at level 1), durationSeconds,
  *   create() } or a buff on a clock of its own { signature, percent, clockAt(seconds) → level }
@@ -129,7 +129,7 @@ function walkRun(skills, feedback, phase) {
 
 /** One skill's charge figures over the steady window, the runs averaged: as src/demolisher-charge-walk.js demolisherChargeShare returns them. */
 export function demolisherShareOf(runs, skill) {
-  const castsPerFrame = streamsOf(skill).reduce((total, stream) => total + (stream.size > 0 ? stream.size : 1) / stream.intervalFrames, 0);
+  const castsPerFrame = streamsOf(skill).reduce((total, stream) => total + 1 / stream.intervalFrames, 0);
   let consumes = 0, uses = 0, frames = 0, held = 0;
   for (const run of runs) {
     const own = run.uses.get(skill.key), recent = [];

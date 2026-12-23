@@ -1494,7 +1494,7 @@ function resolveKey(condition, state) {
       if (share !== null) return blessingShareResult(share, `${params.name} Blessing at least ${params.stacks} stacks`, `${params.name} Blessing never holds ${params.stacks} stacks (${Math.round(stacks * 10000) / 10000} on average)`);
       return stacks >= params.stacks ? on(`${stacks} ${params.name} Blessing stacks ≥ ${params.stacks} (Blessing model)`) : off(`${stacks} ${params.name} Blessing stacks < ${params.stacks}`);
     }
-    case "anyBlessingAtLeast": { const best = Math.max(0, ...Object.values(ownBlessingStacks(state) || {})); return best >= params.stacks ? on(`a Blessing held at ${best} stacks ≥ ${params.stacks} (Blessing model)`) : off(`no Blessing reaches ${params.stacks} stacks (highest ${best})`); }
+    case "anyBlessingAtLeast": { const share = state.devour?.anyBlessingShares?.[params.stacks]; if (share !== undefined) return blessingShareResult(share, `a Blessing at ${params.stacks} stacks or more between two Devours`, `no Blessing reaches ${params.stacks} stacks between two Devours`); const best = Math.max(0, ...Object.values(ownBlessingStacks(state) || {})); return best >= params.stacks ? on(`a Blessing held at ${best} stacks ≥ ${params.stacks} (Blessing model)`) : off(`no Blessing reaches ${params.stacks} stacks (highest ${best})`); }
     // "if you have used a <tag> Skill recently" is trigger 1000074 (game records 437971, 556993): a use you cast yourself. The hit pass's
     // tags of the skills with player uses (wiring audit W2 gap 5, 2026-11-03: an Activation Medium-triggered skill no longer holds it);
     // before the pass, every active damage skill.
@@ -1609,7 +1609,7 @@ function resolveKey(condition, state) {
       const steps = Math.min(params.cap / Math.max(1e-9, params.per), count);
       return steps > 0 ? on(`${count} non-Exclusive Support Skill${count === 1 ? "" : "s"} equipped on the skill board (the catalog's Exclusive supports left out): ${round(steps)} × ${params.per}%${steps < count ? ` (capped at ${params.cap}%)` : ""}`, { factor: steps }) : off("no non-Exclusive Support Skill equipped");
     }
-    case "barrierActive": return (playerBuffSet(state)?.staged("barrier") ? playerBuffSet(state).holds("Barrier") : state.barrier) ? on("Barrier held: Guard on a channeled skill keeps it up (user-confirmed 2026-10-10)") : off("no Barrier source (only Guard on a channeled skill is modeled)");
+    case "barrierActive": if (state.devour?.barrier && (playerBuffSet(state)?.staged("barrier") ? playerBuffSet(state).holds("Barrier") : state.barrier)) return blessingShareResult(state.devour.barrier.held, "Barrier back between two Devours", "no Barrier: the Devour takes it before anything gives it back"); return (playerBuffSet(state)?.staged("barrier") ? playerBuffSet(state).holds("Barrier") : state.barrier) ? on("Barrier held: Guard on a channeled skill keeps it up (user-confirmed 2026-10-10)") : off("no Barrier source (only Guard on a channeled skill is modeled)");
     case "notWieldingWandOrStaff": return (state.weapon?.types || []).some((type) => /Wand|Tin Staff/i.test(type)) ? off("a Wand or Tin Staff is held (game record 146061584)") : on("no Wand or Tin Staff held (game record 146061584)");
     case "fullLife": { const share = lifeBalanceShare(state, "fullLifeShare"); if (share !== null) return lifeShareResult(share, `at Full Life (${state.lifeReason})`, `not at Full Life (${state.lifeReason})`); return atFullLife(state) ? on("at Full Life: the dummy never attacks (best case)") : off(notFullLifeReason(state)); }
     case "notFullLife": { const share = lifeBalanceShare(state, "fullLifeShare"); if (share !== null) return lifeShareResult(1 - share, `not at Full Life (${state.lifeReason})`, `at Full Life (${state.lifeReason})`); return atFullLife(state) ? off("at Full Life: the dummy never attacks") : on(notFullLifeReason(state)); }
@@ -1668,6 +1668,8 @@ function resolveKey(condition, state) {
     }
     case "buffActive": {
       const buffs = ownCombatBuffs(state);
+      // (Fervor a Devour takes: the share of the time it is back, src/devour.js.)
+      if (params.buff === "Fervor" && buffs?.devourFervor && buffs.devourFervor.held < 1) return blessingShareResult(buffs.devourFervor.held, "Fervor held between two Devours", "no Fervor: the Devour took it and nothing gives it back");
       const held = { "Fervor": (buffs?.fervorRating || 0) > 0, "Attack Aggression": buffs?.hasAttackAggression, "Spell Aggression": buffs?.hasSpellAggression, "Hasten": buffs?.hasHasten, "Profane": buffs?.hasProfane }[params.buff];
       return held ? on(`${params.buff} held (src/combat-states.js)`) : off(`no ${params.buff} source`);
     }
@@ -1678,6 +1680,9 @@ function resolveKey(condition, state) {
       const total = state.stats?.[params.stat] ?? 0;
       const label = params.stat === "maxMana" ? "Max Mana" : "Max Life";
       const steps = Math.min(perSteps(total, params.every), params.cap / Math.max(1e-9, params.per));
+      // (Under a Devour the max comes back only for part of the time.)
+      const atMax = state.devour ? blessingShareAtLeast(state, params.name, (state.blessingLayers?.[params.name]?.maxStacks ?? 0) + (state.blessingLayers?.[params.name]?.own || 0)) : null;
+      if (atMax !== null && atMax < 1 - 1e-9) return steps > 0 && atMax > 1e-9 ? on(`${params.name} Blessing at its max ${round(atMax * 100)}% of the time (the Devour takes it every 4 s); ${round(total)} ${label} ÷ ${params.every} = ${round(steps)} steps (cap +${params.cap}%)`, { factor: steps * atMax, provisional: true }) : off(`${params.name} Blessing never at its max between two Devours`);
       return steps > 0 ? on(`${params.name} Blessing held at its max (${stacks} stacks; Blessing model, own buffs pre-built); ${round(total)} ${label} ÷ ${params.every} = ${round(steps)} steps (cap +${params.cap}%)`, { factor: steps }) : off(`${round(total)} ${label}: none`);
     }
     case "auraFocusOrigin": {

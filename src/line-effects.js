@@ -149,8 +149,9 @@ export const scaleBody = (body, factor, power, multiplier) => {
   }
   const match = body.match(NUMBER);
   // A flat crit rating body scales like a percentage ("+70 Spell Critical Strike Rating per Ailment on enemies, up to +140", The
-  // Bone worm's Daughter; kismet / pact audit 2026-10-21): the crit models read "+N (Spell) Critical Strike Rating" (bodyReaders).
-  const flatRating = !match && power == null && factor != null && body.match(/^([+-]?\d+(?:\.\d+)?)( (?:(?:Attack and )?Spell )?Critical Strike Rating)$/i);
+  // Bone worm's Daughter; kismet / pact audit 2026-10-21): the crit models read "+N (Spell) Critical Strike Rating" (bodyReaders). "+N Attack
+  // Critical Strike Rating" too (Varagon Shroud's "at least at 5 stack(s)" line at a share of the time: it was dropped, not scaled).
+  const flatRating = !match && power == null && factor != null && body.match(/^([+-]?\d+(?:\.\d+)?)( (?:(?:Attack|Spell|Attack and Spell) )?Critical Strike Rating)$/i);
   if (flatRating) {
     const rounded = Math.round(Number(flatRating[1]) * multiplier * (factor ?? 1) * 10000) / 10000;
     return `${rounded >= 0 ? "+" : ""}${rounded}${flatRating[2]}`;
@@ -172,10 +173,7 @@ function entryStatus(resolved, bodies) {
   const unread = bodies.filter((item) => !item.readers.length && !neutralBody(item));
   return resolved.notOnDummy ? "Not on dummy" : resolved.unmodeled ? "Not modeled" : resolved.active === null ? "Not modeled" : !resolved.active ? "Inactive" : !bodies.length ? "In calc" : bodies.every((item) => !item.readers.length && neutralBody(item)) ? "No DPS effect" : bodies.every((item) => !item.readers.length) ? "Not modeled" : unread.length || resolved.partial ? "Partly modeled" : "In calc";
 }
-// `nextMainSkill` (a "+X% … for the next Main Skill every P s" line, node 624 on the first Main cast instance after each interval): its interval and
-// full-value body, so a skill whose casts land in bursts can put the whole value on the cast that finds it ready (src/skill-hit-model.js
-// sameCastEffects; 10 T Hammer of Ash audit G14).
-const derivedLineOf = (line, item, split, resolved, timeShare = null, nextMainSkill = null) => ({ text: item.derivedText, source: line.source, origin: line.origin, multiplier: 1, derivedFrom: line.text, lineEffect: { conditional: true, key: split.condition.key, conditionText: resolved.conditionText, provisional: Boolean(resolved.provisional), ...(timeShare ? { timeShare } : {}), ...(nextMainSkill ? { nextMainSkill } : {}) } });
+const derivedLineOf = (line, item, split, resolved, timeShare = null) => ({ text: item.derivedText, source: line.source, origin: line.origin, multiplier: 1, derivedFrom: line.text, lineEffect: { conditional: true, key: split.condition.key, conditionText: resolved.conditionText, provisional: Boolean(resolved.provisional), ...(timeShare ? { timeShare } : {}) } });
 
 /**
  * Settle the lines of one condition `key` again on a later state, in place: the entries in `lineEffects.lines`, and their derived lines in
@@ -291,8 +289,7 @@ export function resolveLineEffects(modifierTexts = [], state = null, { statPool 
       // `timeShare` (2026-10-27, research/lucky-crit-mechanics-2026-10-27.md): the body holds this share of the time / uses (its value is
       // the time average); the crit models split such crit terms into on / off states (src/crit-time-states.js).
       const timeShare = resolved.timeShare && resolved.factor > 0 && resolved.factor < 1 ? resolved.factor : null;
-      const nextMainSkill = split.condition.key === "nextMainSkill" && Number(split.condition.params?.interval) > 0 ? { interval: Number(split.condition.params.interval), fullText: scaleBody(item.body, 1, resolved.power, multiplier) } : null;
-      const derivedLine = derivedLineOf(line, item, split, resolved, timeShare, nextMainSkill);
+      const derivedLine = derivedLineOf(line, item, split, resolved, timeShare);
       derived.push(derivedLine);
       const speed = item.derivedText.match(SPEED);
       if (speed && /Cast Speed/i.test(speed[3])) {

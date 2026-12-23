@@ -1,5 +1,6 @@
 import { divinitySlateAffixesSs13 } from "./data/divinity-slate-affixes-ss13.js";
 import { pedigreeCoreAffixesSs13 } from "./data/pedigree-core-affixes-ss13.js";
+import { newGodPedigreeAffixesSs14 } from "./data/slates/new-god-talents-ss14.js";
 
 // Pedigree of Gods (reference data Divinity Slate, base 1010) has four talent slots, each rolled when the
 // slate drops and never crafted:
@@ -17,7 +18,8 @@ export const pedigreeSlotTypes = [
 ];
 
 const talentNodes = Object.entries(divinitySlateAffixesSs13).flatMap(([god, affixes]) => affixes.map((affix) => ({ ...affix, god })));
-export const pedigreeAffixPool = [...talentNodes, ...pedigreeCoreAffixesSs13];
+// The New God talents ("The new god is devouring Six Gods' blessings") are Core Talents of slots 3 and 4 as well (src/data/slates/new-god-talents-ss14.js).
+export const pedigreeAffixPool = [...talentNodes, ...pedigreeCoreAffixesSs13, ...newGodPedigreeAffixesSs14];
 
 // Same value the slate editor stores for a legendary-template option.
 export const pedigreeAffixValue = ({ tree, name, effect, talentName }) => `${tree}: ${name}: ${talentName ? `${talentName} — ` : ""}${effect}`;

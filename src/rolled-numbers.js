@@ -12,6 +12,12 @@ export function rolledNumberIndexes(template) {
   return templateSlots(template).flatMap((slot, index) => (slot.fixed || slot.min === slot.max ? [] : [index]));
 }
 
+/** The places of the numbers that differ between two readings of one line (a slate affix before and after a Nether King effect). */
+export function changedNumberIndexes(before, after) {
+  const from = numbersIn(before), to = numbersIn(after);
+  return from.length === to.length ? to.flatMap((number, index) => (Number(number.value) === Number(from[index].value) ? [] : [index])) : [];
+}
+
 // The shown (translated) line's places of the marked numbers: the line is translated once more with a number of its own in each marked
 // place, which says where each went. When that does not give the shown line back, a number is taken only where its value stands alone.
 function shownPlaces(text, shown, marked, show) {

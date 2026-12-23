@@ -370,7 +370,7 @@ export function calculateBlessings({ regain = null, ownUseOf = null, spellBurstC
     // Stacks a consumption core spends (core audit batch B3, src/consumption-procs.js: Thunderclap, Waiting Attack): the held
     // average it leaves (Q5 / Q14, user-confirmed 2026-10-18).
     const override = stackOverrides[blessing.name];
-    if (override && blessing.stacks > override.stacks) { blessing.heldBeforeConsumption = blessing.stacks; blessing.stacks = Math.max(0, override.stacks); blessing.consumedBy = override.reason; if (override.cap) blessing.loopCap = override.stacks; }
+    if (override && blessing.stacks > override.stacks) { blessing.heldBeforeConsumption = blessing.stacks; blessing.stacks = Math.max(0, override.stacks); blessing.consumedBy = override.reason; if (override.cap) blessing.loopCap = override.stacks; if (override.layers) blessing.layers = { ...blessing.layers, ...override.layers }; }
     // A named base-effect change without a parsed replacement stays unmodeled: never apply the original effect too.
     blessing.baseReplaced = Boolean(replacement) || Boolean(blessing.baseChange) || blessing.unsupported.some(source => /Changes the base effect/i.test(source.text));
     const increased = blessing.effectSources.filter(line => !line.additional).reduce((sum, line) => sum + line.value, 0);

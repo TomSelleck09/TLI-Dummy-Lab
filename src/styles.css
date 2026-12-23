@@ -6119,3 +6119,21 @@ body.unified-planner #pacts-view .talent-action-kismet:hover{
 .planner-tooltip.slate-tooltip .slate-authority-bonus .slate-authority-line>.slate-affix-badges{margin-top:5px}
 body.revival-alt-held .planner-tooltip.slate-tooltip .slate-authority-bonus li>div.slate-affix-badges{display:none}
 .planner-tooltip.slate-tooltip .slate-authority-note{margin:9px 0 0;color:#929dac;font-size:.7rem;line-height:1.35}
+
+/* The hero card's Character Level (user request 2026-12-22): the skill level stepper's gold boxes in one row above Change Hero. */
+body.unified-planner .character-level{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;margin:0 0 10px}
+body.unified-planner .character-level>label{color:#f9ca65;font-size:.72rem;font-weight:800;line-height:1.15;letter-spacing:.03em}
+body.unified-planner .character-level>div{display:flex;flex:none;gap:4px}
+body.unified-planner .character-level button,
+body.unified-planner .character-level input{box-sizing:border-box;width:26px;height:26px;min-height:0;margin:0;padding:0;border:1px solid #a67736;border-radius:4px;color:#ffe0a0;background:linear-gradient(180deg,#483723,#191d22);box-shadow:inset 0 1px rgba(255,230,166,.18),0 1px 3px rgba(0,0,0,.35);font-family:inherit;font-size:.82rem;font-weight:800;line-height:1;text-align:center}
+body.unified-planner .character-level input{width:40px;appearance:textfield}
+body.unified-planner .character-level input::-webkit-inner-spin-button,
+body.unified-planner .character-level input::-webkit-outer-spin-button{margin:0;-webkit-appearance:none}
+body.unified-planner .character-level input::placeholder{color:#a8916a;opacity:1}
+body.unified-planner .character-level button{cursor:pointer}
+body.unified-planner .character-level button:hover:not(:disabled){border-color:#e7b35d;color:#fff1bd;background:linear-gradient(180deg,#604525,#222329)}
+body.unified-planner .character-level button:disabled{opacity:.45;cursor:default}
+body.unified-planner .character-level :is(button,input):focus-visible{outline:2px solid #f9ca65;outline-offset:2px}
+
+/* A slate affix number a Nether King effect changed, in the effect badge's blue (.slate-judgment-badge; user request 2026-12-23). */
+.slate-craft-affix-preview li span .rolled-value{display:inline;margin:0;padding:0;color:#82ebf5;font-size:inherit;font-weight:800}

@@ -22,7 +22,8 @@ import { matchTalentTextClause } from "./talent-text-effects.js";
 import { lineEffectFor, resolveLineEffects } from "./line-effects.js";
 import { resolveHeroModules, heroModuleFor } from "./hero-trait-modules.js";
 import { classifyWeaponAttackLine } from "./weapon-damage-model.js";
-import { skillLevelLineApplies, emptySlotLevelLine, emptySlotLevelApplies, isDerivedLevelLine, derivedLevelLine } from "./skill-level-bonuses.js";
+import { SAINTS_ELEMENTS, saintsPerLevelRead } from "./three-saints.js";
+import { skillLevelLineApplies, withoutDisabledLevelTags, emptySlotLevelLine, emptySlotLevelApplies, isDerivedLevelLine, derivedLevelLine } from "./skill-level-bonuses.js";
 import { familyOf, hasDamageSignal, isNonDamageBody, residualNonDamageStatus } from "./line-families.js";
 import { grantedCoreLine, nameReadCoreGrant, stripGrantedCore } from "./granted-core-lines.js";
 import { classifyPassiveSupportLine, PHYSICAL_NO_CONVERSION_LINE } from "./passive-support-lines.js";
@@ -956,9 +957,15 @@ function originEffectMinionReader(planner) {
 
 function clauseStatus(text, planner, { allowGeneric = true } = {}) {
   if (!text) return null;
+  // The New God talents (src/devour.js): the planner's own reading of the Devour and what it buffs decides.
+  if (planner?.devour && /\bdevour(?:ed|ing)\b/i.test(text)) {
+    const clean = normalizePercentageText(String(text)).replace(/\s+/g, " ").trim(), entry = (planner.lineEffects?.lines || []).find((line) => line.text === clean);
+    if (entry) return entry.status;
+  }
   // "Have Fervor" beside a fixed Fervor Rating line ("Has 70 point(s) of fixed Fervor Rating"): the fixed line already holds Fervor at its
   // Rating, so the grant adds nothing (10 T Hammer of Ash line sweep L11, 2026-12-05: ×1 exactly on leave-one-out).
-  if (planner?.activation && FERVOR_GRANT_LINE.test(String(text).trim()) && (planner.modifierTexts || []).some((line) => FIXED_FERVOR_LINE.test(String(line.text || "").trim()))) return "No DPS effect";
+  // (Under a Devour it is what puts Fervor back: src/devour.js.)
+  if (planner?.activation && !planner.devour && FERVOR_GRANT_LINE.test(String(text).trim()) && (planner.modifierTexts || []).some((line) => FIXED_FERVOR_LINE.test(String(line.text || "").trim()))) return "No DPS effect";
   // Increased Skill Area where a support reads the hit's Skill Area (src/support-conditional-batch4.js skillAreaState: the stat sheet and the
   // combat-only writes, Baptism: Impassive among them; Berserking Blade: Rampage's node-114 rows, skillAreaToSteep; a threshold,
   // skillAreaAtLeast): In calc where such a clause is active, else the No DPS effect rule below (2026-11-18: Mercury Purged's Impassive moved
@@ -2264,12 +2271,22 @@ function readerLineStatus(text, planner) {
 
 /** Status of a "+N <Tag> Skill Level" / "+N to All Skills' Levels" line in this build, or null for other lines. */
 export function skillLevelLineStatus(text, planner = context) {
+  // The Three Saints (src/three-saints.js): a line that names one of the three elements alone raises the chest's per-level line on your Spell hits, no
+  // skill any more; one that names an element beside another tag raises nothing. The rest is judged below without the three tags.
+  const saints = planner?.threeSaints?.levelsOff ? planner.threeSaints : null;
+  const levelLine = saints ? String(text ?? "").replace(/\s+/g, " ").trim() : "";
+  if (saints && (isDerivedLevelLine(levelLine) || /^[+-]\d+ /.test(levelLine))) {
+    const probe = (tags) => ({ name: "", role: "support", tags });
+    const elementOnly = SAINTS_ELEMENTS.some((element) => isDerivedLevelLine(levelLine) ? (derivedLevelLine(levelLine, probe([element]), planner.levelFacts || null)?.levels || 0) > (derivedLevelLine(levelLine, probe([]), planner.levelFacts || null)?.levels || 0) : skillLevelLineApplies(levelLine, probe([element])) && !skillLevelLineApplies(levelLine, probe([])));
+    if (elementOnly) return saintsPerLevelRead(planner) ? "In calc" : "Inactive";
+  }
+  const readable = (skill) => saints ? withoutDisabledLevelTags(skill, SAINTS_ELEMENTS) : skill;
   // The Three Saints, Fire Lord's Pyric Stride, Phantom (chunk 12; src/skill-level-bonuses.js): levels a line derives from the build.
   if (isDerivedLevelLine(text)) {
     if (!planner?.activation) return "In calc";
     const active = planner.activation.activeNames || new Set();
     const facts = planner.levelFacts || null;
-    return (planner.activation.setups || []).some((setup) => active.has(setup.name) && (derivedLevelLine(text, setup, facts)?.levels || 0) > 0) ? "In calc" : "Inactive";
+    return (planner.activation.setups || []).some((setup) => active.has(setup.name) && (derivedLevelLine(text, readable(setup), facts)?.levels || 0) > 0) ? "In calc" : "Inactive";
   }
   // Necklace of Inverse (gear uniques round 2): levels per empty skill-board slot (src/skill-level-bonuses.js, provisional board reading).
   const empty = emptySlotLevelLine(text);
@@ -2303,11 +2320,11 @@ export function skillLevelLineStatus(text, planner = context) {
     // The support's catalog tags, as src/planner.js levels it (a stored support carries none: "+5 Spell Skill Level" raises Spell
     // Tangle, tags Support / Spell, and read Inactive before 2026-10-27; badge movement probe); a granted support keeps its level.
     const supportTags = (support) => [...(support.tags || []), ...(refdataSupportCatalogSs13.find((entry) => entry.name === support.name)?.tags || []), "Support"];
-    const supportTakes = (setup) => (setup.supports || []).some((support) => support.enabled !== false && !support.granted && skillLevelLineApplies(text, { ...support, role: "support", tags: supportTags(support) }));
+    const supportTakes = (setup) => (setup.supports || []).some((support) => support.enabled !== false && !support.granted && skillLevelLineApplies(text, readable({ ...support, role: "support", tags: supportTags(support) })));
     // Skills an item (or a support) triggers take the level lines too (user decision 2026-11-16; planner.itemTriggeredSkills: the ones read
     // at their level, TOWER Sequence and hero trait grants fixed).
     const triggered = (planner.itemTriggeredSkills || []).filter((entry) => !entry.fixedLevel).map((entry) => ({ name: entry.name, role: "item-trigger", tags: entry.tags || [] }));
-    return users.some((setup) => (!pinned(setup) && skillLevelLineApplies(text, setup)) || supportTakes(setup)) || triggered.some((skill) => skillLevelLineApplies(text, skill)) ? "In calc" : "Inactive";
+    return users.some((setup) => (!pinned(setup) && skillLevelLineApplies(text, readable(setup))) || supportTakes(setup)) || triggered.some((skill) => skillLevelLineApplies(text, readable(skill))) ? "In calc" : "Inactive";
   }
   return null;
 }

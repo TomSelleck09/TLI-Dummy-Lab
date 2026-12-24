@@ -2409,6 +2409,8 @@ export const ZH_CN = Object.freeze({
   "Last 5 s average": "最后 5 秒平均",
   "Whole-run average": "全程平均",
   "Character panel": "角色面板",
+  "In-game build code": "游戏内构筑代码",
+  "Optional. Share your build in game and paste its code here, so we can check it against the planner and see your stats panel.": "选填。在游戏内分享你的构筑，并把代码粘贴到这里，方便我们与计算器核对并查看你的属性面板。",
   "Test setup": "测试设置",
   "Run duration, dummy level, conditions (standing still or moving, buffs, distance).": "测试时长、木桩等级、条件（站立或移动、增益、距离）。",
   "What you think is wrong": "你认为哪里有误",

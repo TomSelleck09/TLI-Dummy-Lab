@@ -2279,6 +2279,8 @@ export const KO = Object.freeze({
   "Last 5 s average": "마지막 5초 평균",
   "Whole-run average": "전체 시간 평균",
   "Character panel": "캐릭터 패널",
+  "In-game build code": "게임 내 빌드 코드",
+  "Optional. Share your build in game and paste its code here, so we can check it against the planner and see your stats panel.": "선택 사항입니다. 게임에서 빌드를 공유한 뒤 코드를 여기에 붙여넣어 주세요. 플래너와 대조하고 능력치 창을 확인하는 데 사용합니다.",
   "Test setup": "테스트 환경",
   "Run duration, dummy level, conditions (standing still or moving, buffs, distance).": "측정 시간, 허수아비 레벨, 조건(정지 또는 이동, 버프, 거리).",
   "What you think is wrong": "잘못되었다고 생각하는 점",

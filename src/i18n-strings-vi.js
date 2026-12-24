@@ -2279,6 +2279,8 @@ export const VI = Object.freeze({
   "Last 5 s average": "Trung bình 5 giây cuối",
   "Whole-run average": "Trung bình cả lượt thử",
   "Character panel": "Bảng nhân vật",
+  "In-game build code": "Mã build trong game",
+  "Optional. Share your build in game and paste its code here, so we can check it against the planner and see your stats panel.": "Không bắt buộc. Chia sẻ build trong game rồi dán mã vào đây để chúng tôi đối chiếu với planner và xem bảng chỉ số của bạn.",
   "Test setup": "Điều kiện thử",
   "Run duration, dummy level, conditions (standing still or moving, buffs, distance).": "Thời lượng thử, cấp hình nộm, điều kiện (đứng yên hay di chuyển, buff, khoảng cách).",
   "What you think is wrong": "Theo bạn chỗ nào sai",

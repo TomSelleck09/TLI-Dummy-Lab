@@ -2279,6 +2279,8 @@ export const TH = Object.freeze({
   "Last 5 s average": "เฉลี่ย 5 วิ สุดท้าย",
   "Whole-run average": "เฉลี่ยทั้งรอบ",
   "Character panel": "หน้าสเตตัสตัวละคร",
+  "In-game build code": "โค้ดบิลด์ในเกม",
+  "Optional. Share your build in game and paste its code here, so we can check it against the planner and see your stats panel.": "ไม่บังคับ แชร์บิลด์ของคุณในเกมแล้ววางโค้ดที่นี่ เพื่อให้เราเทียบกับแพลนเนอร์และดูหน้าต่างค่าสถานะของคุณได้",
   "Test setup": "การตั้งค่าทดสอบ",
   "Run duration, dummy level, conditions (standing still or moving, buffs, distance).": "ระยะเวลาทดสอบ เลเวลหุ่น เงื่อนไข (ยืนนิ่งหรือเคลื่อนที่ บัฟ ระยะห่าง)",
   "What you think is wrong": "สิ่งที่คุณคิดว่าผิด",

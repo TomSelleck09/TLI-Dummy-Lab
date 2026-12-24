@@ -41,6 +41,13 @@ body:
       description: "One of: Last 5 s average, Highest 5 s, Whole-run average, Character panel, Other."
     validations:
       required: true
+  - type: input
+    id: ingame_build_code
+    attributes:
+      label: In-game build code
+      description: Optional. Share your build in game and paste its code here, so we can check it against the planner and see your stats panel.
+    validations:
+      required: false
   - type: textarea
     id: test_setup
     attributes:

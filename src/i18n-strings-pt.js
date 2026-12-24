@@ -2279,6 +2279,8 @@ export const PT = Object.freeze({
   "Last 5 s average": "Média dos últimos 5 s",
   "Whole-run average": "Média do teste inteiro",
   "Character panel": "Painel do personagem",
+  "In-game build code": "Código da build no jogo",
+  "Optional. Share your build in game and paste its code here, so we can check it against the planner and see your stats panel.": "Opcional. Compartilhe sua build no jogo e cole o código aqui para podermos comparar com o planejador e ver seus atributos.",
   "Test setup": "Configuração do teste",
   "Run duration, dummy level, conditions (standing still or moving, buffs, distance).": "Duração do teste, nível do boneco, condições (parado ou em movimento, buffs, distância).",
   "What you think is wrong": "O que você acha que está errado",

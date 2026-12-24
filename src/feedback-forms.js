@@ -18,6 +18,16 @@ const field = (id, type, label, { description = "", placeholder = "", options = 
 const SCREENSHOTS_LABEL = "Screenshot or video links (you can also paste images here)";
 const SCREENSHOTS_DIALOG_LABEL = "Screenshot or video links";
 
+/**
+ * The code the game gives when a build is shared (user request 2026-12-24). The report worker on Cloudflare refuses a report with a
+ * field it does not know, so a direct send puts the code on the first line of a field it does (INGAME_CODE_CARRIER;
+ * src/feedback-direct-send.js), and scripts/collect-submissions.mjs reads it back from there.
+ */
+export const INGAME_CODE_FIELD = "ingame_build_code";
+export const INGAME_CODE_LABEL = "In-game build code";
+export const INGAME_CODE_CARRIER = Object.freeze({ calculation: "test_setup", bug: "steps" });
+const ingameCodeField = () => field(INGAME_CODE_FIELD, "input", INGAME_CODE_LABEL, { description: "Optional. Share your build in game and paste its code here, so we can check it against the planner and see your stats panel." });
+
 export const FEEDBACK_FORMS = Object.freeze({
   calculation: Object.freeze({
     key: "calculation",
@@ -34,6 +44,7 @@ export const FEEDBACK_FORMS = Object.freeze({
       field("planner_figures", "textarea", "Planner figures", { description: "Filled in by the planner." }),
       field("ingame_figures", "textarea", "In-game dummy numbers", { description: "The numbers the in-game recount or panel shows.", required: true }),
       field("window", "dropdown", "Which in-game figure?", { options: ["Last 5 s average", "Highest 5 s", "Whole-run average", "Character panel", "Other"], required: true }),
+      ingameCodeField(),
       field("test_setup", "textarea", "Test setup", { description: "Run duration, dummy level, conditions (standing still or moving, buffs, distance)." }),
       field("suspect", "textarea", "What you think is wrong"),
       field("build_code", "textarea", "Build code", { description: "Filled in automatically when it fits; otherwise it's on your clipboard: paste it here.", required: true, render: "text" }),
@@ -56,6 +67,7 @@ export const FEEDBACK_FORMS = Object.freeze({
       field("what_happened", "textarea", "What happened", { required: true }),
       field("expected", "textarea", "What you expected"),
       field("steps", "textarea", "Steps to reproduce"),
+      ingameCodeField(),
       field("screenshots", "textarea", SCREENSHOTS_LABEL, { dialogLabel: SCREENSHOTS_DIALOG_LABEL }),
       field("build_code", "textarea", "Build code", { description: "Optional. Use Export in the planner and paste the code here.", render: "text" }),
       field("app_version", "input", "Planner version", { description: "Filled in by the planner." }),

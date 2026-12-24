@@ -2279,6 +2279,8 @@ export const DE = Object.freeze({
   "Last 5 s average": "Durchschnitt der letzten 5 s",
   "Whole-run average": "Durchschnitt des ganzen Laufs",
   "Character panel": "Charakteranzeige",
+  "In-game build code": "Build-Code aus dem Spiel",
+  "Optional. Share your build in game and paste its code here, so we can check it against the planner and see your stats panel.": "Optional. Teile deinen Build im Spiel und füge den Code hier ein. So können wir ihn mit dem Planer abgleichen und deine Werte ansehen.",
   "Test setup": "Testaufbau",
   "Run duration, dummy level, conditions (standing still or moving, buffs, distance).": "Dauer des Laufs, Level des Dummys, Bedingungen (stehend oder in Bewegung, Buffs, Entfernung).",
   "What you think is wrong": "Was deiner Meinung nach falsch ist",

@@ -2279,6 +2279,8 @@ export const RU = Object.freeze({
   "Last 5 s average": "Среднее за последние 5 с",
   "Whole-run average": "Среднее за весь замер",
   "Character panel": "Панель персонажа",
+  "In-game build code": "Код билда из игры",
+  "Optional. Share your build in game and paste its code here, so we can check it against the planner and see your stats panel.": "Необязательно. Поделитесь билдом в игре и вставьте его код сюда: мы сверим его с планировщиком и посмотрим ваши характеристики.",
   "Test setup": "Условия проверки",
   "Run duration, dummy level, conditions (standing still or moving, buffs, distance).": "Длительность замера, уровень манекена, условия (стоя или в движении, баффы, расстояние).",
   "What you think is wrong": "Что, по-вашему, неверно",

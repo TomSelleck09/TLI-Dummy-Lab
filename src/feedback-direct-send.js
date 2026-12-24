@@ -8,6 +8,7 @@
 // With images (2026-12-20) the same JSON goes as the "report" part of a multipart/form-data body, each image (already
 // shrunk, src/feedback-images.js) as an "image" part; a helper without image storage, or past its daily image cap, replies
 // images_unavailable / images_limited before posting anything (IMAGE_REFUSALS), and the dialog then sends the text alone.
+import { INGAME_CODE_CARRIER, INGAME_CODE_FIELD, INGAME_CODE_LABEL } from "./feedback-forms.js";
 import { REPORT_ENDPOINT } from "./feedback-links.js";
 import { BUILD_CODE_FIELD, TITLE_FIELD, buildCodeIncluded, completeIssueTitle, defaultIssueTitle, feedbackForm } from "./feedback-dialog-model.js";
 import { t } from "./i18n.js";
@@ -82,6 +83,10 @@ export function directReportPayload(formKey, values = {}, options = {}) {
     const value = values[field.id];
     fields[field.id] = field.type === "dropdown" && !field.options.includes(value) ? "" : String(value ?? "");
   }
+  // The deployed worker does not know this field: its value leads one it does (src/feedback-forms.js INGAME_CODE_CARRIER).
+  const ingameCode = (fields[INGAME_CODE_FIELD] || "").trim(), carrier = INGAME_CODE_CARRIER[formKey];
+  delete fields[INGAME_CODE_FIELD];
+  if (ingameCode && carrier) fields[carrier] = [`${INGAME_CODE_LABEL}: ${ingameCode}`, fields[carrier]].filter(Boolean).join("\n\n");
   const payload = { form: formKey, title, fields };
   if (buildCodeIncluded(formKey, options)) payload.buildCode = String(options.compactCode || "") || String(options.buildCode || "");
   payload.installId = String(options.installId || "");

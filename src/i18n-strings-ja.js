@@ -2279,6 +2279,8 @@ export const JA = Object.freeze({
   "Last 5 s average": "最後の5秒平均",
   "Whole-run average": "計測全体の平均",
   "Character panel": "キャラクターパネル",
+  "In-game build code": "ゲーム内のビルドコード",
+  "Optional. Share your build in game and paste its code here, so we can check it against the planner and see your stats panel.": "任意。ゲーム内でビルドを共有し、そのコードをここに貼り付けてください。プランナーとの照合やステータス画面の確認に使います。",
   "Test setup": "検証条件",
   "Run duration, dummy level, conditions (standing still or moving, buffs, distance).": "計測時間、ダミーのレベル、条件（静止または移動、バフ、距離）。",
   "What you think is wrong": "おかしいと思う点",

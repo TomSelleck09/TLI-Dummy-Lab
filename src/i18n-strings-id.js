@@ -2279,6 +2279,8 @@ export const ID = Object.freeze({
   "Last 5 s average": "Rata-rata 5 dtk terakhir",
   "Whole-run average": "Rata-rata seluruh percobaan",
   "Character panel": "Panel karakter",
+  "In-game build code": "Kode build dalam game",
+  "Optional. Share your build in game and paste its code here, so we can check it against the planner and see your stats panel.": "Opsional. Bagikan build kamu di dalam game lalu tempel kodenya di sini, agar kami bisa mencocokkannya dengan planner dan melihat panel statistikmu.",
   "Test setup": "Pengaturan uji",
   "Run duration, dummy level, conditions (standing still or moving, buffs, distance).": "Durasi percobaan, level dummy, kondisi (diam atau bergerak, buff, jarak).",
   "What you think is wrong": "Apa yang menurutmu salah",

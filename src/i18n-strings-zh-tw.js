@@ -2279,6 +2279,8 @@ export const ZH_TW = Object.freeze({
   "Last 5 s average": "最後 5 秒平均",
   "Whole-run average": "全程平均",
   "Character panel": "角色面板",
+  "In-game build code": "遊戲內配裝代碼",
+  "Optional. Share your build in game and paste its code here, so we can check it against the planner and see your stats panel.": "選填。在遊戲內分享你的配裝，並把代碼貼到這裡，方便我們與計算器核對並查看你的屬性面板。",
   "Test setup": "測試設定",
   "Run duration, dummy level, conditions (standing still or moving, buffs, distance).": "測試時長、木樁等級、條件（靜止或移動、增益、距離）。",
   "What you think is wrong": "你認為哪裡有誤",

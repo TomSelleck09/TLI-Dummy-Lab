@@ -55,6 +55,7 @@ import { landingEvents, oncePerFrameWalk, onceGateFrames, spellBurstExtraCastSpa
 import { mergeRotationTurns } from "./rotating-buffs.js";
 import { steepStrikeTriggerRate } from "./main-skill-retriggers.js";
 import { perMetreUse } from "./metres-per-use.js";
+import { shortJumpUseShare } from "./jump-distance.js";
 // Slice 3.7 (unification step 3): the hit's own speed and crit as terms and reducers, through the pass pool with a handle.
 import { hitLevelReading, hitSpeedTerms, reduceHitSpeedTerms, reduceHitAlternatingPool, hitCritTerms, reduceHitCritTerms, hitSequenceSpeedTerms, reduceHitSequenceSpeedTerms, sequenceSpeedAggregates, taggedCritPartsOf, HIT_LEVEL_UNMARKED } from "./hit-level-terms.js";
 
@@ -1232,9 +1233,12 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     return { baseSeconds: timing.useTimeSeconds || 1, increasedPercent: castSpeed.increasedPercent + supportIncreased, additionalPercents: [...(ledgerAdditional ? [ledgerAdditional] : []), ...supportAdditional] };
   })();
   const clientRatio = clientSpeed ? clientUseTimeRatio({ ...clientSpeed, extraSpeed: speedShape.extraSpeed, speedMoreEffect: speedShape.speedMoreEffect }) : 1;
-  const shapedUseTime = clientSpeed ? plainUseTime * clientRatio : plainUseTime;
+  // A leap timed by its distance (Leap Attack; src/jump-distance.js): a hop on the spot, best case on the dummy.
+  const jumpShare = plainUseTime != null ? shortJumpUseShare(profile.name) : 1;
+  const shapedUseTime = jumpShare === 1 ? clientSpeed ? plainUseTime * clientRatio : plainUseTime : plainUseTime * (clientSpeed ? clientRatio : 1) * jumpShare;
   const useTime = shapedUseTime != null && shapedUseTime < USE_TIME_FLOOR_SECONDS ? USE_TIME_FLOOR_SECONDS : shapedUseTime;
-  if (clientSpeed) notes.push(`${profile.name}: Split ${speedShape.splitId}${speedShape.support ? ` (selected by ${speedShape.support})` : ""} extraSpeed ${speedShape.extraSpeed} s, speed effectiveness ${speedShape.speedMoreEffect}: use time (T0 ${round(clientSpeed.baseSeconds)} s + ${speedShape.extraSpeed} × ${round(clientSpeed.increasedPercent)}%) ÷ ((1 + ${round(clientSpeed.increasedPercent)}%) × Π(1 + ${speedShape.speedMoreEffect} × a)) = ${round(shapedUseTime)} s (×${round(clientRatio)} the plain form; SS14 client CAtkSpeedUtils.cpp 0x141f50e60 / 0x141f523d0; the header's fixed time only rescales the animation).`);
+  if (clientSpeed) notes.push(`${profile.name}: Split ${speedShape.splitId}${speedShape.support ? ` (selected by ${speedShape.support})` : ""} extraSpeed ${speedShape.extraSpeed} s, speed effectiveness ${speedShape.speedMoreEffect}: use time (T0 ${round(clientSpeed.baseSeconds)} s + ${speedShape.extraSpeed} × ${round(clientSpeed.increasedPercent)}%) ÷ ((1 + ${round(clientSpeed.increasedPercent)}%) × Π(1 + ${speedShape.speedMoreEffect} × a)) = ${round(jumpShare === 1 ? shapedUseTime : shapedUseTime / jumpShare)} s (×${round(clientRatio)} the plain form; SS14 client CAtkSpeedUtils.cpp 0x141f50e60 / 0x141f523d0; the header's fixed time only rescales the animation).`);
+  if (jumpShare !== 1) notes.push(`${profile.name}: "The closer the jump distance, the faster the Base Attack Speed of this skill": read as short jumps on the spot (best case), ×${round(jumpShare)} the time of a full jump = ${round(shapedUseTime)} s (provisional, open question leap-attack-jump-distance).`);
   if (useTime !== shapedUseTime) notes.push(`${profile.name}: use time ${round(shapedUseTime)} s raised to the client's floor of ${USE_TIME_FLOOR_SECONDS} s (config_c 399).`);
   // The cycle's real step list for the tick loop (src/tick-plain-skills.js cycleSteps; research/spectral-slash-cycle-rate-2026-11-14.md):
   // the steps that make baseUseTime, each with its base seconds, its component keys, its share and, on a Finisher step, its place among

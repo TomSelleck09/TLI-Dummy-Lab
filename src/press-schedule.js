@@ -37,6 +37,7 @@ import { BASE_BLESSING_SECONDS, longestRefreshGap } from "./blessing-layers.js";
 import { classifyHitLine } from "./skill-hit-lines.js";
 import { skillTagsWithSupportChanges } from "./support-compatibility.js";
 import { TICKS_PER_SECOND, wholeFramesAtOrAfter } from "./tick-frames.js";
+import { shortJumpAction } from "./jump-distance.js";
 import { heldActionRowsSs14 } from "./data/skills/held-action-rows-ss14.generated.js";
 
 export const PRESS_SWITCH = "castOtherSkills";
@@ -140,7 +141,7 @@ export function heldActionFor(name, supportNames = []) {
   const matched = supportNames.filter((support) => entry.variants && Object.prototype.hasOwnProperty.call(entry.variants, support)).map((support) => entry.variants[support]);
   const action = matched.find(Boolean);
   if (action) return action;
-  return matched.length ? null : entry.action ?? null;
+  return matched.length ? null : shortJumpAction(name, entry.action ?? null);
 }
 /** The held action of a setup (heldActionFor on its name and enabled supports). */
 export const heldActionOfSetup = (setup) => setup ? heldActionFor(setup.name, (setup.supports || []).filter((support) => support?.enabled !== false).map((support) => support.name)) : null;

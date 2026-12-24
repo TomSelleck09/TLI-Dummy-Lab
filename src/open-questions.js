@@ -2501,6 +2501,20 @@ export const OPEN_QUESTIONS = Object.freeze([
     appliesWhen: (ctx) => Boolean(ctx.planner?.hitRateFacts?.pressInputs?.held) || ctx.minions.some((minion) => minion?.modeled && (minion.skills || []).some((skill) => skill.heldInterval))
   },
   {
+    id: "leap-attack-jump-distance",
+    title: "How much faster a short Leap Attack is",
+    question: "\"The closer the jump distance, the faster the Base Attack Speed of this skill\": how long does a very short Leap Attack take?",
+    evidence: "game data (partial)",
+    current: "Provisional: short jumps on the spot, the best case on the dummy. The skill's Split 674712 has bModifyJumpTimeByActualJumpDistance on at 100% scale over 9 m and its jump lasts the once segment, so a hop with no distance keeps only the precast and the back swing, ×0.284 of the full time, and a held key repeats every 1 + 1 + back swing frames (src/jump-distance.js). That the time falls in proportion with no floor is inferred. A player's 23 s run (issue 6, 2026-12-24: average 1,041 B, highest 5 s 1,250 B) reads 985 B and 1,189 B this way with \"Moved recently\" off; at the full jump time it reads about half.",
+    alternatives: [
+      { reading: "Every jump takes the full 9 m time (the planner until 2026-12-24)", effect: "issue 6 Rosa with Leap Attack held: 8 frames a leap for 4, about ×0.47" },
+      { reading: "Jumps of about 3 m", effect: "issue 6 Rosa: 5 frames a leap, ×0.80" }
+    ],
+    test: "Hold Leap Attack with the cursor on your feet for 10 s and count the leaps, then again at full range.",
+    source: "SkillEditor Split 674712, component 330857 (components_default_value.json field names); src/jump-distance.js; tests/leap-attack-jump-distance.test.js",
+    appliesWhen: (ctx) => (ctx.planner?.skillHits || []).some((hit) => (hit?.name ?? hit?.skill) === "Leap Attack")
+  },
+  {
     id: "node-2320-main-tag",
     title: "Is a skill cast by Banishment's Steep Strike or Shadow Strike trigger the Main Skill?",
     question: "Does a skill cast by a node-2320 trigger (Banishment's Steep Strike or Shadow Strike casting the slot-1 skill) count as the Main Skill (tag 6020000) in game?",

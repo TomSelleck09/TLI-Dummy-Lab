@@ -21,7 +21,7 @@
 // long-run mean of the same walk. Two outcomes are read as independent of each other; one cast gives only one of them, so in game they are up together a
 // little less often (about 0.01 of the time for two 6 s buffs at 2.5 casts a second).
 import { castFramesOf } from "./random-blessings.js";
-import { MIRACULOUS_GAIN_LINE } from "./elixir-model.js";
+import { MIRACULOUS_GAIN_LINE, elixirCastStreams } from "./elixir-model.js";
 import { normalizePercentageText } from "./percentage-text.js";
 
 const TICKS = 30, EPS = 1e-9;
@@ -54,7 +54,7 @@ const remember = (key, make) => {
   if (!kept.has(key)) { if (kept.size > 200) kept.clear(); kept.set(key, make()); }
   return kept.get(key);
 };
-const castsKey = (casts) => casts.map((cast) => cast.perSecond).join("|");
+const castsKey = (casts) => JSON.stringify(casts.map((cast) => [cast.perSecond, cast.charges ?? 1, cast.spacingSeconds ?? 0, cast.outOfCombat ?? false]));
 const buffFrames = (seconds) => Math.ceil(seconds * TICKS - EPS);
 
 /** The frames of the Elixir casts that roll an outcome: every cast, at most MIRACULOUS_GATE.gains a window. Ascending. */
@@ -81,7 +81,8 @@ function levelOf(edges, [start, stop]) {
   edges.forEach(([frame, level], index) => {
     const end = Math.min(stop, edges[index + 1]?.[0] ?? stop), from = Math.max(start, frame);
     if (end > from) sum += (end - from) * level;
-    if (frame < HORIZON_FRAMES) points.push([frame / TICKS, level]);
+    if (frame <= 0 && points.length) points[0][1] = level; // (picked before the fight: a level up already at engagement)
+    else if (frame < HORIZON_FRAMES) points.push([Math.max(0, frame) / TICKS, level]);
   });
   return { share: sum / (stop - start), points };
 }
@@ -107,7 +108,7 @@ export function miraculousUptime(casts, seconds, { refused = false } = {}) {
       landed.push(lands); up += lands; at += 1;
       step(gains[at - 1]);
     }
-    return levelOf([[0, 0], ...edges], longRun(gains));
+    return levelOf([[Math.min(0, gains[0] - 1), 0], ...edges], longRun(gains));
   });
 }
 
@@ -146,11 +147,12 @@ export const miraculousLine = (lines = []) => lines.find((line) => MIRACULOUS_GA
  */
 export function miraculousGainState(elixirs = null, lines = [], { blessingSeconds = {}, off = [] } = {}) {
   const line = miraculousLine(lines);
-  const casts = (elixirs?.setups || []).map((setup) => ({ perSecond: Number(setup.castsPerSecond) || 0 })).filter((cast) => cast.perSecond > 0);
+  const casts = elixirCastStreams(elixirs);
   if (!line || !casts.length) return null;
   const elixirCasts = casts.reduce((sum, cast) => sum + cast.perSecond, 0);
   // Every cast rolls, unless they come faster than the gate lets them.
-  const all = castFramesOf(casts, RUN_FRAMES, TICKS).length, rolled = miraculousGainFrames(casts).length;
+  // (Counted on the even casts: the stored charges only add to the opening.)
+  const even = casts.map(({ perSecond }) => ({ perSecond })), all = castFramesOf(even, RUN_FRAMES, TICKS).length, rolled = miraculousGainFrames(even).length;
   const gainsPerSecond = rolled < all ? elixirCasts * rolled / all : elixirCasts;
   const on = (key) => !off.includes(key);
   const uptime = (seconds, options) => miraculousUptime(casts, seconds, options).share;

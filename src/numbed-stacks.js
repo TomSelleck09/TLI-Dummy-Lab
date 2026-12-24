@@ -11,7 +11,8 @@
 //   1 s on whole frames, once a frame per target). Thunder Spike: Numb (Magnificent)'s affix 705160704 is the same node 347 (buffCount 1,
 //   bUseAdditinal) on each hit of the supported skill's Shadows (trigger 1000033 on [this skill, 6020014], no once-a-frame flag, no gate 206)
 //   behind a 10 m range gate (the dummy stands within 10 m) and a p0 chance (node 188): every Shadow landing rolls, a success adds its layers
-//   (kind "direct"; Rosa bug report check 2026-12-07).
+//   (kind "direct"; Rosa bug report check 2026-12-07). Selves of All Realms on Thunderbolt Overload (record 2998709): node 347 on every hit of that
+//   skill while the buff is on you, with no chance or gate and its bUseAdditinal off, so no "additional stack(s)" on it (kind "direct", 2026-12-23).
 // - "Inflicts N additional stack(s) of Numbed" (record 173497728: node 343 on buff 170, layerNum p0, on the holder) adds N to each application of
 //   yours (inferred: open question numbed-extra-stacks-on-numbed). Not to the follower's or your Minions' (another holder).
 // - A Numbed chance (field 2006530: "+X% Numbed chance" 610248064, "Inflicts Numbed when dealing Hit Lightning Damage" 5729437, High Voltage
@@ -87,7 +88,8 @@ function periodicMean(layers, period, duration, cap) {
  *   { kind: "gated", label, hitsPerSecond, gateSeconds, layers } (node 347 behind a gate: one group per gate, then the next qualifying hit) |
  *   { kind: "periodic", label, groupsPerSecond, layers } (node 347 at a measured rate: the revived family) |
  *   { kind: "direct", label, successesPerSecond, layers, how } (node 347 behind a chance on each qualifying hit, Numbed or not: Thunder Spike:
- *     Numb's Shadow hits; read like the periodic sources, a success's layers each on its own timer) |
+ *     Numb's Shadow hits; read like the periodic sources, a success's layers each on its own timer; `share`: the part of the time its buff is on you,
+ *     Selves of All Realms on Thunderbolt Overload) |
  *   { kind: "chance", label, attemptsPerSecond, chancePercent | successesPerSecond, layers, durationSeconds, holder } (clean-only: yours, the follower's, your Minions';
  *     `held` / `coverage` given instead for a source with no measured rate) |
  *   { kind: "unrated", label, reason } (keeps the cap)
@@ -100,9 +102,10 @@ export function numbedHeldStacks({ sources = [], durationSeconds = NUMBED_BUFF.b
   const parts = [], unrated = sources.filter((source) => source.kind === "unrated");
   let mean = 0, uncovered = 1;
   const layered = (source, groupsPerSecond, how) => {
-    const { mean: held, coverage } = periodicMean(source.layers, 1 / groupsPerSecond, D, cap);
+    const share = source.share ?? 1, whole = periodicMean(source.layers, 1 / groupsPerSecond, D, cap);
+    const held = whole.mean * share, coverage = whole.coverage * share;
     mean += held; uncovered *= 1 - coverage;
-    parts.push({ kind: source.kind, label: source.label, groupsPerSecond: round(groupsPerSecond), layers: source.layers, stacks: round(held), coverage: round(coverage), periodic: true, how });
+    parts.push({ kind: source.kind, label: source.label, groupsPerSecond: round(groupsPerSecond), layers: source.layers, stacks: round(held), coverage: round(coverage), periodic: true, ...(share < 1 ? { share } : {}), ...(source.ownEffectPercent ? { ownEffectPercent: source.ownEffectPercent } : {}), ...(source.noExtras ? { noExtras: true } : {}), how });
   };
   for (const source of sources) {
     if (source.kind === "gated") {
@@ -182,11 +185,26 @@ export function numbedHeldStacks({ sources = [], durationSeconds = NUMBED_BUFF.b
   const twoPoint = (layers, ratio, weight = 1) => { const whole = Math.floor(ratio), part = ratio - whole; return [[0, 1 - weight], [layers * whole, weight * (1 - part)], [layers * (whole + 1), weight * part]]; };
   if (unrated.length) distribution = [...Array(cap).fill(0), 1];
   else {
-    for (const part of parts) if (part.periodic && part.groupsPerSecond > 0) convolve(twoPoint(part.layers, D * part.groupsPerSecond));
+    for (const part of parts) if (part.periodic && part.groupsPerSecond > 0) convolve(twoPoint(part.layers, D * part.groupsPerSecond, part.share ?? 1));
     if (clean) { const q = Math.min(1, clean.coverage * gap); convolve([[0, 1 - q], [Math.min(cap, clean.entry.layers), q]]); }
     if (numbedOther > 0) for (const part of storeParts) if (part.conversions > 0) convolve(twoPoint(part.store.layers, D * part.conversions, coverage));
   }
   return { stacks: round(stacks), rawStacks: mean, cap, durationSeconds: round(D), coverage: round(unrated.length ? 1 : coverage), parts, unrated, reason, chanceOnNumbed, distribution };
+}
+
+/**
+ * A source's own Numbed Effect ("+X% Numbed Effect inflicted by this skill", attr 3401 on [this skill, Numbed]) over all the stacks held: its layers'
+ * share of them. The sources with layers of their own share the cap by what they offer (at the cap the oldest layer goes, so the faster source holds
+ * more); a clean-only chance keeps its stacks; the store's are left to the skill whose hits fill it. Returns [{ label, percent, share }].
+ */
+export function numbedOwnEffects(held) {
+  const parts = held?.parts || [];
+  if (!parts.some((part) => part.ownEffectPercent)) return [];
+  const offered = (part) => part.periodic ? part.layers * part.groupsPerSecond * held.durationSeconds * (part.share ?? 1) : 0;
+  const layered = parts.reduce((total, part) => total + offered(part), 0), scale = layered > held.cap ? held.cap / layered : 1;
+  const clean = Math.max(0, ...parts.filter((part) => part.kind === "chance" && !part.periodic).map((part) => part.stacks));
+  const all = layered * scale + clean;
+  return parts.filter((part) => part.ownEffectPercent && offered(part) > 0).map((part) => { const share = offered(part) * scale / all; return { label: part.label, share, percent: part.ownEffectPercent * share }; });
 }
 
 /** The share of time the dummy holds at least `n` stacks, from a held result's distribution (the cap when not rated). */

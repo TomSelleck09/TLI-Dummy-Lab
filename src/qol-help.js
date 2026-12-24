@@ -10,6 +10,7 @@ export const SECTION_HELP = {
   hero: {
     title: "Hero",
     items: [
+      { action: "Right-click", text: "a chosen hero trait to remove it." },
       { action: "Right-click", text: "an equipped memory to unequip it (the base trait slot too)." },
       { action: "Right-click", text: "a memory in the list to equip it in an open slot, or to unequip it." },
       { action: "Right-click", text: "a trait support or Special Ammo support to remove it." },
@@ -201,7 +202,7 @@ export function qolHelpTooltipHtml(key) {
 export const TOUCH_HELP = {
   hero: [
     { action: "Tap", text: "a trait to pick it, or a memory slot to choose its memory." },
-    { action: "Hold", text: "a trait or a memory for its details; a memory has Equip or Unequip there, a support Remove." },
+    { action: "Hold", text: "a trait or a memory for its details; a memory has Equip or Unequip there, a chosen trait or a support Remove." },
   ],
   follower: [
     { action: "Tap", text: "Change Follower to pick a follower and its rarity; the rarity sets the skill slots." },

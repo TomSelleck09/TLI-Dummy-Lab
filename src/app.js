@@ -103,12 +103,12 @@ import { panelFamilyGroupsSs14 } from "./data/gear/panel-family-groups-ss14.gene
 import { keptMemoryRow, memoryCardRows, memoryFamilyRow, memoryPanelToggle } from "./memory-craft-panel.js";
 import { keptSlateRow, slatePanelToggle } from "./slate-craft-panel.js";
 import { lunarPhaseHero, lunarPhaseConflict, mismatchedLunarSlots } from "./hero-exclusive-revivals.js";
-import { changedNumberIndexes, rolledNumberIndexes, rolledPieceMarker } from "./rolled-numbers.js";
+import { changedNumberIndexes, markRolledNumbers, rolledNumberIndexes, rolledPieceMarker, tierNumberIndexes } from "./rolled-numbers.js";
 import { linkedRollLeaders, typedLinkedValues } from "./linked-rolls.js";
 import { isCorrodedLine, markCorrodedChips, slotCorroded } from "./corroded-line.js";
 import { carriedRolls, graftFormChips, storedGraftTier, typedTierChoices, voraxTierChips } from "./vorax-corrosion-view.js";
 import { craftPickerStep, craftTypeGroups, craftTypeIcon, craftTypeTint, searchCraftBases, searchTypeGroups } from "./craft-item-picker.js";
-import { CARD_VALUE_RANKS, cardFixedLineMarkup, cardRowMarkup, cardSectionMarkup, cardSummaryMarkup, cardTabChain, cardTabKey, cardTabNeighbour, cardTabTarget, chooseSlottedTier, chooseTierAndValue, mergeTabChains, numberTabChain, numberTabTarget, rangeSlotIndexes, setOpenCardPicker, syncCardValueInputs, syncTierChips, tierChipsMarkup } from "./craft-item-card.js";
+import { CARD_VALUE_RANKS, cardFixedLineMarkup, cardRowMarkup, cardSectionMarkup, cardSummaryMarkup, cardTabChain, cardTabKey, cardTabNeighbour, cardTabTarget, chooseSlottedTier, chooseTierAndValue, mergeTabChains, numberTabChain, numberTabTarget, rangeSlotIndexes, chooseSteppedTier, setOpenCardPicker, steppedSlot, syncCardValueInputs, syncTierChips, templateSlots, tierChipsMarkup } from "./craft-item-card.js";
 import { towerSequencesSs13 } from "./data/gear/tower-sequences-ss13.generated.js";
 import { towerSequenceOptionMarkup } from "./tower-sequence-options.js";
 import { voraxCraftingSs13 } from "./data/gear/vorax-crafting-ss13.generated.js";
@@ -2636,6 +2636,24 @@ function commitTreeTraits(heroId,rows){
   persistPlannerState(); renderHeroTraitTree(); render(); renderConfiguration();
 }
 
+// A right-click on a chosen trait takes it off (user request 2026-12-23). The base trait comes with the hero and stays, and a trait that is not
+// chosen does nothing. On a trait path the picks that need the trait go with it, as when its node is clicked.
+function removeHeroTrait(element){
+  if(!element.classList.contains("selected")||element.classList.contains("base"))return;
+  hidePlannerTooltip();
+  const {heroTraitTier:tier,heroTrait,selenaDancePick:row,selenaDanceNode}=element.dataset, hero=plannerState.hero;
+  if(tier){
+    // Bing's two picks a level are saved apart; an older build can hold one of them under the level alone.
+    for(const key of [tier,tier.replace(/:(?:upper|lower)$/,"")])if(hero.selectedTraits[key]===heroTrait)delete hero.selectedTraits[key];
+    persistPlannerState(); renderHeroTraitTree(); render(); renderConfiguration(); showToast(t("{name} removed",{name:toastText(heroTrait)})); return;
+  }
+  const heroId=hero.selectedHeroId, before=heroTreeSelections(hero,heroId), name=selenaDanceNode||before[Number(row)];
+  if(!name||!before.includes(name))return;
+  const result=heroTreeRules(hero,heroId).toggle(before,name);
+  if(result.error){ showToast(result.error); return; }
+  commitTreeTraits(heroId,result.rows); showToast(t("{name} removed",{name:toastText(name)}));
+}
+
 // The hero card's Character Level (user request 2026-12-22): `hero.characterLevel`, 1 to 100. An empty box is a build that stores none
 // (the calculation assumes 100, src/effective-hp.js storedCharacterLevel), so clearing the box takes the level off again.
 // A − / + click shows its level at once; the build takes it, and calculates, when the clicks stop for 0.6 s or anything else is used
@@ -2813,7 +2831,7 @@ function memoryRevivedDetailsMarkup(details){
   const trait=exclusive?.replace(/^Hero Trait Exclusive:\s*/i,"").split(/\s*\|\s*/);
   return `<div class="memory-revived-detail"><ul>${effects.map((line)=>`<li>${gameLineHtml("memory",line)}</li>`).join("")}</ul>${trait?`<div class="memory-revived-exclusive"><small>${t("Hero trait exclusive")}</small><span>${escapeHtml(trait.filter(Boolean).join(" · "))}</span></div>`:""}</div>`;
 }
-function memoryRevivedAffixMarkup(memory){
+function memoryRevivedAffixMarkup(memory,rolled=null){
   const name=normalizeRevivedAffix(memory.revivedAffix),special=lunarPhaseRevivedAffixesSs13.includes(name);
   const effect=revivedAffixForMemoryType(memory.revivedAffix,memory.type,memory.revivedTier,memory.revivedRoll);
   const tier=revivedAffixTiers(name).length?memory.revivedTier:null;
@@ -2821,7 +2839,7 @@ function memoryRevivedAffixMarkup(memory){
   const details=name?.startsWith("Artificial Moon:")
     ? rawDetails?.replace(/\s*Reduces the Base Stats and Random Affixes of Memories installed in this slot by \d+%/i,"")
     : rawDetails;
-  return `<div class="memory-revived-effect ${special?"special":""}">${Number.isInteger(tier)?affixTierBadge(`T${tier}`):""}<span class="memory-revived-name">${gameLineHtml("memory",effect)}</span>${details?`<small class="memory-revived-hint">${t("Hold Alt for details")}</small>${memoryRevivedDetailsMarkup(details)}`:""}</div>`;
+  return `<div class="memory-revived-effect ${special?"special":""}">${Number.isInteger(tier)?affixTierBadge(`T${tier}`):""}<span class="memory-revived-name">${rolled?.length?markRolledNumbers(effect,rolled,(line)=>displayGameLine("memory",line)):gameLineHtml("memory",effect)}</span>${details?`<small class="memory-revived-hint">${t("Hold Alt for details")}</small>${memoryRevivedDetailsMarkup(details)}`:""}</div>`;
 }
 function otherEquippedRevivedMemory(memory){
   const equippedIds=[...Object.values(plannerState.hero.equippedMemoryIds||{}),plannerState.hero.baseTraitMemoryId];
@@ -2968,7 +2986,16 @@ function draftImplicitHtml(){
 }
 function draftAffixRowHtml(group,index){
   const effect=memoryResolvedAffix(group,index),line=group==="randomAffixes"?baseTraitReducedLine(effect,draftBaseTraitContext()?.reduction??null):{text:effect,tagHtml:""};
-  return memoryAffixRowContent(line.text,memoryDraft[group==="fixedAffixes"?"fixedTiers":"randomTiers"][index],line.tagHtml);
+  return memoryAffixRowContent(line.text,memoryDraft[group==="fixedAffixes"?"fixedTiers":"randomTiers"][index],line.tagHtml,memoryRolledPlaces({kind:MEMORY_GROUP_KIND[group],group,index},memoryDraft));
+}
+// The numbers of a memory card line that its value box sets, green as on the gear card (user request 2026-12-23): the rolls of the tier's
+// range, or the numbers that change with the tier where it alone sets them (tierNumberIndexes). A line with no value box has none.
+const MEMORY_GROUP_KIND={fixedAffixes:"fixed",randomAffixes:"random"};
+function memoryRolledPlaces(row,draft){
+  if(!memoryCardValueSpec(row,draft))return [];
+  if(row.kind==="revived"){ const tiers=revivedAffixTiers(draft.revivedAffix); return rolledNumberIndexes((tiers.find((entry)=>entry.tier===draft.revivedTier)||tiers[0])?.effect||""); }
+  const tier=draft[row.group==="fixedAffixes"?"fixedTiers":"randomTiers"][row.index], tiers=memoryTierOptions(row.group,draft[row.group][row.index],tier).map((entry)=>[entry.tier,entry.effect]), effect=tiers.find((entry)=>entry[0]===tier)?.[1]||draft[row.group][row.index];
+  return memoryRollRange(effect)?rolledNumberIndexes(effect):tierNumberIndexes(effect,tiers.map((entry)=>entry[1]));
 }
 function memoryResolvedAffix(group,index){
   const effect=memoryDraft[group][index];if(!effect)return "";
@@ -3054,7 +3081,7 @@ function memoryStoredTierFlag(row,draft){ if(!row.filled||(row.kind!=="fixed"&&r
 function memoryRowLabel(row){ return row.kind==="base"?t("Base Stat"):row.kind==="revived"?t("Revived Affix"):`${t(row.kind==="fixed"?"Fixed":"Random")} ${row.index+1}`; }
 function memoryCardRowMarkup(row,draft,selected){
   const spec=row.filled&&row.kind!=="base"?memoryCardValueSpec(row,draft):null, flag=row.kind==="base"?"":row.kind==="revived"?(row.filled?memoryLunarHeroFlag(draft):""):memoryAffixSlotFlag(row.group,row.index,draft.rarity)||memoryStoredTierFlag(row,draft);
-  const summary=!row.filled?`<span class="craft-card-empty">${escapeHtml(t(row.kind==="fixed"?"+ Add fixed affix":row.kind==="random"?"+ Add random affix":row.kind==="base"?"+ Add base stat":"+ Add revived affix"))}</span>`:row.kind==="base"?`<i class="craft-card-chip-space" aria-hidden="true"></i><span class="craft-card-text memory-implicit ${draft.waxAndWane?"wax-applied":""}">${draftImplicitHtml()}</span>`:row.kind==="revived"?memoryRevivedAffixMarkup(draft):draftAffixRowHtml(row.group,row.index);
+  const summary=!row.filled?`<span class="craft-card-empty">${escapeHtml(t(row.kind==="fixed"?"+ Add fixed affix":row.kind==="random"?"+ Add random affix":row.kind==="base"?"+ Add base stat":"+ Add revived affix"))}</span>`:row.kind==="base"?`<i class="craft-card-chip-space" aria-hidden="true"></i><span class="craft-card-text memory-implicit ${draft.waxAndWane?"wax-applied":""}">${draftImplicitHtml()}</span>`:row.kind==="revived"?memoryRevivedAffixMarkup(draft,memoryRolledPlaces(row,draft)):draftAffixRowHtml(row.group,row.index);
   const value=spec?`<input type="number" class="craft-card-value-input" inputmode="decimal" data-memory-card-value="${row.key}" data-min="${spec.min}" data-max="${spec.max}" data-committed="${spec.value}" value="${spec.value}" aria-label="${escapeHtml(memoryRowLabel(row))}">`:"";
   return `<div class="craft-card-row${selected?" open":""}" data-card-row="${row.key}"><div class="craft-card-row-head"><button type="button" class="craft-card-row-button" data-memory-row="${row.key}" aria-pressed="${selected}" aria-label="${escapeHtml(memoryRowLabel(row))}"${row.filled?` title="${escapeHtml(t("Right-click to remove"))}"`:""}><span class="craft-card-row-summary"${row.filled&&row.kind!=="revived"?` data-memory-preview-affix="${row.group}.${row.index}"`:""}>${summary}</span></button><span class="craft-card-values">${value}</span></div>${flag?`<small class="affix-level-warning" data-memory-slot-flag="${row.group}.${row.index}">${escapeHtml(t("Kept as saved: {flag}",{flag:memoryFlagText(flag)}))}</small>`:""}</div>`;
 }
@@ -3204,7 +3231,7 @@ document.addEventListener("input",(event)=>{
   if(event.target.dataset.memoryField==="revivedRoll"){
     event.target.closest(".memory-roll-controls")?.querySelectorAll('[data-memory-field="revivedRoll"]').forEach((control)=>{if(control!==event.target)control.value=memoryDraft.revivedRoll;});
     const preview=$("#hero-memory-content .memory-revived-effect .memory-revived-name");
-    if(preview)preview.textContent=revivedAffixForMemoryType(memoryDraft.revivedAffix,memoryDraft.type,memoryDraft.revivedTier,memoryDraft.revivedRoll);
+    if(preview)preview.innerHTML=markRolledNumbers(revivedAffixForMemoryType(memoryDraft.revivedAffix,memoryDraft.type,memoryDraft.revivedTier,memoryDraft.revivedRoll),memoryRolledPlaces({kind:"revived"},memoryDraft),(line)=>displayGameLine("memory",line));
   }
   if(event.target.dataset.memoryField==="enhancementLevel"){
     event.target.closest(".memory-enhancement-controls")?.querySelectorAll('[data-memory-field="enhancementLevel"]').forEach((control)=>{if(control!==event.target)control.value=memoryDraft.enhancementLevel;});
@@ -3789,6 +3816,15 @@ function rollValues(root,selector){ return [...root.querySelectorAll(selector)].
 // nothing rolled has none. A focused input keeps what is being typed (syncCardValueInputs).
 // slot: the number's place in the line (`template`, fixed numbers counted; rangeSlotIndexes), so Tab keeps its place when a tier fixes one.
 function sliderSpecs(root,selector,template=""){ const slots=rangeSlotIndexes(template); return [...root.querySelectorAll(selector)].map((slider,index)=>({value:slider.value,min:slider.min,max:slider.max,slot:slots[Number(slider.dataset.rangeIndex??index)]??index,follows:slider.dataset.rollFollows??null})); }
+// A prefix / suffix whose number the tier alone sets ("+3 to Attack Skill Level"): its place in the line, the tiers a typed value may pick
+// and the number itself; null for a rolled line or one no other tier changes (src/craft-item-card.js steppedSlot).
+function craftTypedTiers(body,family,tier){ const eligible=eligibleCraftAffixTiers(body,family,tier); return equipmentCraftMode==="vorax"?typedTierChoices(eligible,tier):eligible; }
+function steppedAffix(body,index){ const family=craftAffixFamily(body,index), tier=body.querySelector(`[data-craft-affix-tier="${index}"]`)?.value; if(!family||!tier)return null; const template=family.tiers?.find((entry)=>String(entry.tier)===String(tier))?.template||"", tiers=craftTypedTiers(body,family,tier).map((choice)=>({key:String(choice.tier.tier),template:choice.tier.template||"",eligible:choice.allowed})), slot=steppedSlot(template,(equipmentCraftMode==="vorax"?tiers:family.tiers).map((entry)=>entry.template||"")); /* a rare line keeps its box where the item level offers no other tier */ return slot==null?null:{tier,tiers,slot,value:templateSlots(template)[slot].min}; }
+// Typed in its box: the tier chip's own path (the slot's Tier select), then the value where the new tier rolls. Returns the value it landed on.
+function commitSteppedAffix(body,index,typed){ const stepped=steppedAffix(body,index), picked=stepped&&chooseSteppedTier({tiers:stepped.tiers,currentKey:stepped.tier,value:typed,slot:stepped.slot}); if(!picked)return null;
+  const select=body.querySelector(`[data-craft-affix-tier="${index}"]`); if(select.value!==picked.key){ select.value=picked.key; select.dispatchEvent(new Event("input",{bubbles:true})); }
+  const number=body.querySelector(`[data-craft-affix-rolls="${index}"] [data-affix-roll-number]`); if(number&&Number(number.value)!==picked.value){ number.value=String(picked.value); number.dispatchEvent(new Event("input",{bubbles:true})); number.dispatchEvent(new Event("change",{bubbles:true})); }
+  return picked.value; }
 function setCardValues(card,key,specs,rank){ syncCardValueInputs(card.querySelector(`[data-card-values="${key}"]`),key,specs,{rank,label:t("Roll value")},document.activeElement); }
 // A corrosion implicit's numbers move together with its percent slider (interpolateCorrosionRoll); each number that rolls is a typed
 // value with its own low and high (numberIndex: its place in the line).
@@ -3817,8 +3853,8 @@ function refreshCraftCard(body,card,item){
   [0,1,2,3,4,5].forEach((index)=>{ const key=`affix-${index}`, side=index<3?"prefix":"suffix", family=craftAffixFamily(body,index), legendary=isVoraxLegendaryAffix(body,index); card.querySelector(`[data-card-row="${key}"]`)?.classList.toggle("craft-card-legendary-line",legendary&&Boolean(family)); card.querySelector(`[data-card-row="${key}"]`)?.classList.toggle("craft-card-corroded",Boolean(family)&&slotCorroded(item,index));
     if(!family){ setCardSummary(card,key,{empty:t(side==="prefix"?"+ Add prefix":"+ Add suffix")}); setCardValues(card,key,[],CARD_VALUE_RANKS[side]); return; } counts[side]+=1;
     const tierValue=body.querySelector(`[data-craft-affix-tier="${index}"]`)?.value||"", text=configuredCraftAffixes(body,[index])[0]||"", flag=body.querySelector(`[data-craft-affix-flag="${index}"]`)?.textContent||graftRollRepeatFlag(body,index), tierTemplate=family.tiers?.find((tier)=>String(tier.tier)===String(tierValue))?.template||"";
-    syncTierChips(body,index,tierValue);
-    setCardSummary(card,key,text?{chip:legendary?graftDonorChip(family):affixTierBadge(tierValue?`T${tierValue}`:""),text:modifierTextMarkup(text,null,rolledNumberIndexes(tierTemplate)),warning:flag}:{text:escapeHtml(craftFamilyLabelText(family.label)),warning:t("No tiers at this item level")}); setCardValues(card,key,text?sliderSpecs(body,`[data-craft-affix-roll="${index}"]`,tierTemplate):[],CARD_VALUE_RANKS[side]); });
+    syncTierChips(body,index,tierValue); const stepped=steppedAffix(body,index);
+    setCardSummary(card,key,text?{chip:legendary?graftDonorChip(family):affixTierBadge(tierValue?`T${tierValue}`:""),text:modifierTextMarkup(text,null,stepped?[stepped.slot]:rolledNumberIndexes(tierTemplate)),warning:flag}:{text:escapeHtml(craftFamilyLabelText(family.label)),warning:t("No tiers at this item level")}); setCardValues(card,key,text?sliderSpecs(body,`[data-craft-affix-roll="${index}"]`,tierTemplate).concat(stepped?[{value:stepped.value,min:stepped.value,max:stepped.value,slot:stepped.slot}]:[]):[],CARD_VALUE_RANKS[side]); });
   setCardCount(card,"prefix",`${counts.prefix}/3`); setCardCount(card,"suffix",`${counts.suffix}/3`);
   openCardPicker=setCardPicker(body,openCardPicker);
 }
@@ -5431,8 +5467,8 @@ function savedMemoryAffix(memory,group,index){
   const tierEffect=match?.effect||effect,range=memoryRollRange(tierEffect);
   return rolledMemoryAffix(tierEffect,range&&Number.isFinite(roll)?Math.max(range.min,Math.min(range.max,roll)):roll);
 }
-function memoryAffixRowContent(effect,tier,tagHtml=""){
-  return `${Number.isInteger(tier)?affixTierBadge(`T${tier}`):""}<span>${modifierTextMarkup(effect)}${tagHtml}</span>`;
+function memoryAffixRowContent(effect,tier,tagHtml="",rolled=null){
+  return `${Number.isInteger(tier)?affixTierBadge(`T${tier}`):""}<span>${modifierTextMarkup(effect,null,rolled)}${tagHtml}</span>`;
 }
 // The memory's contribution to its slot's trait level, from the same rule the calculation uses (hero-memory-rules.js).
 function memoryTraitLevelText(memory,nonBase){
@@ -6611,6 +6647,8 @@ document.addEventListener("contextmenu", (event) => {
     delete plannerState.hero.heroTraitSupportConfigs[id];
     persistPlannerState(); renderHeroTraitTree(); showToast(t("{name} removed", { name: toastText(name||"Trait support") })); return;
   }
+  const heroTrait=event.target.closest("[data-hero-trait],[data-selena-dance-pick],[data-selena-dance-node]");
+  if(heroTrait){ event.preventDefault(); removeHeroTrait(heroTrait); return; }
   const craftedSlateInventory=event.target.closest("[data-crafted-slate-inventory]");
   if(craftedSlateInventory){
     event.preventDefault();
@@ -8695,7 +8733,7 @@ const ROLL_TIER_EDITORS=[
     selector:'#hero-memory-content input[type="number"][data-memory-field="revivedRoll"]',
     read(input){ if(!memoryDraft?.revivedAffix)return null; const tiers=revivedAffixTiers(memoryDraft.revivedAffix);
       return { currentKey:memoryDraft.revivedTier, rangeIndex:0, tiers:tiers.map((entry)=>({key:entry.tier,ranges:[revivedAffixRollRange(entry.effect)],eligible:true})),
-        apply(key,value){ const range=revivedAffixRollRange(tiers.find((entry)=>entry.tier===key)?.effect); if(!range)return; memoryDraft.revivedTier=key; memoryDraft.revivedRoll=value; const controls=input.closest(".memory-revived-controls"); retargetRollPair(input.closest(".memory-roll-controls"),range,value,input); toggleTierButtons([...(controls?.querySelectorAll("[data-revived-tier]")||[])],(button)=>Number(button.dataset.revivedTier)===key); const preview=$("#hero-memory-content .memory-revived-effect .memory-revived-name"); if(preview)preview.textContent=revivedAffixForMemoryType(memoryDraft.revivedAffix,memoryDraft.type,memoryDraft.revivedTier,memoryDraft.revivedRoll); } }; } },
+        apply(key,value){ const range=revivedAffixRollRange(tiers.find((entry)=>entry.tier===key)?.effect); if(!range)return; memoryDraft.revivedTier=key; memoryDraft.revivedRoll=value; const controls=input.closest(".memory-revived-controls"); retargetRollPair(input.closest(".memory-roll-controls"),range,value,input); toggleTierButtons([...(controls?.querySelectorAll("[data-revived-tier]")||[])],(button)=>Number(button.dataset.revivedTier)===key); const preview=$("#hero-memory-content .memory-revived-effect .memory-revived-name"); if(preview)preview.innerHTML=markRolledNumbers(revivedAffixForMemoryType(memoryDraft.revivedAffix,memoryDraft.type,memoryDraft.revivedTier,memoryDraft.revivedRoll),memoryRolledPlaces({kind:"revived"},memoryDraft),(line)=>displayGameLine("memory",line)); } }; } },
   { // Supports with a main affix tier (tierControlHtml): the main affix and an Activation Medium's activation affix
     selector:"#skill-selector-detail [data-special-roll-number],#skill-selector-detail [data-activation-trigger-roll-number]",
     read(input){ const name=selectorEntries()[selectorChoiceIndex]?.name, trigger=input.matches("[data-activation-trigger-roll-number]"), tiers=trigger?activationMediumSecondaryTierData(name):configurableSupportTierData(name); if(!tiers||!selectorSpecialConfig)return null;
@@ -8795,7 +8833,7 @@ document.addEventListener("click",(event)=>{
   if(openCardPicker&&!(isRarePanelKey(openCardPicker)&&panelAlwaysOn())&&$("#equipment-crafter")?.open&&!clickInsideOpenPicker(event))openCardPicker=setCardPicker($("#equipment-crafter-body"),null);
   const body=$("#equipment-crafter-body"); if(!body||!event.target.closest?.("#equipment-crafter-body"))return;
   const panelGraft=event.target.closest("[data-panel-vorax-legendary]");
-  if(panelGraft){ body.querySelector(`[data-toggle-vorax-legendary="${panelGraft.dataset.panelVoraxLegendary}"]`)?.click(); body.querySelector("[data-panel-vorax-legendary]")?.focus({preventScroll:true}); return; }
+  if(panelGraft){ body.querySelector(`[data-toggle-vorax-legendary="${panelGraft.dataset.panelVoraxLegendary}"]`)?.click(); focusPanelSearch(body)||body.querySelector("[data-panel-vorax-legendary]")?.focus({preventScroll:true}); return; }
   const categoryTab=event.target.closest("[data-affix-panel-category-tab]");
   if(categoryTab){ panelCategory=categoryTab.dataset.affixPanelCategoryTab; renderAffixPanel(body); focusPanelSearch(body)||body.querySelector(`[data-affix-panel-category-tab="${CSS.escape(panelCategory)}"]`)?.focus({preventScroll:true}); return; }
   const panelTab=event.target.closest("[data-affix-panel-tab]");
@@ -8861,12 +8899,14 @@ function commitCardValue(input){
   try{
     if(key==="corrosion"||key==="lcorrosion")landed=setCorrosionNumber(key,position,typed);
     else {
-      const number=[...(cardValueRollRoot(body,key)?.querySelectorAll(".affix-roll-inputs [data-affix-roll-number]")||[])][position]; if(!number){ input.value=committed; return false; }
+      const number=[...(cardValueRollRoot(body,key)?.querySelectorAll(".affix-roll-inputs [data-affix-roll-number]")||[])][position], affixIndex=isRareAffixKey(key)?Number(key.slice(6)):null;
+      if(!number){ const value=affixIndex==null?null:commitSteppedAffix(body,affixIndex,typed); if(value==null){ input.value=committed; return false; } if(input.isConnected){ input.value=String(value); input.dataset.committed=String(value); } return true; }
       number.value=String(typed); number.dispatchEvent(new Event("input",{bubbles:true})); number.dispatchEvent(new Event("change",{bubbles:true}));
       // The field was redrawn (its row now has another count of numbers): the redraw shows where each number landed.
       if(!input.isConnected)return true;
       const slider=[...(cardValueRollRoot(body,key)?.querySelectorAll('.affix-roll-inputs input[type="range"]')||[])][position];
       if(slider){ landed=Number(slider.value); const shown=slider.closest(".affix-roll-inputs")?.querySelector("[data-affix-roll-number]"); if(shown)shown.value=slider.value; }
+      else if(affixIndex!=null)landed=steppedAffix(body,affixIndex)?.value??landed;
     }
   } finally { committingCardValue=false; }
   input.value=String(landed); input.dataset.committed=String(landed); return true;

@@ -126,7 +126,7 @@ export const HERO_MODULES = Object.freeze([
   { key: "yougaVault", heroes: /^youga-the-ultimate-one$/, label: "Youga: Stasis Vault", status: "Provisional",
     rule: "Stasis Vault pressed on cooldown (Trait Skill switch): uptime min(1, 8 s × Skill Effect Duration ÷ cooldown); I Come to Claim My Due's Centralization (2 per Recall, 4 s each) and its Vault extension at 20+ stacks; I See No Doomsday Today is defensive (No DPS effect)." },
   { key: "yougaChains", heroes: /^youga-the-ultimate-one$/, label: "Youga: Chains of Enslavement", status: "Provisional",
-    rule: "Chains of Enslavement transfer damage between linked enemies (Not on dummy: one enemy); I Command All's Governance from hits on the linked Elite dummy while Supreme Descent is pressed on cooldown (link duration unpublished: held, provisional); Absolute Dominion stops non-Boss enemies only (Not on dummy)." },
+    rule: "Chains of Enslavement give each linked enemy, the one that took the hit included, the transferred share (12%, or I Gather the Threads of Causality's by level) of the damage taken, raised by the links missing from the maximum; on the one linked dummy that is a second damage source beside every other (provisional: open question youga-chains-lone-target; its own best-case switch); I Command All's Governance from hits on the linked Elite dummy while Supreme Descent is pressed on cooldown (link duration unpublished: held, provisional); Absolute Dominion stops non-Boss enemies only (Not on dummy)." },
   { key: "yougaSelves", heroes: /^youga-the-ultimate-one$/, label: "Youga: Selves of All Realms", status: "Provisional",
     rule: "Selves of All Realms pressed on cooldown: its Alternate Spacetime Youga effect on the supported skill at its uptime; I Am the Measure of All Time (cooldown extended by Cooldown Recovery Speed, capped at 24 s; +X% effect scales each value and cap; duration increases at 200%); I Need Not Lift a Finger's +X% additional Core damage while active and 4 s after. Provisional." },
   { key: "yougaOther", heroes: /^youga-the-ultimate-one$/, label: "Youga: other clauses", status: "Not modeled",
@@ -665,6 +665,7 @@ export function resolveHeroModules(modifierTexts = [], state = {}) {
       const active = read.status === "In calc";
       entries.push({ source: line.source, origin: line.origin || "trait", text: line.clean, active, conditionText: `${module.label}: ${read.reason}`, status: read.status, provisional: true, bodies: read.bodies.map((body) => ({ body, derivedText: active ? body : null, readers: ["hero"] })), condition: "heroModule", group: null, module: module.key });
       if (active) for (const body of read.bodies) derive(body, line.source, read.reason);
+      if (active && read.timed) timedEffects.push({ ...read.timed, source: line.source, text: line.clean, target: "enemy", toggle: false, enabled: true, active: true, provisional: true, parts: read.timed.parts.map((part) => ({ type: null, reach: "all", ...part, scopeSource: line.source, scopeText: read.bodies[0] })) });
       continue;
     }
     // Rosa (B11; src/rosa-traits.js rosaLineRead): each clause's status and its derived lines; the Trait Skill switch (Q-H7) and the
@@ -687,7 +688,7 @@ export function resolveHeroModules(modifierTexts = [], state = {}) {
     if (/^youga/.test(module.key)) {
       const read = yougaLineStatus(state, yougaClauseKey(line.clean));
       if (!read) { entry(line, { ...module, status: "Not modeled" }, false, "this Youga clause is not read"); continue; }
-      entries.push({ source: line.source, origin: "trait", text: line.clean, active: read.status === "In calc", conditionText: `${module.label}: ${read.reason}`, status: read.status, provisional: true, bodies: [], condition: "heroModule", group: null, module: module.key });
+      entries.push({ source: line.source, origin: "trait", text: line.clean, active: read.status === "In calc" || read.status === "Provisional", conditionText: `${module.label}: ${read.reason}`, status: read.status, provisional: true, bodies: [], condition: "heroModule", group: null, module: module.key });
       continue;
     }
     let match;

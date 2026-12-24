@@ -209,7 +209,7 @@ export function blessingSourceCertain(source) {
 /** Every gain event of the Blessings on this build (src/blessing-model.js entries, each source bound to its record by the caller). */
 export function blessingGainEvents(entries = [], facts = null) {
   return entries.filter((entry) => entry.stacks > 0 || entry.heldBeforeConsumption > 0 || entry.convertedTo || entry.consumptionCycle).flatMap((entry) =>
-    (entry.gainSources || []).filter((source) => source.available).map((source) => ({ source: source.source, text: source.text, blessing: entry.name, needsDummy: gainNeedsDummy(source.text), ...blessingSourceEvents(source, facts) })))
+    (entry.gainSources || []).filter((source) => source.available).map((source) => ({ source: source.source, text: source.text, ...(source.outOfCombat ? { outOfCombat: true } : {}), blessing: entry.name, needsDummy: gainNeedsDummy(source.text), ...blessingSourceEvents(source, facts) })))
     .filter((gain) => gain.ratePerSecond === null || gain.ratePerSecond > 0);
 }
 

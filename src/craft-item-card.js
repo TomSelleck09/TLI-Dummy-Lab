@@ -150,6 +150,24 @@ export function templateSlots(text) {
     ? { min: Number(match[1]), max: Number(match[2]), fixed: false }
     : { min: Number(match[0]), max: Number(match[0]), fixed: true }));
 }
+/**
+ * A line with no roll whose number is set by the tier alone ("+3 to Attack Skill Level": 2, 3, 3–4 or 5 by tier): that number's place in
+ * the line, else null. `templates` are the affix's tiers; exactly one number may differ between them (user request 2026-12-23: such a
+ * number is green and has a value box too; typing in it picks the tier that holds it).
+ */
+export function steppedSlot(template, templates = []) {
+  const own = templateSlots(template);
+  if (!own.length || own.some((slot) => !slot.fixed)) return null;
+  const all = templates.map(templateSlots);
+  if (all.some((slots) => slots.length !== own.length)) return null;
+  const changed = own.flatMap((slot, index) => (all.some((slots) => slots[index].min !== slot.min || slots[index].max !== slot.max) ? [index] : []));
+  return changed.length === 1 ? changed[0] : null;
+}
+/** The tier (and its value) a number typed in such a box picks; tiers: [{ key, template, eligible }]. */
+export function chooseSteppedTier({ tiers = [], currentKey = null, value, slot } = {}) {
+  const ends = tiers.map((tier) => templateSlots(tier.template)[slot]), whole = ends.every((end) => Number.isInteger(end?.min) && Number.isInteger(end?.max));
+  return chooseTierAndValue({ tiers: tiers.map((tier, index) => ({ ...tier, ranges: [ends[index]] })), currentKey, value: whole ? Math.round(Number(value)) : value });
+}
 /** The slot of each rolled range of a line (range index → slot index). */
 export function rangeSlotIndexes(text) {
   return templateSlots(text).flatMap((slot, index) => (slot.fixed ? [] : [index]));

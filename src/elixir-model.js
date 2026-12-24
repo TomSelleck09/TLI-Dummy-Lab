@@ -38,6 +38,7 @@ import { normalizePercentageText } from "./percentage-text.js";
 import { SKILL_BUFFS } from "./data/game/skill-game-values.generated.js";
 import { skillProgressionSs13 } from "./data/skills/skill-progression-ss13.generated.js";
 import { buffDataMode, gameLevelValue } from "./game-skill-data.js";
+import { maxChargeCount } from "./max-charges.js";
 
 export const ELIXIR_PROGRESS_LINE = /^Elixir Skills gain (\d+(?:\.\d+)?) Charging Progress every second$/i;
 export const ELIXIR_EFFECT_LINE = /^([+-]\d+(?:\.\d+)?)% Elixir Skill Effect$/i;
@@ -140,7 +141,7 @@ function scaledText(value, factor) {
 }
 
 /**
- * @param {object} p { elixirs: [{ name, setupKey, level?, bottle?, extraProgressPerSecond?, extraProgressSources? }], lines: modifier lines
+ * @param {object} p { elixirs: [{ name, setupKey, level?, bottle?, outOfCombat? (the trigger that casts it before the fight too), extraProgressPerSecond?, extraProgressSources? }], lines: modifier lines
  *   with `clean` (non-derived) }. A Sage Scent Bottle Elixir (hero trait audit B8, src/sage-traits.js) carries `bottle` ("basic" or "special"):
  *   it takes the bottle-only "+X% additional Elixir Skill Effect for the Elixir Skills from any Scent Bottle" lines on top of the
  *   build's, and its own Charging Progress per second from the Functional Ingredient. Each setup carries its own `effectFactor`
@@ -167,7 +168,12 @@ export function resolveElixirs({ elixirs = [], lines = [] } = {}) {
     const ownProgress = progressPerSecond + extraProgress;
     const refund = Math.min(99, charging.filter((clause) => clause.kind === "refund").reduce((sum, clause) => sum + clause.value, 0));
     const chargesPerSecond = ownProgress / (profile.progressPerCharge * (1 - refund / 100));
-    const castsPerSecond = Math.min(chargesPerSecond, 1 / profile.cooldownSeconds);
+    // Two casts are at least the cooldown apart, or the interval of the trigger that casts it (Preparation's N s, record 80629904).
+    const triggerSeconds = clauses.find((clause) => clause.family === "trigger" && ["interval", "target"].includes(clause.kind) && clause.interval > 0)?.interval ?? 0;
+    const spacingSeconds = Math.max(profile.cooldownSeconds, triggerSeconds);
+    const castsPerSecond = Math.min(chargesPerSecond, 1 / spacingSeconds);
+    // The charges it opens the fight with (src/max-charges.js; the Split header's 3 and the "+N Max Charges" that reach it).
+    const maxCharges = maxChargeCount({ name: setup.name, tags: refdataSkillCatalogSs13.find((entry) => entry.name === setup.name)?.tags || [], clauses, modifierTexts: lines, base: profile.charges }).total;
     // The skill's own Duration: this setup's clauses and the general lines, one attribute.
     const skillDuration = [...generalDuration, ...clauses.filter((clause) => clause.family === "duration" && Number.isFinite(clause.value)).map((clause) => ({ value: clause.value, additional: Boolean(clause.additional) }))];
     const skillDurationFactor = Math.max(0, 1 + skillDuration.filter((item) => !item.additional).reduce((sum, item) => sum + item.value, 0) / 100) * skillDuration.filter((item) => item.additional).reduce((product, item) => product * (1 + item.value / 100), 1);
@@ -176,7 +182,7 @@ export function resolveElixirs({ elixirs = [], lines = [] } = {}) {
     // A Restoration Elixir's restoring time ("within N s", also affected by Elixir Duration per the Tonics' text).
     const activeShare = profile.kind === "effect" ? uptime : Math.min(1, castsPerSecond * profile.restorationSeconds * durationFactor * skillDurationFactor);
     return { ...profile, setupKey: setup.setupKey, bottle: setup.bottle || null, progressPerSecond: round(ownProgress), extraProgressPerSecond: round(extraProgress), extraProgressSources: setup.extraProgressSources || [],
-      chargesPerSecond: round(chargesPerSecond), castsPerSecond: round(castsPerSecond), durationSeconds: round(durationSeconds), uptime: round(uptime), activeShare: round(activeShare) };
+      chargesPerSecond: round(chargesPerSecond), castsPerSecond: round(castsPerSecond), maxCharges, castSpacingSeconds: round(spacingSeconds), ...(setup.outOfCombat ? { outOfCombat: setup.outOfCombat } : {}), durationSeconds: round(durationSeconds), uptime: round(uptime), activeShare: round(activeShare) };
   });
   const upCount = setups.filter((setup) => setup.uptime > 0).length;
   const equipped = setups.length;
@@ -234,6 +240,13 @@ export function resolveElixirs({ elixirs = [], lines = [] } = {}) {
     derived, hasDamageEffect, upCount, bottleFactor: round(bottleFactor), bottleSources, panel
   };
 }
+
+/**
+ * The Elixirs' casts as streams for whatever counts them cast by cast (src/random-blessings.js castFramesOf): the random Blessings, Miraculous Gain,
+ * "cast recently" lines, Feline Stimulant. Each opens with its stored charges, one spacing apart, then casts at its rate. One
+ * something casts out of combat too (setup.outOfCombat, src/gain-start.js castOutOfCombat) has been casting at its rate all along: nothing is stored.
+ */
+export const elixirCastStreams = (elixirs) => (elixirs?.setups || []).filter((setup) => setup.castsPerSecond > 0).map((setup) => ({ perSecond: setup.castsPerSecond, ...(setup.outOfCombat ? { outOfCombat: true } : setup.maxCharges > 1 ? { charges: setup.maxCharges, spacingSeconds: setup.castSpacingSeconds } : {}) }));
 
 /**
  * Lines the stat sheet adds to the standard rows while an Elixir is up (src/stat-sheet.js; never read by a damage path): the Elixir

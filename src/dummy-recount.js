@@ -451,6 +451,7 @@ export function simulateDummyTimeline(inputs, { seconds = 60, stepSeconds = RECO
     // Ill Omen's factor and the series it is built from (metadata for excludeRecountSources; no figure reads it).
     ...(illOmenFactor ? { illOmen: { factor: illOmenFactor, builders: illOmenBuilders } } : {}),
     ...(turbulence ? { turbulence } : {}),
+    ...(inputs.chains ? { chains: inputs.chains } : {}),
     labels: Object.fromEntries([...(hits ? [["beam", "Beam hits"]] : []), ...skillHits.map((hit) => [hit.key, hit.label || hit.key]), ...(inputs.scheduledHits || []).map((source) => [source.key, source.label || source.key]), ...ailments.filter((a) => !a.silent).map((a) => [a.key, a.name || a.key]), ...reaping.map((s) => [s.key, `Reaping: ${s.source}`]), ...(illOmenFactor ? [["illOmen", inputs.illOmen.label || "Ill Omen"]] : []), ...(turbulence ? [["turbulence", turbulence.label || "Spacetime Turbulence"]] : [])]),
     assumptions: [...recountOptionAssumptions(options), ...(inputs.assumptions || []), ...(jointDropped ? [{ id: "applicationReapReadiness", value: "mean-field", text: `${jointDropped}: readiness uses a mean-field ready share (joint tracking would exceed ${MAX_CHAIN_CELLS} chain cells).` }] : []), ...(jointIndex >= 0 ? [{ id: "applicationReapReadiness", value: "joint", text: `${reaping[jointIndex].source}: readiness tracked jointly with ${ailments[triggers[jointIndex]].name || ailments[triggers[jointIndex]].key}; further application Reaps use a mean-field ready share.` }] : [])]
   });
@@ -679,7 +680,8 @@ export function windowTotals(timeline, seconds, { start = 0 } = {}) {
  * View-only what-if: the timeline without the `excluded` source keys (the recount card's click-to-exclude).
  * The other series are kept as they are and the total is re-summed from them. Ill Omen is factor × the
  * damage that builds its stacks, so it is rebuilt from the included builder series (excluding a DoT or a
- * Reap removes its Ill Omen part too); excluding "illOmen" removes only Ill Omen. Returns the timeline
+ * Reap removes its Ill Omen part too); excluding "illOmen" removes only Ill Omen. Chains of Enslavement re-deal
+ * a share of whatever is left the same way. Returns the timeline
  * itself when nothing present is excluded.
  */
 export function excludeRecountSources(timeline, excluded = []) {
@@ -702,6 +704,13 @@ export function excludeRecountSources(timeline, excluded = []) {
       // Spacetime Turbulence re-deals the included builders' record (hero trait audit B4).
       bySource[key] = turbulenceSeries(Object.fromEntries(Object.entries(timeline.bySource).filter(([name]) => !skip.has(name))), timeline.turbulence, bins, timeline.stepSeconds);
     } else bySource[key] = series;
+  }
+  // Chains of Enslavement re-deal a share of the included sources.
+  const chains = timeline.chains;
+  if (chains && bySource[chains.key]) {
+    const rebuilt = new Float64Array(bins);
+    for (const [key, series] of Object.entries(bySource)) if (key !== chains.key) for (let b = 0; b < bins; b++) rebuilt[b] += series[b] * chains.factor;
+    bySource[chains.key] = rebuilt;
   }
   const total = new Float64Array(bins);
   for (const series of Object.values(bySource)) for (let b = 0; b < bins; b++) total[b] += series[b];
@@ -731,6 +740,8 @@ export function excludedSteadyDps(recount, excluded = [], { parts } = {}) {
   if ("illOmen" in byKey && !skip.has("illOmen") && ill?.factor > 0 && Array.isArray(ill.builders)) {
     for (const builder of ill.builders) if (skip.has(builder)) removed += (byKey[builder] || 0) * ill.factor;
   }
+  const chains = recount?.timeline?.chains;
+  if (chains && chains.key in byKey && !skip.has(chains.key)) removed += removed * chains.factor;
   return removed;
 }
 

@@ -270,14 +270,15 @@ export function legendaryLineStatus(text, planner, engines) {
   // perResistance / identicalResistances / minimumElementalResistance): In calc where it raises an element one of them reads.
   const resistance = line.match(/^[+-]?[\d.]+ ?% (?:Max )?((?:(?:Fire|Cold|Lightning|Erosion|Elemental|All)(?:, | and |, and )?)+) Resistances?$/i);
   if (resistance && planner?.lineEffects?.lines) {
-    const read = new Set();
-    for (const entry of planner.lineEffects.lines.filter((item) => item.active)) {
+    // (A Max Resistance line only moves what reads the effective resistance: Trinity's minimum and the Saints. The others read it uncapped.)
+    const read = new Set(), max = /% Max /i.test(line);
+    for (const entry of planner.lineEffects.lines.filter((item) => item.active && (!max || item.condition === "minimumElementalResistance"))) {
       if (entry.condition === "perResistance") read.add(entry.params?.element);
       if (entry.condition === "minimumElementalResistance") ["Fire", "Cold", "Lightning"].forEach((element) => read.add(element));
       if (entry.condition === "identicalResistances") (entry.params?.elementalOnly ? ["Fire", "Cold", "Lightning"] : ["Fire", "Cold", "Lightning", "Erosion"]).forEach((element) => read.add(element));
     }
     // Lines with their own reader ("For every 1% Fire Resistance, +X% Critical Strike Damage", the Trauma fixture) read it too.
-    for (const item of planner.modifierTexts || []) {
+    for (const item of max ? [] : planner.modifierTexts || []) {
       const match = String(item.text ?? "").match(/for every \+?[\d.]+ ?% (Fire|Cold|Lightning|Erosion|Elemental) Resistance/i);
       if (match) (/^Elemental$/i.test(match[1]) ? ["Fire", "Cold", "Lightning"] : [match[1][0].toUpperCase() + match[1].slice(1).toLowerCase()]).forEach((element) => read.add(element));
     }

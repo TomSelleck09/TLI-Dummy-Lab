@@ -73,7 +73,8 @@
 
 import { normalizePercentageText } from "./percentage-text.js";
 import { refreshLayerStats } from "./blessing-layers.js";
-import { resolveElixirs, BOTTLE_ADDITIONAL_EFFECT_LINE } from "./elixir-model.js";
+import { elixirCastStreams, resolveElixirs, BOTTLE_ADDITIONAL_EFFECT_LINE } from "./elixir-model.js";
+import { castCountSteps } from "./random-blessings.js";
 import { BASE_PLAYER_MOVE_SPEED } from "./dummy-target.js";
 import { saltPlan } from "./salt-casts.js";
 
@@ -241,11 +242,13 @@ export function sageState({ heroId = "", hero = {}, modifierTexts = [], boardEli
   // One name in both bottles is one setup, the Basic one, charged by both Functional Ingredients.
   const oneBottle = Boolean(bottleElixir) && specialElixirName === bottleElixir;
   const basicProgress = oneBottle ? allFunctional : functional;
-  const boardCopy = boardElixirs.find((setup) => setup.name === specialElixirName);
+  // A bottle holds the Elixir of its Active slot (records' node 2410 reads the skill in slot 2 or 3), supports and all: the bottle's setup replaces the
+  // board's of the same name (resolveElixirs keeps the first), so it takes that one's supports (F3 of the Sage Groundshaker audit, 2026-12-23).
+  const supportsOf = (name) => { const copy = boardElixirs.find((setup) => setup.name === name); return { ...(copy?.supportClauses ? { supportClauses: copy.supportClauses } : {}), ...(copy?.outOfCombat ? { outOfCombat: copy.outOfCombat } : {}) }; };
+  const levelOf = (name) => bottleElixirLevel?.(name) ?? boardElixirs.find((setup) => setup.name === name)?.level;
   const bottleSetups = [
-    ...(bottleElixir ? [{ name: bottleElixir, setupKey: BASIC_BOTTLE_KEY, bottle: "basic", level: bottleElixirLevel?.(bottleElixir), extraProgressPerSecond: sumProgress(basicProgress), extraProgressSources: basicProgress }] : []),
-    // The resolved copy replaces the board's (same name), so a slot 3 Elixir keeps its supports.
-    ...(specialElixirName && !oneBottle ? [{ name: specialElixirName, setupKey: SPECIAL_BOTTLE_KEY, bottle: "special", level: bottleElixirLevel?.(specialElixirName) ?? boardCopy?.level, ...(boardCopy?.supportClauses ? { supportClauses: boardCopy.supportClauses } : {}), extraProgressPerSecond: sumProgress(specialFunctional), extraProgressSources: specialFunctional }] : [])
+    ...(bottleElixir ? [{ name: bottleElixir, setupKey: BASIC_BOTTLE_KEY, bottle: "basic", level: levelOf(bottleElixir), ...supportsOf(bottleElixir), extraProgressPerSecond: sumProgress(basicProgress), extraProgressSources: basicProgress }] : []),
+    ...(specialElixirName && !oneBottle ? [{ name: specialElixirName, setupKey: SPECIAL_BOTTLE_KEY, bottle: "special", level: levelOf(specialElixirName), ...supportsOf(specialElixirName), extraProgressPerSecond: sumProgress(specialFunctional), extraProgressSources: specialFunctional }] : [])
   ];
   const setups = [...bottleSetups, ...boardElixirs];
   const baseLines = elixirLines(modifierTexts);
@@ -292,7 +295,11 @@ export function sageState({ heroId = "", hero = {}, modifierTexts = [], boardEli
       const duration = seconds * (elixirs?.durationFactor ?? 1) * skillDurationFactor;
       const stacks = basic?.castsPerSecond > 0 ? refreshLayerStats([{ intervalSeconds: 1 / basic.castsPerSecond }], duration, maxStacks).mean : 0;
       const total = round(base * ingredientScale * stacks);
-      ingredientRead[name] = { base, stacks: round(stacks), value: total, active: total > 0, body: total > 0 ? `+${total}% additional damage taken` : null,
+      // The stacks sit on the dummy (record 14942765: node 374 adds buff 82415 to the enemies within 15 m), which starts clean: one a cast from engagement, also
+      // where the Elixir is cast out of combat (no enemy is near then).
+      const rise = total > 0 ? castCountSteps(elixirCastStreams({ setups: [basic] }).map(({ outOfCombat, ...cast }) => cast), { seconds: duration, cap: maxStacks, renewed: true }) : null;
+      const opening = rise ? { percent: total * maxStacks / stacks, schedule: { kind: "steps", points: [...rise.points.filter(([at]) => at < rise.settledSeconds).map(([at, count]) => [at, count / maxStacks]), [rise.settledSeconds, stacks / maxStacks]], sustained: stacks / maxStacks } } : null;
+      ingredientRead[name] = { base, stacks: round(stacks), value: total, active: total > 0, body: total > 0 ? `+${total}% additional damage taken` : null, ...(opening ? { opening } : {}),
         reason: total > 0 ? `${base}% × ${round(basic.effectFactor)} Elixir Skill Effect${ingredientFactor !== 1 ? ` × ${round(ingredientFactor)} Ingredient Effect` : ""} × ${round(stacks)} stacks (up to ${maxStacks}, ${basic.castsPerSecond} casts/s, each renewing them for ${round(duration)} s; the dummy within 15 m) = +${total}% additional damage taken (provisional)` : `${basic?.name || "the bottle's Elixir"} is not cast on the dummy (no Charging Progress)` };
     } else {
       const total = round(base * ingredientScale * basicActive);
@@ -482,7 +489,7 @@ function lineRead(key, text, state) {
         return anyUp || state.immortality?.active || state.prepared.some((entry) => entry.active) || [...Object.values(state.ingredientRead), ...Object.values(state.specialRead)].some((entry) => entry.active) ? L("In calc", `${item.reason} for ${fed} only (not scaled by Elixir Skill Effect; provisional)`) : L("No DPS effect", `${item.reason}, but ${fed} carries no damage effect`);
       }
       const read = state.ingredientRead[name];
-      return read?.active ? L("In calc", read.reason, { bodies: [read.body] }) : L("Inactive", read?.reason || `${name}: not read`);
+      return read?.active ? { ...L("In calc", read.reason, { bodies: [read.body] }), ...(read.opening ? { timed: { id: "scatteredSpore", label: "Scattered Spore", parts: [read.opening] } } : {}) } : L("Inactive", read?.reason || `${name}: not read`);
     }
     case "functionalSlot": return state.functional.length || state.specialFunctional.length ? L(state.functionalProgress > 0 ? "In calc" : "Inactive", [...state.functional, ...state.specialFunctional].map((item) => item.reason).join("; ")) : L("Inactive", "no Functional Ingredient selected");
     case "prepare": {

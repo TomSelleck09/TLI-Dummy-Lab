@@ -11,7 +11,9 @@ import { turnPlanner, turnText } from "./rotating-supports.js";
 import { isMinionOwnedSkill, minionOwnedSkill } from "./minion-skill-owners.js";
 import { defensiveAuraRead, engineLineStatus, plannerEngines, refineCoverage } from "./line-coverage.js";
 import { CURSE_SECONDS } from "./press-schedule.js";
+import { TERRAIN_COOLDOWN_SECONDS, terrainDurationFactor } from "./terrain-curse.js";
 import { aimAverageAt } from "./aim-model.js";
+import { chainsText } from "./youga-ultimate-one.js";
 
 // Coverage badges for skills, auras, curses and supports, derived from the
 // planner's own outputs (ledgers, aura entries, Aim sources, curse limit,
@@ -37,7 +39,7 @@ const UNSUSTAINED_SKILLS = {};
 // (src/youga-ultimate-one.js; yougaSkillCoverage below reads it). These reasons stand only without that state.
 const UNMODELED_SKILLS = {
   "Stasis Vault": "Youga trait skill: Slow in the vault and its Clockwork Core projectile effects (Penetrate, Recall) are not modeled",
-  "Supreme Descent": "Youga trait skill: the teleport and its Chains of Enslavement links are not modeled",
+  "Supreme Descent": "Youga trait skill: the teleport is not modeled, and its Chains of Enslavement need Youga's Clockwork Core",
   "Selves of All Realms": "Youga trait skill: the Alternate Spacetime effects it grants are not modeled"
 };
 // Badge reasons for support clauses on Stasis Vault (exported for tests; research/youga-recall-mechanics-2026-10-18.md).
@@ -95,7 +97,14 @@ function terrainCurseCoverage(planner, supportName, setup, clause = null) {
   if (!timing) return null;
   const pct = `${Math.round((entry.uptimeExact ?? entry.uptime) * 10000) / 100}%`;
   if (entry.uptimeExact < 1) return result("Provisional", `${supportName === "Terrain of Malice" ? `${setup.name} holds on the dummy only while its Terrain of Malice area lives` : `sets ${setup.name}'s Terrain of Malice area cadence`}: ${entry.cadence}, uptime ${pct} (src/terrain-curse.js; open question terrain-curse-area-end)`);
-  // The area outlasts its period, so the curse holds: the press-time reading (terrainHeldCurse) and the rules below decide.
+  // The area outlasts its period, so the curse holds. A duration or cooldown clause it would not outlast it without keeps it so (Sage Groundshaker
+  // badges, 2026-12-23: Timid's Cooldown Reduction, x0.982 without it).
+  if (clause && Number.isFinite(clause.value) && ["duration", "cooldown"].includes(family)) {
+    const seconds = family === "duration" ? entry.durationSeconds * terrainDurationFactor((entry.durationLines || []).filter((line) => line.source !== clause.source || line.text !== clause.text)) / terrainDurationFactor(entry.durationLines || []) : entry.durationSeconds;
+    const speed = TERRAIN_COOLDOWN_SECONDS / entry.cooldownSeconds, without = family === "cooldown" ? clause.additional ? speed / (1 + clause.value / 100) : speed - clause.value / 100 : speed;
+    if (seconds < Math.max(entry.intervalSeconds ?? 0, TERRAIN_COOLDOWN_SECONDS / Math.max(1e-9, without)) - 1e-9) return result("In calc", `keeps ${setup.name} up all the time: ${entry.cadence}; without it the area would end before the next one`);
+  }
+  // Else the press-time reading (terrainHeldCurse) and the rules below decide.
   return null;
 }
 
@@ -278,15 +287,22 @@ function yougaSkillCoverage(planner, skillName) {
   }
   if (skillName === "Supreme Descent") {
     if (off) return result("Inactive", off);
-    if (!y.governance) return result("No DPS effect", "teleport and Chains of Enslavement links: no damage of its own; the links only matter for I Command All's Governance (not picked) and for damage transfer (Not on dummy: one enemy)");
-    return result("In calc", `links the dummy (an Elite) with Chains of Enslavement, so I Command All's Governance is held at ${y.governanceStacks} stacks (+${y.governanceStacks}% additional Clockwork Core damage); link duration unpublished, held while pressed on cooldown (provisional)`);
+    const chains = y.chains ? chainsText(y.chains) : "";
+    if (!y.governance) return y.chains?.applied ? result("Provisional", chains) : result("No DPS effect", `teleport, no damage of its own. ${chains}`.trim());
+    return result("In calc", `${chains ? `${chains} ` : ""}It links the dummy (an Elite) with Chains of Enslavement, so I Command All's Governance is held at ${y.governanceStacks} stacks (+${y.governanceStacks}% additional Clockwork Core damage); link duration unpublished, held while pressed on cooldown (provisional)`);
   }
   if (off) return result("Inactive", off);
   if (!y.selves) return result("Inactive", "not active");
   const alt = y.alternate;
   const effect = !alt ? (y.core?.reason || "Clockwork Core supports no skill") : alt.lines?.length ? `${alt.skill}: ${alt.lines.map((line) => `${line.text} (${line.working})`).join("; ")}` : `${alt.skill}'s Alternate Spacetime effect: ${alt.status} (${alt.reason})`;
-  const status = alt?.lines?.length || y.lift ? "In calc" : alt?.status === "Not modeled" ? "Not modeled" : "Inactive";
+  const status = alt?.lines?.length || alt?.status === "In calc" || y.lift ? "In calc" : alt?.status === "Not modeled" ? "Not modeled" : "Inactive";
   return result(status, `pressed on cooldown, up ${pct(y.selves.uptime)} (lasts ${Math.round(y.selves.duration * 100) / 100} s, cooldown ${Math.round(y.selves.cooldown * 100) / 100} s); ${effect}${y.lift ? `; I Need Not Lift a Finger +${y.lift.percent}% additional Core damage, up ${pct(y.selves.afterUptime)}` : ""}`, status === "Not modeled");
+}
+/** Activation Medium: Resonance on a skill whose Resonance comes from a trait skill's presses: which skill casts it, and that the wait for a press is not read. */
+function resonanceSourceNote(planner, clause, setup) {
+  if (clause?.family !== "trigger" || clause.event !== "resonance") return "";
+  const names = (planner?.activation?.setups || []).filter((item) => item !== setup && item.setupKey !== setup?.setupKey && item.enabled !== false && item.traitGranted && (item.supports || []).some((support) => support.enabled !== false && support.name === "Activation Medium: Resonance Activation")).map((item) => item.name);
+  return names.length ? `; it is cast by a use of ${names.join(" / ")} that finds it off cooldown, read as pressed often enough that its cooldown sets the pace (best case, open question youga-supreme-descent-presses)` : "";
 }
 function yougaCoreCoverage(planner) {
   const y = planner?.yougaUltimateOne;
@@ -543,7 +559,19 @@ function pressFreedBy(planner, supportName, setup, clause) {
   const terrain = terrainCurseCoverage(planner, supportName, setup, clause);
   if (terrain) return terrain;
   if (!tangle && !setup.traitGranted && ratedTrigger(clause) && (setup.tags || []).some((tag) => BUFF_SKILL_TAGS.has(tag))) return result("In calc", `makes ${setup.name} triggered-only, so the Main Skill keeps the time its press took (src/press-schedule.js); its own buff, curse or Defensive model reads the trigger's casts`);
-  return result("Provisional", `makes ${setup.name} triggered-only, so the Main Skill keeps the time its press took (src/press-schedule.js); the trigger's own condition and casts are not modeled`);
+  return result("Provisional", `makes ${setup.name} triggered-only, so the Main Skill keeps the time its press took (src/press-schedule.js); the trigger's own condition and casts are not modeled${resonanceSourceNote(planner, clause, setup)}`);
+}
+// An Elixir's trigger where something counts the Elixir's casts (Sage Groundshaker badges, 2026-12-23: Activation Medium: Perpetual Motion read Not
+// modeled on both Elixirs): Feline Stimulant hears a Main Skill's triggered casts, and a trigger that casts with no enemy near has them going before
+// the fight (src/gain-start.js castOutOfCombat).
+function triggeredCastsRead(planner, supportName, setup, clause) {
+  if (clause.family !== "trigger" || !ratedTrigger(clause) || !(setup?.tags || []).includes("Elixir")) return null;
+  const elixir = (planner?.lineEffects?.combat?.elixir?.setups || []).find((item) => item.name === setup.name);
+  if (!(elixir?.castsPerSecond > 0)) return null;
+  const state = planner.lineEffects.state || {}, main = planner.mainSkill?.setupKey === setup.setupKey && state.mainTriggeredUsesPerSecond > 0 && (planner.lineEffects.combat.timedEffects || []).some((effect) => effect.id === "felineStimulant" && effect.active);
+  if (main) return result("In calc", `casts the Main Skill ${round(elixir.castsPerSecond)} times a second: Feline Stimulant counts each triggered cast`);
+  const counted = planner.miraculousGain || (planner.blessings?.entries || []).some((entry) => (entry.gainSources || []).some((source) => source.available && (source.casts || source.random)));
+  return elixir.outOfCombat && counted ? result("In calc", `casts ${setup.name} with no enemy near too, so what its casts give is up when the fight starts`) : null;
 }
 const BUFF_SKILL_TAGS = new Set(["Curse", "Empower", "Warcry", "Elixir", "Defensive"]);
 const RATED_TRIGGER_KINDS = new Set(["target", "interval"]);
@@ -738,7 +766,7 @@ function aimWithout(aim, { cooldown = null, duration = null }) {
 }
 const aimStill = (aim, lines) => Boolean(aim.prepared) && Math.abs(aimAverageAt(aim, aimWithout(aim, lines)) - aimAverageAt(aim)) < 1e-9;
 
-function aimClauseStatus(planner, supportName, clause) {
+function aimClauseStatus(planner, supportName, clause, setup = null) {
   const aim = planner?.aim;
   if (!aim) return result("Not modeled", "no Aim model output");
   if (!aim.active) return result("Inactive", "Aim is turned off in combat conditions");
@@ -760,6 +788,8 @@ function aimClauseStatus(planner, supportName, clause) {
     const line = (aim.sources || []).find((entry) => own(entry, supportName));
     if (line) return result("In calc", `${signed(line.value)}% ${line.category || "Aim effect"}`);
   }
+  const resonance = resonanceSourceNote(planner, clause, setup);
+  if (clause.family === "trigger" && resonance) return result("Provisional", `Aim's recast is set by its cooldown${resonance}`);
   if (["trigger", "cooldown", "duration"].includes(clause.family) && (aim.trigger || aim.durationSources?.length)) return result("No DPS effect", aim.prepared ? `${aim.trigger.text}; this line does not change its uptime` : `Aim's recast is set by ${aim.trigger?.text || "its cooldown"}; this line does not change its uptime`);
   return result("Not modeled", "not read by the Aim model (src/aim-model.js)");
 }
@@ -832,9 +862,11 @@ function refineSupportClause(planner, setup, supportName, clause, base) {
   // is on the build: the combat Armor takes it only on Aegis of Fire (src/combat-armor.js), so there it is an unread Armor source.
   if (supportName === "Iron Fortification" && /^\+?[\d.]+ Armor while the supported skill lasts$/i.test(String(clause.text ?? "")) && planner?.lineEffects?.state?.armorReaderLive) return result("Not modeled", "a per-Armor line is on the build, but the combat Armor takes Iron Fortification's Armor only on Aegis of Fire (src/combat-armor.js)");
   if (setup?.role === "aura") { const status = auraClauseStatus(planner, setup, supportName, clause); if (status) return status; }
-  if (setup?.role === "empower" && skillName === "Aim") return aimClauseStatus(planner, supportName, clause);
+  if (setup?.role === "empower" && skillName === "Aim") return aimClauseStatus(planner, supportName, clause, setup);
   const freed = keep.status === "Not modeled" ? pressFreedBy(planner, supportName, setup, clause) : null;
   if (freed) return freed;
+  const casts = keep.status === "Not modeled" ? triggeredCastsRead(planner, supportName, setup, clause) : null;
+  if (casts) return casts;
   // Elemental Duo's Max Summonable Minions (G3, src/planner.js): In calc when the map cap gave this Magus skill its extra Magus.
   if (clause.family === "minionCount" && keep.status === "In calc") {
     const minion = (planner?.minions || []).find((item) => item?.modeled && (item.setupKeys || []).includes(setup?.setupKey));
@@ -889,6 +921,9 @@ function refineSupportClause(planner, setup, supportName, clause, base) {
   if (setup?.traitGranted && ["additional", "increased", "critOnlyAdditional", "dotAdditional", "perStack", "conditionalAdditional"].includes(clause.family) && !(refdataSkillCatalogSs13.find((entry) => entry.name === skillName)?.effects || []).some((text) => /\bDeals?\b/.test(String(text)))) return result("No DPS effect", skillName === "Stasis Vault" ? STASIS_VAULT_DAMAGE_REASON : `${skillName} deals no damage of its own (skill text)`);
   // Skill Area on Stasis Vault widens the vault (reference data: 50% of Skill Area bonuses apply to its 10 m radius, up to 140%); the
   // Recall count, the Recall cooldown and the Vault uptime do not read the radius, and the dummy stands inside it (best case).
+  // Supreme Descent's press rate sets nothing the planner reads: the link stays from the first cast and Governance is held. It would set how often its
+  // Resonance fires (open question youga-supreme-descent-presses).
+  if (setup?.traitGranted && skillName === "Supreme Descent" && clause.family === "cooldown") return result("No DPS effect", `only how often ${skillName} is pressed: its Chains of Enslavement stay linked from the first cast, and the Resonance its presses activate is read at the triggered skills' own cooldowns (open question youga-supreme-descent-presses)`);
   if (setup?.traitGranted && skillName === "Stasis Vault" && /\bSkill Area\b/i.test(clause.text) && !/damage/i.test(clause.text)) return result("No DPS effect", STASIS_VAULT_AREA_REASON);
   // Youga – I Will Hunt You Down (src/youga-ultimate-one.js): the Clockwork Core skill's Jumps raise its Max Recall Count and its
   // Penetrations its Recalled-hit bonus, so those support clauses reach the dummy through Recall even though one dummy has no

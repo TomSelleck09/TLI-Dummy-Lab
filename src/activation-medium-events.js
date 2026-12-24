@@ -41,6 +41,7 @@ export function needsAmEventRates(setups = [], activeNames = new Set()) {
  */
 export function amEventFacts({ setups = [], activeNames = new Set(), skillHits = [], beam = null, cooldownFor = () => 0, maxSpellBurst = 0 } = {}) {
   const sources = { spellBurst: {}, demolisher: {}, resonance: {}, lockOn: {} };
+  const unrated = {}; // events a skill on the board raises at a rate not read (Supreme Descent's Resonance: open question youga-supreme-descent-presses)
   const alwaysLock = [];
   const instructions = [];
   const listeners = { spellBurst: 0, demolisher: 0, resonance: 0, lockOn: 0, instruction: 0, burstFull: 0 };
@@ -67,6 +68,7 @@ export function amEventFacts({ setups = [], activeNames = new Set(), skillHits =
       if (clause.event === "resonance" || (clause.event === "lockOn" && clause.source === "use")) {
         const uses = playerUses(setup);
         if (uses) sources[clause.event][setup.setupKey] = (sources[clause.event][setup.setupKey] || 0) + uses.value;
+        else (unrated[clause.event] ??= []).push(setup.name);
       } else if (clause.event === "lockOn" && clause.source === "always") alwaysLock.push(setup.setupKey);
       else if (clause.event === "instruction") {
         const hit = hitOf(setup.setupKey);
@@ -86,7 +88,7 @@ export function amEventFacts({ setups = [], activeNames = new Set(), skillHits =
     }
     for (const clause of (setup.supportEffects?.clauses || []).filter((item) => item.amEvent && item.condition === "instructions")) listeners.instruction += clause ? 1 : 0;
   }
-  return { sources, alwaysLock, instructions, instructionsPerSecond: instructions.reduce((total, item) => total + item.perSecond, 0), listeners,
+  return { sources, ...(Object.keys(unrated).length ? { unrated } : {}), alwaysLock, instructions, instructionsPerSecond: instructions.reduce((total, item) => total + item.perSecond, 0), listeners,
     spellBurst: { activationsPerSecond: Object.values(sources.spellBurst).reduce((total, value) => total + value, 0), stacksPerActivation: Math.max(0, Math.floor(Number(maxSpellBurst) || 0)) } };
 }
 
@@ -121,6 +123,7 @@ export function amEventInterval(trigger, facts, setupKey) {
   }
   const rate = amEventRate(facts, trigger.event, setupKey);
   if (!rate) return undefined;
+  if (!(rate.eventsPerSecond > 0) && facts.unrated?.[trigger.event]?.length) return { intervalSeconds: null, text: `cast by the uses of ${facts.unrated[trigger.event].join(" / ")}, whose rate is not read` };
   if (!(rate.eventsPerSecond > 0)) return { intervalSeconds: null, text: `no ${AM_EVENT_LABELS[trigger.event] || trigger.event} from the build's other skills` };
   const intervalSeconds = Math.max(gate, 1 / rate.eventsPerSecond);
   return { intervalSeconds, text: `${rate.text}: one trigger every max(${gate} s gate, ${round(1 / rate.eventsPerSecond)} s between events) = ${round(intervalSeconds)} s` };

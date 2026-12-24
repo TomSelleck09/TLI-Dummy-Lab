@@ -18,22 +18,60 @@
 /** The three Blessings a random pick chooses from, in the record's order. */
 export const RANDOM_BLESSINGS = Object.freeze(["Tenacity", "Agility", "Focus"]);
 
-/** The frames of even cast streams on the loop: each { perSecond } casts first on frame 1 (skills start ready), then at its rate. Ascending. */
+/**
+ * The frames of cast streams on the loop, ascending. Each { perSecond, charges, spacingSeconds, firstSeconds } casts first on frame 1 (skills start ready;
+ * `firstSeconds`: a trigger that fires later) with all its
+ * `charges` stored (user decision 2026-12-03, src/max-charges.js; default 1): the stored ones go `spacingSeconds` apart (the skill's cooldown, or its
+ * trigger's interval), then one cast for each charge won back, at its rate. So the bank adds its casts to the opening and moves none after it: the long
+ * run is the even stream's.
+ * `outOfCombat` (src/gain-start.js castOutOfCombat): the stream has been casting before the fight, so its earlier casts are listed too, on frames up to 0,
+ * and nothing is stored.
+ */
+const BEFORE_SECONDS = 60; // longer than anything a cast builds
 export function castFramesOf(casts, frames, ticksPerSecond = 30) {
   const list = [];
-  for (const { perSecond } of casts) {
+  for (const { perSecond, charges = 1, spacingSeconds = 0, firstSeconds = 0, outOfCombat = false } of casts) {
     if (!(perSecond > 0)) continue;
-    for (let index = 0; ; index += 1) {
-      const frame = 1 + Math.round(index * ticksPerSecond / perSecond + 1e-9);
+    if (outOfCombat) {
+      for (let index = -Math.ceil(BEFORE_SECONDS * perSecond); ; index += 1) { const frame = 1 + Math.round(index * ticksPerSecond / perSecond + 1e-9); if (frame > frames) break; list.push(frame); }
+      continue;
+    }
+    const first = Math.max(1, Math.round(firstSeconds * ticksPerSecond));
+    const stored = Math.max(1, Math.floor(charges)) - 1, gap = Math.max(0, Math.ceil(spacingSeconds * ticksPerSecond - 1e-9));
+    for (let index = 0, last = -Infinity; ; index += 1) {
+      const frame = Math.max(first + Math.round(Math.max(0, index - stored) * ticksPerSecond / perSecond + 1e-9), stored ? last + gap : -Infinity);
       if (frame > frames) break;
       list.push(frame);
+      last = frame;
     }
   }
   return list.sort((left, right) => left - right);
 }
 
 /**
- * The joint levels of the Blessings a random pick builds, from 0, frame by frame.
+ * How many casts lie in the last `seconds` on each frame, up to `cap`, as { points: [[seconds from engagement, count]], settledSeconds }: from 0 at
+ * engagement. `settledSeconds`: from here on the even casts alone are counted (the stored ones have left the window).
+ * `renewed`: a cast renews every count held (refresh rule 1, src/blessing-layers.js) instead of each lasting its own `seconds`.
+ */
+export function castCountSteps(casts, { seconds, cap, renewed = false, ticksPerSecond = 30 }) {
+  const life = Math.ceil(seconds * ticksPerSecond - 1e-9), slowest = Math.min(...casts.filter((cast) => cast.perSecond > 0).map((cast) => cast.perSecond));
+  if (!(slowest < Infinity) || !(life > 0)) return { points: [[0, 0]], settledSeconds: 0 };
+  // Past the stored casts' own window (they go one spacing apart, sooner than a charge comes back).
+  const settled = 1 + life + Math.max(...casts.map((cast) => Math.max(0, Math.floor(cast.charges ?? 1) - 1) * Math.ceil((cast.spacingSeconds ?? 0) * ticksPerSecond) + (cast.perSecond > 0 ? Math.ceil(ticksPerSecond / cast.perSecond) : 0)));
+  const frames = castFramesOf(casts, settled, ticksPerSecond), points = [[0, 0]];
+  let held = 0;
+  const edges = [...new Set([...frames, ...frames.map((frame) => frame + life)])].filter((frame) => frame <= settled).sort((left, right) => left - right);
+  for (const edge of edges) {
+    const cast = frames.filter((frame) => frame === edge).length;
+    held = renewed ? (frames.some((frame) => frame < edge && frame > edge - life) ? held : 0) + cast : frames.filter((frame) => frame <= edge && frame > edge - life).length;
+    if (renewed) held = Math.min(cap, held);
+    if (edge <= 0) points[0][1] = Math.min(cap, held); else points.push([edge / ticksPerSecond, Math.min(cap, held)]);
+  }
+  return { points, settledSeconds: settled / ticksPerSecond };
+}
+
+/**
+ * The joint levels of the Blessings a random pick builds, from its first cast, frame by frame.
  * @param {{ casts: { perSecond: number }[], stacks: number, types: { name: string, maxStacks: number, durationFrames: number }[], outcomes?: number,
  *   frames: number, ticksPerSecond?: number, draw?: (cast: number) => number }} p
  *   `stacks` per pick; `types` the Blessings read here, each picked with chance 1 ÷ `outcomes` (default 3: a pick of a Blessing not in `types` changes
@@ -57,7 +95,7 @@ export function randomBlessingWalk({ casts, stacks, types, outcomes = RANDOM_BLE
   const spans = types.map((_, at) => 1 + (longest[at] + 1) * picks[at]), total = spans.reduce((product, span) => product * span, 1);
   const slots = new Int32Array(total).fill(-1);
   let states = { codes: new Int32Array(count), mass: Float64Array.of(1), length: 1 };
-  const segments = [{ from: 0, shares: Float64Array.from({ length: size }, (_, index) => index ? 0 : 1) }];
+  const segments = [{ from: Math.min(0, (castFrames[0] ?? 1) - 1), shares: Float64Array.from({ length: size }, (_, index) => index ? 0 : 1) }];
   // The levels after `cast` casts, on `from`: a pick a whole duration old is gone.
   const record = (cast, from) => {
     const shares = new Float64Array(size), { codes, mass, length } = states;

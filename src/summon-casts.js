@@ -16,6 +16,7 @@
 // Not read: Wind Rhythm's share of your Cast Speed (its interval and the cooldown as written, so a lower bound) and a medium whose event has no
 // rate on the dummy (moving, stopping, Life or Energy Shield thresholds).
 import { amEventInterval } from "./activation-medium-events.js";
+import { castOutOfCombat } from "./gain-start.js";
 import { buffTiming } from "./empower-buffs.js";
 import { fixedIntervalSeconds, framesFor } from "./frame-snapping.js";
 import { inferDamageProfile } from "./skill-damage-profiles.js";
@@ -57,7 +58,7 @@ export function summonMediumCasts({ setups = [], activeNames = new Set(), modifi
     const trigger = clauses.find((clause) => /^Activation Medium:/i.test(String(clause.support ?? "")) && (clause.family === "trigger" && clause.kind && clause.kind !== "eventSource" && clause.kind !== "eventDetail" || clause.family === "minion" && clause.kind === "replenish"));
     const profile = trigger ? summonProfileOf(setup) : null;
     if (!profile) continue;
-    const base = { setupKey: setup.setupKey, name: setup.name, minionKey: profile.key, medium: trigger.support };
+    const base = { setupKey: setup.setupKey, name: setup.name, minionKey: profile.key, medium: trigger.support, ...(castOutOfCombat(setup, clauses) ? { outOfCombat: true } : {}) };
     const none = (text, firstSeconds = null) => out.push({ ...base, uses: null, periodSeconds: null, castsPerSecond: 0, firstSeconds, text });
     if (trigger.kind === "replenish" || trigger.kind === "summon") { none("casts the summon once, upon entering the stage", 0); continue; }
     const cooldownSeconds = summonCooldownSeconds(profile, { modifierTexts, clauses });
@@ -99,6 +100,6 @@ export function summonCastGains({ casts = [], rowsOf = () => [] } = {}) {
     if (!rowsOf(text).some((row) => row.trigger === 1000069 && (row.mine || []).some((tag) => SUMMON_TAGS.has(tag)))) return null;
     const gate = Number(String(text).match(/Interval: ?([\d.]+) ?s/i)?.[1]) || 0, chance = Math.min(1, (Number(String(text).match(/([\d.]+)% chance/i)?.[1]) || 100) / 100);
     const best = scheduled.map((cast) => ({ cast, everySeconds: Math.max(1, Math.ceil(fixedIntervalSeconds(gate) / cast.periodSeconds - 1e-9)) * cast.periodSeconds / chance })).sort((a, b) => a.everySeconds - b.everySeconds)[0];
-    return { available: chance > 0, everySeconds: best.everySeconds, text: `${best.cast.text}: one gain every ${round(best.everySeconds)} s` };
+    return { available: chance > 0, everySeconds: best.everySeconds, ...(best.cast.outOfCombat ? { outOfCombat: true } : {}), text: `${best.cast.text}: one gain every ${round(best.everySeconds)} s` };
   };
 }

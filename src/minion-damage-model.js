@@ -1220,6 +1220,8 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   // An Activation Medium on the summon casts it without you (src/summon-casts.js; 2026-12-14): the first Minions come with its first cast, no use
   // time of yours before it, where that is earlier than your own. (Charge Calling's loop keeps its own schedule.)
   const ownCasts = sdPlan ? [] : (summonCasts || []).filter((cast) => cast.minionKey === resolved.key);
+  // Every one out at the first summon: Activation Medium: Minion's, or a medium that has been summoning before the fight (src/gain-start.js castOutOfCombat).
+  const allOut = Boolean(batch6Plan.troop.replenish) || ownCasts.some((cast) => cast.outOfCombat);
   const firstMedium = ownCasts.filter((cast) => Number.isFinite(cast.firstSeconds) && cast.firstSeconds < handCast).sort((a, b) => a.firstSeconds - b.firstSeconds)[0] || null;
   const summonCast = firstMedium ? firstMedium.firstSeconds : handCast;
   // The steady sample starts as long after the first Minions as with your own cast, so an earlier opening never moves the sustained figure.
@@ -1237,13 +1239,13 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
     const auto = resolved.autoSummonSeconds ? [{ firstSeconds: summonCast, periodSeconds: resolved.autoSummonSeconds }] : [];
     const casts = [...refills, ...auto];
     const hand = casts.length ? null : { castSeconds: handCast, cooldownSeconds: summonCooldownSeconds(resolved, { modifierTexts, clauses: setups.flatMap((setup) => setup.supportEffects?.clauses || []) }) };
-    const run = (horizonSeconds) => minionLives({ lifeSeconds, count, perCast: troopCount.perCast, firstSeconds: summonCast, allAtFirst: warm || Boolean(batch6Plan.troop.replenish), casts, hand, horizonSeconds });
+    const run = (horizonSeconds) => minionLives({ lifeSeconds, count, perCast: troopCount.perCast, firstSeconds: summonCast, allAtFirst: warm || allOut, casts, hand, horizonSeconds });
     const period = run(400).periodSeconds;
     // Whole lives where the births settle on one period (at least 60 s of them), else a long sample.
     const sampleSeconds = period ? Math.ceil(60 / period - 1e-9) * period : 240;
     return { ...run(20 + sampleSeconds), lifeSeconds, sampleSeconds, refills, hand, auto: auto.length > 0 };
   })() : null;
-  if (lifePlan && !warm && !batch6Plan.troop.replenish) coldOpening = true;
+  if (lifePlan && !warm && !allOut) coldOpening = true;
   const bondRamp = bondActive && !bond.prebuilt && !bondFull;
   const bondFalls = bondRamp && (lifePlan || bondDeaths?.deaths?.length) ? bondWithDeaths({ maxStacks: bond.maxStacks, intervalSeconds: bond.intervalSeconds, deaths: [...(lifePlan?.lives || []).map((life) => life.until), ...(bondDeaths?.deaths || [])], out: [...(lifePlan ? lifePlan.lives : [{ from: summonCast, until: Infinity }]), ...(bondDeaths?.out || [])] }) : null;
   const bondStacksAt = (at) => bondFalls ? bondFalls(at) : bond.stacksAt(at, summonCast);
@@ -1747,7 +1749,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   // Census batch 6: Activation Medium: Minion replenishes the Minions to their max when the fight starts (no ramp); Summon Grim Phantom:
   // Flicker divides the automatic summon interval by the summoner's Cooldown Recovery Speed (src/minion-sentry-batch6.js).
   const flickerFactor = batch6Plan.autoSummonCdr && batch6?.summoner?.cooldownRecovery ? Math.max(0.01, 1 + batch6.summoner.cooldownRecovery.increasedPercent / 100) * batch6.summoner.cooldownRecovery.additionalFactor : 1;
-  if (troopCount && !warm && !lifePlan && !sdPlan?.chosen && count > troopCount.perCast && !batch6Plan.troop.replenish) {
+  if (troopCount && !warm && !lifePlan && !sdPlan?.chosen && count > troopCount.perCast && !allOut) {
     coldOpening = true;
     const interval = resolved.autoSummonSeconds ? resolved.autoSummonSeconds / flickerFactor : Math.max(summonCast, resolved.family === "module" ? resolved.summonCooldownSeconds || 0 : skillTimingSs13[resolved.summon]?.cooldown || 0);
     const outAt = (at) => Math.min(count, troopCount.perCast * (1 + Math.floor(Math.max(0, at - summonCast - spawnSeconds) / interval + 1e-9)));

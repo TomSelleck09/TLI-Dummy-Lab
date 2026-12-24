@@ -159,7 +159,7 @@ export function buffTiming({ name, clauses = [], modifierTexts = [], durationSec
   } else if (item?.intervalSeconds > 0) {
     triggerInterval = item.intervalSeconds;
     cadence = item.when ? `triggered by ${item.source} every ${round(item.intervalSeconds)} s (${item.when}; provisional)` : `triggered by ${item.source} on hit at most every ${item.intervalSeconds} s (the build hits far more often; provisional)`;
-    firstUseSeconds = triggerInterval;
+    firstUseSeconds = item.outOfCombat ? 0 : triggerInterval; // (cast before the fight as in it: up at engagement)
   } else if (trigger) {
     if (trigger.kind === "maxMultistrike") triggerInterval = events == null ? trigger.interval : events > 0 ? Math.max(trigger.interval, 1 / events) : null;
     else triggerInterval = trigger.interval;
@@ -362,7 +362,7 @@ const eventLevelsOf = (onEvents, meanFactor = 1) => Object.fromEntries(Object.en
  * @param {object} p { name, level, levels (an item-triggered skill's { baseLevel, addedLevels }: the label "Lv.20 +9"), setup, clauses, effect ({ factor, sources }),
  *   empowerScaled, modifierTexts, ctx, item, multistrikeEventsPerSecond, setupKey }
  */
-export function empowerBuffEntry({ name, level, levels = null, clauses = [], effect = { factor: 1, sources: [] }, empowerScaled = true, modifierTexts = [], ctx = {}, item = null, multistrikeEventsPerSecond = null, setupKey = null, charges = null, mobility = false }) {
+export function empowerBuffEntry({ name, level, levels = null, clauses = [], effect = { factor: 1, sources: [] }, empowerScaled = true, modifierTexts = [], ctx = {}, item = null, multistrikeEventsPerSecond = null, setupKey = null, charges = null, mobility = false, outOfCombat = false }) {
   const definition = EMPOWER_BUFF_SPECS[name];
   if (!definition) return null;
   const read = definition.effects(level, ctx) || {};
@@ -403,7 +403,8 @@ export function empowerBuffEntry({ name, level, levels = null, clauses = [], eff
   const baseSchedule = timing ? timing.schedule || bank?.schedule || { kind: "periodic", durationSeconds: timing.durationSeconds, periodSeconds: timing.periodSeconds, startSeconds: timing.firstUseSeconds } : null;
   // Well-Fought Battle's stacks build cast by cast in the windows (skill-built buffs start at 0, user rule 2026-12-17): the Empower-scaled lines.
   // The skill tooltip's uptime windows keep reading the buff's own on / off schedule (`uptimeSchedule`, src/skill-uptime.js).
-  const wellFought = !onEvents && empowerScaled && timing ? wellFoughtSteps(effect, baseSchedule, bank ? bank.times(PER_CAST_HORIZON_SECONDS) : periodicCastTimes(timing), timing.durationSeconds) : null;
+  // Cast with no enemy near too (`outOfCombat`, src/gain-start.js castOutOfCombat; user rule 2026-12-23): the stacks are at the cap at engagement.
+  const wellFought = !outOfCombat && !onEvents && empowerScaled && timing ? wellFoughtSteps(effect, baseSchedule, bank ? bank.times(PER_CAST_HORIZON_SECONDS) : periodicCastTimes(timing), timing.durationSeconds) : null;
   const timed = lines.filter((line) => line.kind === "damage" && line.full !== 0 && timing).map((line) => ({ percent: line.full, reach: line.reach, sourcePrefix: label(line), ...(onEvents ? { eventCast: eventCast.buff } : {}), schedule: onEvents ? castsSchedule(onEvents.castRuns[0], eventCast.durationSeconds, { sustained: line.average / line.full }) : line.empower !== false && wellFought ? wellFought : baseSchedule, ...(!onEvents && line.empower !== false && wellFought ? { uptimeSchedule: baseSchedule } : {}) }));
   const unmodeled = read.unmodeled || [];
   const modeled = lines.filter((line) => MODELED_KINDS.has(line.kind) && (line.kind !== "lucky" || line.active));
@@ -412,7 +413,7 @@ export function empowerBuffEntry({ name, level, levels = null, clauses = [], eff
   const factorText = empowerScaled ? ` × Empower Effect ${round(effect.factor)}${read.extraEffect ? ` × ${round(extraFactor)} (${read.extraEffect.text})` : ""}` : "";
   const lineText = lines.map((line) => line.kind === "lucky" ? (line.active ? "Lucky Damage (persistent: uptime 1)" : `Lucky Damage only while persistent (uptime ${uptime} < 1): not applied`) : `${line.fullText} for ${line.scope} → ${line.text} on average`).join("; ");
   const text = read.inactive ? `${name}${item ? ` (${item.source})` : ""} ${levelText(level, levels)}: inactive (${read.inactive}).`
-    : `${name}${item ? ` (${item.source})` : ""} ${levelText(level, levels)} Euphoria${factorText}: ${lineText || "nothing modeled"}${timing ? `; lasts ${read.held ? "while Mana lasts" : `${timing.durationSeconds} s`}${timing.refreshPerSecond ? ` (6 s, refreshed by ${round(timing.refreshPerSecond)} Elite-hit refreshes/s)` : ""} (${definition.durationSource}); ${timing.cadence}; uptime ${onEvents || timing.schedule ? "" : `min(1, ${timing.durationSeconds} ÷ ${timing.periodSeconds}) = `}${uptime}; ${timing.schedule ? "from 0 at engagement in the 5 s / 20 s windows, built by the first Elixir casts" : `first use at ${timing.firstUseSeconds} s in the 5 s / 20 s windows`}` : ""}${(read.notes || []).length ? `; ${read.notes.join("; ")}` : ""}${unmodeled.length ? `; not modeled: ${unmodeled.join("; ")}` : ""} (provisional).`;
+    : `${name}${item ? ` (${item.source})` : ""} ${levelText(level, levels)} Euphoria${factorText}: ${lineText || "nothing modeled"}${timing ? `; lasts ${read.held ? "while Mana lasts" : `${timing.durationSeconds} s`}${timing.refreshPerSecond ? ` (6 s, refreshed by ${round(timing.refreshPerSecond)} Elite-hit refreshes/s)` : ""} (${definition.durationSource}); ${timing.cadence}; uptime ${onEvents || timing.schedule ? "" : `min(1, ${timing.durationSeconds} ÷ ${timing.periodSeconds}) = `}${uptime}; ${timing.schedule ? (item?.random?.casts || []).some((cast) => cast.outOfCombat) ? "its Elixirs are cast before the fight too, so the same chance to be up from engagement" : "from 0 at engagement in the 5 s / 20 s windows, built by the first Elixir casts" : `first use at ${timing.firstUseSeconds} s in the 5 s / 20 s windows`}` : ""}${(read.notes || []).length ? `; ${read.notes.join("; ")}` : ""}${unmodeled.length ? `; not modeled: ${unmodeled.join("; ")}` : ""} (provisional).`;
   return { setupKey, skill: name, kind: "euphoria", ...(eventCast ? { eventCast } : {}), ...levelFields(levels), ...(charges && charges.total > 1 ? { maxCharges: { base: charges.base, extra: charges.extra, total: charges.total, ...(bank ? { storedCasts: bank.casts } : {}) } } : {}), projectileFixed: Boolean(read.projectileFixed) && uptime >= 1 - 1e-9, item: item ? { source: item.source, chancePercent: item.chancePercent ?? null, cooldownSeconds: item.cooldownSeconds ?? item.intervalSeconds ?? null, ...(item.random ? { random: true } : {}), text: item.text } : null, level, base: lines[0]?.value ?? 0, factor: round(factor), value: lines[0]?.average ?? 0, full: lines[0]?.full ?? 0, uptime, active, status, reason: text, empowerScaled, sources: effect.sources || [], euphoria: timing ? { ...timing, level, base: lines[0]?.value ?? 0, value: lines[0]?.full ?? 0, average: lines[0]?.average ?? 0 } : null, lines, derived, timed, unmodeled, marks: Boolean(definition.marks) && active, text };
 }
 

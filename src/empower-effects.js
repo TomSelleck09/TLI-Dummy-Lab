@@ -7,6 +7,7 @@ import { EMPOWER_BUFF_SPECS, EMPOWER_BUFF_NAMES, WARCRY_BUFF_NAMES, buffTiming, 
 import { MIRACULOUS_SKILLS, MIRACULOUS_SKILL_LEVEL } from "./miraculous-gain.js";
 import { itemTriggerEvent, parseItemTrigger } from "./item-triggered-skills.js";
 import { maxChargeCount, setupTagsWithSupportChanges } from "./max-charges.js";
+import { castOutOfCombat, itemCastOutOfCombat } from "./gain-start.js";
 
 // Empower Skill effects that reach the build's other damage (frost-terra audit 2026-10-13;
 // research/frost-terra-30t-audit-2026-10-13.md). Before this module, Ice Bond's Euphoria never reached another skill and
@@ -268,7 +269,7 @@ export function resolveEmpowerEffects({ setups = [], activeNames = new Set(), da
       if (active) lines.push({ text: `+${value}% additional Cold Damage`, source: `Ice Bond: Euphoria (+${base}% × ${round(factor)} Empower Effect; other skills, Frostbitten dummy)`, origin: "derived", multiplier: 1, exceptSetupKey: setup.setupKey, empower: true });
     }
     if (EMPOWER_BUFF_SPECS[setup.name]) {
-      const entry = empowerBuffEntry({ name: setup.name, level: Math.floor(setup.effectiveLevel || 20), clauses, effect, empowerScaled: empowerTag, modifierTexts, ctx: buffContext, multistrikeEventsPerSecond, setupKey: setup.setupKey, charges, mobility: setupTagsWithSupportChanges(setup.tags || [], setup).has("Mobility") });
+      const entry = empowerBuffEntry({ name: setup.name, level: Math.floor(setup.effectiveLevel || 20), clauses, effect, empowerScaled: empowerTag, modifierTexts, ctx: buffContext, multistrikeEventsPerSecond, setupKey: setup.setupKey, charges, outOfCombat: Boolean(castOutOfCombat(setup, clauses)), mobility: setupTagsWithSupportChanges(setup.tags || [], setup).has("Mobility") });
       if (entry) buffCandidates.push(entry);
     }
     if (WARCRY_BUFF_NAMES.includes(setup.name) && (setup.tags || []).includes("Warcry")) {
@@ -324,7 +325,7 @@ export function resolveEmpowerEffects({ setups = [], activeNames = new Set(), da
     if (trigger?.name && EMPOWER_BUFF_SPECS[trigger.name] && trigger.intervalSeconds > 0 && !noEmpowerTriggers) {
       const event = itemTriggerEvent(trigger, { moving: buffContext.moving, mobilityUsesPerSecond: buffContext.mobilityUsesPerSecond, mobilityUsesNote: buffContext.mobilityUsesNote, anyHit: buffContext.anyHit });
       const levels = itemLevels(trigger.name, trigger.level, line);
-      const entry = event.active ? empowerBuffEntry({ name: trigger.name, level: levels.effectiveLevel, levels, effect: itemEffectFor(trigger.name), empowerScaled: true, modifierTexts, ctx: buffContext, item: { intervalSeconds: event.intervalSeconds ?? trigger.intervalSeconds, when: event.reason, source: line.source, text: line.text }, setupKey: `item-empower:${line.source}:${trigger.name}` }) : null;
+      const entry = event.active ? empowerBuffEntry({ name: trigger.name, level: levels.effectiveLevel, levels, effect: itemEffectFor(trigger.name), empowerScaled: true, modifierTexts, ctx: buffContext, item: { intervalSeconds: event.intervalSeconds ?? trigger.intervalSeconds, when: event.reason, outOfCombat: itemCastOutOfCombat(trigger.event), source: line.source, text: line.text }, setupKey: `item-empower:${line.source}:${trigger.name}` }) : null;
       if (entry) buffCandidates.push(entry);
     }
   }

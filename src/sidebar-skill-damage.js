@@ -1,4 +1,5 @@
 import { summarizeRecount, windowTotals } from "./dummy-recount.js";
+import { CHAINS } from "./youga-ultimate-one.js";
 
 // One skill's own damage for the stats sidebar's Main skill picker (user request 2026-11-22: "you should be able to select your
 // active skills there to show the damage"). Display only: nothing here is a new damage figure. Each window's existing rows (the
@@ -14,6 +15,7 @@ import { summarizeRecount, windowTotals } from "./dummy-recount.js";
 // - Spacetime Turbulence ("turbulence") deals a share of the DoTs and Reaps it records: it follows that window's DoT and Reap rows,
 //   each skill by its part of them. Approaching Nightfall's settlement ("reap:nightfall") settles DoTs: it follows the window's DoT
 //   rows (orchestrator decision 2026-11-22).
+// - Chains of Enslavement (Youga, CHAINS.key) deal a share of every other damage again: they follow all the window's other rows, each skill by its part.
 // - Anything else is no skill's: the follower, a hero trait's own damage (Rosa's Mercury Baptism, Gemma's Cold Pulse item trigger),
 //   Ill Omen. Those stay in "All skills" only.
 
@@ -100,8 +102,8 @@ export function windowResolver(rows, resolve) {
     return total > 0 ? [...parts].map(([setupKey, dps]) => ({ setupKey, weight: dps / total })) : [];
   };
   const turbulence = pooled((key) => isDotRow(key) || isReapRow(key));
-  const nightfall = pooled(isDotRow);
-  return (key, perDot) => key === "turbulence" ? turbulence : key === "reap:nightfall" ? nightfall : resolve(key, perDot);
+  const nightfall = pooled(isDotRow), chains = pooled((key) => key !== CHAINS.key);
+  return (key, perDot) => key === CHAINS.key ? chains : key === "turbulence" ? turbulence : key === "reap:nightfall" ? nightfall : resolve(key, perDot);
 }
 
 export function attributedFigure(rows, baseResolve, setupKey) {

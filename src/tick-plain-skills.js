@@ -281,12 +281,12 @@ export function lingerReactivationLayer(hit, path, chargeBuff = null) {
   if (!(steady > 0) || !(seconds > 0) || !keys.length) return null;
   const buff = `lingering:${hit.setupKey ?? hit.key}`;
   const modifier = { source: flagged[0].component.lingerReactivation.source || hit.name, text: `re-activated entities held at the hit ÷ the steady ${Math.round(steady * 1e4) / 1e4}`, layer: "additional", parts: keys, steadyAmount: 0, amount: (world) => (buffStacks(world, buff) / steady - 1) * 100 };
-  const join = (stacks) => ({ kind: "delay", seconds: 0, effects: [{ kind: "buff", buff, seconds, stacks, maxStacks: Infinity, layered: true }] });
+  const joinFrames = hit.rate.lingerJoinFrames ?? 1, join = (stacks) => ({ kind: "delay", seconds: joinFrames / TICKS_PER_SECOND, effects: [{ kind: "buff", buff, seconds, stacks, maxStacks: Infinity, layered: true }] });
   return {
     path: { ...path, modifiers: [...(path.modifiers || []), modifier] },
     after: chargeBuff ? [] : [join(share)],
     onHit: chargeBuff ? [{ kind: "whenBuff", buff: chargeBuff, effects: [join(1)] }] : [],
-    report: { key: "lingerReactivation", label: `${hit.name}: re-activated entities`, lines: [{ source: modifier.source, text: modifier.text, value: 0 }], events: `${chargeBuff ? "each use that consumes a charge adds one entity" : `each use adds ${Math.round(share * 1e4) / 1e4} entity`} a frame after its hit for ${Math.round(seconds * 1e4) / 1e4} s; the steady count ${Math.round(steady * 1e4) / 1e4}, none at engagement` }
+    report: { key: "lingerReactivation", label: `${hit.name}: re-activated entities`, lines: [{ source: modifier.source, text: modifier.text, value: 0 }], events: `${chargeBuff ? "each use that consumes a charge adds one entity" : `each use adds ${Math.round(share * 1e4) / 1e4} entity`} ${joinFrames === 1 ? "a frame" : `${joinFrames} frames`} after its hit for ${Math.round(seconds * 1e4) / 1e4} s; the steady count ${Math.round(steady * 1e4) / 1e4}, none at engagement` }
   };
 }
 

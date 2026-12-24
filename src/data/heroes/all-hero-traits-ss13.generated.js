@@ -1380,7 +1380,7 @@ export const allHeroTraitsSs13 = {
         "name": "I Gather the Threads of Causality",
         "level": 60,
         "icon": "./src/assets/tli/hero-traits/youga-the-ultimate-one-5.webp",
-        "description": "+ 2 to Max Link Quantity for Chains of Enslavement\nThe further the current Chains of Enslavement links are below the maximum limit, the more the Cooldown Reduction Effect of this skill is additionally increased, up to + 60 % additionally\nThe further the current Chains of Enslavement links are below the maximum limit, the more transferred damage is additionally increased, up to + 500 % additionally\nIncreases the transferred damage ratio of Chains of Enslavement to 18 %"
+        "description": "+ 2 to Max Link Quantity for Chains of Enslavement\nThe further the current Chains of Enslavement links are below the maximum limit, the more the Cooldown Reduction Effect of this skill is additionally increased, up to + 60 % additionally\nThe further the current Chains of Enslavement links are below the maximum limit, the more transferred damage is additionally increased, up to + 500 % additionally\nIncreases the transferred damage ratio of Chains of Enslavement to ( 12 / 13 / 15 / 16 / 18 )%"
       },
       {
         "name": "I Command All",

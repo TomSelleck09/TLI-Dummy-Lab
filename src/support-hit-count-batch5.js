@@ -98,7 +98,7 @@ const FROST_SPIKE_BLADES = 2;
 const LARGE_BLADE_KEPT = 0.35;
 // Groundshaker: Frequent Quake (2026-11-14; review G2, research/support-revived-review-2026-11-13.md §3). Record 281929984's node 232 mode 3
 // selects the Groundshaker stone's Split slot 3 (stone 1920 slots [177867, 0, 189074, 285839, 895434]; Wrathful Vault's record 774071424
-// picks mode 4, 895434, under label 3100271, the same pulses). In 285839 the fissure's end (its 1 s life, reaction slot 22) no longer fires
+// picks mode 4, 895434, under label 3100271, the same pulses). In 285839 the fissure's end (its spread over, reaction slot 22) no longer fires
 // the row-502 explosion (Fissure Secondary Damage, damage index 1): it creates a buff area of 1.5 s whose duration calculator reads attr
 // 3402 with tag 5100310 (the one Thornfield's area reads: × Skill Effect Duration), holding a timer (struct 345881: repeat −1, interval
 // 0.4 s with no calculator, delay 0, reaction 56) that fires reaction_active_attack: one damage entity with damage index 0 (row 501, the
@@ -109,7 +109,8 @@ const LARGE_BLADE_KEPT = 0.35;
 // P2 s"), the calculator's × (1 + bonus) form, and a tick landing on the area's last frame. Slot 57 (reaction_extra_active_attack, +field
 // 2600234 damage) runs only on label 3100272, which Groundshaker: Collapse (Noble) sets (record 87495568, config_modifier 771030790–792;
 // the twin 572252544 is rolled by no row): read since 2026-12-03 (FISSURE_COLLAPSE below).
-export const FREQUENT_QUAKE = Object.freeze({ lingerSeconds: 1.5, intervalSeconds: 0.4, row: 501, split: 285839 });
+// `spreadSeconds`: the Split's 0.4 s and this support's -0.2 (record 756675904, field 2600231), before ÷ the Restoration Speed.
+export const FREQUENT_QUAKE = Object.freeze({ spreadSeconds: 0.4 - 0.2, lingerSeconds: 1.5, intervalSeconds: 0.4, row: 501, split: 285839 });
 export function frequentQuakePulses(lingerSeconds, intervalSeconds, skillEffectDurationPercent = 0) {
   const seconds = Math.max(0, lingerSeconds) * Math.max(0, 1 + (Number(skillEffectDurationPercent) || 0) / 100);
   return { seconds, pulses: intervalSeconds > 0 ? 1 + Math.floor(seconds / intervalSeconds + 1e-9) : 1 };
@@ -613,7 +614,7 @@ export function applyBatch5ProfileEdits(profile, effects, { weapon = null, chain
     if (fissure && fission?.group) {
       const lingerSeconds = linger?.value ?? FREQUENT_QUAKE.lingerSeconds;
       const { seconds } = frequentQuakePulses(lingerSeconds, pulse?.value ?? FREQUENT_QUAKE.intervalSeconds, (pulse ?? linger).durationPercent ?? 0);
-      components.push({ ...fissure, key: "collapse", label: "Fissures re-activated (Collapse)", groupId: FREQUENT_QUAKE.row, group: fission.group, perUse: { collapse: { lingerSeconds: seconds } }, demolisher: { gated: true }, basis: "provisional", fissureTag: 1,
+      components.push({ ...fissure, key: "collapse", label: "Fissures re-activated (Collapse)", groupId: FREQUENT_QUAKE.row, group: fission.group, perUse: { collapse: { lingerSeconds: seconds, spreadSeconds: FREQUENT_QUAKE.spreadSeconds } }, demolisher: { gated: true }, basis: "provisional", fissureTag: 1,
         lingerReactivation: { lingerSeconds: seconds, source: clause.source },
         extraAdditional: [...(fissure.extraAdditional || []), { source: clause.source, text: `+${clause.value}% additional Hit Damage for fissures activated by Collapse (field 2600234; Split 285839 reaction_modify_extra_attack)`, value: clause.value }],
         note: `Groundshaker: Collapse: each cast that consumes a Demolisher Charge re-activates every lingering fissure (${round(seconds)} s area at max spread) once: one row-501 hit each at 100% with +${clause.value}% additional Hit Damage` });

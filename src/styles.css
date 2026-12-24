@@ -5583,7 +5583,7 @@ main.calc-chip-on>.calc-chip-content{display:inline-flex}
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .craft-card-value-input::-webkit-inner-spin-button,
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .craft-card-value-input::-webkit-outer-spin-button{margin:0;-webkit-appearance:none}
 /* The line's own number that such a box or slider sets (src/rolled-numbers.js), as the support tooltips' green numbers. */
-#equipment-crafter-body .craft-item-card .rolled-value{color:#9fec65;font-weight:800}
+#equipment-crafter-body .craft-item-card .rolled-value,#hero-memory-content [data-memory-card] .rolled-value{color:#9fec65;font-weight:800}
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .craft-card-value-input:hover{border-bottom-color:rgba(159,236,101,.55)}
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .craft-card-value-input:focus{outline:1px solid rgba(159,236,101,.7);outline-offset:1px;border-bottom-color:transparent;background:rgba(0,0,0,.28);box-shadow:none}
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .craft-card-row-summary>.affix-tier-badge,

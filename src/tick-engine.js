@@ -1776,7 +1776,8 @@ export const firstHitTimeline = (run) => ({ ...run, firstDamageSeconds: Number.i
  *   probability `chance` in expectation, through a gate of `baseSeconds` at `speedFactor` (a skill a line casts on your Reaps, src/reap-triggered-casts.js)
  * @param {object} [spec.nightfall] Approaching Nightfall { percent, label }: each Reap of yours settles percent% of what your DoT records still hold on
  *   the series NIGHTFALL_SERIES, then removes every DoT record (in the share of the Reap that fired); a held store needs `store.remove`
- * @param {object[]} [spec.derived] a series made from others when the run ends: { key, label, factor, builders: [series key], reason }
+ * @param {object[]} [spec.derived] a series made from others when the run ends: { key, label, factor, builders: [series key] | "all" (every other series,
+ *   the derived ones before it included), reason }
  * @param {object[]} [spec.collectors] { key, windowSeconds, seed: [{ frame, value }] (ticks ≤ 0, oldest first) }
  * @param {object[]} [spec.initialBuffs] buffs held at engagement: { buff, stacks, seconds, refresh, layered, layers: [{ seconds, stacks }] (a layered buff's layers) }
  * @param {Record<string, {increasedPercent, additionalFactor, modifiers}>} [spec.speeds] named speeds, built like a path of base 1
@@ -1820,7 +1821,7 @@ export function runTickEngine(spec, { seconds = spec?.seconds ?? 54, trace = fal
     const series = world.bySource[item.key];
     // A series built by the program's own rule from the builders' series (Spacetime Turbulence), else factor × each builder.
     if (item.build) { const built = item.build(world.bySource, frames, FRAME_SECONDS); for (let bin = 0; bin < frames; bin += 1) series[bin] += built[bin]; }
-    else for (const key of item.builders) { const from = world.bySource[key]; if (from) for (let bin = 0; bin < frames; bin += 1) series[bin] += from[bin] * item.factor; }
+    else for (const key of item.builders === "all" ? Object.keys(world.bySource).filter((name) => name !== item.key) : item.builders) { const from = world.bySource[key]; if (from) for (let bin = 0; bin < frames; bin += 1) series[bin] += from[bin] * item.factor; }
     world.stats[item.key].damage = series.reduce((sum, value) => sum + value, 0);
   }
   const total = new Float64Array(frames);

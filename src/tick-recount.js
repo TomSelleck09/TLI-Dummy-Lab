@@ -129,7 +129,7 @@ export function driveWithTickEngine(planner, { seconds = TICK_RECOUNT_SECONDS, f
   // before the first hit's tick end (src/tick-engine.js firstHitTimeline); the tick's end stays in engine.firstHitSeconds.
   // It is read from the total series (every source's damage), which is the bin the engine's own firstDamageFrame gives.
   const firstDamageSeconds = startBin >= 0 ? startBin * run.stepSeconds : Infinity;
-  const timeline = { ...run, total: series.total, bySource: series.bySource, seconds: series.seconds, frames: series.frames, firstDamageSeconds, options: { ...run.options, recountStart: "firstDamage" }, labels: { ...(old.labels || {}), ...run.labels }, ...(old.illOmen ? { illOmen: old.illOmen } : {}), ...(old.turbulence ? { turbulence: old.turbulence } : {}) };
+  const timeline = { ...run, total: series.total, bySource: series.bySource, seconds: series.seconds, frames: series.frames, firstDamageSeconds, options: { ...run.options, recountStart: "firstDamage" }, labels: { ...(old.labels || {}), ...run.labels }, ...(old.illOmen ? { illOmen: old.illOmen } : {}), ...(old.turbulence ? { turbulence: old.turbulence } : {}), ...(old.chains ? { chains: old.chains } : {}) };
   const fiveSeconds = windowTotals(timeline, 5), twentySeconds = windowTotals(timeline, 20);
   const engine = {
     program: spec.program, seconds: run.seconds, frames: run.frames, firstHitSeconds: run.firstDamageSeconds,

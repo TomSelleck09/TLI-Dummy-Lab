@@ -245,12 +245,9 @@ export function tangleDurationStatus(tangles) {
 
 /** A resolved-line entry (src/line-effects.js shape) so the badge and the line list show the status with its reason. */
 export function dormantEntanglementLineEntries(tangles, modifierTexts = []) {
-  // An added effect of Dormant Entanglement ("… for each activated Tangle", Malign Embrace, game text 51425731) needs the keyword
-  // even with no inactivated Tangle (Banishment: Tangle attaching every Tangle to a Minion), so the keyword line still moves it.
-  const added = tangles.dormant.present && (tangles.activated > 0 || (tangles.setups || []).some((setup) => setup.clockworkCore))
-    ? modifierTexts.filter((line) => /Spell Critical Strike Rating and .+ for each activated Tangle$/i.test(clean(line.text))) : [];
-  const active = tangles.dormant.active || added.length > 0;
-  const reason = tangles.dormant.active || !added.length ? tangles.dormant.reason : `${tangles.dormant.reason}; the keyword carries ${added.map((line) => line.source).join(", ")}'s added effect (for each activated Tangle)`;
+  // ("… for each activated Tangle", Malign Embrace, is its own record 6853461 and does not read this keyword.)
+  const active = tangles.dormant.active;
+  const reason = tangles.dormant.reason;
   return modifierTexts.filter((line) => isDormantEntanglementLine(line.text)).map((line) => ({
     source: line.source, origin: line.origin, text: clean(line.text), condition: "dormantEntanglement", params: {}, group: null,
     active, conditionText: reason, provisional: active, factor: null, bodies: [],

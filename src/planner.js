@@ -67,7 +67,7 @@ import { resolveSingWithTheTide } from "./selena-tide.js";
 import { auraGainedEffects, auraCastSpeedLines, auraGainedEffectLines, auraAttackSpeedLines } from "./aura-gained-effects.js";
 import { windStalkerState, resolveWindStalker, windStalkerMoonMark } from "./erika-wind-stalker.js";
 import { terraSupportEffects, TERRA_LIFE_SECONDS } from "./terra-supports.js";
-import { YOUGA_ULTIMATE_ONE, GOVERNANCE, blockNonMainTangles, yougaTangleQuantityLines, yougaUltimateOneState, yougaPreEffects, resolveYougaUltimateOne, yougaPlainState, projectileMechanics, yougaTraitAilmentLines } from "./youga-ultimate-one.js";
+import { YOUGA_ULTIMATE_ONE, GOVERNANCE, blockNonMainTangles, yougaTangleQuantityLines, yougaUltimateOneState, yougaPreEffects, resolveYougaUltimateOne, yougaPlainState, projectileMechanics, yougaTraitAilmentLines, yougaTraitNumbed, CHAINS, chainsText } from "./youga-ultimate-one.js";
 import { resolveHeroModules, resolveIllusionState } from "./hero-trait-modules.js";
 import { settleIllusionStream } from "./youga-spacetime.js";
 import { passiveSupportLines } from "./passive-support-lines.js";
@@ -91,6 +91,7 @@ import { collectSkillDamageSources, inferDamageProfile } from "./skill-damage-pr
 import { MINION_PROFILES } from "./minion-profiles.js";
 import { moduleElementalProtocol, resolveModuleProtocols, savedModuleAffixes, settleModuleMaxLifeParts, settleModuleProjectileSpeedParts, settleModuleResistanceParts } from "./module-protocols.js";
 import { calculateSkillDot, skillDotAfflictionPerSecond } from "./skill-dot-model.js";
+import { isMainSkillOnlyLine, linesForSetup, MAIN_SKILL_CAST_LINE, mainSkillDamage, withoutMainSkillLines } from "./main-skill-lines.js";
 import { permafrostTerraState, permafrostTrigger, permafrostTerraSetup, permafrostTerraProfile, permafrostTerraChargeLine, PERMAFROST_TERRA_LEVEL } from "./permafrost-terra.js";
 import { cataclysmHitAilments, cataclysmEffectPercent } from "./cataclysm-hit-ailments.js";
 import { afflictionFireHitState, afflictionFireHitLines } from "./affliction-fire-hits.js";
@@ -203,7 +204,7 @@ import { resolveSkillHitDebuffs, settleSkillHitDebuffStarts } from "./skill-hit-
 import { EMPOWER_BUFF_SPECS, buffTiming, demolisherFeedback, demolisherMediumClause, empowerTimedParts, parseChanceTriggerPair } from "./empower-buffs.js";
 import { mainSkillRetriggers, isMainRetriggerLine, HUNTERS_HAND_LINE, SHADOW_STRIKE_TRIGGER_LINE, isAttackHorizontalProjectile, isAttackMobility, steepStrikeTriggerSpec, isSteepStrikeTriggerLine } from "./main-skill-retriggers.js";
 import { collectEnemyAilments, numbedChanceLines } from "./enemy-ailments.js";
-import { NUMBED_LINES, gateSeconds as numbedGateSeconds, numbedDurationSeconds, numbedExtraLayers, numbedHeldStacks, numbedThresholdPercent, shadowNumbedChance, areaNumbed } from "./numbed-stacks.js";
+import { NUMBED_LINES, gateSeconds as numbedGateSeconds, numbedDurationSeconds, numbedExtraLayers, numbedHeldStacks, numbedOwnEffects, numbedThresholdPercent, shadowNumbedChance, areaNumbed } from "./numbed-stacks.js";
 import { BY_YOU, BY_YOU_OR_FOLLOWER, copyCombatHolds, enemyBuffSet, isAuraTaggedName, empowerOrDefensiveTaggedName, empowerTagShares, putCurses, createPlayerBuffSet, playerBuffSet, putBlessings, putAuras, putEmpowerBuffs, putArmorBuffs, putBlock, putBarrier, putBlur, putElixirBuffs, putDefensiveBuffs, putFocusBuffs, putFollowerBuffs, putTimedOwnBuffs, ownCombatHeld, ownBlurHeldShare } from "./unit-buff-set.js";
 import { areaDebuffLines, EXTERMINATION_AREA_SECONDS, EXTERMINATION_RECORD } from "./area-debuffs.js";
 import { DEFENSIVE_BUFF_SPLITS, addRandomDefensiveBuffs, resolveDefensiveBuffs, settleDefensiveDurationBadges } from "./defensive-buffs.js";
@@ -216,12 +217,14 @@ import { resolveIllOmen, illOmenDps } from "./ill-omen.js";
 import { resolveTangles, tangleSetups, tangleLinesFor, dormantEntanglementLineEntries, tangleLineEntries, tangleHitEffects, isTangleMinionAttachLine, isTangleTroopLifeLine, tangleCastCritMain } from "./tangle-model.js";
 import { minionMaxLife, isSyntheticTroopFamily } from "./minion-life.js";
 import { supportDataMode, supportGameLine } from "./game-skill-data.js";
-import { elixirSetupText } from "./elixir-model.js";
+import { elixirCastStreams, elixirSetupText } from "./elixir-model.js";
 import { GOD_OF_WAR, MAIN_SKILL_CASTS, MIRACULOUS_SKILL_LEVEL, miraculousFillOf, miraculousLine, miraculousDetails, miraculousSkillNames, miraculousText, miraculousUptime } from "./miraculous-gain.js";
 import { iceCageRampText } from "./ice-cage-ramp.js";
 import { resolveMark, settleMark } from "./mark-effect.js";
 import { settleSummonMediumBadges, settleSummonSupportBadges, summonAilmentBlocks } from "./summon-support-minion.js";
 import { summonCastGains, summonMediumCasts } from "./summon-casts.js";
+import { castOutOfCombat } from "./gain-start.js";
+import { triggeredCastsWithoutHit } from "./main-skill-casts.js";
 import { COPY_ALTERNATIVES, COPY_GROUPS, copyCondition, restCopyClauses, summonCopies } from "./summon-copies.js";
 import { chunk8BuildLines, chunk8EnemyLines, weaponBaseDamage, CHUNK8_RATE_SUPPORTS } from "./support-chunk8.js";
 import { pureHeartWithPresses, resolvePureHeart } from "./pure-heart.js";
@@ -705,6 +708,16 @@ function resolveNumbedHeld({ setups = [], activeNames = new Set(), modifierTexts
       const facts = bySetup.get(cloudSetup.setupKey), channeled = facts && !facts.inactive && Number(facts.usesPerSecond) > 0;
       const hits = channeled ? [...bySetup.values()].reduce((total, item) => total + (item?.inactive || !(item?.dealtTypes || []).length ? 0 : Number(item.hitsPerSecond) || 0), 0) : 0;
       sources.push({ kind: "gated", label: `${cloudSetup.name}'s area (${support.name}, game affix 502121024)`, setupKey: cloudSetup.setupKey, anyHit: true, hitsPerSecond: hits, gateSeconds: numbedGateSeconds(intervalSeconds), layers: stacks + extras });
+      continue;
+    }
+    // Selves of All Realms on Thunderbolt Overload (record 2998709): node 347 on every damaging hit of the skill, no chance and no gate, while the
+    // buff is on you (`share`); its bUseAdditinal is off, so the "additional stack(s)" lines do not ride it. Its own Numbed Effect: 3602981.
+    const traitSetup = active.find((item) => item.traitNumbed?.source === entry.source);
+    if (traitSetup) {
+      const { layers, effectPercent, uptime, records } = traitSetup.traitNumbed;
+      const facts = bySetup.get(traitSetup.setupKey), hits = facts && !facts.inactive && (facts.dealtTypes || []).length ? Number(facts.hitsPerSecond) || 0 : 0;
+      sources.push({ kind: "direct", label: `${traitSetup.name}'s hits (Selves of All Realms, game record ${records[0]})`, setupKey: traitSetup.setupKey, successesPerSecond: hits, landingsPerSecond: hits, layers, noExtras: true, ownEffectPercent: effectPercent,
+        ...(uptime < 1 ? { share: uptime } : {}), buff: "selves", how: hits > 0 ? `every one of its ${Math.round(hits * 1e4) / 1e4} hits a second${uptime < 1 ? `, ${Math.round(uptime * 1e4) / 100}% of the time` : ""}` : "it lands no hit on the dummy" });
       continue;
     }
     const supported = active.find((item) => highVoltage(item) && (item.supports || []).some((support) => entry.source === `${item.name}: ${support.name}`));
@@ -1373,7 +1386,7 @@ function buildLineConditionState({ state, requestedConditions, conditions, lowRe
     // Active (activated) Tangles (src/tangle-model.js): attached to the dummy by the Tangle Skills, or every Tangle on the Clockwork
     // Core. Witch of the Night's "Gains 1 stack of Night Feather Entanglement for every 1 active Tangle" (kismet / pact audit 2026-10-21).
     activeTangles: tangles?.setups?.length ? (tangles.activated || 0) + tangles.setups.filter((setup) => setup.clockworkCore).reduce((sum, setup) => sum + (setup.activated || 0), 0) : 0,
-    // Dormant Entanglement in the build (Malign Embrace's "for each activated Tangle" line is its added effect; F1 2026-10-27).
+    // Dormant Entanglement in the build: part of the result, no line condition reads it since 2026-12-23.
     dormantEntanglement: Boolean(tangles?.dormant?.present)
   };
   // Oracle (TLI_POOL_STATS=oracle; unification step 2, slice 2.1b, src/stat-pool.js observe): the line state's stats against the record
@@ -1519,6 +1532,8 @@ function withRecountConditionAssumptions(recount, groups, planner) {
     // Elixir Effects up on the dummy (core audit B8, src/elixir-model.js): uptime from Charging Progress per second only.
     ...(planner.lineEffects?.combat?.elixir?.setups || []).filter((setup) => setup.uptime > 0).map((setup) => ({ id: `elixir:${setup.setupKey}`, value: setup.uptime, text: elixirSetupText(setup, planner.lineEffects.combat.elixir) })),
     { id: "skillBuiltBuffs", value: "from 0", text: "Own buffs from a skill use build from 0; buffs built over time start full (user rule 2026-12-17); the dummy starts clean." },
+    // … but what is cast with no enemy near and no press of yours is up before the fight (user rule 2026-12-23).
+    ...(planner.outOfCombatCasts?.length ? [{ id: "outOfCombatCasts", value: "already up", text: `Already up when the fight starts, as they are cast with no enemy near: ${planner.outOfCombatCasts.map((item) => `${item.name} (${item.by})`).join(", ")}. What they put on the enemy still builds from 0.` }] : []),
     barrierAssumption(planner),
     // Flippable best-case assumptions (bestCaseAssumptions below; the Config tab's "Best-case assumptions" list): Hit or blocked
     // recently, the Ice Cage and the other timed pact / kismet effects, Ill Omen beyond the dummy, the Trait Skill on cooldown.
@@ -1712,6 +1727,12 @@ export function bestCaseAssumptions(planner) {
       const on = requested.yougaRecall !== false;
       items.push({ ...configFields({ category: "assumed", source: { kind: "hero", name: "Stasis Vault" } }), id: "condition:yougaRecall", toggle: "yougaRecall", label: "Recalled projectiles hit the dummy", on, value: on && (youga.solved?.recallHitsPerUse || 0) > 0, note: !on ? "Off: Recalls give Centralization but no extra hit" : `Best case: each Recall is one more full-damage hit (${Math.round((youga.solved?.recallHitsPerUse || 0) * 1000) / 1000} per use; Max Recall Count ${youga.projectile.maxRecall}, base 1 once per trajectory: user-supplied 2026-10-18)`,
         text: `Recall (user-supplied 2026-10-18; the return path crossing the dummy is a best case): ${on ? `a projectile the Core fires inside the Stasis Vault (the player's casts fire nothing: user-decided 2026-10-18) that passes through the dummy, touches the vault and is Recalled hits it again at full damage, once per Recall (${Math.round((youga.solved?.recallHitsPerUse || 0) * 1000) / 1000} extra hits per use)` : "Recalled projectiles are not counted as hitting the dummy (condition off)"}.` });
+    }
+    // Chains of Enslavement on the one linked dummy (audit F5, 2026-12-23): provisional, so it can be switched off.
+    if (youga.core?.applied && youga.traitSkills?.descent) {
+      const on = requested.yougaChains !== false;
+      items.push({ ...configFields({ category: "assumed", source: { kind: "hero", name: "Supreme Descent" } }), id: "condition:yougaChains", toggle: "yougaChains", label: "Chains of Enslavement also hit the enemy that took the damage", on, value: on && Boolean(youga.chains?.applied), note: !on ? "Off: the chains give a lone enemy nothing back" : youga.chains?.applied ? `Reading: the linked dummy takes ${youga.chains.percent}% of its damage again (${youga.chains.sharePercent}% transferred${youga.chains.increasePercent > 0 ? `, +${youga.chains.increasePercent}% for the missing links` : ""})` : `Not applied: ${youga.chains?.reason || "no link"}`,
+        text: youga.chains ? chainsText(youga.chains) : "Chains of Enslavement: none." });
     }
     if (youga.core?.applied) {
       const on = requested.clockworkTangles !== false;
@@ -2551,6 +2572,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // damage is a DoT status (Wilting Beam) go through src/skill-dot-model.js; the rest are listed as
   // "damage not modeled". The Main Skill is board Active slot 1 (boardMain above).
   const resolvedMain = boardMain;
+  // The lines a setup's own damage reads: the "next Main Skill every P s" lines are the Main Skill's cast instance's own (src/main-skill-lines.js).
+  const ownTextsFor = (setupKey, lines = modifierTexts) => linesForSetup(lines, setupKey, resolvedMain?.setupKey);
   // Config → "Skill use" (src/press-schedule.js resolveSkillUse; user decision 2026-11-29): read here for the readers before the Tangles
   // resolve, and again once they do (a Tangle-cast skill takes no choice).
   // The fact "Mobility Skill used recently" by the user's own choice is settled right after it (mobilityUseSet, src/mobility-use.js).
@@ -3021,7 +3044,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   const ownEventSources = { hit: activeNames.has("Scorching Beam") || skillHitSources.length > 0, dot: damageSources.some((source) => source.status === "modeled" && source.profile?.engine === "skill-dot" && activeNames.has(source.name)) || skillHitSources.some((source) => skillHitDotComponents(source.profile).length > 0), minion: damageSources.some((source) => source.status === "modeled" && source.profile?.engine === "minion") };
   // Scorching Beam: Shockwave reads the beam's casts per second (its explosions = casts/s ÷ Max Channeled Stacks): the measuring pass's final
   // beam cast rate (`hitRateFacts.beamCastsPerSecond`), which is set after the last collection on that pass (2026-11-22).
-  const collectMechanics = () => collectBuildMechanics({ cursedAilments, statReader: statPool, otherCurse: Boolean(danceOfTheDeep?.cursed), castsPerSecond: Number(hitRateFacts?.beamCastsPerSecond) || 0, dealtTypesBySetup: dealtBySetup, tenacityGain: tenacityGainState, eventSources: ownEventSources, minionAilmentTypes: minionAilmentHeld, main: ledgerMain || main, setups, activeNames, modifierTexts, specialSupportConfigs: state.skills.specialSupportConfigs || {}, curseLimitMaximum: curseLimit.maximum, skillCurses: curseLimit.active, heroMemories, targetLife: conditions.targetLife !== false, auraAilmentChance, minionsDealDamage: damageSources.some((source) => source.status === "modeled" && source.profile?.engine === "minion"), twoHandedWeapon: Boolean(calculateWeaponAttack({ equipment, disabledSlots: state.disabledEquipmentSlots, modifierTexts, intake: lineIntake }).twoHanded), grantedSupportLevelBonus: (name) => skillLevelAt(statPool, `grantedSupport:${name}`, { name, role: "support", tags: ["Support", ...(catalogSupportsByName.get(name)?.tags || [])] }, levelSources).total, triggeredSkillLevel: itemSkillLevel });
+  const collectMechanics = () => collectBuildMechanics({ cursedAilments, statReader: statPool, otherCurse: Boolean(danceOfTheDeep?.cursed), castsPerSecond: Number(hitRateFacts?.beamCastsPerSecond) || 0, dealtTypesBySetup: dealtBySetup, tenacityGain: tenacityGainState, eventSources: ownEventSources, minionAilmentTypes: minionAilmentHeld, main: ledgerMain || main, setups, activeNames, modifierTexts: ownTextsFor((ledgerMain || main).setupKey), specialSupportConfigs: state.skills.specialSupportConfigs || {}, curseLimitMaximum: curseLimit.maximum, skillCurses: curseLimit.active, heroMemories, targetLife: conditions.targetLife !== false, auraAilmentChance, minionsDealDamage: damageSources.some((source) => source.status === "modeled" && source.profile?.engine === "minion"), twoHandedWeapon: Boolean(calculateWeaponAttack({ equipment, disabledSlots: state.disabledEquipmentSlots, modifierTexts, intake: lineIntake }).twoHanded), grantedSupportLevelBonus: (name) => skillLevelAt(statPool, `grantedSupport:${name}`, { name, role: "support", tags: ["Support", ...(catalogSupportsByName.get(name)?.tags || [])] }, levelSources).total, triggeredSkillLevel: itemSkillLevel });
   // A cursed dummy's own chance to be Ignited / Traumatized / Wilted (src/curse-model.js CURSE_AILMENT_CHANCE) makes a build with the base damage and no
   // chance inflict the ailment: the skill bar's curses, then the gear-triggered ones once the first collection has read them.
   let cursedAilments = [...new Set(curseLimit.active)].map((name) => CURSE_AILMENT_CHANCE[name]?.ailment).filter(Boolean);
@@ -3029,7 +3052,11 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // record 3734469; 15 T Hound's Fangs audit G1, 2026-12-21; src/youga-ultimate-one.js yougaTraitAilmentLines), put on its setup for
   // collectSkillScopedAilmentLines: first from the static state (Selves held), then the line-condition state's, then the solved Selves uptime.
   const attachTraitAilmentLines = (yougaState, options = {}) => {
-    for (const setup of setups) if (setup.traitAilmentLines) delete setup.traitAilmentLines;
+    for (const setup of setups) { if (setup.traitAilmentLines) delete setup.traitAilmentLines; if (setup.traitNumbed) delete setup.traitNumbed; }
+    // Thunderbolt Overload's own Numbed (records 2998709 / 3602981), at the measuring pass's Selves uptime until this pass has solved it.
+    const numbed = yougaState ? yougaTraitNumbed(yougaState, { selvesUptime: hitRateFacts?.yougaSelvesUptime ?? null }) : null;
+    const numbedSetup = numbed ? setups.find((item) => item.setupKey === numbed.setupKey) : null;
+    if (numbedSetup) numbedSetup.traitNumbed = numbed;
     const read = yougaState ? yougaTraitAilmentLines(yougaState, options) : null;
     const setup = read ? setups.find((item) => item.setupKey === read.setupKey) : null;
     if (setup) setup.traitAilmentLines = read.lines;
@@ -3186,6 +3213,11 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   if (numbedStore && mechanics.enemyAilments.set?.holds?.("Numbed")) {
     lineConditionState.numbedStore = numbedStore;
     lineConditionState.numbedHeld = resolveNumbedHeld({ setups, activeNames, modifierTexts, set: mechanics.enemyAilments.set, bySetup: hitRateFacts.bySetup, store: numbedStore });
+  }
+  // A skill's own Numbed Effect (Thunderbolt Overload under Selves of All Realms, record 3602981) on its share of the held stacks; whole before the hit
+  // pass has rated them. It joins the list after the store above, whose rescale reads the measured crit buffs alone.
+  for (const effect of lineConditionState.numbedHeld ? numbedOwnEffects(lineConditionState.numbedHeld) : setups.filter((setup) => setup.traitNumbed && setup.enabled !== false && activeNames.has(setup.name)).map((setup) => ({ label: setup.traitNumbed.source, percent: setup.traitNumbed.effectPercent }))) {
+    if (effect.percent > 0) lineConditionState.numbedEffectBuffs.push({ source: effect.label, text: `+${Math.round(effect.percent * 1e4) / 1e4}% Numbed Effect`, value: effect.percent });
   }
   // Chunk 12 line keys (src/line-conditions.js): the board's Mobility uses (Elegy of Immortality), the held Blur from the first pass
   // (Chain behind the Curtain; Blur is resolved after the line effects) and the Focus skills by board tab (Imperious Verdict).
@@ -3355,13 +3387,15 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // <tag> Skill recently") and the Main Skill's triggered uses (1000060 Feline Stimulant); null before the pass (the readers hold as before).
   lineConditionState.playerUseTags = Array.isArray(hitRateFacts?.playerUseTags) ? new Set(hitRateFacts.playerUseTags) : null;
   lineConditionState.mainTriggeredUsesPerSecond = Number.isFinite(hitRateFacts?.mainTriggeredUsesPerSecond) ? hitRateFacts.mainTriggeredUsesPerSecond : null;
+  if (hitRateFacts?.mainTriggeredStreams) lineConditionState.mainTriggeredStreams = hitRateFacts.mainTriggeredStreams;
   lineConditionState.mainTriggeredFirstSeconds = Number.isFinite(hitRateFacts?.mainTriggeredFirstSeconds) ? hitRateFacts.mainTriggeredFirstSeconds : null;
   // Before the pass (the measuring pass itself), whether anything can trigger the Main Skill at all, from the build's structure: a trigger
   // clause on its supports (an Activation Medium; not a mere event source, an auto-use or a detail), a Main Skill retrigger line, a
   // trigger-main source (Vendetta) or a Clockwork Core. Feline Stimulant (1000060) reads it there, so a build whose Main Skill is never
   // triggered does not measure its rates with Attack Aggression held (badge movement probe 2026-11-15: Kitty Express on Erika read
   // Inactive while the first pass's Aggression moved the figures ×1.0016). The final pass reads the measured rate.
-  if (!hitRateFacts && modifierTexts.some((line) => line.origin !== "derived" && /^Gains 1 stack of Feline Stimulant when triggering a Main Skill$/i.test(String(line.text ?? "").replace(/\s+/g, " ").trim()))) {
+  const felineLine = modifierTexts.some((line) => line.origin !== "derived" && /^Gains 1 stack of Feline Stimulant when triggering a Main Skill$/i.test(String(line.text ?? "").replace(/\s+/g, " ").trim()));
+  if (!hitRateFacts && felineLine) {
     const mainSetup = setups.find((setup) => setup.setupKey === resolvedMain?.setupKey);
     lineConditionState.mainTriggerPossible = Boolean(
       (mainSetup?.supports || []).some((support) => support?.enabled !== false && /Clockwork Core/i.test(String(support.name || "")))
@@ -3377,6 +3411,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // the hit pass's Main Skill cast instances that happen; null before the pass (the early estimate meanwhile).
   if (Number.isFinite(hitRateFacts?.mainInstancesPerSecond)) lineConditionState.mainInstancesPerSecond = hitRateFacts.mainInstancesPerSecond;
   const nextMainSkillRates = Boolean(devourRead?.dragon || devourRead?.dream) || modifierTexts.some((line) => line.origin !== "derived" && /for the next Main Skill(?: used)?/i.test(String(line.text ?? "")));
+  if (modifierTexts.some((line) => line.origin !== "derived" && MAIN_SKILL_CAST_LINE.test(String(line.text ?? "")))) lineConditionState.mainSkillDamage = mainSkillDamage({ types: hitRateFacts?.bySetup?.get(resolvedMain?.setupKey)?.scopeTypes ?? null, main: resolvedMain, source: damageSources.find((source) => source.setupKey === resolvedMain?.setupKey), tags: resolvedMain ? skillTagsWithSupportChanges(resolvedMain.tags || [], resolvedMain) : [] });
   const mainCastRates = modifierTexts.some((line) => line.origin !== "derived" && /Spell Aggression Effect for every Main Spell Skill cast recently/i.test(String(line.text ?? "")));
   // A Blessing gained when consuming Spell Burst (record 816003904) reads the hit pass's Spell Burst activations.
   const spellBurstBlessingRates = modifierTexts.some((line) => line.origin !== "derived" && /Blessing when consuming Spell Burst/i.test(String(line.text ?? "")));
@@ -3442,6 +3477,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // at Low Life, Desecration. The Focus held drops to its God's Boon cycle average for the line conditions and the Blessing model.
   lineConditionState.thea = theaState({ heroId: lineConditionState.heroId, modifierTexts, requestedConditions, blessings: earlyBlessings,
     facts: { cooldownRecoverySpeedPercent: lineConditionState.cooldownRecoverySpeedPercent, additionalCooldownRecoverySpeedPercent: lineConditionState.additionalCooldownRecoverySpeedPercent, skillEffectDurationPercent: lineConditionState.skillEffectDurationPercent, realmCompared: state.combat?.conditionMode !== "manual" && typeof exclusiveChoicePins(state.combat)[INSIDE_REALM_CONDITION] !== "boolean", anyDamage: Boolean(lineConditionState.anyHit || lineConditionState.dealsDamageOverTime || damageSources.some((source) => source.status === "modeled")), dealsErosion: Boolean(lineConditionState.dealtDamageTypes?.has("Erosion") || lineConditionState.hitTypes?.has("Erosion") || (enemyBuffSet(lineConditionState)?.holds("Wilt") ?? (lineConditionState.enemyAilments || []).includes("Wilt"))), life: lineConditionState.life, enemyCrowdControl: (enemyBuffSet(lineConditionState)?.types() ?? lineConditionState.enemyAilments ?? []).filter((name) => ["Frostbite", "Freeze", "Frozen"].includes(name)) } });
+  // An Elixir something casts with no enemy near (src/gain-start.js castOutOfCombat; the final clauses tell an Energy Shield trigger at Max Energy Shield 0).
+  if (lineConditionState.elixirSetups?.length) lineConditionState.elixirSetups = lineConditionState.elixirSetups.map((entry) => { const setup = setups.find((item) => item.setupKey === entry.setupKey), by = castOutOfCombat(setup); return by ? { ...entry, outOfCombat: by } : entry; });
   // Sage – Licorice Note (hero trait audit B8; src/sage-traits.js): the Basic Scent Bottle's Elixir joins the Elixir setups (its
   // Functional Ingredient reads the crit hits and Reaps the hit pass measured), with the Elixir Skill Effect lines Scent of Ambition
   // and Everlasting Nectar add; the Ingredients, prepared Empower / Curse and Elixir of Immortality settle in the module.
@@ -4492,7 +4529,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Ethereal Prism core clauses reach the Blessing model like a panel core's text (core audit B7: Commander's Gambit's "-100% additional
   // Tenacity Blessing, Agility Blessing, and Focus Blessing Effect"; the panel cores arrive through levelSources.talents).
   const prismCoreBlessingLines = modifierTexts.filter((line) => line.origin === "core" && line.grantedCore && /\(Ethereal Prism\)/.test(String(line.source))).map((line) => ({ text: line.text, source: line.source }));
-  const blessingArgs = { regain: lineEffects.combat?.regain ?? null, spellBurstConsumptionsPerSecond: spellBurstConsumptions(lineConditionState.bing), durationSeconds: blessingDurations(modifierTexts), dealsDot: Boolean(lineConditionState.dealsDamageOverTime), consumptionCycle: trueFlameCycleInput ? { ...trueFlameCycleInput, elixirCastsPerSecond: (lineConditionState.elixirSetups || []).reduce((sum, setup) => sum + (Number(setup.castsPerSecond) || 0), 0) || null } : null, nightFeatherMax, minionsDealDamage: Boolean(lineConditionState.minionsCrit), elixirCasts: Boolean(lineConditionState.elixirSkill), elixirCastsPerSecond: (lineEffects.combat?.elixir?.setups || []).reduce((sum, setup) => sum + (Number(setup.castsPerSecond) || 0), 0) || null, elixirStreams: (lineEffects.combat?.elixir?.setups || []).map((setup) => ({ perSecond: Number(setup.castsPerSecond) || 0 })), mobilityUsed, tangleCasts: tangles.setups.length > 0, miraculousFill: miraculousFillOf(miraculousGain), extraLines: [...lineEffects.blessing, ...(lineEffects.follower?.blessingLines || []),...prismCoreBlessingLines, ...(theaInputs?.lines || []), ...nightFeatherGainLines], capRules: theaInputs?.capRules || null, stackOverrides: { ...(lineConditionState.consumption?.agilityHeld ? { Agility: lineConditionState.consumption.agilityHeld } : {}), ...(theaFocus !== null ? { Focus: { stacks: theaFocus, reason: "God's Boon consumes every Focus stack (Thea – Wisdom of The Gods: its cycle average, Q-H3)" } } : {}) }, stackUsers: new Set((lineEffects.lines || []).filter((line) => line.active && /^blessing/.test(line.condition || "")).map((line) => line.params?.name).filter(Boolean)), stackUserTexts: modifierTexts.map((line) => String(line.text)), hitRecently: requestedConditions.blockedRecently !== false, ownUseOf, pactState: state.pacts, talentState: state.talents, equipment, talents: levelSources.talents, slates: levelSources.slates, barrierSources, hasReaping, block, moving: conditions.moving, canHit: blessingCanHit, canCrit: blessingCanCrit, enemyAilments: mechanics.enemyAilments.types.map((type) => type.name), enemyBuffs: mechanics.enemyAilments.set, igniteOnTarget: beamIgnites, spellHitActive: activeNames.has("Scorching Beam") };
+  const blessingArgs = { regain: lineEffects.combat?.regain ?? null, spellBurstConsumptionsPerSecond: spellBurstConsumptions(lineConditionState.bing), durationSeconds: blessingDurations(modifierTexts), dealsDot: Boolean(lineConditionState.dealsDamageOverTime), consumptionCycle: trueFlameCycleInput ? { ...trueFlameCycleInput, elixirCastsPerSecond: (lineConditionState.elixirSetups || []).reduce((sum, setup) => sum + (Number(setup.castsPerSecond) || 0), 0) || null } : null, nightFeatherMax, minionsDealDamage: Boolean(lineConditionState.minionsCrit), elixirCasts: Boolean(lineConditionState.elixirSkill), elixirCastsPerSecond: (lineEffects.combat?.elixir?.setups || []).reduce((sum, setup) => sum + (Number(setup.castsPerSecond) || 0), 0) || null, elixirStreams: elixirCastStreams(lineEffects.combat?.elixir), mobilityUsed, tangleCasts: tangles.setups.length > 0, miraculousFill: miraculousFillOf(miraculousGain), extraLines: [...lineEffects.blessing, ...(lineEffects.follower?.blessingLines || []),...prismCoreBlessingLines, ...(theaInputs?.lines || []), ...nightFeatherGainLines], capRules: theaInputs?.capRules || null, stackOverrides: { ...(lineConditionState.consumption?.agilityHeld ? { Agility: lineConditionState.consumption.agilityHeld } : {}), ...(theaFocus !== null ? { Focus: { stacks: theaFocus, reason: "God's Boon consumes every Focus stack (Thea – Wisdom of The Gods: its cycle average, Q-H3)" } } : {}) }, stackUsers: new Set((lineEffects.lines || []).filter((line) => line.active && /^blessing/.test(line.condition || "")).map((line) => line.params?.name).filter(Boolean)), stackUserTexts: modifierTexts.map((line) => String(line.text)), hitRecently: requestedConditions.blockedRecently !== false, ownUseOf, pactState: state.pacts, talentState: state.talents, equipment, talents: levelSources.talents, slates: levelSources.slates, barrierSources, hasReaping, block, moving: conditions.moving, canHit: blessingCanHit, canCrit: blessingCanCrit, enemyAilments: mechanics.enemyAilments.types.map((type) => type.name), enemyBuffs: mechanics.enemyAilments.set, igniteOnTarget: beamIgnites, spellHitActive: activeNames.has("Scorching Beam") };
   let blessings = calculateBlessings(blessingArgs);
   // Config → "Skill use" (user decision 2026-11-29): a Blessing whose every gain is a use of skills you press yourself (gained when using a
   // Mobility Skill, or a use-gain row such as Kismet: Pale Fox's "when using a Non-Main Skill", trigger 1000074 / 1000069) that no skill on
@@ -4977,12 +5014,12 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // ledger are read here beside Fire's.
   const beamSaints = threeSaints?.pick && activeNames.has("Scorching Beam") ? threeSaints : null;
   const beamTypedAdded = beamSaints ? SAINTS_ELEMENTS.filter((element) => element !== "Fire").map((element) => ({ key: `saints:${element}`, chain: [element], type: element, added: { min: 0, max: 0 }, sources: [], conversions: [] })) : activeNames.has("Scorching Beam") ? beamAddedTypedParts(beamAddedDamage, { conversions: [...(main?.supportEffects?.conversion || []), ...passiveSupportLines(modifierTexts).conversion], noConversion: Boolean(trinityState(modifierTexts)?.noConversion) }) : [];
-  const hitModifiers = scorchingBeamHitModifiers({ modifierTexts, beamActive: activeNames.has("Scorching Beam"), typedScopes: beamTypedAdded.map((part) => ({ key: part.key, types: part.chain })), recipeState: { targetCursed, sealedLifeAndMana: aura.entries.some((entry) => entry.reservation?.resource === "life") && aura.entries.some((entry) => entry.reservation?.resource === "mana") }, extraSources: beamAfflictionFireHit.length || beamTypedSupportHit.length ? [...mechanics.hit, ...beamAfflictionFireHit, ...beamTypedSupportHit] : mechanics.hit, intelligenceAdjustment: mechanics.intelligence, blurEffects, curses, blessings, aim, coreTalents, enemyOnTideDamageTakenPercent, tideEffectFactor, waveAriaPercent, idyllPerStackPercent, heroMemories, main, talentSlate, equipment, pact, aura, heroId: state.hero.selectedHeroId, conditions, idyllStacks: damageCombat.idyllStacks, fireInfiltrationPercent: damageCombat.fireInfiltrationPercent });
+  const hitModifiers = scorchingBeamHitModifiers({ modifierTexts: ownTextsFor(scorchingBeam.setupKey), beamActive: activeNames.has("Scorching Beam"), typedScopes: beamTypedAdded.map((part) => ({ key: part.key, types: part.chain })), recipeState: { targetCursed, sealedLifeAndMana: aura.entries.some((entry) => entry.reservation?.resource === "life") && aura.entries.some((entry) => entry.reservation?.resource === "mana") }, extraSources: beamAfflictionFireHit.length || beamTypedSupportHit.length ? [...mechanics.hit, ...beamAfflictionFireHit, ...beamTypedSupportHit] : mechanics.hit, intelligenceAdjustment: mechanics.intelligence, blurEffects, curses, blessings, aim, coreTalents, enemyOnTideDamageTakenPercent, tideEffectFactor, waveAriaPercent, idyllPerStackPercent, heroMemories, main, talentSlate, equipment, pact, aura, heroId: state.hero.selectedHeroId, conditions, idyllStacks: damageCombat.idyllStacks, fireInfiltrationPercent: damageCombat.fireInfiltrationPercent });
   const levelFactor = main.effectiveLevel >= 20 ? skillLevelDamageMultiplier(main.effectiveLevel) / skillLevelDamageMultiplier(20) : 1;
   // The beam's strikes count only while its setup is on the board and counted (activeNames, the test every beam reader uses): an absent or
   // disabled beam keeps its echoed cast rate but adds no crit events to the ailments' recent-crit readers (ailmentCrit below) and no strikes to
   // the Nether King recent-strike stacks (conditionalSources), which an inactive beam's 5 casts a second had fed (3 T Berserking audit §10).
-  const beamCritical = scorchingBeamCritical({ critAdjust, main, talentSlate, equipment: memoryEquipment, pact, modifierTexts, fireResistanceTotalPercent: resistances.entries.find((entry) => entry.element === "Fire")?.total || 0, castsPerSecond: activeNames.has("Scorching Beam") ? beamHitEvents(beamCastRate) : 0, targetHasAilment: canIgnite || (enemyBuffSet(mechanics.enemyAilments)?.count() ?? mechanics.enemyAilments.count) > 0, speedPool: spellCritHandle(statPool, "crit:beam") });
+  const beamCritical = scorchingBeamCritical({ critAdjust, main, talentSlate, equipment: memoryEquipment, pact, modifierTexts: ownTextsFor(scorchingBeam.setupKey), fireResistanceTotalPercent: resistances.entries.find((entry) => entry.element === "Fire")?.total || 0, castsPerSecond: activeNames.has("Scorching Beam") ? beamHitEvents(beamCastRate) : 0, targetHasAilment: canIgnite || (enemyBuffSet(mechanics.enemyAilments)?.count() ?? mechanics.enemyAilments.count) > 0, speedPool: spellCritHandle(statPool, "crit:beam") });
   // "+X% Critical Strike Damage against enemies affected by Ailments" (Warlock (3,4) and its copies) on the beam's own hits (per-path badge check
   // F3, user-approved 2026-11-30; research/per-path-badge-check-2026-11-30.md §3.5): the beam's crit read the town figure
   // (beamCritical.criticalDamagePercent), which leaves the conditional sources out, while the ailment readers and the generic skill hits take
@@ -5339,6 +5376,13 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // source's lineSwap.add, Rage-phase lines (`rehanPhase` set; its lineSwap.drop removes every other `rehanPhase` line from `texts`).
   const rehanWeaponArgs = (texts) => { const agility = agilityWeaponLines(); return { equipment, disabledSlots: state.disabledEquipmentSlots, modifierTexts: [...texts, ...weaponSpeedLines, ...agility], intake: lineIntake, speedPool: speedListHandle(statPool, "weapon:rehan", { producers: weaponProducers(agility, supportBuffs.lines), swap: (line) => Boolean(line?.rehanPhase) }) }; };
   const rehanWeaponFor = (texts) => calculateWeaponAttack(rehanWeaponArgs(texts));
+  // The weapon every skill but the Main Skill swings: without a Main Skill cast line the weapon model reads (Cohesion's Critical Strike
+  // Rating); the build's own weapon where it reads none of them.
+  let otherWeapon = null;
+  const otherSkillsWeapon = () => {
+    if (!modifierTexts.some((line) => isMainSkillOnlyLine(line) && classifyWeaponAttackLine(line.text))) return weaponAttack;
+    return (otherWeapon ??= rehanWeaponFor(withoutMainSkillLines(modifierTexts)));
+  };
   if (lineConditionState.rehan?.burst) {
     const rehan = lineConditionState.rehan = withRehanHits(lineConditionState.rehan, { attackSpeed: weaponAttack.attackSpeed });
     const burstBase = burstProfile({ blast: rehan.burst.blast });
@@ -5487,8 +5531,10 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const setup = source.setup;
     // Rehan (hero trait audit B10): a source's own Rage-phase lines (Burst and the Seething Spirit: Berserk; a disarmed player: the
     // attacking time) in place of the time-averaged ones, with the weapon model they give.
-    const sourceTexts = source.lineSwap ? [...modifierTexts.filter((line) => !source.lineSwap.drop(line)), ...source.lineSwap.add] : modifierTexts;
-    const sourceWeapon = source.lineSwap && source.profile.weaponScaling ? rehanWeaponFor(sourceTexts) : weaponAttack;
+    // A skill that is not the Main Skill reads none of its casts' own lines (ownTextsFor).
+    const setupTexts = ownTextsFor(setup.setupKey);
+    const sourceTexts = source.lineSwap ? [...setupTexts.filter((line) => !source.lineSwap.drop(line)), ...source.lineSwap.add] : setupTexts;
+    const sourceWeapon = source.lineSwap && source.profile.weaponScaling ? rehanWeaponFor(sourceTexts) : setupTexts === modifierTexts ? weaponAttack : otherSkillsWeapon();
     // Channel skills (src/skill-hit-profiles.js useModel "channel") keep the channel-only speed line.
     const noChannelTalent = source.profile.channeled ? talentSlate : { ...talentSlate, candidateTalent: { ...(talentSlate.candidateTalent || {}), channeledAttackAndCastSpeedPercent: 0 }, candidateSlate: { ...(talentSlate.candidateSlate || {}), channeledAttackAndCastSpeedPercent: 0 } };
     const castRateKey = setup.setupKey ?? source.setupKey ?? setup.name;
@@ -5741,7 +5787,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // model's steady stacks (the probe pass's facts), Numbed stacks and the Curse limit.
   const dummyBuffs = enemyBuffSet(lineConditionState);
   const yougaTarget = { crowdControlTypes: dummyBuffs?.crowdControlTypes() ?? lineEffects.combat?.crowdControl ?? [],
-    crowdControlCount: dummyBuffs ? dummyBuffs.crowdControlCount() : (lineEffects.combat?.crowdControl || []).reduce((total, type) => total + Number(lineEffects.combat?.crowdControlShares?.[type] ?? 1), 0), traumaStacks: hitRateFacts?.trauma?.steadyActiveStacks ?? 0, numbedStacks: (dummyBuffs ? dummyBuffs.level("Numbed") : lineEffects.combat?.debuffs?.numbedStacks) || 0, curseSlots: curseLimit?.maximum ?? 1,
+    crowdControlCount: dummyBuffs ? dummyBuffs.crowdControlCount() : (lineEffects.combat?.crowdControl || []).reduce((total, type) => total + Number(lineEffects.combat?.crowdControlShares?.[type] ?? 1), 0), traumaStacks: hitRateFacts?.trauma?.steadyActiveStacks ?? 0, curseSlots: curseLimit?.maximum ?? 1,
     frostbite: { rating: (dummyBuffs ? dummyBuffs.level("Frostbite") : lineEffects.combat?.debuffs?.frostbiteRating) || 0, effectPercent: lineEffects.combat?.debuffs?.frostbiteEffectPercent || 0, effectFactor: lineEffects.combat?.debuffs?.frostbiteEffectFactor ?? 1 } };
   const yougaUltimateOne = lineConditionState.yougaUltimateOne ? resolveYougaUltimateOne({ state: lineConditionState.yougaUltimateOne, hits: skillHits, target: yougaTarget }) : null;
   if (yougaUltimateOne) attachTraitAilmentLines(yougaUltimateOne);
@@ -6148,7 +6194,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Isomorphic Arms (src/minion-cores.js isomorphicArmsState; user-supplied 2026-10-19): the main-hand weapon's damage and affixes on
   // the Minions (not its base attack speed or base crit rating).
   const mainHandItem = (equipment?.candidateItems || []).find((item) => item.slot === "mainHand" && !(state.disabledEquipmentSlots || []).includes(item.slot)) || null;
-  const isomorphicArms = isomorphicArmsState(modifierTexts, { weaponAttack, itemTexts: mainHandItem ? effectiveGearModifierTexts(mainHandItem) : [], classify: classifyMinionLine, localKind: weaponLocalLineKind,
+  const isomorphicArms = isomorphicArmsState(withoutMainSkillLines(modifierTexts), { weaponAttack: otherSkillsWeapon(), itemTexts: mainHandItem ? effectiveGearModifierTexts(mainHandItem) : [], classify: classifyMinionLine, localKind: weaponLocalLineKind,
     minionSkills: damageSources.filter((source) => source.status === "modeled" && source.profile?.engine === "minion").flatMap((source) => (MINION_PROFILES[source.profile.minionKey]?.skills || []).map((skill) => skill.name)) });
   // Comradeship (Aromatic belt blend; src/minion-cores.js comradeshipState, belt blend audit 2026-10-21, provisional): the belt's affixes on
   // the Minions, read like Isomorphic Arms' weapon affixes.
@@ -6198,7 +6244,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const worldChance = worldWithin?.active ? worldWithinChances(worldWithin.params, lineConditionState.worldWithinInputs)[profile.minion] : null;
     const profileTraitLines = worldWithin ? [...traitLines.filter((line) => !WORLD_WITHIN_LINE.test(normalizeLineText(String(line.text ?? "")).replace(/\s+/g, " ").trim())),
       ...(worldChance?.chance > 0 ? [{ text: `+${worldChance.chance}% chance for Spirit Magi to use an Enhanced Skill`, source: `${worldWithin.source} (World Within: ${worldChance.stat === "Armor" ? `${worldChance.value} Armor` : `${worldChance.value}% ${worldChance.stat} Resistance`})`, origin: "trait", multiplier: 1 }] : [])] : traitLines;
-    return calculateMinion({ ...(statOracle ? { statPool: statOracle } : {}), statReader: statPool, profile, level: Math.max(1, ...minionSetups.map((setup) => setup.effectiveLevel ?? 20)), modifierTexts:[...modifierTexts.filter((line) => line.origin !== "trait" || (line.lineEffect?.conditional && classifyMinionLine(line.text))), ...mainStatLine], traitLines: profileTraitLines, target: minionTarget, timelineSeconds: 60, setups: minionSetups,
+    return calculateMinion({ ...(statOracle ? { statPool: statOracle } : {}), statReader: statPool, profile, level: Math.max(1, ...minionSetups.map((setup) => setup.effectiveLevel ?? 20)), modifierTexts:[...modifierTexts.filter((line) => (line.origin !== "trait" || (line.lineEffect?.conditional && classifyMinionLine(line.text))) && !isMainSkillOnlyLine(line)), ...mainStatLine], traitLines: profileTraitLines, target: minionTarget, timelineSeconds: 60, setups: minionSetups,
       // Iris Nourishment: the Trait Skill is pressed whenever off cooldown (best case, default on); the combat condition
       // "traitSkillOnCooldown" set to false never presses it (user run A, 2026-10-12).
       traitSkill: requestedConditions.traitSkillOnCooldown === false ? "none" : "cooldown",
@@ -6594,14 +6640,16 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   const followerTimedPart = (part, target) => {
     if (!part.scopeSource) return [part];
     followerScoped.push({ part, target });
-    if (!followerScopeKeys.has(part.scopeSource)) followerScopeKeys.set(part.scopeSource, [
-      ...modeledSkillHits.filter((hit) => hit.key && holdsSource(hit.components, part.scopeSource)).map((hit) => hit.key),
+    // (`scopeText`: the source has several lines, so a hit must hold this one.)
+    const scope = `${part.scopeSource}\u0000${part.scopeText ?? ""}`;
+    if (!followerScopeKeys.has(scope)) followerScopeKeys.set(scope, [
+      ...modeledSkillHits.filter((hit) => hit.key && (part.scopeText ? JSON.stringify(hit.components ?? null).includes(`"source":${JSON.stringify(part.scopeSource)},"text":${JSON.stringify(part.scopeText)}`) : holdsSource(hit.components, part.scopeSource))).map((hit) => hit.key),
       ...Object.values(ailments).filter((ailment) => ailment.modeled && (holdsSource(ailment.shared?.ledger, part.scopeSource) || holdsSource(ailment.ledger, part.scopeSource))).map((ailment) => ailment.key),
       ...(directHit && holdsSource(directHit.ledger, part.scopeSource) ? ["beam"] : []),
       ...(canIgnite && holdsSource(theoretical?.ledger, part.scopeSource) ? ["ignite"] : [])
     ]);
-    const keys = followerScopeKeys.get(part.scopeSource);
-    const { scopeSource: _scope, ...rest } = part;
+    const keys = followerScopeKeys.get(scope);
+    const { scopeSource: _scope, scopeText: _text, ...rest } = part;
     return keys.length ? [{ ...rest, keys }] : [];
   };
   // A Mobility press that moves you breaks standing still (src/standing-still-break.js; user statement 2026-12-05). This pass is the still state.
@@ -6779,8 +6827,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // A skill DoT's shared layers, with its modifier lines placed from the game recipes (TLI_DOT_PATH; src/recipe-dot-layers.js).
   const skillDotPlans = new Map();
   const skillDotShared = (source) => {
-    const plan = dotPathMode() === "recipe" ? planSkillDotRecipe(modifierTexts, source.profile) : null;
-    const shared = buildAilmentSharedLayers({ theoretical, modifierTexts, conditions, combat: damageCombat, hasSealedLife, targetCursed, ailmentKey: "wilt", targetResistancePercent: targetResistanceFor(source.profile.damageType), damageType: source.profile.damageType, penetration: mechanics.penetration, maxAfflictionResistance: maxAfflictionResistanceFor(source.profile.damageType), ...recipeSharedOptions(plan) });
+    const plan = dotPathMode() === "recipe" ? planSkillDotRecipe(ownTextsFor(source.setupKey), source.profile) : null;
+    const shared = buildAilmentSharedLayers({ theoretical, modifierTexts: ownTextsFor(source.setupKey), conditions, combat: damageCombat, hasSealedLife, targetCursed, ailmentKey: "wilt", targetResistancePercent: targetResistanceFor(source.profile.damageType), damageType: source.profile.damageType, penetration: mechanics.penetration, maxAfflictionResistance: maxAfflictionResistanceFor(source.profile.damageType), ...recipeSharedOptions(plan) });
     skillDotPlans.set(source.setupKey, { plan, shared });
     return source.profile.damageType === "Physical" ? withTakenConversion(shared) : shared;
   };
@@ -6861,7 +6909,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     return { ...calculateSkillDot({ ...args, extraAdditional: [...(args.extraAdditional || []), line] }), stabBlurRecords: records };
   };
   const skillDotArgs = (source) => ({
-    setup: source.setup, profile: source.profile, modifierTexts,
+    setup: source.setup, profile: source.profile, modifierTexts: ownTextsFor(source.setupKey),
     shared: skillDotShared(source),
     auraEntries: aura.entries.filter((entry) => activeNames.has(entry.name)),
     // A profile with its own cadence (a cooldown-bound area) uses it; a Terra recasts whenever a Terra Charge is available
@@ -6876,7 +6924,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Ground-effect DoTs of generic spell hits (src/skill-hit-profiles.js skillHitDotComponents): a status refreshed
   // while the dummy stands in the area (refresh rate from the profile), with the skill's Terra Charge line.
   skillDots.push(...skillHitDotSources.filter((source) => modeledSkillHits.some((hit) => hit.setupKey === source.setupKey)).map((source) => calculateSkillDot({
-    setup: source.setup, profile: source.profile, modifierTexts,
+    setup: source.setup, profile: source.profile, modifierTexts: ownTextsFor(source.setupKey),
     shared: skillDotShared(source),
     auraEntries: aura.entries.filter((entry) => activeNames.has(entry.name)),
     // A DoT laid by every use of a cast skill (Corrosive Shot's Corrosion Terra) is applied at the hit's own use rate.
@@ -6921,7 +6969,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const source = { setupKey: setup.setupKey, name: setup.name, setup, profile: permafrostTerraProfile(permafrostBase, trigger, carrier, chargeLine) };
     const overly = overlyModified ? overlyModifiedLine(overlyModified, setup) : null;
     const dot = calculateSkillDot({
-      setup, profile: source.profile, modifierTexts, shared: skillDotShared(source),
+      setup, profile: source.profile, modifierTexts: ownTextsFor(source.setupKey), shared: skillDotShared(source),
       auraEntries: aura.entries.filter((entry) => activeNames.has(entry.name)),
       castsPerSecond: trigger.castsPerSecond, firstApplicationSeconds: trigger.firstApplicationSeconds, crit: beamCritical, aim, triggered: true, lucky: lineEffects.combat?.lucky || null, dotTicksPerSecond: DOT_TICKS_PER_SECOND, skillEffectDurationPercent: lineConditionState.skillEffectDurationPercent || 0, maxAfflictionShare,
       extraAdditional: [...(chargeLine ? [chargeLine] : []), ...(overly ? [overly] : []), ...(lineEffects.combat?.buffs?.triggeredSkillAdditional || []).filter((line) => !line.increased)]
@@ -7113,6 +7161,15 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   const devourFactors = lineConditionState.devour ? devourSustainedFactors({ devour: lineConditionState.devour, blessings, lineEffects, skillDots, ailments, theoretical, supportEffects: Object.fromEntries(setups.map((setup) => [setup.setupKey, setup.supportEffects])) },
     skillHits.filter((hit) => hit.modeled && hit.key), [...Object.values(ailments).filter((item) => item?.modeled && item.key).map((item) => item.key), ...(canIgnite ? ["ignite"] : [])]) : {};
   const devourRow = (key, seconds) => seconds ? 1 : devourFactors[key] ?? 1;
+  // Chains of Enslavement (Youga – The Ultimate One, src/youga-ultimate-one.js CHAINS): the linked dummy takes a share of every other damage dealt to it
+  // once more, a damage source of its own beside the hits, DoTs, Reaps, Minions and the follower: it cannot crit or proc, and is never transferred again.
+  const chainsFactor = lineConditionState.yougaUltimateOne?.chains?.applied ? lineConditionState.yougaUltimateOne.chains.factor : 0;
+  const chainsRow = (window) => window?.hits?.find((hit) => hit.key === CHAINS.key) || null;
+  const withChains = (window) => {
+    if (!(chainsFactor > 0) || !window) return window;
+    const basisDps = window.totalDps - (chainsRow(window)?.dps || 0), dps = basisDps * chainsFactor, totalDps = basisDps + dps;
+    return { ...window, hits: [...window.hits.filter((hit) => hit.key !== CHAINS.key), { key: CHAINS.key, name: CHAINS.label, trueDamage: true, transferred: true, dps }], totalDps, ...(window.seconds ? { totalDamage: totalDps * window.seconds } : {}) };
+  };
   const damagePaths = (() => {
     if (!otherAilments.length && !modeledSkillHits.length && !modeledMinions.length && !modeledTriggers.length && !((nightfallLine || rotatingSupportsRead) && canIgnite) && !(rotatingSupportsRead && activeNames.has("Scorching Beam"))) return null;
     const igniteDps = (seconds) => seconds === 5 ? recountFiveSeconds?.igniteDps || 0 : seconds === 20 ? recountOpening?.igniteDps || 0 : theoretical.combat.expectedActiveIgnite?.expectedDps || 0;
@@ -7198,7 +7255,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
         reaping: { ...reaping, sources, nightfall: settle, reapingDps: sources.reduce((sum, source) => sum + source.reapingDps, 0) + settle.dps }
       };
     };
-    const window = (seconds) => {
+    const window = (seconds) => withChains(windowOwn(seconds));
+    const windowOwn = (seconds) => {
       // The channel ramp scales the beam and every DoT; a timed DoT layer (Windwalk) scales DoTs and their Reaps only,
       // never beam or skill hits. The recount window figures (beam, Ignite) already carry the channel ramp.
       const channelRamp = coldStartRamp(seconds);
@@ -7277,6 +7335,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Supports granted in turns: the sustained window is the mean of the turns' own (src/rotating-supports.js).
   const firstTurnSustained = damagePaths?.sustained?.totalDps ?? null;
   if (damagePaths?.sustained && rotatingMix) damagePaths.sustained = meanSustained([damagePaths.sustained, ...rotatingMix.passes.map((pass) => pass.damagePaths?.sustained || {})], rotation);
+  // The mixes above move the rows the Chains re-deal, so their row follows the total they leave.
+  if (damagePaths?.sustained && chainsFactor > 0) damagePaths.sustained = withChains(damagePaths.sustained);
   // Rhythm's per-metre bonus: its clause at the metres between two of the skill's triggered uses (src/metres-per-use.js), for its badge.
   settlePerMetreClauses(setups, (key) => skillHits.find((hit) => hit.setupKey === key && hit.rate?.trigger?.perMetre)?.rate.trigger.perMetre.seconds ?? (() => { const source = skillDotSources.find((item) => item.setupKey === key); return source ? windRhythmFor(source)?.intervalSeconds ?? null : null; })());
   // Reaping Agony's badges (src/follower-model.js): In calc where its Reap settles a DoT of yours on the sustained figure.
@@ -7322,6 +7382,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
         ...modeledTriggers.map((trigger) => ({ key: trigger.key, label: `${trigger.name} (triggers ${trigger.main.name}; net)`, perUse: trigger.combat.netPerCycle, rate: 1 / trigger.combat.cycleSeconds, firstUseSeconds: trigger.rate.lastTriggerSeconds, provisional: `net gain of ${trigger.rate.repeats} triggered ${trigger.main.name} use${trigger.rate.repeats > 1 ? "s" : ""} over the attacks the cast replaces, placed at the end of each ${Math.round(trigger.combat.cycleSeconds * 100) / 100} s cycle` })),
         // The follower's own damage (src/follower-model.js): a steady source from its first cast on.
         ...followerDamage.map((source) => ({ key: source.key, label: source.name, perUse: source.perUse, rate: source.usesPerSecond, firstUseSeconds: source.firstUseSeconds, provisional: source.text })),
+        // Chains of Enslavement (src/youga-ultimate-one.js CHAINS): the steady figure, a thirtieth of a second at a time; the loop re-deals its own series.
+        ...(chainsFactor > 0 && damagePaths ? [{ key: CHAINS.key, label: CHAINS.label, perUse: chainsRow(damagePaths.sustained).dps / 30, rate: 30, firstUseSeconds: null, provisional: null }] : []),
         // Mercury Baptism (Rosa – Unsullied Blade, hero trait audit B11): its average rate (Realm share ÷ 0.5 s) and record per Baptism.
         ...(() => { const baptism = rosaBaptism(0); return baptism ? [{ key: baptism.key, label: baptism.name, perUse: baptism.perUse, rate: baptism.usesPerSecond, firstUseSeconds: baptism.usesPerSecond > 0 ? 1 / baptism.usesPerSecond : null, provisional: baptism.text }] : []; })()
       ],
@@ -7341,6 +7403,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     });
     if (!inputs) return null;
     if (illOmen?.main.factor > 0) inputs.illOmen = { factor: illOmen.main.factor, label: "Ill Omen" };
+    if (chainsFactor > 0 && damagePaths) inputs.chains = { key: CHAINS.key, factor: chainsFactor };
     // Approaching Nightfall (src/approaching-nightfall.js): the tick engine settles and removes the DoTs on each Reap of yours (src/tick-engine.js
     // nightfallOnReap). The continuous recount (src/dummy-recount.js) does not read it.
     if (damagePaths?.sustained?.reaping?.nightfall && nightfallLine) inputs.nightfall = { percent: nightfallLine.percent, label: "Approaching Nightfall", source: nightfallLine.source };
@@ -7424,6 +7487,14 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   const enemyDebuffCores = enemyDebuffCoreSummary(lineEffects.combat?.enemyDebuffCores || {}, modifierTexts);
   // The skill DoTs a trigger casts (Wind Rhythm on a Terra, the Activation Medium triggers, Activation Medium: Terra, a support's triggered
   // Terra such as Ice Lances: Permafrost's): none is a use of yours.
+  // The Main Skill's triggered casts (1000060) when it has no modeled hit: an Elixir, a curse, a buff, a summon or a damage-over-time skill its Activation
+  // Medium casts (src/main-skill-casts.js), or null.
+  const mainCastsWithoutHit = (events = hitRateFacts) => {
+    if (!resolvedMain || !activeNames.has(resolvedMain.name) || skillHits.some((hit) => hit.modeled && hit.setupKey === resolvedMain.setupKey)) return null;
+    const measured = { amEvents: events?.amEvents ?? null, multistrikeEventsPerSecond: events?.multistrikeEventsPerSecond ?? null };
+    return triggeredCastsWithoutHit({ setup: resolvedMain, elixirs: lineEffects.combat?.elixir?.setups || [], modifierTexts, ...measured, summonCasts: summonMediumCasts({ setups: [resolvedMain], activeNames, modifierTexts, ...measured, standingStill: requestedConditions.moving === false && !requestedConditions.standStillBroken }),
+      dot: (skillDots || []).find((dot) => dot.modeled && dot.setupKey === resolvedMain.setupKey) || null, dotTriggered: triggeredDotKeys().has(resolvedMain.setupKey), tangleKeys: new Set((tangles.setups || []).map((item) => item.setupKey)), mobility: skillTagsWithSupportChanges(resolvedMain.tags || [], resolvedMain).has("Mobility") });
+  };
   const triggeredDotKeys = () => new Set([...[...windRhythmTerra].filter(([, value]) => value).map(([key]) => key), ...[...dotTriggers].filter(([, value]) => value).map(([key]) => key), ...(activationMediumTerra.active && resolvedMain?.setupKey ? [resolvedMain.setupKey] : []), ...(skillDots || []).filter((dot) => dot.triggeredBy).map((dot) => dot.setupKey)]);
   // Every skill's uses of yours (trigger 1000074 with no tag: presses, Multistrike repeats, Spell Burst automatic casts, each Combo step, each
   // channel loop step): the modeled hits (a Focus skill's strikes are 1000060), the beam's casts, a DoT-only skill's applications unless a
@@ -7512,7 +7583,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // current Mana when casting a Main Skill" copies (2026-11-05 build audit gap 1).
     const mainResourceHit = resolvedMain?.setupKey ? skillHits.find((hit) => hit.modeled && hit.setupKey === resolvedMain.setupKey) : null;
     const mainResourceDot = resolvedMain?.setupKey && !mainResourceHit ? (skillDots || []).find((dot) => dot.modeled && dot.setupKey === resolvedMain.setupKey) : null;
-    const mainResourceUses = resolvedMain?.name === "Scorching Beam" ? beamCastRate.castsPerSecond || 0 : mainResourceHit ? foldFreeUses(mainResourceHit) : Number(mainResourceDot?.applicationsPerSecond) || 0;
+    // (A Main Skill with no hit and no damage over time: an Elixir's casts, pressed or triggered, else its trigger's; src/main-skill-casts.js.)
+    const mainElixirCasts = () => Number((lineEffects.combat?.elixir?.setups || []).find((item) => item.name === resolvedMain?.name)?.castsPerSecond) || 0;
+    const mainResourceUses = resolvedMain?.name === "Scorching Beam" ? beamCastRate.castsPerSecond || 0 : mainResourceHit ? foldFreeUses(mainResourceHit) : mainResourceDot ? Number(mainResourceDot.applicationsPerSecond) || 0 : mainElixirCasts() || mainCastsWithoutHit()?.perSecond || 0;
     // The Attack skills' player uses (trigger 1000074: presses, Multistrike repeats) and their skill instances per use (a Combo cycle:
     // each step its own instance, steps − 1 + Finishers), for "Consumes X% of current Life when you use Attack Skills" (record 200000005).
     // A Focus skill's strikes come from its Focus Pts, not a use of yours: node 2320 casts them through TriggerSkill (1000060, never
@@ -7732,6 +7805,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       // (The supported skills' crit buffs alone, as the next pass reads them before the Empower buffs join the list.)
       facts.numbedEffectBuffs = (critNumbedBuffs.lines || []).reduce((total, line) => total + (Number(String(line.text).match(/^\+([\d.]+)%/)?.[1]) || 0), 0);
     }
+    if (setups.some((setup) => setup.traitNumbed)) facts.yougaSelvesUptime = yougaUltimateOne?.selves?.uptime ?? 0;
     facts.pressInputs = pressInputs;
     // A Mobility press that moves you breaks standing still (src/standing-still-break.js; user statement 2026-12-05): only in the standing-still
     // alternative and with such a press, each modeled source's share of uses that take your time (your presses, an auto-use's casts, their
@@ -7851,12 +7925,19 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       {
         const mainHit = skillHits.find((hit) => hit.modeled && hit.setupKey === resolvedMain?.setupKey) || null;
         const mainTriggers = triggerSkills.filter((trigger) => trigger.modeled && trigger.main?.setupKey === resolvedMain?.setupKey).reduce((sum, trigger) => sum + (trigger.rate?.triggersPerSecond || 0), 0);
-        facts.mainTriggeredUsesPerSecond = (mainHit?.rate?.usesBySource?.triggered || 0) + mainTriggers;
+        // (No modeled hit: its Activation Medium's casts, src/main-skill-casts.js; the Sage Groundshaker's Thirst Dew under Perpetual Motion.)
+        const mainNoHit = mainHit ? null : mainCastsWithoutHit(facts);
+        facts.mainTriggeredUsesPerSecond = (mainHit?.rate?.usesBySource?.triggered || 0) + mainTriggers + (mainNoHit?.perSecond || 0);
+        // The part of them that comes at a fixed interval (an Activation Medium's own clock or cooldown), as cast streams; the rest are events that come at
+        // random (Banishment's Steep Strike casts, a Vendetta's extra triggers, event mediums).
+        const mainClock = ["interval", "target"].includes(mainHit?.rate?.trigger?.kind) ? Math.max(0, (mainHit.rate.usesBySource?.triggered || 0) - (mainHit.rate.steepRetrigger?.usesPerSecond || 0)) : 0;
+        if (felineLine && (mainNoHit || mainClock > 0)) facts.mainTriggeredStreams = [...(mainNoHit ? [mainNoHit.stream] : []), ...(mainClock > 0 ? [{ perSecond: mainClock, firstSeconds: Number.isFinite(mainHit.rate.firstUseSeconds) ? mainHit.rate.firstUseSeconds : 1 / mainClock, ...(castOutOfCombat(resolvedMain) ? { outOfCombat: true } : {}) }] : [])];
         // The first triggered Main Skill use (Feline Stimulant's opening, src/combat-states.js; line sweep 2026-11-24): Banishment's Steep Strike
         // casts one Wait after the skill's first use, an Activation Medium trigger's first use, an outside trigger one interval in.
         const triggeredFirsts = [
           ...(mainHit?.rate?.steepRetrigger?.usesPerSecond > 0 && Number.isFinite(mainHit.rate.steepRetrigger.firstUseSeconds) ? [mainHit.rate.steepRetrigger.firstUseSeconds] : []),
           ...(mainHit?.rate?.trigger && Number.isFinite(mainHit.rate.firstUseSeconds) ? [mainHit.rate.firstUseSeconds] : []),
+          ...(mainNoHit ? [mainNoHit.firstSeconds] : []),
           ...triggerSkills.filter((trigger) => trigger.modeled && trigger.main?.setupKey === resolvedMain?.setupKey && trigger.rate?.triggersPerSecond > 0).map((trigger) => Number.isFinite(trigger.rate.firstUseSeconds) ? trigger.rate.firstUseSeconds : 1 / trigger.rate.triggersPerSecond)
         ];
         facts.mainTriggeredFirstSeconds = triggeredFirsts.length ? Math.min(...triggeredFirsts) : null;
@@ -8198,7 +8279,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const entry = miraculousLine(lineEffects.lines || []);
     if (entry) entry.conditionText = miraculousText(miraculousGain, miraculousDetails({ gain: miraculousGain, mainBlock: !skillHits.some((hit) => hit.modeled && hit.setupKey === resolvedMain?.setupKey) ? "no hit of a Main Skill here takes them" : miraculousMainBlock(resolvedMain, skillHitSources.find((source) => source.setupKey === resolvedMain.setupKey)?.profile), skillHits, empowerEntries: empowerEffects.entries, aim, defensiveBuffs, blessings }));
   }
-  const result = { ...(threeSaints ? { threeSaints } : {}), ...(lineConditionState.devour ? { devour: lineConditionState.devour } : {}), ...(mobilityUse ? { mobilityUseSet: mobilityUse } : {}), ...(copies.groups.length ? { summonCopies: copies.groups } : {}), ...(rotatingSummary ? { rotatingSupports: rotatingSummary } : {}), ...(standStillSummary ? { standStillBreak: standStillSummary } : {}), ...(chargingArmor ? { followerChargingArmor: chargingArmor } : {}), ...(offHandBlock?.stored ? { offHandBlocked: { mainHand: offHandBlock.mainHand.name, stored: offHandBlock.stored.name, reason: `${offHandBlock.stored.name} kept in Weapon 2 but not counted: Weapon 1 (${offHandBlock.mainHand.name}) is two-handed` } } : {}), ...(skillHitDebuffs.entries.length ? { skillHitDebuffs: skillHitDebuffs.entries } : {}), ...(heartOfTheStorm ? { heartOfTheStorm: (({ lines, ...rest }) => ({ ...rest, lines: lines.map((line) => line.text) }))(heartOfTheStorm) } : {}), ...(returnChance ? { projectileReturnChance: returnChance } : {}), ...((() => { const readers = [...(heartOfTheStorm?.readsDistance ? ["Heart of the Storm"] : []), ...(lineConditionState.carino?.returning?.readsDistance && lineConditionState.carino.returning.on ? ["Evil Ouroboros"] : [])]; return readers.length ? { standingDistanceReaders: readers } : {}; })()), pressRotation: pressRotationState ? { assumptions: pressRotationState.assumptions, bySetup: Object.fromEntries(pressRotationState.bySetup) } : null, state, playerBuffs, playerMoveSpeed: lineConditionState.playerMoveSpeed || null, prophecyOfRevelation, minionAilmentTypes, ...(minionFrostbite ? { minionFrostbite: (({ schedules, types, ...rest }) => rest)(minionFrostbite) } : {}), beamTypedTypes: [...new Set(beamTypedAdded.flatMap((part) => part.chain))], levelFacts: hitRateFacts?.levelFacts || null,pactLimits: pactLimitsSummary, moduleProtocols: moduleProtocols.modules, coreCopies: { active: Object.fromEntries([...coreCopies.active].map(([name, copy]) => [name, { kind: copy.kind, source: copy.source, label: copy.label }])), duplicates: coreCopies.duplicates.map(({ name, kind, source, activeFrom, affix, lines, slot, slateId }) => ({ name, kind, source, activeFrom, affix: affix ?? null, lines: lines ?? null, slot: slot ?? null, slateId: slateId ?? null })) }, damageTypeRestriction, enemyDebuffCores, weaponToSpells, critNumbedBuffs, periodicBurst, hitRateFacts, modifierTexts, lineEffects, follower: lineEffects.follower, mechanics: mechanicsSummary, supportEffects, afflictionRating, initialAffliction, cataclysmAilments: cataclysmAilments.setups, afflictionFireHits: { state: afflictionFireState, bySetup: { ...Object.fromEntries(skillHits.filter((hit) => hit.setupKey).map((hit) => { const setup = setups.find((item) => item.setupKey === hit.setupKey); return [hit.setupKey, setup ? afflictionFireHitLines(afflictionFireState, { ownAdditionalPercent: cataclysmEffectPercent(setup), label: setup.name }).entries : []]; })), ...(beamAfflictionFire?.entries.length && main?.setupKey ? { [main.setupKey]: beamAfflictionFire.entries } : {}) }, ...(beamAfflictionFire?.entries.length ? { beam: { setupKey: main?.setupKey ?? null, entries: beamAfflictionFire.entries, typedParts: beamTypedParts.some((part) => part.added?.min > 0 || part.added?.max > 0) } } : {}) }, ailments, igniteAppliers, igniteAttemptsPerSecond, skillDots, skillHits, triggerSkills, minions, minionCores: { commanderGambit, spiritMagiLimit, darkGate: lineConditionState.darkGate, bond: { canObtain: minionBond.canObtain, maxStacks: minionBond.maxStacks, intervalSeconds: minionBond.intervalSeconds, prebuilt: minionBond.prebuilt, any: minionBond.any, lineCounts: Object.fromEntries(Object.entries(minionBond.sources).map(([key, list]) => [key, list.length])) }, summonCastSpeed: minionSummonCast, overlyModified, isomorphicArms: isomorphicArms ? { weapon: isomorphicArms.weapon, read: isomorphicArms.read || [], unread: isomorphicArms.unread, lines: isomorphicArms.lines.length, reason: isomorphicArms.reason } : null, comradeship: comradeship ? { belt: comradeship.belt, read: comradeship.read, unread: comradeship.unread, ...(comradeship.neutral?.length ? { neutral: comradeship.neutral } : {}), lines: comradeship.lines.length, reason: comradeship.reason } : null, command: minionCommand ? { perSecond: minionCommand.perSecond, returnPerSecond: minionCommand.returnPerSecond, returnPerPoint: minionCommand.returnPerPoint, full: minionCommand.full, points: minionCommand.points, value: minionCommand.value, sources: minionCommand.sources.map((item) => item.source), gated: minionCommand.gated || [] } : null }, weaponAttack, damageSources, mainSkill: resolvedMain, timedDotLayers, fullLife, damagePaths, dummyRecount, firesAllure, lowResources, resistances, curseLimit, resolvedSlates: slate.setup.slates, netherKingAuthority: slate.setup.netherKingAuthority || null, blessings, aim, block, barrierSources, blurSources, blurEffects, effectiveTargetFireResistancePercent: damageCombat.targetFireResistancePercent, ...(ignitedResistance.lines.length ? { ignitedFireResistance: { applies: ignitedResistance.applies, ignited: ignitedResistance.ignited, reading: ignitedResistance.reading, multiplier: ignitedResistance.multiplier, unmultipliedPercent: ignitedResistance.unmultipliedPercent, dotPercent: ignitedResistance.dotPercent, hitPercent: ignitedResistance.hitPercent, capped: ignitedResistance.capped } } : {}), coreTalents, murmursTideEffectPercent, seaFoamNocturne, tideEffectFactor, singWithTheTide, danceOfTheDeep, windStalker, yougaUltimateOne: yougaPlainState(yougaUltimateOne), mark, pureHeart: pureHeartWithPresses(pureHeart, hitRateFacts?.pressInputs?.skills), activationMediumTerra, cycleResist, ...(reapTriggeredCasts ? { reapTriggeredCasts } : {}), illOmen, tangles, miraculousGain, igniteIllOmen, windRhythmTerra: Object.fromEntries([...windRhythmTerra].filter(([, value]) => value)), dotTriggers: Object.fromEntries([...dotTriggers].filter(([, value]) => value)), empowerEffects, defensiveBuffs, ...(terrainCurses.length ? { terrainCurses, curseState: { share: curseState.share, terrainOnly: curseState.terrainOnly } } : {}), heroMemories, support, townSupportPrediction, talentSlate, equipment, pact, activation, aura, igniteLimit, igniteRecipe: ignitePatchSummary(ignitePatch), skillLevelFactor, sourceDamageMultiplier, theoretical, directHit, beamCastRate, beamCritical, beamAddedDamage, nativeHitCycle, bardDelivery, beamDelivery, combatProjection, recountFiveSeconds, recountOpening, recountVariation, configured, conditions, ...(auraAllies.derived && safetyInNumbersActive ? { auraAllies } : {}), ...(itemTriggeredSkills.length ? { itemTriggeredSkills } : {}), ...(notCastByYou.size ? { notCastByYou: [...notCastByYou].map(([setupKey, entry]) => ({ setupKey, name: entry.name, castBy: entry.castBy, ...(entry.heldOff ? { heldOff: entry.heldOff } : {}) })) } : {}), ...(ignitedFirePenetration ? { ignitedFirePenetration } : {}), ...(ignitedFireInfiltration ? { ignitedFireInfiltration } : {}), ...(mercuryInfiltration ? { mercuryInfiltration } : {}), ...(beamAilmentCrit && activeNames.has("Scorching Beam") ? { beamAilmentCrit } : {}), ...(heroTraitSlot ? { heroTraitSlot: { heroId: heroTraitSlot.heroId, skill: heroTraitSlot.skill, stone: heroTraitSlot.stone, tags: heroTraitSlot.tags, support: heroTraitSlot.supportName, baseLevel: heroTraitSlot.support?.baseLevel ?? null, effectiveLevel: heroTraitSlot.support?.effectiveLevel ?? null, fits: heroTraitSlot.fits, active: heroTraitSlot.active, reason: heroTraitSlot.reason, barrierHeld: Boolean(heroTraitSlot.barrierHeld), barrierReaders: heroTraitSlot.barrierReaders || [] } } : {}), warnings: [...new Set(warnings)] };
+  // The skills an Activation Medium casts with no enemy near too (src/gain-start.js castOutOfCombat; user rule 2026-12-23).
+  const outOfCombatCasts = setups.filter((setup) => setup.enabled !== false && activeNames.has(setup.name)).flatMap((setup) => { const by = castOutOfCombat(setup); return by ? [{ setupKey: setup.setupKey, name: setup.name, by }] : []; });
+  const result = { ...(threeSaints ? { threeSaints } : {}), ...(outOfCombatCasts.length ? { outOfCombatCasts } : {}), ...(lineConditionState.devour ? { devour: lineConditionState.devour } : {}), ...(mobilityUse ? { mobilityUseSet: mobilityUse } : {}), ...(copies.groups.length ? { summonCopies: copies.groups } : {}), ...(rotatingSummary ? { rotatingSupports: rotatingSummary } : {}), ...(standStillSummary ? { standStillBreak: standStillSummary } : {}), ...(chargingArmor ? { followerChargingArmor: chargingArmor } : {}), ...(offHandBlock?.stored ? { offHandBlocked: { mainHand: offHandBlock.mainHand.name, stored: offHandBlock.stored.name, reason: `${offHandBlock.stored.name} kept in Weapon 2 but not counted: Weapon 1 (${offHandBlock.mainHand.name}) is two-handed` } } : {}), ...(skillHitDebuffs.entries.length ? { skillHitDebuffs: skillHitDebuffs.entries } : {}), ...(heartOfTheStorm ? { heartOfTheStorm: (({ lines, ...rest }) => ({ ...rest, lines: lines.map((line) => line.text) }))(heartOfTheStorm) } : {}), ...(returnChance ? { projectileReturnChance: returnChance } : {}), ...((() => { const readers = [...(heartOfTheStorm?.readsDistance ? ["Heart of the Storm"] : []), ...(lineConditionState.carino?.returning?.readsDistance && lineConditionState.carino.returning.on ? ["Evil Ouroboros"] : [])]; return readers.length ? { standingDistanceReaders: readers } : {}; })()), pressRotation: pressRotationState ? { assumptions: pressRotationState.assumptions, bySetup: Object.fromEntries(pressRotationState.bySetup) } : null, state, playerBuffs, playerMoveSpeed: lineConditionState.playerMoveSpeed || null, prophecyOfRevelation, minionAilmentTypes, ...(minionFrostbite ? { minionFrostbite: (({ schedules, types, ...rest }) => rest)(minionFrostbite) } : {}), beamTypedTypes: [...new Set(beamTypedAdded.flatMap((part) => part.chain))], levelFacts: hitRateFacts?.levelFacts || null,pactLimits: pactLimitsSummary, moduleProtocols: moduleProtocols.modules, coreCopies: { active: Object.fromEntries([...coreCopies.active].map(([name, copy]) => [name, { kind: copy.kind, source: copy.source, label: copy.label }])), duplicates: coreCopies.duplicates.map(({ name, kind, source, activeFrom, affix, lines, slot, slateId }) => ({ name, kind, source, activeFrom, affix: affix ?? null, lines: lines ?? null, slot: slot ?? null, slateId: slateId ?? null })) }, damageTypeRestriction, enemyDebuffCores, weaponToSpells, critNumbedBuffs, periodicBurst, hitRateFacts, modifierTexts, lineEffects, follower: lineEffects.follower, mechanics: mechanicsSummary, supportEffects, afflictionRating, initialAffliction, cataclysmAilments: cataclysmAilments.setups, afflictionFireHits: { state: afflictionFireState, bySetup: { ...Object.fromEntries(skillHits.filter((hit) => hit.setupKey).map((hit) => { const setup = setups.find((item) => item.setupKey === hit.setupKey); return [hit.setupKey, setup ? afflictionFireHitLines(afflictionFireState, { ownAdditionalPercent: cataclysmEffectPercent(setup), label: setup.name }).entries : []]; })), ...(beamAfflictionFire?.entries.length && main?.setupKey ? { [main.setupKey]: beamAfflictionFire.entries } : {}) }, ...(beamAfflictionFire?.entries.length ? { beam: { setupKey: main?.setupKey ?? null, entries: beamAfflictionFire.entries, typedParts: beamTypedParts.some((part) => part.added?.min > 0 || part.added?.max > 0) } } : {}) }, ailments, igniteAppliers, igniteAttemptsPerSecond, skillDots, skillHits, triggerSkills, minions, minionCores: { commanderGambit, spiritMagiLimit, darkGate: lineConditionState.darkGate, bond: { canObtain: minionBond.canObtain, maxStacks: minionBond.maxStacks, intervalSeconds: minionBond.intervalSeconds, prebuilt: minionBond.prebuilt, any: minionBond.any, lineCounts: Object.fromEntries(Object.entries(minionBond.sources).map(([key, list]) => [key, list.length])) }, summonCastSpeed: minionSummonCast, overlyModified, isomorphicArms: isomorphicArms ? { weapon: isomorphicArms.weapon, read: isomorphicArms.read || [], unread: isomorphicArms.unread, lines: isomorphicArms.lines.length, reason: isomorphicArms.reason } : null, comradeship: comradeship ? { belt: comradeship.belt, read: comradeship.read, unread: comradeship.unread, ...(comradeship.neutral?.length ? { neutral: comradeship.neutral } : {}), lines: comradeship.lines.length, reason: comradeship.reason } : null, command: minionCommand ? { perSecond: minionCommand.perSecond, returnPerSecond: minionCommand.returnPerSecond, returnPerPoint: minionCommand.returnPerPoint, full: minionCommand.full, points: minionCommand.points, value: minionCommand.value, sources: minionCommand.sources.map((item) => item.source), gated: minionCommand.gated || [] } : null }, weaponAttack, damageSources, mainSkill: resolvedMain, timedDotLayers, fullLife, damagePaths, dummyRecount, firesAllure, lowResources, resistances, curseLimit, resolvedSlates: slate.setup.slates, netherKingAuthority: slate.setup.netherKingAuthority || null, blessings, aim, block, barrierSources, blurSources, blurEffects, effectiveTargetFireResistancePercent: damageCombat.targetFireResistancePercent, ...(ignitedResistance.lines.length ? { ignitedFireResistance: { applies: ignitedResistance.applies, ignited: ignitedResistance.ignited, reading: ignitedResistance.reading, multiplier: ignitedResistance.multiplier, unmultipliedPercent: ignitedResistance.unmultipliedPercent, dotPercent: ignitedResistance.dotPercent, hitPercent: ignitedResistance.hitPercent, capped: ignitedResistance.capped } } : {}), coreTalents, murmursTideEffectPercent, seaFoamNocturne, tideEffectFactor, singWithTheTide, danceOfTheDeep, windStalker, yougaUltimateOne: yougaPlainState(yougaUltimateOne), mark, pureHeart: pureHeartWithPresses(pureHeart, hitRateFacts?.pressInputs?.skills), activationMediumTerra, cycleResist, ...(reapTriggeredCasts ? { reapTriggeredCasts } : {}), illOmen, tangles, miraculousGain, igniteIllOmen, windRhythmTerra: Object.fromEntries([...windRhythmTerra].filter(([, value]) => value)), dotTriggers: Object.fromEntries([...dotTriggers].filter(([, value]) => value)), empowerEffects, defensiveBuffs, ...(terrainCurses.length ? { terrainCurses, curseState: { share: curseState.share, terrainOnly: curseState.terrainOnly } } : {}), heroMemories, support, townSupportPrediction, talentSlate, equipment, pact, activation, aura, igniteLimit, igniteRecipe: ignitePatchSummary(ignitePatch), skillLevelFactor, sourceDamageMultiplier, theoretical, directHit, beamCastRate, beamCritical, beamAddedDamage, nativeHitCycle, bardDelivery, beamDelivery, combatProjection, recountFiveSeconds, recountOpening, recountVariation, configured, conditions, ...(auraAllies.derived && safetyInNumbersActive ? { auraAllies } : {}), ...(itemTriggeredSkills.length ? { itemTriggeredSkills } : {}), ...(notCastByYou.size ? { notCastByYou: [...notCastByYou].map(([setupKey, entry]) => ({ setupKey, name: entry.name, castBy: entry.castBy, ...(entry.heldOff ? { heldOff: entry.heldOff } : {}) })) } : {}), ...(ignitedFirePenetration ? { ignitedFirePenetration } : {}), ...(ignitedFireInfiltration ? { ignitedFireInfiltration } : {}), ...(mercuryInfiltration ? { mercuryInfiltration } : {}), ...(beamAilmentCrit && activeNames.has("Scorching Beam") ? { beamAilmentCrit } : {}), ...(heroTraitSlot ? { heroTraitSlot: { heroId: heroTraitSlot.heroId, skill: heroTraitSlot.skill, stone: heroTraitSlot.stone, tags: heroTraitSlot.tags, support: heroTraitSlot.supportName, baseLevel: heroTraitSlot.support?.baseLevel ?? null, effectiveLevel: heroTraitSlot.support?.effectiveLevel ?? null, fits: heroTraitSlot.fits, active: heroTraitSlot.active, reason: heroTraitSlot.reason, barrierHeld: Boolean(heroTraitSlot.barrierHeld), barrierReaders: heroTraitSlot.barrierReaders || [] } } : {}), warnings: [...new Set(warnings)] };
   if (threeSaints) settleModuleResistanceParts(result.moduleProtocols, { reads: saintsReadsResistances(result), reason: `${threeSaints.source} takes element levels from your Elemental Resistance` });
   // A second pass of a build whose consumption the hit pass measured: its consume uses again, on its own final hits (settleConsumeUses). With
   // Disarmed (Ritual of Offering, rehanPlayer) the player's Attack hits carry this pass's own use-rate factor and player-phase lines, which the

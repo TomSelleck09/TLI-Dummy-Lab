@@ -1,4 +1,5 @@
-import { chanceRefreshStats, mergedRefreshStats, randomRefreshStats, refreshLayerStats } from "./blessing-layers.js";
+import { chanceRefreshStats, mergedRefreshStats, randomRefreshStats, refreshLayerStats, refreshRenews } from "./blessing-layers.js";
+import { castCountSteps, castFramesOf } from "./random-blessings.js";
 import { maxSpellBurstTotal } from "./max-spell-burst.js";
 import { EFFECT_PATTERNS, effectLineReadings } from "./effect-lines.js";
 import { wholePercentRoll } from "./whole-percent-roll.js";
@@ -17,7 +18,7 @@ import { sageOwnedLine } from "./sage-traits.js";
 import { lineTriggerRows } from "./trigger-rows.js";
 import { BY_YOU, BY_YOU_OR_FOLLOWER, UnitBuffSet, buffRecordOf, enemyBuffSet, playerBuffSet, ownBlurHeldShare } from "./unit-buff-set.js";
 import { DEFLECTION_SOURCES } from "./carino-traits.js";
-import { ELIXIR_PROGRESS_LINE, ELIXIR_EFFECT_LINE, ELIXIR_ADDITIONAL_EFFECT_LINE, TAILORED_REMEDY_LINE, ELIXIR_DURATION_LINE, RESTORATION_KEPT_LINE, MIRACULOUS_GAIN_LINE, resolveElixirs, elixirSetupText } from "./elixir-model.js";
+import { ELIXIR_PROGRESS_LINE, ELIXIR_EFFECT_LINE, ELIXIR_ADDITIONAL_EFFECT_LINE, TAILORED_REMEDY_LINE, ELIXIR_DURATION_LINE, RESTORATION_KEPT_LINE, MIRACULOUS_GAIN_LINE, elixirCastStreams, resolveElixirs, elixirSetupText } from "./elixir-model.js";
 import { GOD_OF_WAR, miraculousGainState, miraculousText } from "./miraculous-gain.js";
 import { deteriorationDurationBucket } from "./deterioration-duration.js";
 import { resolveSoldierArena, isArenaLine, arenaLineKey } from "./soldier-arena.js";
@@ -152,31 +153,45 @@ function cappedPoissonShares(mean, cap) {
   return shares;
 }
 /**
- * Feline Stimulant's held stacks at `rate` triggered Main Skill uses per second, read as random (src/blessing-layers.js randomRefreshStats). `stackFactor` E[1.05^S]
- * (5% per stack, multiplies), `anyShare` P(S ≥ 1) ("+X% additional Attack Damage when having Feline Stimulant", 798760960 on state 4015366),
- * `atCap` P(S = cap) (Attack Aggression, 86855680's gate 185). No rate yet (the measuring pass): the cap, held.
+ * Feline Stimulant's held stacks at `rate` triggered Main Skill uses per second. `streams`: the uses that come at a fixed interval (an Activation Medium
+ * casting the Main Skill), each { perSecond, … }; the rest are read as random (src/blessing-layers.js randomRefreshStats). One regular stream faster than the
+ * buff's duration renews every stack for good. `stackFactor` E[1.05^S] (5% per stack, multiplies), `anyShare` P(S ≥ 1) ("+X% additional Attack Damage
+ * when having Feline Stimulant", 798760960 on state 4015366), `atCap` P(S = cap) (Attack Aggression, 86855680's gate 185). No rate yet (the measuring
+ * pass): the cap, held.
  */
-export function felineStimulantHold(maxStacks, rate) {
+export function felineStimulantHold(maxStacks, rate, streams = []) {
   const cap = Math.max(0, Math.round(Number(maxStacks) || 0));
   if (!(Number(rate) > 0)) return { rate: 0, cap, meanStacks: cap, stackFactor: 1.05 ** cap, anyShare: cap > 0 ? 1 : 0, atCap: 1 };
-  const held = randomRefreshStats(rate, FELINE_STIMULANT_SECONDS, cap).shares, shares = Array.from({ length: cap + 1 }, (_, k) => held[k] ?? 0);
+  const held = felineShares(cap, rate, streams), shares = Array.from({ length: cap + 1 }, (_, k) => held[k] ?? 0);
   return { rate, cap, meanStacks: shares.reduce((total, share, k) => total + share * k, 0), stackFactor: shares.reduce((total, share, k) => total + share * 1.05 ** k, 0), anyShare: 1 - shares[0], atCap: shares[cap] };
+}
+function felineShares(cap, rate, streams) {
+  const regular = streams.filter((stream) => stream.perSecond > 0);
+  if (regular.some((stream) => refreshRenews(1 / stream.perSecond, FELINE_STIMULANT_SECONDS))) return { [cap]: 1 };
+  const random = Math.max(0, rate - regular.reduce((total, stream) => total + stream.perSecond, 0));
+  return regular.length && random <= 1e-9 * rate ? refreshLayerStats(regular.map((stream) => ({ intervalSeconds: 1 / stream.perSecond })), FELINE_STIMULANT_SECONDS, cap).shares : randomRefreshStats(rate, FELINE_STIMULANT_SECONDS, cap).shares;
 }
 /**
  * The opening of Feline Stimulant's lines (src/timed-effects.js steps, one point per 1/30 s frame until the layers are steady): the triggered uses
- * start with the fight, the first at `first` s, so at t the stacks are min(cap, N(t)), N(t) ~ Poisson(rate × (t − first)), every use so far, up to
- * the held expectation. One part per
- * line, each its expectation over the line's full value (sustained: the held expectation, so the sustained figure does not move), reaching the
- * hits whose ledgers hold the line (scopeSource, src/planner.js followerTimedPart).
+ * start with the fight, so at t the stacks are min(cap, the regular casts so far (src/random-blessings.js castFramesOf) + N(t)), N(t) ~ Poisson(the random
+ * uses' rate × (t − first)), `first` their first use, up to the held expectation. One part per line, each its expectation over the line's full value
+ * (sustained: the held expectation, so the sustained figure does not move), reaching the hits whose ledgers hold the line (scopeSource, src/planner.js
+ * followerTimedPart).
  */
-export function felineStimulantParts({ maxStacks, rate, first, havingPercent = 0, aggressionPercent = 0, felineSource, aggressionSource }) {
+export function felineStimulantParts({ maxStacks, rate, first, streams = [], havingPercent = 0, aggressionPercent = 0, felineSource, aggressionSource }) {
   const cap = Math.max(0, Math.round(Number(maxStacks) || 0)), full = 1.05 ** cap - 1;
   if (!(rate > 0) || !(cap > 0)) return [];
-  const at = (time) => cappedPoissonShares(rate * Math.max(0, time - first), cap);
-  const held = randomRefreshStats(rate, FELINE_STIMULANT_SECONDS, cap).shares, steady = Array.from({ length: cap + 1 }, (_, k) => held[k] ?? 0);
+  const random = Math.max(0, rate - streams.reduce((total, stream) => total + stream.perSecond, 0)), frames = castFramesOf(streams, 120 * 30);
+  // The stacks at a frame: the regular casts by then, and as many random ones as still fit under the cap.
+  const at = (frame) => {
+    let sure = 0;
+    while (sure < cap && frames[sure] <= frame) sure += 1;
+    return [...Array(sure).fill(0), ...cappedPoissonShares(random > 1e-9 * rate ? random * Math.max(0, frame / 30 - first) : 0, cap - sure)];
+  };
+  const held = felineShares(cap, rate, streams), steady = Array.from({ length: cap + 1 }, (_, k) => held[k] ?? 0);
   const series = (level) => {
     const sustained = level(steady), points = [];
-    for (let frame = 0; !points.length || (points.at(-1)[1] < sustained && frame < 120 * 30); frame++) points.push([frame / 30, Math.min(sustained, level(at(frame / 30)))]);
+    for (let frame = 0; !points.length || (points.at(-1)[1] < sustained && frame < 120 * 30); frame++) points.push([frame / 30, Math.min(sustained, level(at(frame)))]);
     return { kind: "steps", points, sustained };
   };
   const stackLevel = (shares) => (shares.reduce((total, share, k) => total + share * 1.05 ** k, 0) - 1) / full;
@@ -810,7 +825,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // Feline Stimulant's held stacks (line sweep 2026-11-24): buff 11360 lasts 9 s, a gain renewing every stack (refresh rule 1, 2026-12-13), cap 3 +
   // "+N to Max Feline Stimulant stacks" (86855680 / 540910080), one per triggered Main Skill use (715628480: 1000060 on [Main 6020000]). At the
   // measured triggered rate (felineStimulantHold) not the cap at any rate; before the rate is measured, the cap.
-  const felineHold = felineOn ? felineStimulantHold(3 + sum(find(PATTERNS.felineMax).map((line) => num(line.clean.match(PATTERNS.felineMax)[1]) * (line.multiplier ?? 1))), state.mainTriggeredUsesPerSecond) : null;
+  const felineHold = felineOn ? felineStimulantHold(3 + sum(find(PATTERNS.felineMax).map((line) => num(line.clean.match(PATTERNS.felineMax)[1]) * (line.multiplier ?? 1))), state.mainTriggeredUsesPerSecond, state.mainTriggeredStreams || []) : null;
   // "Gains Attack / Spell Aggression when Minions land a (Spell) Critical Strike": the Minion holds it, not you. Raw affixes 77639088 and 817133056: row 1 hands
   // row 2 to the Minions ([3]), and row 2's buff filter is [1], that row's own holder; a line that reaches you says so (Command's 9338664 writes on [4]). The
   // buff's own values at uptime 1 while the Minion crits (open question gear-aggression-minion-crit; chunk 11, 2026-11-01).
@@ -1124,7 +1139,15 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   const elixirCastsPerSecond = sum((elixirs?.setups || []).map((setup) => Number(setup.castsPerSecond) || 0));
   const elixirRecent = Math.min(1, elixirCastsPerSecond * RECENT_SECONDS);
   const elixirBodies2 = (body) => { const both = body.match(/^([+-]\d+(?:\.\d+)?)% (additional )?damage (?:and Minion Damage|for you and your Minions)$/i); return both ? [`${both[1]}% ${both[2] || ""}damage`, `${both[1]}% ${both[2] || ""}Minion Damage`] : [body]; };
-  const elixirTimed = (line, body, factor, how) => {
+  // The 4 s windows ("cast recently") from engagement: the casts so far, the stored charges first (src/random-blessings.js castCountSteps), until the
+  // regular casts alone are left and the average holds. An additional line only: an increased one, a speed or a crit line keeps its average.
+  const recentCasts = (cap) => { const { points, settledSeconds } = castCountSteps(elixirCastStreams(elixirs), { seconds: RECENT_SECONDS, cap }); return (held) => ({ kind: "steps", points: [...points.filter(([at]) => at < settledSeconds).map(([at, count]) => [at, count / cap]), [settledSeconds, held / cap]], sustained: held / cap }); };
+  const elixirOpening = (line, bodies, cap, held) => {
+    const value = Number(bodies.map((text) => text.match(/^\+([\d.]+)% additional (?!.*\b(?:Minion|Speed|Critical|Resistance|Duration|Area)\b)[\w -]*[dD]amage$/)?.[1]).find(Boolean));
+    // (Every Elixir cast out of combat too, src/gain-start.js castOutOfCombat: the average holds from engagement.)
+    if (value > 0 && held > 0 && !elixirCastStreams(elixirs).every((cast) => cast.outOfCombat)) timedEffects.push({ id: `elixirCasts:${line.source}:${line.clean}`, label: line.source, source: line.source, text: line.clean, target: "self", toggle: false, enabled: true, active: true, provisional: true, parts: [{ type: null, reach: "all", percent: value * cap / held, schedule: recentCasts(cap)(held), scopeSource: line.source, scopeText: bodies[0] }] });
+  };
+  const elixirTimed = (line, body, factor, how, opening = 0) => {
     if (!hasElixir || !elixirs?.setups?.length) return entry(line, false, "no Elixir Skill on the skill board", { status: "Inactive" });
     if (!(factor > 0)) return entry(line, false, `${elixirStateText}: no Elixir Skill is cast on the dummy (the dummy is never defeated, so only Charging Progress per second recharges one)`, { status: "Not on dummy" });
     if (/Elixir Skill Effect|guaranteed to inflict/i.test(body)) return entry(line, false, `${elixirStateText}: this body has no time-averaged reader (provisional)`, { status: "Not modeled" });
@@ -1132,6 +1155,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     if (!bodies.length) return entry(line, false, `${elixirStateText}: the body has no value to average`, { status: "Not modeled" });
     entry(line, true, `${how} → ×${round(factor)} (time-averaged; provisional)`, { provisional: true, bodies });
     for (const text of bodies) derive(text, line.source, how, true);
+    if (opening) elixirOpening(line, bodies, opening, factor);
   };
   for (const line of find(PATTERNS.elixirActive)) {
     if (provision) { entry(line, false, "Banishment: Provision moves the Elixir buffs to your Minions: you are not in the Elixir state (label 3016060; provisional)", { status: "Inactive", provisional: true }); continue; }
@@ -1154,13 +1178,13 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
       if (active && value) derive(`+${value}% additional Minion Damage`, `${line.source} (Banishment: Provision)`, reason, true);
     }
   }
-  for (const line of find(PATTERNS.elixirCastRecently)) elixirTimed(line, line.clean.match(PATTERNS.elixirCastRecently)[1], elixirRecent, `an Elixir Skill cast in the last ${RECENT_SECONDS} s ${round(elixirRecent * 100)}% of the time (${round(elixirCastsPerSecond)} casts/s)`);
+  for (const line of find(PATTERNS.elixirCastRecently)) elixirTimed(line, line.clean.match(PATTERNS.elixirCastRecently)[1], elixirRecent, `an Elixir Skill cast in the last ${RECENT_SECONDS} s ${round(elixirRecent * 100)}% of the time (${round(elixirCastsPerSecond)} casts/s)`, 1);
   for (const line of find(PATTERNS.elixirPerCastRecently)) {
     const match = line.clean.match(PATTERNS.elixirPerCastRecently); const stacks = Math.min(num(match[2]), elixirCastsPerSecond * RECENT_SECONDS);
     // "+X% Elixir Skill Effect for every Elixir Skill cast recently" (Elixir Fairies, recipe 8977413; 2026-10-28): the Elixir model reads it
     // into the Elixir Skill Effect (src/elixir-model.js ELIXIR_EFFECT_PER_CAST_LINE), so it is not derived here.
     if (/^\+?\d+(?:\.\d+)?% Elixir Skill Effect$/i.test(match[1].trim()) && hasElixir && stacks > 0) { entry(line, true, `${round(stacks)} Elixir casts in the last ${RECENT_SECONDS} s (${round(elixirCastsPerSecond)} casts/s, up to ${match[2]}): +${round(num(match[1].replace(/^\+/, "").replace(/%.*$/, "")) * stacks)}% Elixir Skill Effect, read by the Elixir model (provisional)`, { provisional: true, status: "In calc" }); continue; }
-    elixirTimed(line, match[1], stacks, `${round(stacks)} Elixir casts in the last ${RECENT_SECONDS} s (${round(elixirCastsPerSecond)} casts/s, up to ${match[2]})`);
+    elixirTimed(line, match[1], stacks, `${round(stacks)} Elixir casts in the last ${RECENT_SECONDS} s (${round(elixirCastsPerSecond)} casts/s, up to ${match[2]})`, num(match[2]));
   }
   for (const line of find(PATTERNS.elixirOther).filter((line) => !elixirRead.some((re) => re.test(line.clean)))) entry(line, false, "Elixir Skill effects are not modeled", { status: hasElixir ? "Not modeled" : "Inactive" });
 
@@ -2402,7 +2426,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     // its full value, sustained the held expectation, so the sustained figure does not move; each reaches the hits whose ledgers hold the line
     // (scopeSource). Attack Aggression's damage at P(N(t) ≥ cap) when Feline Stimulant alone holds it (its +5% Attack Speed stays held: no live speed).
     const first = Number.isFinite(state.mainTriggeredFirstSeconds) ? Math.max(0, state.mainTriggeredFirstSeconds) : null;
-    const openingParts = active && hold.rate > 0 && first !== null ? felineStimulantParts({ maxStacks, rate: hold.rate, first, havingPercent: havingFull, aggressionPercent: attackAggressionLines.length ? 0 : find(PATTERNS.felineAggression).length ? round(BUFF_VALUES.attackAggression.percent * (1 + aggressionEffect("attack") / 100)) : 0, felineSource: `${line.source}: Feline Stimulant (Kitty Express)`, aggressionSource: BUFF_VALUES.attackAggression.source }) : [];
+    const openingParts = active && hold.rate > 0 && first !== null ? felineStimulantParts({ maxStacks, rate: hold.rate, first, streams: state.mainTriggeredStreams || [], havingPercent: havingFull, aggressionPercent: attackAggressionLines.length ? 0 : find(PATTERNS.felineAggression).length ? round(BUFF_VALUES.attackAggression.percent * (1 + aggressionEffect("attack") / 100)) : 0, felineSource: `${line.source}: Feline Stimulant (Kitty Express)`, aggressionSource: BUFF_VALUES.attackAggression.source }) : [];
     // Everything it gives is Attack Damage and Attack Aggression (Attack Damage and Attack Speed): a build with no Attack hit takes none of it
     // (badge movement probe 2026-11-15: In calc on the Youga Homing Frost Bolt probe, a Spell build, moving nothing).
     const noAttack = active && !state.attackHits;
@@ -2586,7 +2610,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // (15 T Chain Lightning audit G4, 2026-11-18), so it reads In calc where you inflict Numbed.
   // With the held stacks rated (src/numbed-stacks.js, 2026-12-07): the extra layers ride each of your applications (In calc where a source of yours
   // adds layers), the threshold sets the store's θ (In calc where the store adds at least 0.01 stack).
-  const ownLayerParts = numbedHeld ? numbedHeld.parts.filter((part) => (part.kind === "gated" || part.kind === "periodic" || part.kind === "direct" || (part.kind === "chance" && part.holder === "you") || part.kind === "store") && part.stacks > 0) : [];
+  const ownLayerParts = numbedHeld ? numbedHeld.parts.filter((part) => (part.kind === "gated" || part.kind === "periodic" || (part.kind === "direct" && !part.noExtras) || (part.kind === "chance" && part.holder === "you") || part.kind === "store") && part.stacks > 0) : [];
   const storePart = numbedHeld ? numbedHeld.parts.find((part) => part.kind === "store") : null;
   for (const line of find(PATTERNS.numbedExtra)) {
     if (numbedHeld && !numbedHeld.unrated?.length) entry(line, ownLayerParts.length > 0, ownLayerParts.length ? `more layers on each of your Numbed applications (game record 173497728, node 343; inferred: open question numbed-extra-stacks-on-numbed): ${numbedHeld.reason}` : "no Numbed application of yours adds layers on the dummy (the follower's and your Minions' take none)", { status: ownLayerParts.length ? "In calc" : otherNumbed ? "No DPS effect" : "Inactive", provisional: true });

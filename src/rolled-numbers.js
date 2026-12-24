@@ -12,6 +12,12 @@ export function rolledNumberIndexes(template) {
   return templateSlots(template).flatMap((slot, index) => (slot.fixed || slot.min === slot.max ? [] : [index]));
 }
 
+/** The places of the numbers of a line with no roll that another tier of its affix (`templates`) writes differently. */
+export function tierNumberIndexes(template, templates = []) {
+  const own = templateSlots(template), others = templates.map(templateSlots).filter((slots) => slots.length === own.length);
+  return own.flatMap((slot, index) => (others.some((slots) => slots[index].min !== slot.min || slots[index].max !== slot.max) ? [index] : []));
+}
+
 /** The places of the numbers that differ between two readings of one line (a slate affix before and after a Nether King effect). */
 export function changedNumberIndexes(before, after) {
   const from = numbersIn(before), to = numbersIn(after);

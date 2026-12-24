@@ -318,7 +318,9 @@ export function compileTickLedger(planner, { seconds = 54, live = TICK_LAYER_KEY
   const curse = layerContext?.curseOnDamage;
   const { actions, periodics, triggers } = curse ? Object.fromEntries(["actions", "periodics", "triggers"].map((name) => [name, withCurseOnDamage(placed0[name], curse)])) : placed0;
   // Series a layer builds from the loop's own (Mercury Baptism from the hits it records, src/tick-mercury.js), beside the ailment program's.
-  const layerDerived = layerContext?.derived ?? [], derived = [...(ailments?.derived || []), ...layerDerived];
+  // Chains of Enslavement last: a share of every other series, tick by tick (src/youga-ultimate-one.js CHAINS).
+  const chains = planner?.dummyRecount?.inputs?.chains;
+  const layerDerived = [...(layerContext?.derived ?? []), ...(chains ? [{ key: chains.key, label: planner.dummyRecount?.timeline?.labels?.[chains.key] || chains.key, factor: chains.factor, builders: "all", reason: `${Math.round(chains.factor * 1e4) / 100}% of every other damage on the linked dummy, dealt again on the same tick` }] : [])], derived = [...(ailments?.derived || []), ...layerDerived];
   const onLoop = ailments ? { ailments: ailments.ailments, reaps: ailments.reaps, derived, ...(ailmentProgram.affliction ? { affliction: ailmentProgram.affliction } : {}), ...(ailments.nightfall ? { nightfall: ailments.nightfall } : {}) } : layerDerived.length ? { derived } : {};
   const averaged = averagedSources(planner, paths, new Set([...[...(ailments?.reaps || []), ...derived, ...(minions?.minions || [])].map((item) => item.key), ...(triggerMain?.seriesKeys || [])]));
   assumptions.push(...averaged.map((item) => ({ id: `tick:averagedSource:${item.key}`, value: item.dps, text: `${item.label}: ${item.reason}.` })), ...(ailments?.assumptions || []));

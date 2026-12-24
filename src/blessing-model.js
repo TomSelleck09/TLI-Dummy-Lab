@@ -275,7 +275,9 @@ export function calculateBlessings({ regain = null, ownUseOf = null, spellBurstC
       // One Blessing out of several at random on each cast: the casts themselves, each Elixir's own stream (the tick loop builds the three from them
       // together, src/random-blessings.js; the steady stacks here read each Blessing's share as an even stream).
       const random = parsed.share && elixirRate && elixirStreams.length ? { outcomes: Math.round(1 / parsed.share), casts: elixirStreams.filter((stream) => stream.perSecond > 0) } : null;
-      for (const name of parsed.names) result[name].gainSources.push({ source, text: clause, available, condition, movement: movementGainPattern.test(parsed.text), ...(Number.isFinite(phaseSeconds) ? { phaseSeconds } : {}), ...(ratePerSecond ? { ratePerSecond } : {}), ...(random ? { random } : {}) });
+      // Cast before the fight as in it (src/gain-start.js castOutOfCombat): the Blessing is at its steady stacks at engagement.
+      const outOfCombat = available && (ownUse?.outOfCombat || (elixirRate && elixirStreams.some((stream) => stream.outOfCombat)));
+      for (const name of parsed.names) result[name].gainSources.push({ source, text: clause, available, ...(outOfCombat ? { outOfCombat: true } : {}), condition, movement: movementGainPattern.test(parsed.text), ...(Number.isFinite(phaseSeconds) ? { phaseSeconds } : {}), ...(ratePerSecond ? { ratePerSecond } : {}), ...(random ? { random } : elixirRate && elixirStreams.length ? { casts: elixirStreams } : {}) });
     }
   };
   for (const item of equipment?.candidateItems || []) for (const text of effectiveGearModifierTexts(item)) add(text, item.name);
@@ -338,7 +340,7 @@ export function calculateBlessings({ regain = null, ownUseOf = null, spellBurstC
     // and holds the max, assuming it comes more often than every D (the tick engine runs those gains on the loop).
     if (blessing.stacks > 0) {
       const gains = [...blessing.gainSources.filter((source) => source.available), ...(convertedGain ? result[convert.from].gainSources.filter((source) => source.available) : [])];
-      const timed = gains.map((source) => { const stream = periodicGainStream(source); return stream && { ...stream, source: source.source, text: source.text, ...(source.ratePerSecond > 0 ? { measured: true } : {}), ...(source.random ? { random: source.random } : {}) }; });
+      const timed = gains.map((source) => { const stream = periodicGainStream(source); return stream && { ...stream, source: source.source, text: source.text, ...(source.ratePerSecond > 0 ? { measured: true } : {}), ...(source.random ? { random: source.random } : source.casts ? { casts: source.casts } : {}) }; });
       const streams = timed.filter(Boolean);
       const seconds = Number(durationSeconds[blessing.name]) > 0 ? Number(durationSeconds[blessing.name]) : BASE_BLESSING_SECONDS;
       if (timed.length && timed.every(Boolean)) {

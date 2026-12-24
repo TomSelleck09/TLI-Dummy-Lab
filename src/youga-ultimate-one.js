@@ -87,6 +87,14 @@ export const SELVES = Object.freeze({ name: "Selves of All Realms", durationSeco
 export const SUPREME_DESCENT = Object.freeze({ name: "Supreme Descent", cooldownSeconds: 3.3, minCooldownSeconds: 0.2, links: 4, linkMeters: 20, source: "Supreme_Descent" });
 // mobilityCooldownPerStackPercent: buff 81616's record 10369301 also writes +2% Cooldown Recovery Speed on the Mobility tag a stack (attr 6007 mod 3;
 // src/mobility-cooldown.js), read at the stacks the measuring pass holds (src/planner.js).
+// Chains of Enslavement on one linked enemy (SS14 client 0x141f2aad0, run on every update; research/build-youga-thunderbolt-2026-12-23/audit.md F5):
+// the pending amount × the transfer share × (1 + the increase) goes to every linked unit, the one that took the hit included, as a fixed amount
+// (no crit, no resistance a second time), and the pending amount is cleared. Proven: the delivery, the share (field 2501067, default 12%; record
+// 7691741 writes the trait's figure less 12) and the increase (field 2501062, record 15504837: (max links ÷ links now − 1) × 100%, up to its P1).
+// Inferred: what fills the pending amount. The writer was not found; buff 81610's text says "Transfers non-transferred damage taken", keyword 80075
+// "X% of the damage is transferred to all linked enemies", so it is read as every damage the linked dummy takes, whoever deals it, and never the
+// transferred damage itself (open question youga-chains-lone-target, best-case switch `yougaChains`).
+export const CHAINS = Object.freeze({ key: "chains:enslavement", label: "Chains of Enslavement (transferred damage)", sharePercent: 12, source: "game records 7691741, 15504837, 13549805; fields 2501066, 2501067, 2501062; buff 81610" });
 export const GOVERNANCE = Object.freeze({ perStackPercent: 1, mobilityCooldownPerStackPercent: 2, durationSeconds: 4, source: "Keyword Governance (80076)" });
 const refreshedGovernance = ({ gain, maxStacks }, hitsPerSecond) => (hitsPerSecond > 0 && gain > 0 ? refreshLayerStats([{ intervalSeconds: 1 / hitsPerSecond, stacks: gain }], GOVERNANCE.durationSeconds, maxStacks).mean : 0);
 export const CENTRALIZATION = Object.freeze({ perStackPercent: 1, projectileSpeedPerStackPercent: 0.5, durationSeconds: 4, source: "Keyword Centralization (80074)" });
@@ -116,8 +124,8 @@ export const YOUGA_PATTERNS = Object.freeze({
   huntPenetration: new RegExp(`^\\+${NUM}% additional damage for Recalled Projectiles for the skill supported by Clockwork Core for every \\+(\\d+) Penetration\\(s\\) it has, up to \\+${NUM}%$`, "i"),
   threadsLinks: /^\+(\d+) to Max Link Quantity for Chains of Enslavement$/i,
   threadsCooldown: /^The further the current Chains of Enslavement links are below the maximum limit, the more the Cooldown Reduction Effect of this skill is additionally increased/i,
-  threadsTransfer: /^The further the current Chains of Enslavement links are below the maximum limit, the more transferred damage is additionally increased/i,
-  threadsRatio: /^Increases the transferred damage ratio of Chains of Enslavement to (\d+)%$/i,
+  threadsTransfer: new RegExp(`^The further the current Chains of Enslavement links are below the maximum limit, the more transferred damage is additionally increased, up to \\+ ?${NUM}% additionally$`, "i"),
+  threadsRatio: new RegExp(`^Increases the transferred damage ratio of Chains of Enslavement to ${NUM}%$`, "i"),
   commandGain: /^Gains (\d+) stack\(s\) of Governance upon defeating enemies linked by Chains of Enslavement or hitting Elites linked by Chains of Enslavement, up to (\d+) stack\(s\)$/i,
   commandDominion: /^Supreme Descent also inflicts Absolute Dominion on enemies within (\d+) ?m while having at least (\d+) stack\(s\) of Governance$/i,
   measureExtend: /^Bonuses and additional bonuses to Cooldown Recovery Speed no longer shorten the Cooldown of Selves of All Realms, but extend it instead$/i,
@@ -275,8 +283,6 @@ function parabolicSplitBonus(ctx) {
   const lines = sumMatches(buildLines(ctx.modifierTexts), pattern), support = sumMatches(supportTexts(ctx.main), pattern);
   return { total: lines.total + support.total, sources: [...lines.sources, ...support.sources] };
 }
-// The build's Numbed Effect (src/combat-states.js PATTERNS.numbedEffect).
-const numbedEffectPercent = (modifierTexts) => sumMatches(buildLines(modifierTexts), /^([+-]\d+(?:\.\d+)?)% Numbed Effect$/i).total;
 const allSkillText = (name) => (allSkillEffectsSs13[name] || []).join("\n");
 function forkingThunderRead(effect) {
   const per = 3 * effect, cap = 120 * effect;
@@ -380,20 +386,16 @@ const ALTERNATE = {
       return value > 0 ? { text: `+${round(value)}% additional damage`, working: `${round(12 * effect)}% of +${round(total)}% Projectile Speed bonuses (${[...speed.sources, ...(env.centralSpeed ? [`Centralization +${round(env.centralSpeed)}%`] : [])].join(", ")}), up to +${round(40 * effect)}% (game recipe 7416725)` } : null;
     } }], note: "60% of Projectile Speed bonuses as Skill Area and −75% additional Projectile Speed: No DPS effect", reason: "no Projectile Speed bonus" };
   } },
-  // Thunderbolt Overload (recipe 2998709: on hit, node 347 Numbed (ailment 5) GetRoundInt(P1 × E) stacks; recipe 3602981: attr 3401
-  // Effect mod 3 on this skill's Numbed (tags 5000002 + 5100009) = GetMaxMin(0, l0 ÷ p0 × p1, p2), l0 the Parabolic Projectile Split
-  // Quantity bonus): the skill keeps the dummy Numbed (held at the 10-stack cap like every Numbed source, src/combat-states.js; Numbed
-  // keyword 762: +5% additional Lightning Damage taken per stack) with its own Numbed Effect. On the skill's Lightning hits: the whole
-  // Numbed when nothing else Numbs the dummy, else the gain of its stronger Numbed (the dummy keeps the stronger; provisional).
+  // Thunderbolt Overload (records 2998709 and 3602981; 2026-12-23): 2998709 fires on each damaging hit of this skill (trigger 1000030 on [this
+  // skill, Hit]) while Selves of All Realms' buff 81614 is on you: node 347 inflicts GetRoundInt(P1 × E) stacks of Numbed (buff 170) on the target,
+  // with no gate or chance and its "additional stacks" flag off (bUseAdditinal). 3602981 writes attr 3401 (Effect) mod 3 on [this skill, Numbed]:
+  // min(150%, 50% per Parabolic Projectile Split) × E, on this skill's own Numbed only. So it is a real Numbed of yours: `numbed` goes on the skill's
+  // setup (yougaTraitNumbed), the enemy-ailment model holds the dummy Numbed and src/planner.js resolveNumbedHeld counts its stacks beside the
+  // build's other Numbed sources. No damage line of its own.
   "Thunderbolt Overload": { read: (ctx, effect) => {
-    const splits = parabolicSplitBonus(ctx), own = Math.min(150 * effect, 50 * effect * splits.total), build = numbedEffectPercent(ctx.modifierTexts);
-    return { lines: [{ text: "+50% additional Lightning Damage", settle: (env) => {
-      // The dummy's held stacks from the other sources (src/numbed-stacks.js, 2026-12-07), else its own node 347 stacks on every hit: the cap.
-      const other = Number(env.target?.numbedStacks) > 0;
-      const held = other ? Math.min(10, Number(env.target.numbedStacks)) : 10, per = (effectPercent) => 5 * (1 + effectPercent / 100);
-      const value = other ? ((1 + held * per(build + own) / 100) / (1 + held * per(build) / 100) - 1) * 100 : held * per(build + own);
-      return value > 0 ? { text: `+${round(value)}% additional Lightning Damage`, working: other ? `the dummy is already Numbed: its own Numbed Effect +${round(own)}% (+${round(50 * effect)}% per +1 Parabolic Projectile Split Quantity × ${splits.total}, up to +${round(150 * effect)}%) makes its Numbed the stronger: ${held} stacks × ${round(per(build + own))}% vs × ${round(per(build))}% (game recipes 2998709 / 3602981; provisional)` : `guaranteed Numbed on hit, held at ${held} stacks × 5% × (1 + ${round(build)}% build Numbed Effect + ${round(own)}% own: +${round(50 * effect)}% per +1 Parabolic Projectile Split Quantity × ${splits.total}) = +${round(value)}% Lightning Damage taken, on this skill's Lightning hits (game recipes 2998709 / 3602981; provisional)` } : null;
-    } }], reason: "the dummy is already Numbed at the cap and the skill has no Parabolic Projectile Split Quantity bonus to make its Numbed stronger" };
+    const splits = parabolicSplitBonus(ctx), effectPercent = Math.min(150 * effect, 50 * effect * splits.total), layers = Math.max(0, Math.round(1 * effect));
+    return { lines: [], numbed: { layers, effectPercent, records: [2998709, 3602981] },
+      reason: `each of its hits puts ${layers} stack${layers === 1 ? "" : "s"} of Numbed on the dummy (game record 2998709), at ${splits.total > 0 ? `+${round(effectPercent)}% Numbed Effect: +${round(50 * effect)}% for each of ${splits.total} Parabolic Projectile Split${splits.total === 1 ? "" : "s"} (${splits.sources.join(" + ")}), up to +${round(150 * effect)}% (3602981)` : "the build's Numbed Effect alone: no Parabolic Projectile Split Quantity (3602981)"}` };
   } },
   // Shackles of Malice (recipe 4938245: attr 6302 Deterioration Damage mod 4 = GetMaxMin(0, l0 × p0, p1), l0 = the additional Curses you
   // can inflict): +70% additional Deterioration Damage per Curse slot above 1 (src/curse-limit.js), up to +140%, on the skill's own
@@ -468,6 +470,20 @@ export function blockNonMainTangles({ modifierTexts = [], setups = [], mainSetup
 }
 
 /**
+ * What the Chains of Enslavement give back to the one enemy they link: { applied, reason, links, maxLinks, sharePercent, increasePercent, factor }.
+ * `factor` × every other damage on the dummy is the transferred damage. The Core links the dummy from the first Supreme Descent (cast at t = 0 with the
+ * other trait skills) and the link has no timer (buff 81610 is held until removed), so one linked enemy, all fight.
+ */
+export function chainsTransfer(lines, { core = false, coreReason = "", pressed = true, descent = false, on = true, links = 1 } = {}) {
+  const maxLinks = SUPREME_DESCENT.links + (lines.threadsLinks ? Number(lines.threadsLinks.match[1]) : 0);
+  const sharePercent = lines.threadsRatio ? Number(lines.threadsRatio.match[1]) : CHAINS.sharePercent;
+  const increasePercent = lines.threadsTransfer ? Math.min(Number(lines.threadsTransfer.match[1]), Math.max(0, (maxLinks / links - 1) * 100)) : 0;
+  const factor = sharePercent / 100 * (1 + increasePercent / 100);
+  const off = !core ? coreReason || "no Clockwork Core to link enemies" : !descent ? "Supreme Descent is not active" : !pressed ? "the Trait Skill switch is off (never pressed)" : !on ? "switched off in the Config tab" : "";
+  return { applied: !off, reason: off, links, maxLinks, sharePercent, increasePercent: round(increasePercent), factor, percent: round(factor * 100) };
+}
+
+/**
  * The build-level state (no hit rates yet). src/planner.js puts it on the line-condition state for the badges and
  * resolveYougaUltimateOne adds the rates.
  * @param {object} p
@@ -477,7 +493,7 @@ export function blockNonMainTangles({ modifierTexts = [], setups = [], mainSetup
  * @param {Set<string>} p.activeNames
  * @param {string|null} p.mainSetupKey the skill in Active slot 1 (the Main Skill, user-stated 2026-10-15)
  * @param {object} p.stats { cooldownRecoverySpeed, skillEffectDuration, skillArea, strength, dexterity, intelligence, afflictionEffectPercent }
- * @param {object} p.conditions { traitSkillOnCooldown, yougaRecall, clockworkTangles }
+ * @param {object} p.conditions { traitSkillOnCooldown, yougaRecall, clockworkTangles, yougaChains }
  * @param {object[]} [p.blockedTangles] blockNonMainTangles' result
  */
 export function yougaUltimateOneState({ heroId, modifierTexts = [], setups = [], activeNames = new Set(), mainSetupKey = null, stats = {}, conditions = {}, blockedTangles = [] } = {}) {
@@ -535,7 +551,7 @@ export function yougaUltimateOneState({ heroId, modifierTexts = [], setups = [],
     if (!alternateRule) return { skill: main.name, status: "Not modeled", reason: "no Alternate Spacetime Youga effect for this skill", lines: [] };
     if (!alternateRule.read) return { skill: main.name, status: alternateRule.status || "Not modeled", reason: alternateRule.reason, lines: [] };
     const read = alternateRule.read({ jumps: mech.jumps, stats, skillArea: skillAreaPercent(main, stats.skillArea), afflictionEffectPercent: stats.afflictionEffectPercent, modifierTexts, main }, 1 + selvesEffectPercent / 100);
-    return { skill: main.name, status: read.lines.length ? "In calc" : "Inactive", reason: read.reason, note: read.note || "", lines: read.lines, ...(read.biteChargeTrauma ? { biteChargeTrauma: read.biteChargeTrauma } : {}) };
+    return { skill: main.name, status: read.lines.length || read.numbed ? "In calc" : "Inactive", reason: read.reason, note: read.note || "", lines: read.lines, ...(read.biteChargeTrauma ? { biteChargeTrauma: read.biteChargeTrauma } : {}), ...(read.numbed ? { numbed: read.numbed } : {}) };
   })() : null;
   return {
     active: true, heroId, lines,
@@ -551,6 +567,7 @@ export function yougaUltimateOneState({ heroId, modifierTexts = [], setups = [],
     vaultCastPercent: vaultCast,
     governance, centralization, extension, measure, lift,
     selvesEffectPercent, alternate,
+    ...(descentSetup ? { chains: chainsTransfer(lines, { core: coreApplied, coreReason: "Clockwork Core supports no skill, so nothing links enemies", pressed, descent: active(descentSetup), on: conditions.yougaChains !== false }) } : {}),
     traitSkills: {
       pressed,
       vault: vaultSetup ? { setupKey: vaultSetup.setupKey, active: active(vaultSetup), timing: ownTimingLines(vaultSetup) } : null,
@@ -604,6 +621,19 @@ export function yougaTraitAilmentLines(state, { selvesLevel = null } = {}) {
   ] };
 }
 
+/**
+ * The Numbed the Clockwork Core skill's own hits inflict through its Alternate Spacetime Youga effect (Thunderbolt Overload, records 2998709 /
+ * 3602981): { setupKey, source, layers, effectPercent, uptime, records } for the setup's `traitNumbed`, or null when Selves of All Realms is not
+ * pressed or not active, or the Core supports another skill. `uptime` is Selves', 1 before the trait skills are solved.
+ */
+export function yougaTraitNumbed(state, { selvesUptime = null } = {}) {
+  const rule = state?.active ? state.alternate?.numbed : null;
+  const ts = state?.traitSkills || {};
+  if (!(rule?.layers > 0) || !state.core?.applied || !(ts.pressed && ts.selves?.active)) return null;
+  const uptime = Math.max(0, Math.min(1, state.selves ? state.selves.uptime : selvesUptime ?? 1));
+  return uptime > 0 ? { setupKey: state.core.setupKey, source: `Selves of All Realms: ${state.alternate.skill} (Alternate Spacetime Youga)`, layers: rule.layers, effectPercent: rule.effectPercent, uptime, records: rule.records } : null;
+}
+
 // Every Clockwork Core bonus line carries `clockworkCore`: attr 5719 on tag 6300059 (casts released by the Core's Tangle), which the ailment
 // filter keeps (config_skill_tag whitelist, research/oq-r1-r2-rea-2026-11-04.md R2, proven), so the ailments of a Core-fired cast take them
 // (src/ailment-applications.js); the skill's own DoT stays open (youga-core-bonus-own-dot).
@@ -631,7 +661,7 @@ const periodicLevelAt = (time, duration, period) => {
  * @returns {object|null}
  */
 // `target` (skill-mechanics census batch 2; src/planner.js): the dummy's state the Alternate Spacetime readers settle against:
-// { crowdControlTypes, traumaStacks, numbedStacks, curseSlots }.
+// { crowdControlTypes, traumaStacks, curseSlots, frostbite }.
 export function resolveYougaUltimateOne({ state, hits = [], target = {} } = {}) {
   if (!state?.active) return null;
   const mainHit = state.core.applied ? hits.find((hit) => hit?.modeled && hit.setupKey === state.core.setupKey) || null : null;
@@ -820,6 +850,7 @@ export function resolveYougaUltimateOne({ state, hits = [], target = {} } = {}) 
   }
   if (ts.vault) assumptions.push({ id: "youga:stasisVault", value: s.vault ? round(s.vault.uptime) : 0, text: !vaultOn ? `Stasis Vault: ${ts.pressed ? "not active" : "never pressed (Trait Skill switch off)"}, so no Recall and no Cast Speed penalty.` : `Stasis Vault pressed on cooldown: lasts ${round(s.vault.baseDuration)} s (8 s × Skill Effect Duration), cooldown ${round(s.vault.cooldown)} s (16 s ÷ Cooldown Recovery Speed ÷ the Core's crit reduction)${s.vault.extensionRate > 0 ? `; I Come to Claim My Due extends it ${round(s.vault.extensionRate)} s per second at ${s.central} Centralization (≥ ${state.extension.threshold})` : ""} → uptime ${round(s.vault.uptime * 100)}%${s.vault.permanent ? " (permanent: the extension outpaces the clock)" : ""}; the dummy stands inside the 10 m vault (best case)${castFactorVault !== 1 ? `; I Will Hunt You Down's ${state.vaultCastPercent}% additional Cast Speed for Clockwork Core slows ${split ? `the Core triggers while the Vault is up (${USER_2026_10_18}; the player's casts deal no hits)` : "every use while the Vault is up (switch off: one component)"}` : ""}. Provisional.` });
   if (state.core.applied && ts.vault) assumptions.push({ id: "youga:recall", value: round(s.recallHitsPerUse), text: !state.projectile.canRecall ? `Recall: ${state.main.name} cannot Recall (${state.projectile.recallBlock}).` : `Recall: ${state.recallHits ? `${round(s.recallHitsPerUse)} extra hits per use (${round(projectileHits)} projectile hit${projectileHits === 1 ? "" : "s"} per use × ${recallsPerProjectile} Recall${recallsPerProjectile === 1 ? "" : "s"} × ${round(s.shareIn * 100)}% of uses inside the Vault; Core-triggered casts only, the player's casts fire nothing); Max Recall Count ${state.projectile.maxRecall} (base ${BASE_MAX_RECALL_COUNT}: once per trajectory, + ${state.projectile.recallBonus} from ${state.projectile.jumps.total} Jump${state.projectile.jumps.total === 1 ? "" : "s"}); each Recall pass is one more Shotgun wave on the dummy with a fresh hit state (the cast's falloff; SS14 client: research/oq-r3-r4-rea-2026-11-04.md)` : "Recalled projectiles are not counted as hitting the dummy (switch off); Recalls still give Centralization"}. The return path crossing the dummy is a best case (provisional).` });
+  if (state.chains) assumptions.push({ id: "youga:chains", value: state.chains.applied ? state.chains.percent : 0, text: chainsText(state.chains) });
   if (state.governance) assumptions.push({ id: "youga:governance", value: governanceStacks, text: descentOn ? `Governance: ${governanceStacks} of ${state.governance.maxStacks} stacks (${state.governance.gain} per hit on the linked Elite dummy × ${round(governanceHits)} hits/s × ${GOVERNANCE.durationSeconds} s): the dummy is linked by Chains of Enslavement while Supreme Descent is pressed on cooldown (link duration unpublished; provisional).` : `Governance: none (Supreme Descent ${ts.pressed ? "is not active" : "is never pressed (Trait Skill switch off)"}, so the dummy is never linked).` });
   if (state.centralization) assumptions.push({ id: "youga:centralization", value: s.central, text: `Centralization: ${s.central} of ${state.centralization.maxStacks} stacks while Recalls come (${state.centralization.gain} per Recall × ${round(s.recallRate)} Recalls/s × ${CENTRALIZATION.durationSeconds} s), uptime ${round(centralUptime * 100)}% (provisional).` });
   if (ts.selves) assumptions.push({ id: "youga:selves", value: selves ? round(selves.uptime) : 0, text: !selvesOn ? `Selves of All Realms: ${ts.pressed ? "not active" : "never pressed (Trait Skill switch off)"}.` : `Selves of All Realms pressed on cooldown: lasts ${round(selves.duration)} s${state.measure.durationEffectiveness !== 1 ? ` (duration increases at ${state.measure.durationEffectiveness * 100}%)` : ""}, cooldown ${round(selves.cooldown)} s${state.measure.extend ? " (Cooldown Recovery Speed extends it, capped at 24 s)" : ""} → uptime ${round(selves.uptime * 100)}%${state.alternate ? `; ${state.alternate.skill}'s Alternate Spacetime effect: ${state.alternate.status}${state.alternate.lines.length ? ` (${(settledAlternate(sustainedAt).length ? settledAlternate(sustainedAt).map((line) => `${line.text}: ${line.working}`) : [`nothing applies: ${state.alternate.reason}`]).join("; ")}${state.selvesEffectPercent ? `; +${state.selvesEffectPercent}% effect scales each value and cap` : ""})` : state.alternate.reason ? ` (${state.alternate.reason})` : ""}` : ""}. Provisional.` });
@@ -831,6 +862,12 @@ export function resolveYougaUltimateOne({ state, hits = [], target = {} } = {}) 
     solved: { ...s, critFactor }, vault: s.vault, selves, descent, governanceStacks, governanceHits, centralUptime,
     sustainedAt, sustained, effectsFor, effectsAt, windowStates, assumptions
   };
+}
+
+/** The Chains' reading in words (the assumption, the Config row and the badges). */
+export function chainsText(chains) {
+  if (!chains.applied) return `Chains of Enslavement: nothing given back to the dummy (${chains.reason}).`;
+  return `Chains of Enslavement: the dummy, the one linked enemy, takes ${chains.percent}% of every damage dealt to it again: ${chains.sharePercent}% transferred${chains.increasePercent > 0 ? ` × (1 + ${chains.increasePercent}%) with ${chains.links} of ${chains.maxLinks} links in use` : ""}. A fixed amount: no crit, no resistance a second time, and never transferred again. Linked from the first Supreme Descent on. Provisional: open question youga-chains-lone-target.`;
 }
 
 /** The resolved state without its functions (the planner result and the line-condition state hold plain data). */
@@ -868,12 +905,16 @@ export function yougaLineStatus(state, key) {
     case "huntTrack": return !core || !recall.canRecall || !vault ? r("Inactive", !core ? noCore : !recall.canRecall ? `${y.main.name} cannot Recall` : vaultWhy) : r("In calc", "each Recall homes onto the dummy inside the Vault: one more hit per Recall (provisional)");
     case "huntRecall": return !core || !recall.canRecall ? r("Inactive", !core ? noCore : `${y.main.name} cannot Recall (${recall.recallBlock})`) : recall.recallBonus > 0 ? r(vault ? "In calc" : "Inactive", vault ? `+${recall.recallBonus} Max Recall Count from ${recall.jumps.total} Jump${recall.jumps.total === 1 ? "" : "s"} (${recall.jumps.sources.map((line) => `${line.text} (${line.source})`).join("; ")}): Max Recall Count ${recall.maxRecall} (base ${BASE_MAX_RECALL_COUNT}, once per trajectory: user-supplied 2026-10-18)` : vaultWhy) : r("Inactive", `${y.main.name} has no Jump`);
     case "huntPenetration": return !core || !recall.canRecall ? r("Inactive", !core ? noCore : `${y.main.name} cannot Recall`) : recall.penetrationBonus?.valuePercent > 0 ? r(vault && y.recallHits ? "In calc" : "Inactive", vault && y.recallHits ? `+${recall.penetrationBonus.valuePercent}% on Recalled hits (${recall.penetration.total} Penetration: ${recall.penetration.sources.map((line) => line.text).join("; ")}; the Vault's "always Penetrate" adds no count: provisional)` : !vault ? vaultWhy : "Recalled hits are switched off") : r("Inactive", `${y.main.name} has no Penetration bonus (the Vault's "always Penetrate" is not counted: provisional)`);
-    case "threadsLinks": case "threadsTransfer": case "threadsRatio": return r("Not on dummy", "Chains of Enslavement transfer damage between linked enemies: the dummy is the only enemy");
-    case "threadsCooldown": return r("No DPS effect", "Supreme Descent's cooldown has no damage of its own (Governance is held while it is pressed on cooldown)");
+    case "threadsLinks": case "threadsTransfer": case "threadsRatio": {
+      if (!y.chains?.applied) return r("Inactive", y.chains?.reason || descentWhy);
+      if (key !== "threadsRatio" && !y.lines?.threadsTransfer) return r("No DPS effect", "one enemy is linked: more links change nothing without the transferred damage increase per missing link");
+      return r("Provisional", chainsText(y.chains).replace(/^Chains of Enslavement: /, ""));
+    }
+    case "threadsCooldown": return r("No DPS effect", "Supreme Descent's cooldown has no damage of its own: the link stays from its first cast, and Governance is held while it is pressed on cooldown (how often its presses trigger Resonance is not read: open question youga-supreme-descent-presses)");
     case "commandGain": return !y.governance ? r("Inactive", "no Governance line") : !descent ? r("Inactive", descentWhy) : !core ? r("Inactive", noCore) : r("In calc", `Governance ${resolved ? y.governanceStacks : y.governance.maxStacks} stacks × +1% additional Clockwork Core damage on ${y.main.name} (hits on the linked Elite dummy; link held while Supreme Descent is pressed on cooldown; provisional)`);
     case "commandDominion": return r("Not on dummy", "Absolute Dominion stops non-Boss enemies only; the dummy is a Boss");
     case "measureExtend": return !selves ? r("Inactive", selvesWhy) : r("In calc", `Selves of All Realms' cooldown ${resolved && y.selves ? `${round(y.selves.cooldown)} s` : ""} = 16 s × Cooldown Recovery Speed, capped at 24 s (provisional formula)`);
-    case "measureEffect": return !selves ? r("Inactive", selvesWhy) : !y.alternate?.lines?.length ? r("Inactive", y.alternate ? `${y.alternate.skill}'s Alternate Spacetime effect is ${y.alternate.status} (${y.alternate.reason})` : noCore) : r("In calc", `+${round(y.selvesEffectPercent)}% effect on ${y.alternate.skill}'s Alternate Spacetime values and caps (${y.measure?.cooldownRecovery ? `Selves of All Realms' Cooldown Recovery Speed ${y.measure.cooldownRecovery.totalPercent}% = ${y.measure.cooldownRecovery.characterPercent}% character${y.measure.cooldownRecovery.ownPercent ? ` + ${y.measure.cooldownRecovery.ownPercent}% its own supports` : ""}` : `${y.cooldownRecovery.increasedPercent}% Cooldown Recovery Speed`}${y.selvesEffectPercent >= (y.measure?.effect?.cap ?? Infinity) ? `, capped at +${y.measure.effect.cap}%` : ""}; provisional)`);
+    case "measureEffect": return !selves ? r("Inactive", selvesWhy) : !y.alternate?.lines?.length && !y.alternate?.numbed ? r("Inactive", y.alternate ? `${y.alternate.skill}'s Alternate Spacetime effect is ${y.alternate.status} (${y.alternate.reason})` : noCore) : r("In calc", `+${round(y.selvesEffectPercent)}% effect on ${y.alternate.skill}'s Alternate Spacetime values and caps (${y.measure?.cooldownRecovery ? `Selves of All Realms' Cooldown Recovery Speed ${y.measure.cooldownRecovery.totalPercent}% = ${y.measure.cooldownRecovery.characterPercent}% character${y.measure.cooldownRecovery.ownPercent ? ` + ${y.measure.cooldownRecovery.ownPercent}% its own supports` : ""}` : `${y.cooldownRecovery.increasedPercent}% Cooldown Recovery Speed`}${y.selvesEffectPercent >= (y.measure?.effect?.cap ?? Infinity) ? `, capped at +${y.measure.effect.cap}%` : ""}; provisional)`);
     case "measureDuration": return !selves ? r("Inactive", selvesWhy) : r("In calc", `Skill Effect Duration counts twice for Selves of All Realms (lasts ${resolved && y.selves ? `${round(y.selves.duration)} s` : "7 s × (1 + 2 × Skill Effect Duration)"})`);
     case "liftSummon": return r("No DPS effect", "the planner already keeps the Core present (best case)");
     case "liftRestore": return r("Not on dummy", "needs enemies to defeat");

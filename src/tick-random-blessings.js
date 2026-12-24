@@ -12,6 +12,8 @@ import { parseBlessingRecovery } from "./blessing-gear-effects.js";
 import { miraculousBlessingWalk } from "./miraculous-gain.js";
 
 const TICKS = 30, EPS = 1e-9;
+// What the picks have built when the fight starts: nothing, or what they always hold where the casts go on out of combat (src/gain-start.js).
+const START = ["from 0 at engagement", "as the casts before the fight left them"];
 const NAMES = RANDOM_BLESSINGS.join("|");
 const CONDITIONS = new Set(["blessingPerStack", "blessingActive", "blessingAtMax", "blessingAtLeast", "anyBlessingAtLeast"]);
 const clean = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
@@ -72,9 +74,10 @@ export function randomBlessingProgram(planner, { seconds = 60, held = () => fals
   if (!casts.length) return null;
   const walk = walkOf({ casts, stacks: streams[0].stacks, outcomes: streams[0].random.outcomes, frames: Math.ceil((seconds + 5) / 10) * 10 * TICKS, ticksPerSecond: TICKS,
     types: entries.map((entry) => ({ name: entry.name, maxStacks: entry.maxStacks, durationFrames: Math.ceil(entry.layers.durationSeconds * TICKS - EPS) })) }, draw);
+  const before = Number(casts.some((cast) => cast.outOfCombat));
   const perSecond = Math.round(sum(casts.map((cast) => cast.perSecond)) * 1e4) / 1e4, names = new Set(entries.map((entry) => entry.name));
-  return { names, ...stackReaders(planner, entries, walk, { label: "Random Blessings", how: "at the Blessings a random pick has built by now, from 0 at engagement" }),
-    text: `${[...names].join(", ")} from 0: each of ${perSecond} casts a second (the first at engagement) gives ${streams[0].stacks} stacks of one Blessing out of ${streams[0].random.outcomes} at random, in expectation over what the picks can have built together (game record 11275053; open question elixir-random-blessing-gain)`
+  return { names, ...stackReaders(planner, entries, walk, { label: "Random Blessings", how: `at the Blessings a random pick has built by now, ${START[before]}` }),
+    text: `${[...names].join(", ")} ${START[before]}: each of ${perSecond} casts a second${before ? "" : " (the first at engagement)"} gives ${streams[0].stacks} stacks of one Blessing out of ${streams[0].random.outcomes} at random, in expectation over what the picks can have built together (game record 11275053; open question elixir-random-blessing-gain)`
   };
 }
 
@@ -84,15 +87,15 @@ export function miraculousBlessingEntries(planner) {
   return planner?.miraculousGain?.blessings ? all.filter((entry) => entry.stacks > 0 && entry.miraculousGain?.from === 0 && !entry.ownStacks && !entry.consumptionCycle && !entry.consumedBy && !entry.convertedTo && !all.some((item) => item.convertedTo === entry.name)) : [];
 }
 
-/** The loop's reading of them, from 0 at engagement, or null. */
+/** The loop's reading of them, or null. */
 export function miraculousBlessingProgram(planner) {
   const entries = miraculousBlessingEntries(planner);
   if (!entries.length) return null;
-  const { casts, blessings: { seconds } } = planner.miraculousGain;
+  const { casts, blessings: { seconds } } = planner.miraculousGain, before = Number(casts.some((cast) => cast.outOfCombat));
   const walk = miraculousBlessingWalk(casts, entries.map((entry) => ({ name: entry.name, maxStacks: entry.maxStacks, seconds: seconds[entry.name], extra: entry.miraculousGain.plus > 0 ? 1 : 0 })));
   const names = new Set(entries.map((entry) => entry.name));
-  return { names, ...stackReaders(planner, entries, walk, { label: "Miraculous Gain", how: "at the Blessings its picks have filled by now, from 0 at engagement", cycle: true }),
-    text: `${[...names].join(", ")} from 0: filled to the max by 1 in 13 Elixir casts, in expectation (game record 34363844; open question miraculous-gain-uniform)` };
+  return { names, ...stackReaders(planner, entries, walk, { label: "Miraculous Gain", how: `at the Blessings its picks have filled by now, ${START[before]}`, cycle: true }),
+    text: `${[...names].join(", ")} ${START[before]}: filled to the max by 1 in 13 Elixir casts, in expectation (game record 34363844; open question miraculous-gain-uniform)` };
 }
 
 /**

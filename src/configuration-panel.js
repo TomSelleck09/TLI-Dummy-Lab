@@ -291,6 +291,7 @@ const ROW_ICONS = {
   troopMaxMinions: ROW_GLYPHS.minions,
   valkyrieHymn: ROW_GLYPHS.note,
   warcriesOnCooldown: ROW_GLYPHS.warcry,
+  yougaChains: ROW_GLYPHS.returnArrow,
   yougaRecall: ROW_GLYPHS.recall
 };
 export const rowGlyph = (key) => ROW_ICONS[key]

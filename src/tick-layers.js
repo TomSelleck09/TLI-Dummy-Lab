@@ -19,6 +19,7 @@ import { incisiveLayer } from "./tick-trigger-main.js";
 import { mercuryLayer } from "./tick-mercury.js";
 import { anyGainStartsFull } from "./gain-start.js";
 import { miraculousBlessingProgram, randomBlessingProgram } from "./tick-random-blessings.js";
+import { castFramesOf } from "./random-blessings.js";
 import { devourMissedCasts, devourProgram, devourRatingShare } from "./tick-devour.js";
 import { preparedWalk } from "./salt-casts.js";
 // Your buffs from your unit buff set (W9 step 2, planner.playerBuffs): the Blessings' entries in the Blessing model's shape (name "Focus",
@@ -35,9 +36,10 @@ export const SPELL_AGGRESSION_SECONDS = 10, FRAIL_SECONDS = 10;
 // and the SS14 client: buff refresh rule 1, research/blessing-refresh-recheck-2026-12-13.md, proven; it replaces the 2026-11-04 reading "each stack
 // its own timer"), so they go together when no gain comes for that long. Every Blessing buff effect is `refresh` (src/tick-engine.js refreshBuff).
 export const BASE_BLESSING_SECONDS = 10;
-// Ailments on the dummy: Frostbite's initial 1.5 s (manual), Numbed's default 2 s with each stack on its own timer (keyword 762),
+// Ailments on the dummy: Frostbite's 4 s (field 2006804, its base duration, and buff 112's own; the handbook page 10510 with 1.5 s describes older rules;
+// 2026-12-23), Frozen as long as its Frostbite, Numbed's default 2 s with each stack on its own timer (keyword 762),
 // Ignite and Trauma 4 s (src/ailment-model.js). Frozen follows Frostbite (manual: "Freeze ends when Frostbite ends").
-export const AILMENT_SECONDS = Object.freeze({ Frostbite: 1.5, Frozen: 1.5, Numbed: 2, Ignite: 4, Trauma: 4 });
+export const AILMENT_SECONDS = Object.freeze({ Frostbite: 4, Frozen: 4, Numbed: 2, Ignite: 4, Trauma: 4 });
 
 /** The general layers, in report order; the Youga program adds its own (src/tick-youga-layers.js TICK_LAYERS). */
 export const GENERAL_LAYERS = Object.freeze([
@@ -229,7 +231,7 @@ export function aimLayer(ctx) {
       for (const line of target.claimPattern("aim", /^Aim\b/)) { target.addModifier(line, { layer: line.layer === "increased" ? "increased" : "additional", steadyAmount: line.value, amount: both }); any = true; }
       if (target.speedKey) { target.addSpeed("aim", { source: "Aim", text: `${aim.castSpeedPercent}% Attack and Cast Speed while active` }, { layer: "increased", steadyAmount: aim.averageCastSpeedPercent, amount: speed }); any = true; }
     }
-    if (!own) { if (any) ctx.reported("aim").events = `${aim.trigger.text}: the probability that Aim is up on each frame, from 0 at engagement`; return; }
+    if (!own) { if (any) ctx.reported("aim").events = `${aim.trigger.text}: the probability that Aim is up on each frame${aim.random.points[0]?.[1] > 0 ? " (its Elixirs are cast before the fight too)" : ", from 0 at engagement"}`; return; }
   } else for (const target of ctx.targets) {
     for (const line of target.claimPattern("aim", /^Aim\b/)) {
       const layer = line.layer === "increased" ? "increased" : "additional";
@@ -448,8 +450,12 @@ const loopBuildsBlessing = (ctx, entry, name) => busRenews(ctx, name) || (entry?
 function placeTimedGains(ctx, entry, buff, seconds) {
   // (A random pick's gain of a Blessing something else builds or spends too, src/tick-random-blessings.js randomBlessingEntries: every cast, at the
   // chance that it picks this one.)
-  const picked = (stream) => stream.random.casts.map((cast) => ({ ...stream, intervalSeconds: 1 / cast.perSecond, share: 1 / stream.random.outcomes }));
-  (entry.layers?.streams || []).flatMap((stream) => stream.random ? picked(stream) : [stream]).forEach((stream, index) => {
+  const picked = (stream) => stream.random.casts.map((cast) => ({ ...stream, cast, intervalSeconds: 1 / cast.perSecond, share: 1 / stream.random.outcomes }));
+  // (An Elixir's casts gain it one by one: each Elixir its own stream, src/elixir-model.js elixirCastStreams.)
+  const each = (stream) => stream.casts.map((cast) => ({ ...stream, cast, intervalSeconds: 1 / cast.perSecond }));
+  // The charges it opens with add their casts beside the even ones (castFramesOf): each once.
+  const banked = ({ cast, ...stream }) => { if (!(cast?.charges > 1)) return [stream]; const span = Math.ceil(cast.charges * (cast.spacingSeconds + 1 / cast.perSecond) * TICKS_PER_SECOND), even = castFramesOf([{ perSecond: cast.perSecond }], span); return [stream, ...castFramesOf([cast], span).filter((frame) => { const at = even.indexOf(frame); if (at < 0) return true; even.splice(at, 1); return false; }).map((frame) => ({ ...stream, intervalSeconds: Infinity, phaseSeconds: frame / TICKS_PER_SECOND }))]; };
+  (entry.layers?.streams || []).flatMap((stream) => stream.random ? picked(stream) : stream.casts ? each(stream) : [stream]).flatMap(banked).forEach((stream, index) => {
     // Game recipe 5583405 (Night Feather): while buff 12090 is up, 1 stack every P1 s (node 206, buff 380, its record's duration).
     const needsCore = ctx.targets.some((target) => target.core) && /Night Feather|Tangle|Clockwork/.test(`${stream.source} ${stream.text}`);
     ctx.periodics.push({ key: `${buff}${stream.measured && /Spell Burst/i.test(stream.text) ? "SpellBurst" : ""}Gain${index ? `:${index + 1}` : ""}`, actor: "player", label: stream.source, intervalSeconds: stream.intervalSeconds, ...(stream.phaseSeconds > 0 ? { startFrame: Math.max(1, Math.round(stream.phaseSeconds * TICKS_PER_SECOND)) } : {}),
@@ -539,7 +545,7 @@ export function blessingLayer(ctx) {
   const fromZero = (ctx.targetBlessings || []).map((item) => `${item.name} from 0, built on ${[item.gains.reap ? "the Reaps" : "", item.gains.hits.length ? "the hits" : ""].filter(Boolean).join(" and ")} (its only gains)`);
   const mobility = [focus?.stacks > 0 && !onTargetBlessing(focus) && mobilityHeld(ctx, focus, "Focus") && !blessingStartsFull(entries, focus) ? "Focus" : null, agility?.stacks > 0 && !spentOnRegain && !onTargetBlessing(agility) && mobilityHeld(ctx, agility, "Agility") && !blessingStartsFull(entries, agility) ? "Agility" : null].filter(Boolean);
   const held = mobility.length ? `${mobility.join(" and ")} held for the fight (gained when using Mobility Skills and nothing on the loop renews it); ` : "";
-  const startText = (name, entry) => !entry?.stacks || onTargetBlessing(entry) ? null : blessingStartsFull(entries, entry) ? `${name} full at engagement (a gain needs no skill use)` : loopBuildsBlessing(ctx, entry, name) ? `${name} from 0, built by the loop's uses (skill-built buffs start at 0)` : null;
+  const startText = (name, entry) => !entry?.stacks || onTargetBlessing(entry) ? null : blessingStartsFull(entries, entry) ? `${name} full at engagement (a gain needs no skill use, or its casts go on out of combat)` : loopBuildsBlessing(ctx, entry, name) ? `${name} from 0, built by the loop's uses (skill-built buffs start at 0)` : null;
   const starts = [random?.text, random?.names.has("Focus") ? null : startText("Focus", focus), random?.names.has("Agility") ? null : startText("Agility", agility)].filter(Boolean);
   if (any) ctx.reported("blessings").events = `Focus ${focus?.stacks ?? 0}, Agility ${agility?.stacks ?? 0}: ${fromZero.length ? `${fromZero.join("; ")}; ` : ""}${held}${starts.length ? `${starts.join("; ")}; ` : ""}each gain renews every stack held for its full duration (SS14 client; open question blessing-layer-timers)`;
 }
@@ -1183,7 +1189,9 @@ export function numbedLayer(ctx) {
       const uses = Number(target?.hit?.rate?.usesPerSecond) || 0;
       if (!target || !(uses > 0) || !(source.successesPerSecond > 0)) continue;
       const perUse = source.successesPerSecond / uses;
-      const effect = { kind: "chance", key: `numbed:direct:${source.setupKey}`, probability: Math.min(1, perUse), effects: [collect(source.layers * Math.max(1, perUse))] };
+      // A source that needs a buff on you (Selves of All Realms) rolls while the loop holds it; with that buff not on the loop, at its share of the time.
+      const gated = source.buff && ctx.youga?.selves && ctx.isLive(source.buff);
+      const effect = { kind: "chance", key: `numbed:direct:${source.setupKey}`, probability: Math.min(1, perUse) * (gated ? 1 : source.share ?? 1), ...(gated ? { requiresAny: [source.buff] } : {}), effects: [collect(source.layers * Math.max(1, perUse))] };
       for (const item of ctx.targets) if (item.hit?.setupKey === source.setupKey) item.onHit.push(effect);
       notes.push(`${source.label}: ${source.layers} layer(s) per success, ${Math.round(perUse * 1e4) / 1e4} successes per use on its own hits`);
     } else if (source.kind === "chance" && source.holder === "follower") {

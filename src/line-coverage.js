@@ -44,7 +44,8 @@ import { refdataSkillCatalogSs13, refdataSupportCatalogSs13 } from "./data/catal
 import { resolveSupportEffects, supportClauseSummary } from "./support-effects.js";
 import { expandScriptedItemLine, grantedPreciseAuras, PASSIVE_GRANT, PASSIVE_ROWS_GRANT, TAG_GRANT } from "./gear-unique-modules.js";
 import { carriedRotation, rotatingGrantLine, turnPlanner } from "./rotating-supports.js";
-import { installedSupportRejected, supportRuleText } from "./support-compatibility.js";
+import { installedSupportRejected, skillTagsWithSupportChanges, supportRuleText } from "./support-compatibility.js";
+import { MAIN_SKILL_CAST_LINE, mainSkillDamage } from "./main-skill-lines.js";
 import { NAMED_AURA_SMC_ADDITIONAL } from "./aura-effects.js";
 import { auraGainedLineStatus } from "./aura-gained-effects.js";
 import { RADICAL_EVOLUTION, radicalEvolutionAuraEffects, isVerdantOriginLine } from "./origin-of-spirit-magus.js";
@@ -94,7 +95,14 @@ function blessingDurationStatus(planner, names, text = "") {
   // reports them.
   const engine = planner.dummyRecount?.engine, lapses = engine?.agilityBlessingLapses, agility = planner.blessings.entries.find((entry) => entry.name === "Agility");
   const agilityLapses = held.includes("agility") && (Number.isFinite(lapses) && !(engine?.agilityBlessingUptime >= 1) ? lapses > 0 || (engine.agilityBlessingPeak ?? 0) < (agility?.stacks ?? 0) : !(engine?.agilityBlessingUptime >= 1));
-  return focusDurationRead(planner, held) || agilityLapses || pressWindowRead(planner, held, text) ? "In calc" : "No DPS effect";
+  return filledDurationRead(planner, held) || focusDurationRead(planner, held) || agilityLapses || pressWindowRead(planner, held, text) ? "In calc" : "No DPS effect";
+}
+// A Blessing Miraculous Gain alone fills outlasts its 6 s by its own duration (src/miraculous-gain.js), so a longer one holds it for more of the time
+// (Sage Groundshaker badges, 2026-12-23: a Focus Blessing Duration line moved the build while it read No DPS effect). Tenacity only where a line reads it.
+function filledDurationRead(planner, held) {
+  if (!planner.miraculousGain?.blessings) return false;
+  const read = (name) => name !== "Tenacity" || [...(planner.blessings.damageSources || []), ...(planner.blessings.increasedSources || [])].some((item) => /Tenacity/.test(String(item.text))) || (planner.lineEffects?.lines || []).some((line) => line.active && line.params?.name === "Tenacity");
+  return planner.blessings.entries.some((entry) => held.includes(entry.name.toLowerCase()) && entry.miraculousGain?.from === 0 && planner.miraculousGain.blessings.held[entry.name] < 1 && read(entry.name));
 }
 // Focus's duration reaches a figure (2026-11-15, badge movement probe): the sustained figure through a periodic gain's mean below its max
 // (src/blessing-model.js layers), the windows through the engine's Blessing layer, live only when a line reads Focus on the loop (src/tick-layers.js
@@ -663,8 +671,9 @@ function heldMovementSpeedRead(text, planner, lineEffect = lineEffectFor(planner
 export function blockLineStatus(text, planner = context) {
   const sources = planner?.block?.sources;
   if (!Array.isArray(sources) || !planner?.lineEffects) return null;
-  const clean = normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim().toLowerCase();
-  const stats = new Set(sources.filter((item) => normalizePercentageText(String(item.text || "")).replace(/\s+/g, " ").trim().toLowerCase() === clean).map((item) => item.stat));
+  // (A slate's source text carries its talent's label, "God of War: Micro Talent: +2% Attack Block Chance".)
+  const lineOf = (value) => normalizePercentageText(String(value || "")).replace(/\s+/g, " ").trim().replace(/^[^:+-]+: (?:Micro|Medium|Legendary Medium) Talent: /i, "").toLowerCase(), clean = lineOf(text);
+  const stats = new Set(sources.filter((item) => lineOf(item.text) === clean).map((item) => item.stat));
   if (!stats.size) return null;
   const readers = (planner.lineEffects.lines || []).filter((line) => line.active && ["In calc", "Provisional"].includes(line.status) && ["perBlockChance", "blockChanceAbove", "blockedRecently"].includes(line.condition));
   // Vigilant Guard's Vigilance (src/support-chunk8.js, condition "vigilance") reads the uncapped Attack + Spell Block Chance, and a "… if you have
@@ -1545,6 +1554,9 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
     if (taken || beamTaken) return "In calc";
     const damageModeled = hits.length || planner.nativeHitCycle || (planner.minions || []).some((minion) => minion.modeled);
     if (damageModeled && minMaxParts.some(({ parsed }) => parsed.kind === "minDamage")) return "Inactive";
+    // A held Max Damage line of one type no hit of yours has before its conversion ("+X% additional Max Lightning Damage" on Physical damage converted
+    // to Lightning: the line acts first; src/skill-hit-model.js rollType).
+    if (hits.length && !(planner.minions || []).some((minion) => minion.modeled) && minMaxParts.every(({ parsed }) => parsed.scope?.damageTypes?.size)) return "No DPS effect";
   }
   // "+X% Minion Max Life" (pact nodes, Kismet: Leader; kismet / pact audit 2026-10-21): the dummy never attacks, so a Minion's Life
   // changes no damage figure. It read Not modeled where a Minion is modeled.
@@ -2378,7 +2390,9 @@ function weaponHitModeled(planner) {
 // each ×1 exactly).
 export function weaponSpeedOnlyBombs(planner) {
   const users = (planner?.skillHits || []).filter((hit) => hit.modeled && hit.rate?.speedType === "attack-speed");
-  return users.length > 0 && users.every((hit) => hit.rate?.bombs);
+  // So where a trigger's own interval or cooldown sets every use (an Activation Medium: Rhythm Groundshaker, 2026-12-23): no press of yours, no Sentry.
+  const triggered = (hit) => hit.rate?.trigger && !(hit.rate.usesBySource?.manual > 0) && !(hit.rate.usesBySource?.spellBurstAuto > 0) && !hit.rate.sentryQuantity && !hit.rate.multistrike && !hit.profile?.sentry;
+  return users.length > 0 && users.every((hit) => hit.rate?.bombs || triggered(hit));
 }
 
 // Whether taking a line out of a skill's landing input changes its damage (Thunderbolt Overload: its Skill Area, Projectile Quantity and Splits;
@@ -2435,10 +2449,29 @@ function maxChargesLineRead(text, planner) {
 // Your own defence written by a plain line, on every origin (Rosa Frost Spike re-review §7, 2026-12-21: a pact node's "+5% Elemental Resistance" and
 // "-5% additional damage taken", and a kismet's "+9% Fire Resistance", read In calc because the pact totals hold the stat, while gear read the same
 // words Counted in stats). In calc where a line of the build turns that defence into damage, else Counted in stats. null for any other line.
-const OWN_RESISTANCE_LINE = /^[+-]?[\d.]+% (?:Fire|Cold|Lightning|Erosion|Elemental) Resistance$/i;
+const OWN_RESISTANCE_LINE = /^[+-]?[\d.]+% (?:Max )?(?:Fire|Cold|Lightning|Erosion|Elemental) Resistance$/i;
 const OWN_DAMAGE_TAKEN_LINE = /^-[\d.]+% additional (?:damage taken|Physical Damage taken when there (?:is|are) only 1 enem(?:y|ies) Nearby)$/i;
 const OWN_AVOID_LINE = /^\+?[\d.]+% chance to avoid damage$/i;
 const cleanLine = (text) => normalizePercentageText(String(text ?? "")).replace(/\s+/g, " ").trim();
+/**
+ * A plain "+X% Sealed Mana Compensation" line: it only sets how much Life and Mana the Auras seal, so Counted in stats where nothing on the build reads
+ * that amount: no line, core or support clause names sealed, current, missing or lost Life or Mana or the Compensation itself, no Life balance, and
+ * no Low / Full Life or Mana line whose state this line could change (Sage Groundshaker badges, 2026-12-23). null otherwise (the line's own reading
+ * stands), and for any other text.
+ */
+export function sealedCompensationLineStatus(text, planner = context) {
+  const own = cleanLine(text).match(/^([+-]?[\d.]+)% Sealed Mana Compensation$/i), state = planner?.lineEffects?.state;
+  if (!own || !state || !planner.modifierTexts) return null;
+  const parts = [...planner.modifierTexts, ...Object.values(planner.supportEffects || {}).flatMap((effects) => effects?.clauses || [])].flatMap((line) => String(line.text ?? "").split(/\r?\n/).map(cleanLine))
+    .filter((part) => !/^[+-]?[\d.]+% (?:additional )?Sealed Mana Compensation(?: for .+)?$|^Replaces Sealed Mana of the supported skill/i.test(part));
+  if (state.lifeBalance?.settled || parts.some((part) => /\bSeal(?:ed|s)\b|\b(?:current|unsealed|missing|remaining) (?:Life|Mana)\b|\b(?:Life|Mana) lost\b|\blost (?:Life|Mana)\b/i.test(part))) return null;
+  // The seal without the line, or with one more: at most ÷ (1 − X%). Low is 35% left, Full 95%.
+  const share = Math.min(0.99, Math.abs(Number(own[1])) / 100), side = (left) => (left <= 35 ? "low" : left >= 95 ? "full" : "between");
+  const crosses = (sealed) => side(100 - sealed * (1 - share)) !== side(100 - sealed / (1 - share));
+  const gated = (pool) => parts.some((part) => new RegExp(`\\b(?:low|full) ${pool}\\b`, "i").test(part));
+  if ((gated("Life") && crosses(Number(state.lifeSealedPercent) || 0)) || (gated("Mana") && crosses(100 - (Number(state.manaRemainingPercent) || 0)))) return null;
+  return "Counted in stats";
+}
 export function ownDefenceLineStatus(text, planner = context) {
   const clean = cleanLine(text);
   // The reader of your own resistance totals (Trinity's penetration, Double Rainbow, "For every 1% Fire Resistance, …"): src/legendary-line-status.js.
@@ -2466,7 +2499,7 @@ export function refineCoverage(status, text, planner = context, baseForClause = 
   // calc, ×1 on leave-one-out): no modeled attack-speed use, Sentry, Spell Burst Attack Speed share, Vendetta or Rehan; it does not reach
   // Minions. Counted in stats.
   if (status === "In calc" && /^\+?[\d.]+% Attack Speed$/i.test(String(text || "").trim()) && planner?.activation && !plainAttackSpeedReader(planner)) return "Counted in stats";
-  if (["Counted in stats", "No DPS effect", "Not modeled", "Partly modeled"].includes(status)) { const block = blockLineStatus(text, planner); if (block) return block; }
+  if (["In calc", "Counted in stats", "No DPS effect", "Not modeled", "Partly modeled"].includes(status)) { const block = blockLineStatus(text, planner) ?? sealedCompensationLineStatus(text, planner); if (block) return block; }
   if (["In calc", "Counted in stats", "No DPS effect", "Not modeled", "Partly modeled"].includes(status)) { const blur = blurLineStatus(text, planner); if (blur) return blur; }
   if (["In calc", "Counted in stats", "No DPS effect", "Not modeled", "Partly modeled"].includes(status)) { const own = defenceOrRemovedDot(text, planner); if (own) return own; }
   if (settled.includes(status)) return status;
@@ -2618,7 +2651,10 @@ export function coreLinesCoverage(lines, planner = context) {
 function resolveOnTheSpot(text, planner) {
   const state = planner?.lineEffects?.state;
   if (!state) return null;
-  const result = resolveLineEffects([{ text, source: "coverage", origin: "talent", multiplier: 1 }], { ...state });
+  // A line of the Main Skill's casts the build does not carry is judged against this build's Main Skill (the state holds it only on a build with one).
+  const main = !state.mainSkillDamage && MAIN_SKILL_CAST_LINE.test(String(text)) ? planner.mainSkill : null;
+  const judged = main ? { ...state, mainSkillDamage: mainSkillDamage({ main, types: planner.hitRateFacts?.bySetup?.get?.(main.setupKey)?.scopeTypes ?? null, source: (planner.damageSources || []).find((source) => source.setupKey === main.setupKey), tags: skillTagsWithSupportChanges(main.tags || [], main) }) } : { ...state };
+  const result = resolveLineEffects([{ text, source: "coverage", origin: "talent", multiplier: 1 }], judged);
   return result.lines.find((entry) => entry.text === normalizePercentageText(String(text)).replace(/\s+/g, " ").trim()) || null;
 }
 

@@ -12,6 +12,10 @@
 // engagement. A gain is { text, trigger?, record?: { rows: [{ trigger }] }, movement?, cycle?, ratePerSecond? } (a Blessing model gain
 // source, a Blur source with its `trigger` name, a Repentance gain event): the record's trigger rows win over the wording when present.
 //
+// User rule of 2026-12-23: a use cast by a trigger that fires with no enemy near and no press of yours has been going on before the fight, so what it
+// gives starts at its steady level ("outOfCombat"). `castOutOfCombat` / `itemCastOutOfCombat` decide it by the trigger's record; the gain carries the
+// answer as `outOfCombat`. What such a cast puts on an enemy still starts clean, and the charges it would have stored are spent.
+//
 // This module is pure: it imports nothing and never mutates its inputs.
 
 /** Trigger ids a skill use raises (game records; src/trigger-bus.js). */
@@ -30,7 +34,39 @@ export const SKILL_USE_TRIGGERS = Object.freeze(new Set([
 export const DUMMY_TRIGGERS = Object.freeze(new Set([1000022, 1000030, 1000031, 1000032, 1000033, 1000047, 1000150, 1000160, 1001200, 1001210]));
 
 /** The kinds that start full at engagement. */
-export const START_FULL_KINDS = Object.freeze(new Set(["timer", "moving", "standing", "beingHit", "static", "held"]));
+export const START_FULL_KINDS = Object.freeze(new Set(["timer", "moving", "standing", "beingHit", "static", "held", "outOfCombat"]));
+
+/**
+ * The Activation Mediums that cast with no enemy near, each with its trigger record: no trigger event, and no gate but "the skill is ready" (node 253), the
+ * interval (node 206) and what is named here. The enemy is only the cast's own target search (node 2320), and with none found the client casts all the
+ * same (SS14 0x141bfd9e0). `when`: a state of yours the record asks for, read from the clause.
+ * Not here, as they need an enemy or an event of the fight: Boss 142124704 and Elite 263863024 (one within range, node 189), Instruction and Rhythm
+ * 183660384, Wind Rhythm 848719744, Track 919827904, Burst Activation 987090624, Motionless and Still Attack 140415664 (enemies counted, node 4),
+ * Multistrike 575365504, Spell Burst 255409424, Demolisher 420453504. Not read either way, so from 0: Life 94637904 (how sealed Life counts against its
+ * threshold), Sentry 909054784, Start 804376384, Root 682912704, Rejuvenation 532975264, "not at Full Life" 678640064.
+ */
+export const OUT_OF_COMBAT_MEDIUMS = Object.freeze({
+  "Perpetual Motion": 616168704,
+  "Preparation": 80629904,
+  "Energy Shield": 331003744 // while Energy Shield is below its threshold: always at Max Energy Shield 0 (the clause's `esZero`)
+});
+// The skills the game casts with nothing to aim at: what they give is on you. An Attack, a Curse or a Warcry (its buff counts the enemies it reaches) is not one.
+const UNAIMED_TAGS = new Set(["Elixir", "Empower", "Defensive", "Mobility", "Summon"]), AIMED_TAGS = new Set(["Attack", "Curse", "Warcry"]);
+/**
+ * Whether something casts this skill before the fight as in it: its Activation Medium's name, or null.
+ * @param {object|null} setup a board setup: its tags, without those a support adds (Freezing Point's Empower does not make Blizzard a buff)
+ * @param {object[]} [clauses] its support clauses (src/support-effects.js: a trigger clause names its `support`)
+ */
+export function castOutOfCombat(setup, clauses = setup?.supportEffects?.clauses ?? []) {
+  const tags = (setup?.tags || []).filter((tag) => !(setup.supportAddedTags || []).includes(tag));
+  if (!tags.some((tag) => UNAIMED_TAGS.has(tag)) || tags.some((tag) => AIMED_TAGS.has(tag))) return null;
+  const mediumOf = (clause) => String(clause.support ?? "").replace(/^Activation Medium: /, "");
+  const trigger = clauses.find((clause) => clause.family === "trigger" && Object.hasOwn(OUT_OF_COMBAT_MEDIUMS, mediumOf(clause)));
+  return trigger && (mediumOf(trigger) !== "Energy Shield" || trigger.esZero) ? mediumOf(trigger) : null;
+}
+/** The same for an item's "Triggers Lv. N <skill> every N s" (records 670766272, 674459072, 835810432: node 206 alone) and "while standing still" (39246804:
+ *  your own state, held before the fight). A line on a hit, a Block or an enemy near is not one, nor "when moving" (its gate is not read). */
+export const itemCastOutOfCombat = (event) => event === "always" || event === "standingStill";
 
 const DUMMY_TEXT = [
   /\bwhen Reaping\b|\bcaus(?:e|es|ed|ing) Reaping\b|\bReaps?\b(?! Purification)/i,
@@ -80,10 +116,11 @@ function kindFromRecord(record) {
 
 /**
  * The kind of one gain: "use" (a skill use), "dummy" (only the dummy raises it), "moving", "standing", "beingHit" (the being-hit / blocking best
- * case), "timer", "held" (a held Aura or a fixed value), "static" (no event at all) or "defeat" (never on the dummy).
+ * case), "timer", "outOfCombat" (a use cast before the fight as in it), "held" (a held Aura or a fixed value), "static" (no event at all) or "defeat" (never on the dummy).
  */
 export function gainKind(gain) {
   if (!gain) return "static";
+  if (gain.outOfCombat) return "outOfCombat";
   const trigger = typeof gain.trigger === "string" ? gain.trigger : null;
   if (trigger && BLUR_TRIGGER_KINDS[trigger]) return BLUR_TRIGGER_KINDS[trigger];
   if (Number.isFinite(Number(gain.trigger)) && gain.trigger !== null && gain.trigger !== "") {

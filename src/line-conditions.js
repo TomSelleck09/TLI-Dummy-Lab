@@ -10,6 +10,7 @@ import { WORLD_WITHIN_LINE, worldWithinChances } from "./world-within.js";
 import { consumedStacks, consumedRecently, RESOURCE_RECENT_SECONDS } from "./resource-consumption.js";
 import { activeSelfDamage, selfDamageText } from "./self-damage.js";
 import { memoText } from "./text-memo.js";
+import { mainSkillLineBlock } from "./main-skill-lines.js";
 // The consume copies behind a "Life consumed recently" reading (src/resource-consumption.js): the Attack copies (record 200000005),
 // Ancestral Hate's Seething Spirit copy (11461973 row 6) and the skill-use copies (539780864); each a share of the same current Life.
 function lifeConsumeSourcesText(model, { detail = false } = {}) {
@@ -171,10 +172,10 @@ const LINE_RULES = [
   [/^(.+?) when having Night Feather Entanglement$/, (m) => ({ body: m[1], key: "nightFeather" })],
   // "… for each activated Tangle" (Youga bolt gap F1, 2026-10-27): game field 90 / 2006287 "activated Tangles" (Malign Embrace, game
   // recipe 6853461: flat Spell crit rating p0 and +p1% additional damage on crit (attr 57191 mod 4, crit tag) × activated Tangles, one
-  // write each). Malign Embrace's line is an added effect of Dormant Entanglement (game text 51425731 "Dormant Entanglement gains an
-  // additional effect: …"), so it needs Dormant Entanglement. Count: state.activeTangles (attached to the dummy, or every Tangle on the
+  // write each, with no gate and no trigger). The older item text opens with "Dormant Entanglement gains an additional effect:"; no record holds that
+  // form any more, so both wordings read the one record and neither needs Dormant Entanglement (2026-12-23). Count: state.activeTangles (attached to the dummy, or every Tangle on the
   // Clockwork Core: SS14 client 2026-11-04, effect source 90 counts every Tangle whose attach target is set, the Core included).
-  [/^(?:Dormant Entanglement gains an additional effect: )?(\+\d+(?:\.\d+)? Spell Critical Strike Rating) and (\+\d+(?:\.\d+)?% additional damage on Critical Strike) for each activated Tangle$/, (m) => ({ bodies: [m[1], m[2]], key: "activatedTangles", params: { dormant: true } })],
+  [/^(?:Dormant Entanglement gains an additional effect: )?(\+\d+(?:\.\d+)? Spell Critical Strike Rating) and (\+\d+(?:\.\d+)?% additional damage on Critical Strike) for each activated Tangle$/, (m) => ({ bodies: [m[1], m[2]], key: "activatedTangles", params: {} })],
   [/^(.+?) for each activated Tangle$/, (m) => ({ body: m[1], key: "activatedTangles", params: {} })],
   // Kismet: Bouquet (kismet / pact audit 2026-10-21): "+4% additional Spirit Magi Damage for every Spirit Magus you have": one Magus
   // per Spirit Magus summon on the skill board (the planner's Magus count), read by the Minion model's Spirit Magi rule.
@@ -1060,7 +1061,6 @@ function resolveKey(condition, state) {
     }
     case "activatedTangles": {
       const count = state.activeTangles || 0;
-      if (params.dormant && !state.dormantEntanglement) return off("an added effect of Dormant Entanglement (game text 51425731) and the build has no Dormant Entanglement");
       return count > 0 ? on(`${count} activated Tangle${count === 1 ? "" : "s"} (attached to the dummy, to Minions under Banishment: Tangle, or every Tangle on the Clockwork Core; game field 2006287): × ${count} as one write (game recipe 6853461; Core count provisional)`, { factor: count, provisional: true }) : off("no activated Tangle");
     }
     case "nightFeather": return state.activeTangles > 0 ? on(`${state.activeTangles} active Tangle${state.activeTangles === 1 ? "" : "s"}: Night Feather Entanglement held (1 stack per active Tangle; src/tangle-model.js)`) : off("no active Tangle: no Night Feather Entanglement");
@@ -1244,6 +1244,10 @@ function resolveKey(condition, state) {
       // The share is over every Main Skill cast instance that happens (node 624 rows on 1000069 Main: the first instance after each
       // interval; M1 of research/next-loop-action-rows-2026-12-03.md, user decision 2026-12-03): the hit pass's measured count once it
       // exists (src/planner.js facts.mainInstancesPerSecond), the early estimate before it and on a channelled Main Skill.
+      // The write sits on that cast's own instance, so it boosts the Main Skill's own damage only (src/main-skill-lines.js, user-approved
+      // 2026-12-23): Inactive where the Main Skill deals none it reaches (an Elixir in slot 1, a Spell for an Attack Damage line).
+      const block = mainSkillLineBlock(state.mainSkillDamage, condition.wording);
+      if (block) return off(block);
       const measured = Number.isFinite(state.mainInstancesPerSecond) ? state.mainInstancesPerSecond : null;
       const uses = measured ?? state.mainUsesPerSecond;
       if (!(uses > 0)) return off(measured === 0 ? "no Main Skill cast instance on the dummy" : "no active main skill");
@@ -1254,6 +1258,9 @@ function resolveKey(condition, state) {
     case "consumeBlurPerCast": {
       const item = key === "consumeBlurPerCast" ? state.consumption?.blur : state.consumption?.agility;
       if (!item) return off("consumption not resolved (no planner state)");
+      // Thunderclap (record 343729984: node 624 on that Main Skill cast's own instance): the Main Skill's own damage only, as nextMainSkill above.
+      const block = key === "consumeAgilityPerCast" ? mainSkillLineBlock(state.mainSkillDamage, condition.wording) : "";
+      if (block) return off(block);
       const pending = state.consumption.measured ? "" : "; the cast rate is the early estimate until the hit pass measures it";
       if (item.active === null) return { active: false, unmodeled: true, conditionText: `Not modeled: ${item.reason}` };
       if (!item.active) return off(item.reason);

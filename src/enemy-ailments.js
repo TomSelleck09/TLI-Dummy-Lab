@@ -191,6 +191,9 @@ export function collectEnemyAilments({ cursedAilments = [], setups = [], activeN
       if (shadowNumb && setup.enabled !== false) add("Numbed", false, `${setup.name}: ${support.name}`, `${setup.name}'s Shadows hit the dummy: a ${shadowNumb.chancePercent}% chance each to inflict ${shadowNumb.stacks} stack of Numbed (game affix 705160704)`);
     }
   }
+  // A hero trait makes a skill's own hits inflict Numbed (Selves of All Realms on Thunderbolt Overload, record 2998709;
+  // src/youga-ultimate-one.js yougaTraitNumbed): yours, on every hit of that skill.
+  for (const setup of setups) if (setup.traitNumbed && setup.enabled !== false && activeNames.has(setup.name) && hits) add("Numbed", false, setup.traitNumbed.source, `${setup.name}'s hits inflict Numbed (game record ${setup.traitNumbed.records[0]})`);
   // A skill's own text "Inflicts Frostbite when this skill deals damage" (Frost Terra: any of its damage, its DoT
   // included) on an active setup.
   for (const setup of setups) {

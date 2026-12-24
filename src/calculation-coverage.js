@@ -400,7 +400,7 @@ const PASS_THROUGH = ["Not modeled", "Partly modeled", "No DPS effect", "Not on 
 // no reader matches ("(+45 / +52 / … ) % additional damage taken …" read Not modeled while the levelled line moved the
 // damage), so every hero but Sing with the Tide (own rule; its traits stay out of planner.modifierTexts) reads them this way.
 const LEVELLED_GENERIC_HEROES = new Set([WIND_STALKER_ID, THEA_WISDOM_ID, YOUGA_ULTIMATE_ID, ...Object.keys(allHeroTraitsSs13).filter((id) => id !== DANCE_OF_THE_DEEP_ID && id !== "selena-sing-with-the-tide")]);
-const LEVELLED_BADGE_HEROES = new Map([[DANCE_OF_THE_DEEP_ID, new Set(["Not modeled", "Partly modeled"])], ...[...LEVELLED_GENERIC_HEROES].map((id) => [id, new Set(PASS_THROUGH)])]);
+const LEVELLED_BADGE_HEROES = new Map([[DANCE_OF_THE_DEEP_ID, new Set(["Not modeled", "Partly modeled"])], ...[...LEVELLED_GENERIC_HEROES].map((id) => [id, new Set(id === YOUGA_ULTIMATE_ID ? [...PASS_THROUGH, "Provisional"] : PASS_THROUGH)])]);
 const PROGRESSION = /\(\s*[^()]*\/[^()]*\)/g;
 function progressionPattern(line) {
   const escape = (part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, " ?");
@@ -603,7 +603,7 @@ export function heroTraitCoverage(heroId, traitName, lines, selected) {
   // Dance of the Deep: a line whose condition does not hold in this build (Inactive) or that cannot change dummy damage is
   // neutral; the trait is In calc when every other line is, Inactive when no line applies (badge batch 2026-10-13).
   // The same rule reads Idyll of the Tide (its "switch to Bard" line has no DPS effect).
-  if ((heroId === DANCE_OF_THE_DEEP_ID || LEVELLED_GENERIC_HEROES.has(heroId) || heroId === "selena-sing-with-the-tide") && statuses.every((status) => status === "In calc" || status === "Inactive" || neutralStatuses.has(status))) {
+  if ((heroId === DANCE_OF_THE_DEEP_ID || LEVELLED_GENERIC_HEROES.has(heroId) || heroId === "selena-sing-with-the-tide") && statuses.every((status) => status === "In calc" || status === "Inactive" || (heroId === YOUGA_ULTIMATE_ID && status === "Provisional") || neutralStatuses.has(status))) {
     return inForceStatus(statuses);
   }
   return statuses.some((status) => status === "In calc" || status === "Partly modeled") ? "Partly modeled" : "Not modeled";

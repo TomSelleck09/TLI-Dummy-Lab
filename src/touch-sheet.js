@@ -32,6 +32,7 @@ export const TOUCH_ACTIONS = [
   { selector: "[data-memory-tier]", danger: true, label: (socket, ctx) => (ctx.memoryInSlot(socket.dataset.memoryTier) ? "Unequip memory" : null), continues: true },
   { selector: "[data-open-carino-ammo][data-support-tooltip]", danger: true, label: () => "Remove support" },
   { selector: "[data-hero-trait-support-id]", danger: true, label: () => "Remove support" },
+  { selector: "[data-hero-trait],[data-selena-dance-pick],[data-selena-dance-node]", danger: true, label: (trait) => (filled("selected")(trait) && !filled("base")(trait) ? "Remove trait" : null) },
   { selector: "[data-crafted-slate-inventory]", label: () => "Place on the board" },
   // Talents carry a - / + stepper as well (src/app.js touchTalentStepper), so "one point less" is the stepper's "-".
   { selector: ".talent-node[data-coordinate]", danger: (node, ctx) => ctx.talent(node).prism, label: (node, ctx) => { const talent = ctx.talent(node); return talent.prism ? "Remove prism" : talent.rank ? null : "Fill to max points"; } },

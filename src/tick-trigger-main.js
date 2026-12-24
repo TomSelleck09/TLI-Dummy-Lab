@@ -11,11 +11,13 @@
 // - at the end of each cast (each repeat of Endless Vendetta) the triggered Main Skill uses land on the Main Skill's own layered path, scaled to
 //   the planner's damage per triggered use (combat.perTrigger: +30%, the Main Skill's triggered line, Vendetta's Sting's factors and Excess),
 //   so every time-varying layer reaches them, with the Main Skill's on-use and on-hit events (Blessing gains, Mark, ailment attempts): one use
-//   group for the base trigger and one for the expected extra triggers (Feline Fury's rows and the Phantom's casts, value-weighted, as one
+//   group for the base trigger and one for the expected extra triggers (Feline Fury's chance and the Phantom's casts, value-weighted, as one
 //   fractional count; their events fire once per group: provisional);
 // - Incisive (buff 82169, 3 s × Incisive Duration) is gained at each cast end, before its triggered hits; its damage lines on the Main Skill's
 //   ledger (the planner's uptime average) go live, and Leisurely Stroll's −X% reaches the manual uses while it is up (game affix 6958220),
-//   where the planner took it off the net gain.
+//   where the planner took it off the net gain;
+// - a Combo Main Skill (2026-12-23; SS14 client: every cast asks the step picker, triggered or not): each triggered cast, an extra one's and a
+//   Phantom's included, plays the next step of one sequence (engine `sequence`) that your own uses move too, on that step's path with its events.
 // The damage of a triggered use is split between two series by the planner's own accounting, so each window row stays comparable with its
 // sustained row: the Main Skill's row takes lostPerCycle ÷ triggered per cycle (the attacks the casts replace and the manual penalty), the
 // trigger's "net" row the rest. Both shares read the same layers on the same tick; the split moves no total. The sustained figure is the planner's
@@ -76,10 +78,39 @@ export function incisiveLayer(ctx) {
   if (any) ctx.reported("incisive").events = `held ${state.durationSeconds} s from the end of each Vendetta cast (the trigger's loop action, src/tick-trigger-main.js), before that cast's triggered hits; from 0 at engagement`;
 }
 
-// The first hit effect of the Main Skill's own action (its step 1 for a Combo cycle: a trigger is read as one Combo Starter 1 hit).
+// The first hit effect of the Main Skill's own action (of a Combo cycle's first step).
+const isMainHit = (effect, mainKey, paths) => effect.kind === "hit" && (effect.path === mainKey || paths[effect.path]?.source === mainKey);
 function mainStrike(action, mainKey, paths) {
   const effects = action?.steps ? action.steps[0]?.effects : action?.effects;
-  return (effects || []).find((effect) => effect.kind === "hit" && (effect.path === mainKey || paths[effect.path]?.source === mainKey)) || null;
+  return (effects || []).find((effect) => isMainHit(effect, mainKey, paths)) || null;
+}
+
+export const comboSequence = (mainKey) => `combo:${mainKey}`;
+
+/**
+ * A Combo Main Skill's triggered casts: one cast is the shared sequence's next step, with that step's hits and events (the manual use's own
+ * trigger bus event left out, as on a skill with no Combo). A step's hits are the cycle's own, without the Multistrike share of the manual uses;
+ * the steps are scaled together, so their mean is the planner's damage per triggered use.
+ * @returns {{ cast: (count?: number) => object, steps: object[], paths: object }} cast: the effect of one triggered cast at `count` × its damage
+ */
+function comboCasts({ trigger, main, mainAction, paths, mainShare, label, sequence }) {
+  const multistrike = main.rate.multistrike?.rateFactor > 0 ? main.rate.multistrike.rateFactor : 1;
+  const own = mainAction.steps.map((step) => step.effects.filter((effect) => effect.kind !== "use" && !effect.ownUse).map((effect) => isMainHit(effect, main.key, paths) ? { ...effect, count: (effect.count ?? 1) / multistrike } : effect));
+  const cycle = own.flat().filter((effect) => isMainHit(effect, main.key, paths)).reduce((total, effect) => total + effect.count * steadyOf(paths[effect.path]), 0);
+  if (!(cycle > 0)) return null;
+  const scale = trigger.combat.perTrigger * trigger.main.comboSteps / cycle, out = {}, steps = [];
+  const split = own.map((effects, index) => effects.flatMap((effect) => {
+    if (!isMainHit(effect, main.key, paths)) return [effect];
+    const mainPath = `${trigger.key}:step${index + 1}:main`, netPath = `${trigger.key}:step${index + 1}:net`, base = paths[effect.path];
+    out[mainPath] = scaled(base, mainPath, { source: main.key, label: base.label }, scale * mainShare);
+    out[netPath] = scaled(base, netPath, { source: trigger.key, label, working: { ...(base.working || {}), trigger: trigger.name, step: index + 1, mainShare } }, scale * (1 - mainShare));
+    steps.push({ step: index + 1, mainPath, netPath });
+    const { onHit, ...hit } = effect;
+    return [{ ...hit, path: mainPath, ...(onHit?.length ? { onHit } : {}) }, { ...hit, path: netPath }];
+  }));
+  const counted = (effect, count) => { const { count: own1 = 1, ...rest } = effect; return own1 * count === 1 ? rest : { ...rest, count: own1 * count }; };
+  const cast = (count = 1) => ({ kind: "sequence", sequence, effects: split.map((effects) => ({ kind: "sequenceStep", effects: effects.map((effect) => effect.kind === "hit" ? counted(effect, count) : effect) })) });
+  return { cast, steps, paths: out };
 }
 
 const scaled = (path, key, fields, factor) => ({ ...path, key, ...fields, parts: path.parts.map((part) => ({ ...part, base: part.base * factor })) });
@@ -116,10 +147,15 @@ export function compileTriggerMains(planner, { hits, paths, actions, layered, ha
     const scale = combat.perTrigger / steady;
     const mainKey = `${trigger.key}:main`, netKey = `${trigger.key}:net`;
     const label = `${trigger.name} (triggers ${main.name}; net)`;
-    out.paths[mainKey] = scaled(basePath, mainKey, { source: main.key, label: basePath.label }, scale * mainShare);
-    out.paths[netKey] = scaled(basePath, netKey, { source: trigger.key, label, working: { ...(basePath.working || {}), trigger: trigger.name, perTrigger: combat.perTrigger, usesPerCast, mainShare } }, scale * (1 - mainShare));
+    // A Combo Main Skill: each triggered cast is a whole one, the next step of the sequence.
+    const combo = trigger.main.comboSteps > 0 && mainAction.steps?.length ? comboCasts({ trigger, main, mainAction, paths, mainShare, label, sequence: comboSequence(main.key) }) : null;
+    if (combo) Object.assign(out.paths, combo.paths);
+    else {
+      out.paths[mainKey] = scaled(basePath, mainKey, { source: main.key, label: basePath.label }, scale * mainShare);
+      out.paths[netKey] = scaled(basePath, netKey, { source: trigger.key, label, working: { ...(basePath.working || {}), trigger: trigger.name, perTrigger: combat.perTrigger, usesPerCast, mainShare } }, scale * (1 - mainShare));
+    }
     out.seriesKeys.push(trigger.key);
-    out.items.push({ key: trigger.key, mainKey: main.key, mainPath: mainKey, netPath: netKey, usesPerCast, mainShare });
+    out.items.push({ key: trigger.key, mainKey: main.key, ...(combo ? { steps: combo.steps, sequence: comboSequence(main.key) } : { mainPath: mainKey, netPath: netKey }), usesPerCast, mainShare });
     // The Main Skill's own on-use events (not the trigger bus's use event: its variants are the Main Skill's manual press), on-hit events and
     // after-hit events, on every triggered use group.
     const live = layered.get(main.key) || null;
@@ -127,8 +163,14 @@ export function compileTriggerMains(planner, { hits, paths, actions, layered, ha
     const onHit = strike.onHit || [];
     const group = (count) => [...onUse, { kind: "hit", path: mainKey, ...(count !== 1 ? { count } : {}), ...(onHit.length ? { onHit } : {}) }, { kind: "hit", path: netKey, ...(count !== 1 ? { count } : {}) }, ...after];
     const extra = usesPerCast - 1;
+    // The expected casts of a Combo skill a Vendetta cast makes: the whole part every cast, the rest through one accumulator; a Phantom's at its factor.
+    const comboEffects = [];
+    if (combo) {
+      const casts = (perCast, count, key) => { const whole = Math.floor(perCast + 1e-9), rest = perCast - whole; return [...Array.from({ length: whole }, () => combo.cast(count)), ...(rest > 1e-9 ? [{ kind: "chance", key: `${trigger.key}:${key}`, probability: rest, effects: [combo.cast(count)] }] : [])]; };
+      comboEffects.push(...casts(1 + trigger.main.extraCasts, 1, "extra"), ...casts(trigger.main.phantomCasts, erika?.phantomFactor ?? 1, "phantom"));
+    }
     const gain = incisive ? [{ kind: "buff", buff: "incisive", seconds: incisive.durationSeconds }] : [];
-    const castEnd = [...gain, ...group(1), ...(extra > 1e-12 ? group(extra) : [])];
+    const castEnd = [...gain, ...(combo ? comboEffects : [...group(1), ...(extra > 1e-12 ? group(extra) : [])])];
     // The sequence as one press (Endless Vendetta's repeats as delays from the press, at their steady times: provisional); the cooldown from the press.
     const cumulative = rate.repeatTimes.reduce((list, value) => [...list, (list[list.length - 1] || 0) + value], []);
     const cooldown = rate.effectiveCooldownSeconds > 0 ? rate.effectiveCooldownSeconds : 0;
@@ -140,21 +182,22 @@ export function compileTriggerMains(planner, { hits, paths, actions, layered, ha
       useSeconds: speedKey ? { baseSeconds: seconds * main.rate.speedFactor, speed: speedKey } : seconds,
       ...(cooldown > 0 ? { cooldown: { baseSeconds: cooldown * batch } } : {}),
       ...(cumulative.length > 1 ? { pressEffects: cumulative.slice(0, -1).map((at) => ({ kind: "delay", seconds: at, effects: castEnd })) } : {}),
-      effects: repeatEffects(castEnd, batch)
+      effects: repeatEffects(castEnd, batch), ...(combo ? { cycleHits: combo.steps.length } : {})
     });
     // Only the uses that take your hands queue behind the casts (2026-11-24; src/vendetta-model.js handsDps): the Main Skill's uses that need
     // no player time (rate.handsFree: outside triggers on their own clocks) run as their own actions (src/tick-plain-skills.js hands split),
     // and Banishment's Steep Strike casts keep the share its free casts launch plus the presses' share of the time the casts leave them
     // (the presses run only in the manual time: (cycle − sequence) ÷ cycle). Without a hands split the whole action queues, as before.
     const split = handsSplit.get(mainAction.key) || null;
-    out.replaced.set(mainAction.key, { ...(split?.hands ?? mainAction), queue: triggerMainQueue(main.key), priority: 1 });
+    // The Main Skill set to Never has no use of its own to queue.
+    out.replaced.set(mainAction.key, trigger.mainNever ? null : { ...(split?.hands ?? mainAction), queue: triggerMainQueue(main.key), priority: 1, ...(combo ? { sequence: comboSequence(main.key) } : {}) });
     const handsNotes = [];
     if (split) {
       Object.assign(out.paths, split.paths);
       out.actions.push(...split.free);
       if (split.free.length) handsNotes.push(`${split.free.length} stream${split.free.length > 1 ? "s" : ""} of ${main.name} uses that need no player time as their own action${split.free.length > 1 ? "s" : ""} (${split.free.map((action) => action.label).join("; ")})`);
       if (split.steep) {
-        const manualShare = rate.cycleSeconds > 0 ? Math.max(0, rate.cycleSeconds - rate.sequenceSeconds) / rate.cycleSeconds : 0;
+        const manualShare = !trigger.mainNever && rate.cycleSeconds > 0 ? Math.max(0, rate.cycleSeconds - rate.sequenceSeconds) / rate.cycleSeconds : 0;
         const scale = split.steep.freeShare + (1 - split.steep.freeShare) * manualShare;
         if (scale < 1 - 1e-12) {
           out.replaced.set(split.steep.key, scale > 1e-12 ? split.steep.at(scale) : null);
@@ -168,8 +211,8 @@ export function compileTriggerMains(planner, { hits, paths, actions, layered, ha
       out.paths[key] = { ...path, modifiers: [...(path.modifiers || []), { source: incisive.penalty.source, text: incisive.penalty.text, buff: "incisive", layer: "additional", liveKey: "incisive", percent: -incisive.penalty.percent, steadyAmount: 0 }] };
     }
     const manual = rate.cycleSeconds - rate.sequenceSeconds;
-    out.layers.push({ key: `triggerMain:${trigger.setupKey ?? trigger.key}`, label: `${trigger.name} triggers ${main.name}`, lines: [], events: `${rate.repeats > 1 ? `${rate.repeats} casts a sequence (the repeats at their steady times from the press)` : "one cast"} of ${round(rate.sequenceSeconds)} s at the Main Skill's live Attack Speed${cooldown > 0 ? `, ${round(cooldown)} s cooldown from the press` : ", no cooldown"}, ahead of ${main.name}'s own uses on one queue (the player's hands)${manual > 1e-9 ? `, which fill the ${round(manual)} s left of each cycle` : ", which never run"}; each cast end lands ${round(usesPerCast)} triggered ${main.name} uses on its layered path at ${round(combat.perTrigger / main.combat.perUse)} × its per-use damage${incisive ? ", after Incisive's gain" : ""}; ${round(mainShare * 100)}% of each to ${main.name}'s row, the rest to the net row (the planner's accounting)${handsNotes.length ? `; ${handsNotes.join("; ")}` : ""}` });
-    out.assumptions.push({ id: `tick:triggerMain:${trigger.setupKey ?? trigger.key}`, value: round(usesPerCast), text: `${trigger.name}: a loop action on the player's hands, ahead of ${main.name}'s own uses; each cast lands its triggered ${main.name} uses (${round(usesPerCast)} expected) on the Main Skill's layered path, so the clean dummy's ramp reaches them (open question tick-trigger-main-queue).` });
+    out.layers.push({ key: `triggerMain:${trigger.setupKey ?? trigger.key}`, label: `${trigger.name} triggers ${main.name}`, lines: [], events: `${rate.repeats > 1 ? `${rate.repeats} casts a sequence (the repeats at their steady times from the press)` : "one cast"} of ${round(rate.sequenceSeconds)} s at the Main Skill's live Attack Speed${cooldown > 0 ? `, ${round(cooldown)} s cooldown from the press` : ", no cooldown"}, ahead of ${main.name}'s own uses on one queue (the player's hands)${manual > 1e-9 ? `, which fill the ${round(manual)} s left of each cycle` : ", which never run"}; each cast end lands ${round(usesPerCast)} triggered ${main.name} uses ${combo ? `, each the next step of its ${combo.steps.length}-step sequence, shared with your own uses, at ${round(combat.triggerFactor)} × that step's damage` : `on its layered path at ${round(combat.perTrigger / main.combat.perUse)} × its per-use damage`}${incisive ? ", after Incisive's gain" : ""}; ${round(mainShare * 100)}% of each to ${main.name}'s row, the rest to the net row (the planner's accounting)${handsNotes.length ? `; ${handsNotes.join("; ")}` : ""}` });
+    out.assumptions.push({ id: `tick:triggerMain:${trigger.setupKey ?? trigger.key}`, value: round(usesPerCast), text: `${trigger.name}: a loop action on the player's hands, ahead of ${main.name}'s own uses; each cast lands its triggered ${main.name} uses (${round(usesPerCast)} expected) on the Main Skill's layered path${combo ? ", each the next step of the Combo sequence" : ""}, so the clean dummy's ramp reaches them (open question tick-trigger-main-queue).` });
   }
   return out.actions.length ? out : null;
 }

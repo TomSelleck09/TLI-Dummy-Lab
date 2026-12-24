@@ -5,6 +5,7 @@ import { classifyHitLine } from "./skill-hit-lines.js";
 import { cooldownRecoveryLines } from "./recipe-hit-layers.js";
 import { incisiveUptime, felineFuryChances } from "./erika-traits.js";
 import { taggedCritLines } from "./scorching-beam-critical.js";
+import { critChanceOverTime, partTimeCritTerms, timeShareOf } from "./crit-time-states.js";
 import { hitLevelReading, triggerSpeedAggregates, triggerSpeedTerms, reduceTriggerSpeedTerms, triggerCritAggregates, triggerCritTerms, reduceTriggerCritTerms } from "./hit-level-terms.js";
 
 // Vendetta and Endless Vendetta (engine "trigger-main"): player-activated skills that trigger the equipped Main Skill.
@@ -23,19 +24,26 @@ import { hitLevelReading, triggerSpeedAggregates, triggerSpeedTerms, reduceTrigg
 //     Main Skill use at +30% additional Attack Damage (the Main Skill's "-X% additional damage when this skill is triggered" line
 //     applies; "This skill cannot be triggered" blocks it);
 //   - Vendetta repeats every max(cooldown ÷ Cooldown Recovery Speed, use time);
+//   - your other pressed skills (a Mobility skill pressed for its buffs) take their share of your time from the casts as they do from the Main
+//     Skill (2026-12-23, the Crescent Slash audit F3): each cast takes its use time ÷ the share they leave (`pressShare`);
 //   - Endless Vendetta runs 30 Vendetta casts whose use times are divided by 0.7 × (1 + 5% × k), k = 0 … 29: buff 82149 holds the
 //     -30% (affix 4604101) and the +5% per stack (4638813) as two additional writes, so they multiply (2026-10-31, was 0.7 + 5% × k).
 //     Then it waits for its 10 s cooldown, read as starting at the cast (provisional; cycle = max(sequence, cooldown)).
 // The figure reported is the net gain over plain attacking: triggered uses minus the Main Skill uses lost to the Vendetta cast time
 // (the Main Skill's own hit model already counts its full rate). Only the uses that take your hands are lost (2026-11-24): the presses and
 // what rides on them; the Main Skill's uses that need no player time (outside triggers, a Main Skill that is triggered itself;
-// src/skill-hit-model.js rate.handsFree) go on through the cast. Combo Main Skills: a trigger is read as one Combo Starter 1 hit.
+// src/skill-hit-model.js rate.handsFree) go on through the cast.
+//
+// Combo Main Skills (2026-12-23, research/build-crescent-slash-2026-12-23/audit.md F1; SS14 client, proven): the trigger runs the normal cast
+// routine 0x141df2c00, which asks the step picker 0x141dee5a0 for every cast, triggered or not, so each triggered cast (an extra one too)
+// plays the next step of your one Combo sequence, adds or spends Combo Points and keeps the extra Finisher charges and the refund. Over a
+// sequence every step comes once, so a triggered use is worth the mean step: the cycle's damage / its steps. (Before: Combo Starter 1.)
 //
 // Erika – Vendetta's Sting (hero trait audit B5, 2026-10-19; re-read against the SS14 tables 2026-10-31, research/hero-erika-chunk1-
 // 2026-10-31.md; src/erika-traits.js vendettaStingState): the "+X% additional Attack Damage for skills triggered by Vendetta" lines
 // (13922453, the moon's 7399797), the base +30% (153233440), Swift Stalk's +X% to Elites (13000885; the dummy is a Boss) and Feline
 // Fury's Excess bonus (77730640) are separate additional writes, so each is its own factor on every triggered use (the damage
-// formula's Π additional, chunk 0; was one pool). Feline Fury's extra triggers per Vendetta cast (401776160, no whole steps,
+// formula's Π additional, chunk 0; was one pool). Feline Fury's chance of one extra trigger per Vendetta cast (401776160, no whole steps,
 // felineFuryChances); Leisurely Stroll's no-cooldown and +X% additional Attack Speed while Hasten is held, on tag 6100075, so Endless
 // Vendetta takes both, and its -80% additional damage on the manually used Main Skill while Incisive is up (the manual time's Incisive
 // share, taken off the net gain); Vengeful Night Wraith's Phantom casts (one per 3 Vendetta casts, a triggered use each at +30%
@@ -86,6 +94,8 @@ function pickMain({ resolvedMain, skillHits, setups }) {
 /**
  * Model every active Vendetta / Endless Vendetta setup against the Main Skill's modeled hit.
  * @param {object} p
+ * @param {boolean} [p.mainNever] the Main Skill is set to Never: no manual uses beside the casts
+ * @param {number} [p.pressShare] the share of your time your other pressed skills leave (src/press-schedule.js pressedTimeLeft)
  * @param {object[]} p.sources damage sources with engine "trigger-main" (status modeled)
  * @param {object[]} p.setups resolved setups
  * @param {object} p.resolvedMain the planner's main setup
@@ -117,6 +127,23 @@ export function ownSupportSpeedFactor(lines = [], attackSpeed = null, { handle =
 }
 
 /**
+ * Dual Onslaught on the trigger skill (record 381754400, while Dual Wielding: node 624 on this skill's own casts, 1000078, attr 6001 mod 3 on
+ * every other one): +X% increased Attack Speed on every 1st cast. The casts alternate, so the use time is the mean of the two: one increased
+ * line worth the harmonic mean of the two speed pools, as on a skill's own hit (src/skill-hit-model.js). Its 2nd-cast damage sits on Vendetta's
+ * own cast, which deals none. `lines`: the trigger skill's other speed lines.
+ * @returns {{ source, text, value, additional: false } | null}
+ */
+export function alternatingSpeedLine(alternating = [], lines = [], attackSpeed = null) {
+  const own = alternating.filter((line) => line.kind === "speed" && ["Provisional", "In calc"].includes(line.status));
+  const value = own.reduce((total, line) => total + line.value, 0);
+  if (!value) return null;
+  const increased = (Number.isFinite(attackSpeed?.increasedPercent) ? attackSpeed.increasedPercent : 0) + lines.filter((line) => !line.additional).reduce((total, line) => total + line.value, 0);
+  const plain = Math.max(1e-9, 1 + increased / 100), fast = plain + value / 100;
+  const averaged = (2 * plain * fast / (plain + fast) - plain) * 100;
+  return { source: own[0].source, text: `+${value}% Attack and Cast Speed on every 1st cast (Dual Onslaught, Dual Wielding) = +${round(averaged)}% averaged over the alternating casts (provisional)`, value: averaged, additional: false };
+}
+
+/**
  * Vendetta's own crit chance (G2, 2026-11-13; the 9 T Double Thrusts audit). Feline Fury's extra triggers and Excess roll
  * GetCurSkillCritValue on Vendetta's use (record 401776160, trigger 1000069 on Vendetta's tag 6100075), so they read Vendetta's crit,
  * not the Main Skill's. Vendetta is an Attack (Attack, Melee, Area) on the same weapon: the attack crit by the manual's formula, rating
@@ -142,15 +169,48 @@ export function vendettaCritChances({ mainHit, spec, ownCrit = [], modifierTexts
   const inputs = { weaponRating: base.weaponRating, flatRating: base.flatRating, increasedRatingPercent: base.increasedRatingPercent, ownCrit, tagged, taggedParts, aura, aggregates: triggerCritAggregates({ ownCrit, tagged, aura }), ...(layerOf ? { layerOf } : {}) };
   const rating = hitLevelReading(handle, "critRating", "vendetta:ownCrit", { inputs, termsOf: triggerCritTerms, reduce: (terms) => reduceTriggerCritTerms(terms).rating });
   const raw = rating / 100;
-  return { effective: Math.max(0, Math.min(100, raw)), raw, rating, standIn: false, sources: [...ownCrit.map((line) => ({ source: line.source, text: line.text, value: line.value, kind: line.kind })), ...aura.map((line) => ({ source: line.source, text: line.text, value: line.value, kind: line.kind })), ...(tagged.ratingPercent || tagged.ratingFlat ? [{ source: "Tag-scoped crit rating lines", text: `+${round(tagged.ratingPercent)}% / +${round(tagged.ratingFlat)} for ${[...tags].join(", ")}`, value: tagged.ratingPercent }] : [])], base: { weaponRating: base.weaponRating || 0, flatRating: base.flatRating || 0, increasedRatingPercent: base.increasedRatingPercent || 0 } };
+  const states = critStates(base, inputs, modifierTexts, tags);
+  return { effective: states ? states.reduce((total, state) => total + state.weight * Math.min(100, state.critPercent), 0) : Math.max(0, Math.min(100, raw)), raw, rating, ...(states ? { states } : {}), standIn: false, sources: [...ownCrit.map((line) => ({ source: line.source, text: line.text, value: line.value, kind: line.kind })), ...aura.map((line) => ({ source: line.source, text: line.text, value: line.value, kind: line.kind })), ...(tagged.ratingPercent || tagged.ratingFlat ? [{ source: "Tag-scoped crit rating lines", text: `+${round(tagged.ratingPercent)}% / +${round(tagged.ratingFlat)} for ${[...tags].join(", ")}`, value: tagged.ratingPercent }] : [])], base: { weaponRating: base.weaponRating || 0, flatRating: base.flatRating || 0, increasedRatingPercent: base.increasedRatingPercent || 0 } };
 }
 
-export function calculateVendettaTriggers({ sources = [], setups = [], resolvedMain = null, skillHits = [], weaponAttack = null, modifierTexts = [], windows = [5, 20], erika = null, hasHasten = false, bardSong = null, setupSupports = null, onCrit = null, speedPoolFor = null, layerOf = undefined } = {}) {
+// Vendetta's crit chance in each on / off state of its part-time crit rating lines (a follower Warcry's, an Elixir's; src/crit-time-states.js): a roll
+// reads the chance of its own moment, so what is capped or starts above 100% is read per state, not from the averaged rating. null with none.
+function critStates(base, inputs, modifierTexts, tags) {
+  const terms = partTimeCritTerms(base.sources);
+  const { flat, percent, additional } = reduceTriggerCritTerms(triggerCritTerms(inputs).terms);
+  let taggedFlat = 0, taggedPercent = 0;
+  for (const line of modifierTexts) {
+    const share = timeShareOf(line);
+    if (!share) continue;
+    const one = taggedCritLines([line], { tags: [...tags] });
+    if (!one.ratingFlat && !one.ratingPercent) continue;
+    taggedFlat += one.ratingFlat; taggedPercent += one.ratingPercent;
+    terms.push({ share, source: line.source, text: line.text, flat: one.ratingFlat / share, increased: one.ratingPercent / share });
+  }
+  if (!terms.length) return null;
+  const partTime = (layer) => (base.sources || []).filter((line) => line.timeShare && line.layer === layer).reduce((total, line) => total + line.value, 0);
+  return critChanceOverTime({ baseRating: base.weaponRating || 0, flat: (base.flatRating || 0) - partTime("flat") + flat - taggedFlat, increased: (base.increasedRatingPercent || 0) - partTime("increased") + percent - taggedPercent, additionalFactor: additional, terms }).states.map((state) => ({ weight: state.weight, critPercent: state.rating / 100, on: state.on }));
+}
+
+/**
+ * A modeled trigger at a press share its pass did not know yet (the measuring pass finds the presses after it; src/planner.js facts): every cast's
+ * time ÷ the share, the cooldown as it was. One that holds a share already, or a share of 1, comes back unchanged.
+ */
+export function triggerAtPressShare(trigger, share) {
+  const rate = trigger?.rate;
+  if (!rate || rate.pressShare !== undefined || !(share < 1) || !(share > 0)) return trigger;
+  const sequenceSeconds = rate.sequenceSeconds / share, cycleSeconds = Math.max(sequenceSeconds, rate.effectiveCooldownSeconds || 0);
+  return { ...trigger, rate: { ...rate, pressShare: share, repeatTimes: rate.repeatTimes.map((time) => time / share), sequenceSeconds, cycleSeconds, triggersPerSecond: rate.repeats / cycleSeconds } };
+}
+
+export function calculateVendettaTriggers({ sources = [], setups = [], resolvedMain = null, skillHits = [], weaponAttack = null, modifierTexts = [], windows = [5, 20], erika = null, hasHasten = false, bardSong = null, mainNever = false, pressShare = 1, setupSupports = null, onCrit = null, speedPoolFor = null, layerOf = undefined } = {}) {
   if (!sources.length) return [];
   const cooldownLines = cooldownRecoveryLines(modifierTexts, classifyHitLine);
   const cooldownFactor = Math.max(0.0001, 1 + cooldownLines.filter((line) => !line.additional).reduce((sum, line) => sum + line.value, 0) / 100) * cooldownLines.filter((line) => line.additional).reduce((factor, line) => factor * (1 + line.value / 100), 1);
   const speedFactor = Math.max(0.0001, weaponAttack?.attackSpeed?.factor ?? 1);
-  const picked = pickMain({ resolvedMain, skillHits, setups });
+  const found = pickMain({ resolvedMain, skillHits, setups });
+  const picked = found.hit && !(pressShare > 1e-9) ? { ...found, hit: null, reason: "your other pressed skills take all of your time" } : found;
+  const pressed = pressShare < 1 && pressShare > 1e-9;
   return sources.map((source) => {
     const setup = setups.find((item) => item.setupKey === source.setupKey) || null;
     const spec = source.profile;
@@ -158,17 +218,18 @@ export function calculateVendettaTriggers({ sources = [], setups = [], resolvedM
     const key = `trigger:${setup?.setupKey || spec.name}`;
     const base = { key, name: spec.name, setupKey: setup?.setupKey ?? null, profile: spec, trigger: true, notes, warnings };
     if (!picked.hit) {
-      warnings.push(`${spec.name}: inactive — it triggers the Main Skill and ${picked.reason}; it needs ${spec.requirement}.`);
+      warnings.push(`${spec.name}: inactive — it triggers the Main Skill and ${picked.reason}${found.hit ? "" : `; it needs ${spec.requirement}`}.`);
       return { ...base, modeled: false, inactiveReason: picked.reason, main: picked.main ? { name: picked.main.name } : null, combat: { dps: 0, fiveSecondAverageDps: 0, twentySecondAverageDps: 0, netPerCycle: 0, cycleSeconds: null }, rate: null };
     }
     const mainHit = picked.hit;
     const mainName = mainHit.name;
-    // One triggered use of the Main Skill: its per-use damage (a Combo skill: one Combo Starter 1 hit), +30% additional Attack
+    // One triggered use of the Main Skill: its per-use damage (a Combo skill: the mean step of its cycle), +30% additional Attack
     // Damage, and the Main Skill's own "when this skill is triggered" additional line.
     const penalty = mainText(picked.main).map((line) => line.match(TRIGGER_PENALTY)).find(Boolean);
     const penaltyPercent = penalty ? Number(penalty[1]) : 0;
     const combo = Boolean(mainHit.profile?.cycle);
-    const mainPerUse = combo ? (mainHit.components.find((component) => !component.addedOnly)?.perUse ?? mainHit.combat.perUse) : mainHit.combat.perUse;
+    const comboSteps = combo ? (mainHit.rate?.cycleSteps?.length ? mainHit.rate.cycleSteps : mainHit.profile.cycle.steps).reduce((total, step) => total + (step.share ?? 1), 0) : 0;
+    const mainPerUse = combo ? mainHit.combat.perUse / comboSteps : mainHit.combat.perUse;
     // Vendetta's Sting (B5): the triggered-skill factors, Feline Fury, Leisurely Stroll, Vengeful Night Wraith.
     // Feline Fury rolls Vendetta's own crit (G2): its own supports' crit lines on the attack crit base.
     const own = setup && typeof setupSupports === "function" ? setupSupports(setup, spec) : null;
@@ -177,11 +238,11 @@ export function calculateVendettaTriggers({ sources = [], setups = [], resolvedM
     const crit = vendettaCritChances({ mainHit, spec, ownCrit: own?.critRating || [], modifierTexts, handle, layerOf });
     // The speed / crit oracle (src/speed-pool.js, TLI_POOL_SPEED=oracle; src/planner.js passes it only then): Vendetta's own crit.
     if (typeof onCrit === "function") onCrit({ setup, spec, mainHit, crit, ownCrit: own?.critRating || [] });
-    const fury = felineFuryChances({ critPercent: crit.raw, extraTrigger: erika?.extraTrigger, excess: erika?.excess });
+    const fury = felineFuryChances({ critPercent: crit.raw, critStates: crit.states, extraTrigger: erika?.extraTrigger, excess: erika?.excess });
     const excessChance = fury.excessChance;
     const pool = [...(erika?.triggered || []).map((item) => ({ source: item.source, text: `+${item.value}% additional Attack Damage for skills triggered by Vendetta`, value: item.value })),
       ...(erika?.elitesPercent ? [{ source: "Hero trait: Swift Stalk", text: `+${erika.elitesPercent}% additional damage to Elites while Endless Vendetta is active (the dummy is a Boss)`, value: erika.elitesPercent }] : []),
-      ...(excessChance > 0 ? [{ source: "Hero trait: Feline Fury", text: `${round(excessChance * 100)}% chance (${round(crit.raw - 100)}% Excess Critical Strike Chance ÷ ${erika.excess.perExcessPercent}) × +${erika.excess.additionalPercent}% additional Attack Damage (expected)`, value: round(excessChance * erika.excess.additionalPercent) }] : [])];
+      ...(excessChance > 0 ? [{ source: "Hero trait: Feline Fury", text: `${round(excessChance * 100)}% chance (${crit.states ? `${round(crit.states.reduce((total, state) => total + state.weight * Math.max(0, state.critPercent - 100), 0))}% Excess Critical Strike Chance on average, rolled at each moment's own chance` : `${round(crit.raw - 100)}% Excess Critical Strike Chance`} ÷ ${erika.excess.perExcessPercent}) × +${erika.excess.additionalPercent}% additional Attack Damage (expected)`, value: round(excessChance * erika.excess.additionalPercent) }] : [])];
     // Each write its own factor; poolPercent is their product, for the working.
     const poolPercent = (pool.reduce((product, item) => product * (1 + item.value / 100), 1) - 1) * 100;
     const extraChance = fury.extraTriggers;
@@ -219,14 +280,17 @@ export function calculateVendettaTriggers({ sources = [], setups = [], resolvedM
     // Triggered uses per Vendetta cast: 1 + Feline Fury's extra chance; the Phantom's (no player time) at its own factor.
     const usesPerCast = 1 + extraChance + phantomPerCast * phantomFactor;
     // Repeat use times: Vendetta one cast; Endless Vendetta 30 casts at 0.7 × (1 + 5% × k) × attack speed (two additional writes).
-    const repeatTimes = Array.from({ length: spec.trigger.repeats }, (_, index) => useTime / Math.max(0.05, (1 + spec.trigger.startSpeedPercent / 100) * (1 + spec.trigger.perRepeatSpeedPercent * index / 100)));
+    const repeatTimes = Array.from({ length: spec.trigger.repeats }, (_, index) => useTime / Math.max(0.05, (1 + spec.trigger.startSpeedPercent / 100) * (1 + spec.trigger.perRepeatSpeedPercent * index / 100)) / (pressed ? pressShare : 1));
+    if (pressed) notes.push(`${spec.name}: your other pressed skills take ${round((1 - pressShare) * 100)}% of your time, so each cast takes its use time ÷ ${round(pressShare)}.`);
     const sequenceSeconds = repeatTimes.reduce((sum, value) => sum + value, 0);
     const cycleSeconds = Math.max(sequenceSeconds, cooldown);
     // Leisurely Stroll: the manual Main Skill's damage while Incisive is up takes -X% additional (the manual time's share).
-    const manualIncisive = erika?.manualPenaltyPercent && erika?.incisive ? incisiveUptime({ cycleSeconds, repeatTimes, sequenceSeconds }, erika.incisive.durationSeconds, { manualOnly: true }) : 0;
+    // `mainNever` (Config: the Main Skill is not used by you): none of its hands uses exist, so all of them are lost over the whole cycle and only
+    // the triggered uses stay (the hit keeps the uses the casts would replace: src/press-schedule.js triggerCastShare).
+    const manualIncisive = mainNever ? 0 : erika?.manualPenaltyPercent && erika?.incisive ? incisiveUptime({ cycleSeconds, repeatTimes, sequenceSeconds }, erika.incisive.durationSeconds, { manualOnly: true }) : 0;
     const manualSeconds = Math.max(0, cycleSeconds - sequenceSeconds);
     const manualLossPerCycle = erika?.manualPenaltyPercent ? erika.manualPenaltyPercent / 100 * handsDps * manualSeconds * manualIncisive : 0;
-    const lostPerCycle = sequenceSeconds * handsDps + manualLossPerCycle;
+    const lostPerCycle = (mainNever ? cycleSeconds : sequenceSeconds) * handsDps + manualLossPerCycle;
     const netPerCycle = spec.trigger.repeats * perTrigger * usesPerCast - lostPerCycle;
     const dps = cycleSeconds > 0 ? netPerCycle / cycleSeconds : 0;
     // Windows: triggers complete at the end of each repeat's cast; Main Skill time is lost while a sequence runs.
@@ -240,19 +304,19 @@ export function calculateVendettaTriggers({ sources = [], setups = [], resolvedM
         manual += Math.max(0, Math.min(seconds, start + cycleSeconds) - Math.min(seconds, start + sequenceSeconds));
       }
       const manualLoss = erika?.manualPenaltyPercent ? erika.manualPenaltyPercent / 100 * handsDps * manual * manualIncisive : 0;
-      return (triggers * perTrigger * usesPerCast - lostSeconds * handsDps - manualLoss) / seconds;
+      return (triggers * perTrigger * usesPerCast - (mainNever ? seconds : lostSeconds) * handsDps - manualLoss) / seconds;
     };
     const cumulative = repeatTimes.reduce((list, value) => [...list, (list[list.length - 1] || 0) + value], []);
-    notes.push(`${spec.name}: triggers ${mainName} ${spec.trigger.repeats > 1 ? `${spec.trigger.repeats} times per sequence` : "once per cast"} at +${spec.trigger.additionalAttackDamagePercent}% additional Attack Damage${penaltyPercent ? ` and ${mainName}'s ${penaltyPercent}% additional damage when triggered` : ""}${combo ? ` (a Combo skill: one trigger is read as one ${mainHit.components[0]?.label || "Combo Starter 1"} hit, provisional)` : ""}; its own cast (${round(useTime)} s${spec.trigger.repeats > 1 ? ` ÷ 0.7 … 2.15 = ${round(sequenceSeconds)} s per sequence` : ""}) replaces ${mainName} attacks, so the figure is the net gain over plain attacking (cycle ${round(cycleSeconds)} s = max(sequence, ${round(cooldown)} s cooldown${spec.trigger.repeats > 1 ? ", read as starting at the cast — provisional" : ""})).`);
+    notes.push(`${spec.name}: triggers ${mainName} ${spec.trigger.repeats > 1 ? `${spec.trigger.repeats} times per sequence` : "once per cast"} at +${spec.trigger.additionalAttackDamagePercent}% additional Attack Damage${penaltyPercent ? ` and ${mainName}'s ${penaltyPercent}% additional damage when triggered` : ""}${combo ? ` (a Combo skill: each triggered cast plays the next of its ${round(comboSteps)} steps, with its Combo Points, so one is worth the mean step)` : ""}; its own cast (${round(useTime)} s${spec.trigger.repeats > 1 ? ` ÷ 0.7 … 2.15 = ${round(sequenceSeconds)} s per sequence` : ""}) replaces ${mainName} attacks, so the figure is the net gain over plain attacking (cycle ${round(cycleSeconds)} s = max(sequence, ${round(cooldown)} s cooldown${spec.trigger.repeats > 1 ? ", read as starting at the cast — provisional" : ""})).`);
     if (netPerCycle < 0) warnings.push(`${spec.name}: the net gain is negative (${round(netPerCycle)} per cycle): ${mainName}'s ordinary attacks out-damage its triggered use with this build.`);
     return {
-      ...base, modeled: true, inactiveReason: null,
-      main: { name: mainName, setupKey: mainHit.setupKey, perUse: mainPerUse, dps: mainDps, ...(handsDps !== mainDps ? { handsDps, handsFreeDps: mainDps - handsDps } : {}), combo, triggerPenaltyPercent: penaltyPercent },
-      rate: { useTimeSeconds: spec.timing.useTime, effectiveUseTimeSeconds: useTime, speedFactor, ownSpeedFactor: ownSpeed, ownSpeedSources: ownSpeedLines, cooldownSeconds: spec.timing.cooldown, effectiveCooldownSeconds: cooldown, cooldownFactor, cooldownSources: cooldownLines, repeats: spec.trigger.repeats, repeatTimes, sequenceSeconds, cycleSeconds, triggersPerSecond: spec.trigger.repeats / cycleSeconds, firstTriggerSeconds: repeatTimes[0] ?? useTime, lastTriggerSeconds: cumulative[cumulative.length - 1] ?? useTime },
+      ...base, modeled: true, inactiveReason: null, ...(mainNever ? { mainNever } : {}),
+      main: { name: mainName, setupKey: mainHit.setupKey, perUse: mainPerUse, dps: mainDps, ...(combo ? { comboSteps, extraCasts: extraChance, phantomCasts: phantomPerCast } : {}), ...(handsDps !== mainDps ? { handsDps, handsFreeDps: mainDps - handsDps } : {}), combo, triggerPenaltyPercent: penaltyPercent },
+      rate: { useTimeSeconds: spec.timing.useTime, effectiveUseTimeSeconds: useTime, ...(pressed ? { pressShare } : {}), speedFactor, ownSpeedFactor: ownSpeed, ownSpeedSources: ownSpeedLines, cooldownSeconds: spec.timing.cooldown, effectiveCooldownSeconds: cooldown, cooldownFactor, cooldownSources: cooldownLines, repeats: spec.trigger.repeats, repeatTimes, sequenceSeconds, cycleSeconds, triggersPerSecond: spec.trigger.repeats / cycleSeconds, firstTriggerSeconds: repeatTimes[0] ?? useTime, lastTriggerSeconds: cumulative[cumulative.length - 1] ?? useTime },
       erika: erika ? { poolPercent: round(poolPercent), pool, extraChance: round(extraChance), excessChance: round(excessChance), crit, hastened, phantomPerCast: round(phantomPerCast), phantomFactor, usesPerCast: round(usesPerCast), manualIncisive: round(manualIncisive), manualLossPerCycle, manualSeconds } : null,
       combat: { perTrigger, triggerFactor, lostPerCycle, netPerCycle, cycleSeconds, dps, fiveSecondAverageDps: windowDps(windows[0] ?? 5), twentySecondAverageDps: windowDps(windows[1] ?? 20) },
       ledger: [
-        { source: `${mainName} per use`, text: `${round(mainPerUse)} expected damage per ${combo ? "Combo Starter 1 hit" : "use"} (its hit model)`, value: mainPerUse },
+        { source: `${mainName} per use`, text: `${round(mainPerUse)} expected damage per ${combo ? `Combo step, the mean of its ${round(comboSteps)}` : "use"} (its hit model)`, value: mainPerUse },
         { source: `${spec.name}: triggered skill bonus`, text: `+${spec.trigger.additionalAttackDamagePercent}% additional Attack Damage for the triggered skill (skill_des)`, value: spec.trigger.additionalAttackDamagePercent, category: "Additional damage" },
         ...(penaltyPercent ? [{ source: `${mainName}: triggered`, text: `${penaltyPercent}% additional damage when this skill is triggered (skill text)`, value: penaltyPercent, category: "Additional damage" }] : []),
         ...(poolPercent ? [{ source: "Vendetta's Sting: triggered-skill lines", text: `+${round(poolPercent)}% additional damage for skills triggered by Vendetta (${pool.map((item) => `${item.source}: ${item.value}%`).join(" × ")}; each its own factor)`, value: round(poolPercent), category: "Additional damage" }] : []),

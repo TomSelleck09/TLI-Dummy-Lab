@@ -23,6 +23,7 @@ import { WEAPON_WORDS } from "./line-conditions.js";
 import { shotgunTotal, keptShareFromCoefficient } from "./shotgun-effect.js";
 import { BOSS_ENEMY_COUNT } from "./dummy-target.js";
 import { FALLING_FIELDS, fallingChanceOver, fallingLandings } from "./falling-projectiles.js";
+import { frostbiteRatingOf } from "./support-conditional-batch4.js";
 
 const N = "([+-]?\\d+(?:\\.\\d+)?)";
 const num = (value) => Number(String(value).replace("−", "-"));
@@ -238,8 +239,8 @@ export const BATCH5_RULES = [
   // ---- Steep Strike ----
   rule(/^The supported skill is guaranteed to perform a Steep Strike$/i, () => ({ kind: "steepForced", value: 1 })),
   rule(/^The supported skill no longer launches Steep Strike$/i, () => ({ kind: "steepForced", value: 0 })),
-  rule(/^The supported skill cannot obtain Steep Strike attempts with Steep Strike Chance$/i, () => ({ kind: "steepForced", value: 0, chanceOnly: true })),
-  rule(new RegExp(`^For every \\+?1% Steep Strike chance, ${N}% additional Hit Damage for this skill's Steep Strike form$`, "i"), (m) => ({ kind: "steepPerChance", value: num(m[1]) })),
+  rule(/^The supported skill cannot obtain Steep Strike attempts with Steep Strike Chance$/i, () => ({ kind: "steepForced", value: 0, chanceOnly: true, recipe: 877315584 })),
+  rule(new RegExp(`^For every \\+?1% Steep Strike chance, ${N}% additional Hit Damage for this skill's Steep Strike form$`, "i"), (m) => ({ kind: "steepPerChance", value: num(m[1]), recipe: 631397440 })),
   // ---- Spell Burst consumption (Fire Burst: Heart of Flame 136539824, Prairie Fire 236915184): the Spell Burst casts' hits ----
   { family: "spellBurst", pattern: new RegExp(`^When the supported skill activates Spell Burst\\s*,\\s*skills cast by Spell Burst deal ${N}% additional Hit Damage to enemies at the center for every (\\d+) stack\\(s\\) of Spell Burst Charge consumed\\. Stacks up to (\\d+) time\\(s\\)$`, "i"), build: (m) => ({ kind: "hitAdditional", perConsumed: num(m[1]), every: num(m[2]), cap: num(m[3]), value: 0, batch5: true, burstKind: "heartOfFlame", recipe: 136539824 }) },
   { family: "spellBurst", pattern: new RegExp(`^${N}% additional Hit Damage for skills cast by Spell Burst each time Spell Burst is activated by the supported skill\\. Stacks up to (\\d+) time\\(s\\)$`, "i"), build: (m) => ({ kind: "hitAdditional", perActivation: num(m[1]), cap: num(m[2]), value: 0, batch5: true, burstKind: "prairieFire", recipe: 236915184 }) },
@@ -338,7 +339,8 @@ const READINGS = {
   durationStacks: "stacks = min(cap, the storm's duration ÷ every) (static reading of \"for every X s duration\"), one additional term on its strikes",
   projectileDurationStacks: "stacks = min(cap, the blade's 5 s duration ÷ every) (static reading), one additional term on its hits",
   maxProjectiles: "the blades are min(channeled stacks, 5 + min(cap, per × ⌊Projectile Quantity ÷ every⌋)) (skill text: up to 5 Projectiles)",
-  steepForced: "the Steep Strike share of attacks"
+  steepForced: "the Steep Strike share of attacks",
+  steepPerChance: "one additional factor on the Steep Strike's hit and its Explosion: the value × the skill's whole Steep Strike chance"
 };
 // The Enemy Count rule (src/dummy-target.js BOSS_ENEMY_COUNT: each Boss counts as 5), read by Legion's calcCountByRarity (record 506057920).
 export const LEGION_BOSS_ENEMY_COUNT = BOSS_ENEMY_COUNT;
@@ -418,8 +420,12 @@ export function batch5Status(clause, full) {
       const { seconds } = frequentQuakePulses(FREQUENT_QUAKE.lingerSeconds, FREQUENT_QUAKE.intervalSeconds, clause.durationPercent ?? 0);
       return done(`${reading}: the earlier fissures whose ${round(seconds)} s area is up at a consuming cast, counted on the casts' own frames, each re-activation one row-501 hit at +${clause.value}% additional; open question groundshaker-collapse`);
     }
-    case "steepPerChance": return s("Inactive", "with Icy Blade: Hidden Edge the skill obtains no Steep Strike from Steep Strike chance; its other Steep Strike attempts (on Frozen enemies, on inflicting Freeze) are not modeled, so no modeled Steep Strike takes the bonus");
-    case "steepForced": return done(clause.value ? "every attack is a Steep Strike (the Steep Strike share is 1)" : clause.chanceOnly ? "Steep Strike chance grants no Steep Strike: the share is 0 (penalty); the skill's Freeze-granted attempts are not modeled" : "no attack is a Steep Strike (the share is 0; penalty)");
+    case "steepPerChance": {
+      // Its own support stops the Steep Strikes from chance, so only a Frozen dummy gives the skill any.
+      const rating = full.conditions ? frostbiteRatingOf(full.conditions) : null;
+      return rating != null && rating < 100 ? s("Inactive", `the dummy is not Frozen (${round(rating)} Frostbite Rating, 100 needed), so ${skill} launches no Steep Strike`) : done(`${reading}${rating == null ? "; needs a Frozen enemy" : ""}`);
+    }
+    case "steepForced": return done(clause.value ? "every attack is a Steep Strike (the Steep Strike share is 1)" : clause.chanceOnly ? "Steep Strike chance grants no Steep Strike; the skill's attempts from hitting a Frozen enemy stay" : "no attack is a Steep Strike (the share is 0; penalty)");
     case "projectileFixed": return done(`${reading}; ${skill}'s extra projectiles were not counted on the dummy anyway, so no figure moves unless a Projectile Quantity line would have`);
     case "together": return s("In calc", `${reading} (src/skill-hit-profiles.js Psionic Missile projectileVolley)`, ["skill-hit"]);
     case "fangVolleyDetail": case "replenishDetail": case "critRetriggerDetail": case "pulseDetail": case "wavesTogether":
@@ -764,9 +770,23 @@ export function applyBatch5ProfileEdits(profile, effects, { weapon = null, chain
   if (first("maxProjectiles")) { const clause = first("maxProjectiles"), blades = find("blades"); blades.perUse = { ...blades.perUse, maxCountBonus: { per: clause.per, every: clause.every, cap: clause.cap, source: clause.source } }; note(clause, `the blades are capped at ${RING_OF_BLADES_MAX_PROJECTILES} + min(${clause.cap}, ${clause.per} × ⌊Projectile Quantity ÷ ${clause.every}⌋)`); }
   // ---- Steep Strike ----
   if (first("steepForced") && next.steepStrike) {
-    const clause = kinds.get("steepForced").find((item) => item.value === 0) || first("steepForced");
-    next.steepStrike = { ...next.steepStrike, forcedShare: clause.value, forcedSource: clause.source };
-    note(clause, clause.value ? "every attack is a Steep Strike" : "no attack is a Steep Strike");
+    // "… cannot obtain Steep Strike attempts with Steep Strike Chance" (Hidden Edge, record 877315584: label 3100422) stops only the chance's own
+    // attempts (record 530503264); the skill's attempts from a Frozen enemy stay (src/skill-hit-model.js steepStrikeState).
+    const forced = kinds.get("steepForced").filter((item) => !item.chanceOnly), blocked = kinds.get("steepForced").find((item) => item.chanceOnly);
+    const clause = forced.find((item) => item.value === 0) || forced[0];
+    if (clause) {
+      next.steepStrike = { ...next.steepStrike, forcedShare: clause.value, forcedSource: clause.source };
+      note(clause, clause.value ? "every attack is a Steep Strike" : "no attack is a Steep Strike");
+    }
+    if (blocked) {
+      next.steepStrike = { ...next.steepStrike, noChanceAttempts: { source: blocked.support, text: blocked.text } };
+      note(blocked, "Steep Strike chance launches no Steep Strike; attempts from a Frozen enemy still do");
+    }
+  }
+  if (first("steepPerChance") && next.steepStrike) {
+    const clause = first("steepPerChance");
+    next.steepStrike = { ...next.steepStrike, damagePerChance: { percent: clause.value, source: clause.source, text: clause.text } };
+    note(clause, `the Steep Strike and its Explosion take +${clause.value}% additional Hit Damage for every 1% Steep Strike chance`);
   }
   next.notes.push(...notes);
   return { profile: Object.freeze(next), notes, edited: true };

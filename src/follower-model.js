@@ -11,6 +11,7 @@ import { refreshTimeline } from "./blessing-layers.js";
 import { enemyBuffSet, ownCombatHeld } from "./unit-buff-set.js";
 import { MAX_RESISTANCE_DEFAULT_PERCENT } from "./game-attribute-defaults.js";
 import { roundForChip } from "./config-chips.js";
+import { scheduleWindowAverage } from "./timed-effects.js";
 // Your held buffs (Fervor, Hasten, Profane, Aggression) from your unit buff set (W9 step 2), else the combat pass's `buffs` (TLI_BUFF_SET=off).
 const heldBuffs = (state) => ownCombatHeld(state) ?? state?.buffs;
 
@@ -471,6 +472,28 @@ const uptimeOf = (durationSeconds, entry) => entry && entry.castsPerSecond > 0 ?
 // instead of the time average from t = 0. `heldAfterFirst`: a buff with no duration in its record (Fire Infiltration) is held from the first cast.
 // The planner gives the part the paths whose ledgers hold the derived line (src/planner.js followerTimedParts); sustained = the uptime the line holds.
 const periodicTimed = (entry, durationSeconds, fullPercent, { heldAfterFirst = false } = {}) => entry && entry.castsPerSecond > 0 && fullPercent ? { durationSeconds: heldAfterFirst ? null : durationSeconds, periodSeconds: 1 / entry.castsPerSecond, startSeconds: Math.max(0, Number(entry.firstUseSeconds) || 0), fullPercent, heldAfterFirst } : null;
+// The display uptime of one line (user request 2026-12-23, "can we show uptime on follower skills?"; the skill tooltip's Uptime section,
+// src/follower-panel.js). Display only: no calculation reads it. A reading names what it already worked out in its own `uptime`:
+//   { share (0–1: the share of the time the calculation counts the effect), seconds?, entry? (the skill's cadence), stacks? { average, max },
+//     schedule? (else the reading's own periodic / part schedule), level? (a schedule level → its share of the time, or of the max stacks) }
+// and the planner line carries plain data: { share, durationSeconds?, periodSeconds?, stacks?: { average, max }, windows?: { window5, window20,
+// window60 } } (the windows on the scale the tooltip shows: average stacks ÷ max with stacks, else the share of the time). A stacking effect
+// whose reading has no uptime of its own takes average ÷ max as its share.
+const UPTIME_WINDOWS = [["window5", 5], ["window20", 20], ["window60", 60]];
+const digits6 = (value) => Math.round(value * 1e6) / 1e6;
+const uptimeSchedule = (derived) => derived.uptime.schedule ?? (derived.uptime.stacks ? null : derived.skillArea?.schedule ?? (derived.periodic ? periodicPartsOf({ periodic: derived.periodic })[0]?.schedule : derived.parts?.[0]?.schedule)) ?? null;
+function lineUptime(derived) {
+  const read = derived?.uptime;
+  if (!read) return {};
+  const stacks = read.stacks?.max > 0 ? { average: digits6(Math.min(read.stacks.max, read.stacks.average)), max: read.stacks.max } : null;
+  const share = Math.min(1, read.share ?? (stacks ? stacks.average / stacks.max : 0));
+  if (!(share > 0)) return {};
+  const period = read.entry?.periodSeconds, schedule = uptimeSchedule(derived);
+  return { uptime: {
+    share: digits6(share), ...(read.seconds > 0 && Number.isFinite(read.seconds) ? { durationSeconds: round(read.seconds) } : {}), ...(period > 0 && Number.isFinite(period) ? { periodSeconds: round(period) } : {}), ...(stacks ? { stacks } : {}),
+    ...(read.windows ? { windows: Object.fromEntries(Object.entries(read.windows).map(([key, value]) => [key, digits6(value)])) } : schedule ? { windows: Object.fromEntries(UPTIME_WINDOWS.map(([key, seconds]) => [key, digits6(scheduleWindowAverage(schedule, seconds, read.level))])) } : {})
+  } };
+}
 const periodicPartsOf = (derived, scopeSource) => {
   // A stacking buff's own steps (castStepsParts): one part per derived line, each keyed to the paths that hold it.
   if (derived?.stepParts?.length) return derived.stepParts.map((part) => ({ ...part, scopeSource }));
@@ -549,7 +572,9 @@ export function originFearlessTimeline(cadence, { counterSeconds = ORIGIN_FEARLE
   const segments = (level, from, to) => { const edges = [from, ...edgesIn(from, to), to], out = []; for (let i = 1; i < edges.length; i += 1) if (edges[i] > edges[i - 1]) out.push([edges[i - 1], edges[i], level((edges[i - 1] + edges[i]) / 2)]); return out; };
   const timeAverage = (level, from = STEADY_FROM, to = STEADY_TO) => segments(level, from, to).reduce((sum, [a, b, v]) => sum + (b - a) * v, 0) / (to - from);
   const steps = (level, horizon = STEPS_HORIZON_SECONDS) => { const points = []; for (const [a, , v] of segments(level, 0, horizon)) if (points.length ? points.at(-1)[1] !== v : v !== 0) points.push([a, v]); return points; };
-  return { index, entry: entries[index], warFires, fearFires, buffSeconds, counterSeconds, cap, stacksAt, heldAt, timeAverage, steps, ownStacksAt: (t) => stacksAt(t) * heldAt(t) };
+  // The display uptime of what rides on it (buffs 11990 and 11992): the buff's share of the time and the counter's stacks while it is up.
+  const uptime = () => ({ share: timeAverage(heldAt), seconds: buffSeconds, entry: entries[index], stacks: { average: timeAverage((t) => stacksAt(t) * heldAt(t)), max: cap }, schedule: { kind: "steps", points: steps((t) => stacksAt(t) * heldAt(t) / cap) } });
+  return { uptime, index, entry: entries[index], warFires, fearFires, buffSeconds, counterSeconds, cap, stacksAt, heldAt, timeAverage, steps, ownStacksAt: (t) => stacksAt(t) * heldAt(t) };
 }
 
 /**
@@ -584,6 +609,8 @@ export function followerHastyHowl(selection, requestedConditions = {}) {
 const stepsPart =(schedule, { type = null, reach = "all" } = {}) => schedule ? { type, reach, percent: 100, schedule } : null;
 // Warcry Skill Effect on the follower's own Warcries: Howl of the Pack's "+20% Warcry Skill Effect for the Follower and you"
 // (provisional: Warcry Skill Effect scales the Warcry's buff values).
+// A multiplying stack line's stacks back from its steps level (1 + v)^stacks − 1, as a share of the max.
+const stacksOfLevel = (perStack, max) => (level) => Math.log(1 + level) / Math.log(1 + perStack) / max;
 const warcryEffectFactor = (selection) => 1 + (selection?.follower?.traitLines || []).reduce((sum, text) => { const match = String(text).match(/^\+(\d+(?:\.\d+)?)% Warcry Skill Effect for the Follower and you$/i); return sum + (match ? Number(match[1]) : 0); }, 0) / 100;
 // The sum of an equipped skill's support affix numbers matching `pattern` (its cadence entry carries the affix lines).
 const affixSum = (entry, pattern) => (entry?.skill?.affixLines || []).reduce((sum, text) => sum + (Number(clean(text).match(pattern)?.[1]) || 0), 0);
@@ -607,16 +634,17 @@ export function followerChargingArmor(selection) {
   // A piecewise-constant count of instances alive: each fire adds `perCast`, capped, renewing them all for `seconds`.
   const held = refreshTimeline(fires, { durationSeconds: seconds, maxStacks: cap, stacks: perCast });
   const edges = [...new Set([STEADY_FROM, STEADY_TO, ...fires, ...held.ends].filter((at) => at >= STEADY_FROM && at <= STEADY_TO).map((at) => Math.round(at * 1e9) / 1e9))].sort((a, b) => a - b);
-  let factorSum = 0, instanceSum = 0;
+  let factorSum = 0, instanceSum = 0, heldSum = 0;
   for (let i = 1; i < edges.length; i += 1) {
     const mid = (edges[i - 1] + edges[i]) / 2, width = edges[i] - edges[i - 1];
     const alive = held.stacksAt(mid);
     factorSum += width * (1 + percent / 100) ** alive;
     instanceSum += width * alive;
+    if (alive > 0) heldSum += width;
   }
   const span = STEADY_TO - STEADY_FROM, factor = factorSum / span, meanInstances = instanceSum / span;
   const name = entries[index].name;
-  return { source: `Follower: ${name} (Amplification: Charging Armor)`, skill: name, perInstancePercent: percent, seconds, cap, castsPerSecond: round(entries[index].castsPerSecond), meanInstances: round(meanInstances), factor: round(factor), percent: round((factor - 1) * 100),
+  return { source: `Follower: ${name} (Amplification: Charging Armor)`, skill: name, perInstancePercent: percent, seconds, cap, castsPerSecond: round(entries[index].castsPerSecond), meanInstances: round(meanInstances), uptime: digits6(heldSum / span), factor: round(factor), percent: round((factor - 1) * 100),
     text: `${percent}% additional damage taken per instance of buff 12141 (each cast renews them all for ${seconds} s, up to ${cap}): one per ${name} cast on the follower's ring (${round(entries[index].castsPerSecond)} a second), ${round(meanInstances)} held on average, ×${round(factor)} time-averaged` };
 }
 
@@ -634,7 +662,7 @@ export function followerRecoveryBuffs(selection) {
     const scale = (entry.skill.tags || []).includes("Warcry") ? warcryEffectFactor(selection) + ownWarcryEffectPercent(entry) / 100 : 1;
     const fires = followerRingTimeline(entries, TIMELINE_SECONDS).filter((event) => event.index === index).map((event) => event.fire).sort((a, b) => a - b);
     const parts = { regainPercent: (read.regainPercent || 0) * scale, intervalFactor: 1 - (read.interval || 0) * scale / 100, regenerationPercent: (read.regenerationPercent || 0) * scale };
-    return [{ source: `Follower: ${entry.name}`, ...parts, uptime: Math.min(1, seconds * entry.castsPerSecond), heldAt: (time) => { const last = upperBound(fires, time + TIMELINE_EPS) - 1; return last >= 0 && time < fires[last] + seconds - TIMELINE_EPS; },
+    return [{ source: `Follower: ${entry.name}`, seconds, ...parts, uptime: Math.min(1, seconds * entry.castsPerSecond), heldAt: (time) => { const last = upperBound(fires, time + TIMELINE_EPS) - 1; return last >= 0 && time < fires[last] + seconds - TIMELINE_EPS; },
       text: [parts.regainPercent ? `+${round(parts.regainPercent)}% Life Regain` : null, parts.intervalFactor !== 1 ? `${round((parts.intervalFactor - 1) * 100)}% additional Life Regain Interval` : null, parts.regenerationPercent ? `+${round(parts.regenerationPercent)}% of Max Life a second` : null].filter(Boolean).join(", ") + ` for ${round(seconds)} s a cast` }];
   });
 }
@@ -892,8 +920,8 @@ export const FOLLOWER_MARKERS = [
   { skill: "Tartarus: Forking Thunder", pattern: /^This skill inflicts Mark on Critical Strike$/i, texts: () => ["+100% chance to Mark the enemy on hit"], reason: "the follower's spear always crits, so it Marks the dummy each cast: +10% additional Critical Strike Damage taken on your hits' crit share (src/mark-effect.js, the Marked dummy switch)" },
   // The Sweep penalties (6 T Corrosive Throw F1, 2026-11-20; record 1033360329 row 3: on a cast that is not a Steep Strike, notMine Steep): only the
   // share of the follower's casts that launch no Steep Strike are Sweep Slashes (steepShareOf).
-  { skill: "Tartarus: Focused Slash", pattern: /^-(\d+(?:\.\d+)?)% Fervor Effect for nearby allies for each Sweep Slash launched by this skill recently\. Stacks up to (\d+) time\(s\)$/i, texts: (match, entry) => { const stacks = sweepStacks(match, entry); return stacks > 0 ? [`-${round(Number(match[1]) * stacks)}% Fervor effect`] : []; }, reason: (match, entry) => `a penalty on your Fervor: ${sweepText(entry)}: ${round(sweepStacks(match, entry))} stacks in the last ${FOLLOWER_RECENT_SECONDS} s (${cadenceText(entry)}), -${round(Number(match[1]) * sweepStacks(match, entry))}% Fervor effect (src/combat-states.js)` },
-  { skill: "Tartarus: Icy Blade", pattern: /^-(\d+(?:\.\d+)?)% Frostbite Effect for nearby allies for each Sweep Slash launched by this skill recently\. Stacks up to (\d+) time\(s\)$/i, texts: (match, entry) => { const stacks = sweepStacks(match, entry); return stacks > 0 ? [`-${round(Number(match[1]) * stacks)}% Frostbite Effect`] : []; }, reason: (match, entry) => `a penalty on your Frostbite Effect: ${sweepText(entry)}: ${round(sweepStacks(match, entry))} stacks in the last ${FOLLOWER_RECENT_SECONDS} s (${cadenceText(entry)}) (src/combat-states.js)` },
+  { skill: "Tartarus: Focused Slash", pattern: /^-(\d+(?:\.\d+)?)% Fervor Effect for nearby allies for each Sweep Slash launched by this skill recently\. Stacks up to (\d+) time\(s\)$/i, texts: (match, entry) => { const stacks = sweepStacks(match, entry); return stacks > 0 ? [`-${round(Number(match[1]) * stacks)}% Fervor effect`] : []; }, uptime: (match, entry) => sweepUptime(match, entry), reason: (match, entry) => `a penalty on your Fervor: ${sweepText(entry)}: ${round(sweepStacks(match, entry))} stacks in the last ${FOLLOWER_RECENT_SECONDS} s (${cadenceText(entry)}), -${round(Number(match[1]) * sweepStacks(match, entry))}% Fervor effect (src/combat-states.js)` },
+  { skill: "Tartarus: Icy Blade", pattern: /^-(\d+(?:\.\d+)?)% Frostbite Effect for nearby allies for each Sweep Slash launched by this skill recently\. Stacks up to (\d+) time\(s\)$/i, texts: (match, entry) => { const stacks = sweepStacks(match, entry); return stacks > 0 ? [`-${round(Number(match[1]) * stacks)}% Frostbite Effect`] : []; }, uptime: (match, entry) => sweepUptime(match, entry), reason: (match, entry) => `a penalty on your Frostbite Effect: ${sweepText(entry)}: ${round(sweepStacks(match, entry))} stacks in the last ${FOLLOWER_RECENT_SECONDS} s (${cadenceText(entry)}) (src/combat-states.js)` },
   // The follower's lines on its own Steep Strike (6 T Corrosive Throw F1, user decision 2026-11-20; research/build-6t-corrosive-throw-deterioration-
   // 2026-11-20.md §6, §9): read by the share of its casts that launch one (steepShareOf: the skill's own chance and its support affixes, Raging Slash
   // +50%), Inactive at 0.
@@ -903,8 +931,8 @@ export const FOLLOWER_MARKERS = [
   //     own Fervor Effect lines scale it; on the loop its Rating builds from 0 from the follower's first Steep Strike (src/trigger-bus.js section 12).
   //   - Icy Blade: "+40% Frostbite Effect for nearby allies for 4 s": time-averaged at its uptime, 1 − (1 − share)^(casts/s × 4 s) (each cast one
   //     chance, as the follower's crit-held buffs; min(1, 4 s × casts/s) when every cast is a Steep Strike).
-  { skill: "Tartarus: Focused Slash", pattern: /gain Fervor for (\d+(?:\.\d+)?) ?s when this skill launches a Steep Strike$/i, active: (match, entry) => steepCastShare(entry) > 0, texts: (match, entry) => steepCastShare(entry) > 0 ? [{ text: "Gains Fervor", fervorGrant: withCadence({ skill: entry.skill.name, share: steepCastShare(entry), seconds: Number(match[1]) }, entry) }] : [], reason: (match, entry) => steepCastShare(entry) > 0 ? `a Fervor source for you: ${round(steepCastShare(entry) * 100)}% of its casts launch a Steep Strike (${cadenceText(entry)}), each granting Fervor (buff 390) for ${match[1]} s; held while you keep hitting the Boss dummy, every Rating gain refreshing it (provisional, open question follower-granted-fervor-held); on the loop its Rating builds from 0 from the follower's first Steep Strike` : NO_STEEP },
-  { skill: "Tartarus: Icy Blade", pattern: /^\+(\d+(?:\.\d+)?)% Frostbite Effect for nearby allies for (\d+(?:\.\d+)?) ?s when this skill launches a Steep Strike$/i, active: (match, entry) => steepCastShare(entry) > 0, texts: (match, entry) => { const uptime = steepUptime(entry, Number(match[2])); return uptime > 0 ? [`+${round(Number(match[1]) * uptime)}% Frostbite Effect`] : []; }, reason: (match, entry) => steepCastShare(entry) > 0 ? `+${match[1]}% Frostbite Effect on you for ${match[2]} s after each of its Steep Strikes (${round(steepCastShare(entry) * 100)}% of its casts, ${cadenceText(entry)}): ${round(steepUptime(entry, Number(match[2])) * 100)}% uptime, time-averaged +${round(Number(match[1]) * steepUptime(entry, Number(match[2])))}% Frostbite Effect (src/combat-states.js; provisional)` : NO_STEEP }
+  { skill: "Tartarus: Focused Slash", pattern: /gain Fervor for (\d+(?:\.\d+)?) ?s when this skill launches a Steep Strike$/i, active: (match, entry) => steepCastShare(entry) > 0, texts: (match, entry) => steepCastShare(entry) > 0 ? [{ text: "Gains Fervor", fervorGrant: withCadence({ skill: entry.skill.name, share: steepCastShare(entry), seconds: Number(match[1]) }, entry) }] : [], uptime: (match, entry) => ({ share: 1, seconds: Number(match[1]), entry }), reason: (match, entry) => steepCastShare(entry) > 0 ? `a Fervor source for you: ${round(steepCastShare(entry) * 100)}% of its casts launch a Steep Strike (${cadenceText(entry)}), each granting Fervor (buff 390) for ${match[1]} s; held while you keep hitting the Boss dummy, every Rating gain refreshing it (provisional, open question follower-granted-fervor-held); on the loop its Rating builds from 0 from the follower's first Steep Strike` : NO_STEEP },
+  { skill: "Tartarus: Icy Blade", pattern: /^\+(\d+(?:\.\d+)?)% Frostbite Effect for nearby allies for (\d+(?:\.\d+)?) ?s when this skill launches a Steep Strike$/i, active: (match, entry) => steepCastShare(entry) > 0, texts: (match, entry) => { const uptime = steepUptime(entry, Number(match[2])); return uptime > 0 ? [`+${round(Number(match[1]) * uptime)}% Frostbite Effect`] : []; }, uptime: (match, entry) => ({ share: steepUptime(entry, Number(match[2])), seconds: Number(match[2]), entry }), reason: (match, entry) => steepCastShare(entry) > 0 ? `+${match[1]}% Frostbite Effect on you for ${match[2]} s after each of its Steep Strikes (${round(steepCastShare(entry) * 100)}% of its casts, ${cadenceText(entry)}): ${round(steepUptime(entry, Number(match[2])) * 100)}% uptime, time-averaged +${round(Number(match[1]) * steepUptime(entry, Number(match[2])))}% Frostbite Effect (src/combat-states.js; provisional)` : NO_STEEP }
 ];
 // The share of a follower skill's casts that launch a Steep Strike (steepShareOf; 0 with no cadence entry), the uptime of a buff held D s after
 // each one (one chance per cast), and the Sweep Slash stacks in the last 4 s (the other casts).
@@ -913,6 +941,7 @@ const steepCastShare = (entry) => entry?.skill ? steepShareOf(entry.skill) : 0;
 const withCadence = (grant, entry) => Object.defineProperty(grant, "castsPerSecond", { value: entry?.castsPerSecond || 0, enumerable: false });
 const steepUptime = (entry, seconds) => { const share = steepCastShare(entry), rate = entry?.castsPerSecond || 0; return !(share > 0) || !(rate > 0) ? 0 : share >= 1 ? Math.min(1, seconds * rate) : 1 - (1 - share) ** (rate * seconds); };
 const sweepStacks = (match, entry) => Math.min(Number(match[2]), entry ? entry.castsPerSecond * (1 - steepCastShare(entry)) * FOLLOWER_RECENT_SECONDS : 0);
+const sweepUptime = (match, entry) => ({ entry, stacks: { average: sweepStacks(match, entry), max: Number(match[2]) } });
 const sweepText = (entry) => steepCastShare(entry) > 0 ? `${round((1 - steepCastShare(entry)) * 100)}% of the follower's casts are Sweep Slashes (the rest launch a Steep Strike)` : "the follower never launches a Steep Strike (no Steep Strike chance), so every cast is a Sweep Slash";
 
 // Every line the follower carries: its trait (named followers), its equipped skills and their support affixes (kind "affix",
@@ -991,10 +1020,10 @@ const followerTimeShare = (derived, item) => (item?.text === derived?.text && de
 // skill (Raging Warcry: Attack skills only). No modifier line of its own: `skillArea` carries the value, its tags and its schedule from the
 // follower's first cast on the ring (src/tick-layers.js reads it on the loop). Open question follower-ally-skill-area.
 const skillAreaReaderFits = (state, tags) => (state?.skillAreaReaderTags || []).some((setupTags) => !tags?.length || tags.every((tag) => setupTags.includes(tag)));
-function followerSkillAreaReading({ full, uptime, schedule, tags = null, record, label, summary, texts = null }) {
+function followerSkillAreaReading({ full, uptime, schedule, tags = null, record, label, summary, texts = null, shown = null }) {
   const value = round(full * uptime);
   const scope = tags?.length ? `${tags.join(" ")} ` : "";
-  return { displayText: `+${value}% ${scope}Skill Area`, ...(texts ? { texts } : {}), summary, skillArea: { value, full, tags: tags?.length ? [...tags] : null, schedule, record, label } };
+  return { displayText: `+${value}% ${scope}Skill Area`, ...(texts ? { texts } : {}), ...(shown ? { uptime: shown } : {}), summary, skillArea: { value, full, tags: tags?.length ? [...tags] : null, schedule, record, label } };
 }
 const skillAreaStatus = (state, derived) => skillAreaReaderFits(state, derived.skillArea.tags)
   ? { status: "In calc", note: `joins your combat Skill Area pool, read by your Skill Area readers (Rampage's rows, Ignition Point)${derived.skillArea.tags ? ` on ${derived.skillArea.tags.join(" ")} skills` : ""} (provisional: follower-ally-skill-area)` }
@@ -1011,7 +1040,7 @@ const warcry = (label, keyword) => ({ match, ctx, value, text, minion = null }) 
   const effect = warcryEffectFactor(ctx?.selection) + ownWarcryEffectPercent(entry) / 100;
   const uptime = uptimeOf(duration, entry);
   const applied = round(value * effect * uptime);
-  return { text: text(applied), ...(minion ? minionTexts(ctx, minion(applied)) : {}), origin: "buff", timeShare: uptime, reason: warcryReason(entry, duration), summary: `${label}: +${round(value * effect)}%${effect !== 1 ? ` (×${round(effect)} Warcry Skill Effect)` : ""} for ${duration} s, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime, +${applied}% time-averaged (${keyword})` };
+  return { text: text(applied), ...(minion ? minionTexts(ctx, minion(applied)) : {}), origin: "buff", timeShare: uptime, uptime: { share: uptime, seconds: duration, entry }, reason: warcryReason(entry, duration), summary: `${label}: +${round(value * effect)}%${effect !== 1 ? ` (×${round(effect)} Warcry Skill Effect)` : ""} for ${duration} s, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime, +${applied}% time-averaged (${keyword})` };
 };
 
 const SPEED_PHANTOM_DEBUFF_SECONDS = 4;
@@ -1147,7 +1176,7 @@ export const FOLLOWER_BUFFS = [
     id: "followerStarStalker", skill: "Tartarus: Star Stalker", label: "Star Stalker: Euphoria", target: "self", areaRadiusMeters: STAR_STALKER_AREA_METERS, engine: "dot",
     pattern: /allies gain Euphoria: \+?(\d+(?:\.\d+)?)% additional Damage Over Time/i,
     // R1 remainder (2026-11-22): held from the star bolt's first cast on the ring (periodicTimed heldAfterFirst), not from engagement.
-    derive: (match, ctx) => ({ periodic: periodicTimed(ctxEntry(ctx), null, Number(match[1]), { heldAfterFirst: true }), text: `+${round(Number(match[1]))}% additional Damage Over Time`, origin: "buff", summary: `Euphoria held: +${round(Number(match[1]))}% additional Damage Over Time`, reason: starStalkerReason(ctxEntry(ctx)) }),
+    derive: (match, ctx) => ({ uptime: { share: 1, entry: ctxEntry(ctx) }, periodic: periodicTimed(ctxEntry(ctx), null, Number(match[1]), { heldAfterFirst: true }), text: `+${round(Number(match[1]))}% additional Damage Over Time`, origin: "buff", summary: `Euphoria held: +${round(Number(match[1]))}% additional Damage Over Time`, reason: starStalkerReason(ctxEntry(ctx)) }),
     reason: starStalkerReason(null)
   },
   {
@@ -1158,7 +1187,7 @@ export const FOLLOWER_BUFFS = [
     recipe: { 1: { concept: "damageTaken", bucket: "additional" }, 2: { concept: "damageTaken", field: "count" } },
     // R1 remainder (2026-11-22): the layers come from the beam's own hits (OWN_HITS_PER_USE: 3 a cast), so they build from its first cast on the ring
     // (castSteps) to the cap the planner holds, then stay (renewed by the next hits: the held reading).
-    derive: (match, ctx) => { const v = Number(match[1]) / 100, cap = Number(match[2]), value = round(((1 + v) ** cap - 1) * 100); return { stepParts: [stepsPart(castSteps([ctxEntry(ctx)], { perCast: OWN_HITS_PER_USE["Tartarus: Lightning Beam"], cap, value: (stacks) => (1 + v) ** stacks - 1, sustained: value / 100 }))].filter(Boolean), text: `+${value}% additional Spell Damage taken`, origin: "derived", summary: `${match[2]} stacks × ${round(Number(match[1]))}% (multiplies): +${value}% additional Spell Damage taken` }; },
+    derive: (match, ctx) => { const v = Number(match[1]) / 100, cap = Number(match[2]), value = round(((1 + v) ** cap - 1) * 100), schedule = castSteps([ctxEntry(ctx)], { perCast: OWN_HITS_PER_USE["Tartarus: Lightning Beam"], cap, value: (stacks) => (1 + v) ** stacks - 1, sustained: value / 100 }); return { stepParts: [stepsPart(schedule)].filter(Boolean), uptime: { entry: ctxEntry(ctx), stacks: { average: cap, max: cap }, schedule, level: stacksOfLevel(v, cap) }, text: `+${value}% additional Spell Damage taken`, origin: "derived", summary: `${match[2]} stacks × ${round(Number(match[1]))}% (multiplies): +${value}% additional Spell Damage taken` }; },
     reason: "best case: the follower casts Lightning Beam (3 beams, no cooldown) at the dummy, so the stacks stay at max, held from t = 0 in the 5 s / 20 s windows; Spell hits and a Spell skill's own damage over time (and its Reaps), not ailments (the record writes the Spell tag, no Hit tag; user decision 2026-11-13)"
   },
   {
@@ -1187,9 +1216,9 @@ export const FOLLOWER_BUFFS = [
       const firstOf = (entry) => Math.max(0, Number(entry.firstUseSeconds) || 0);
       const layersAt = (time) => strikers.reduce((sum, entry) => sum + steepRateOf(entry) * Math.max(0, Math.min(FOLLOWER_RECENT_SECONDS, time - firstOf(entry))), 0);
       const end = Math.max(...strikers.map(firstOf)) + FOLLOWER_RECENT_SECONDS;
-      const points = [];
-      for (let frame = 0; frame / 30 <= end + 1e-9; frame++) points.push([frame / 30, expectedAt(layersAt(frame / 30)) - 1]);
-      return { stepParts: [stepsPart({ kind: "steps", points, sustained: expected - 1 })], text: `+${value}% additional Steep Strike Damage`, origin: "buff", summary: `the follower's own Steep Strike casts (${strikers.map((entry) => `${entry.skill.shortName || entry.name} ${round(steepRateOf(entry))}/s`).join(", ")}): ${round(mean)} layers on average in ${FOLLOWER_RECENT_SECONDS} s (each its own timer, up to ${cap}), E[(1 + ${round(Number(match[1]))}%)^layers] = +${value}% additional Steep Strike Damage (game record 14163733; provisional: the follower's cadence)` };
+      const points = [], layers = [];
+      for (let frame = 0; frame / 30 <= end + 1e-9; frame++) { points.push([frame / 30, expectedAt(layersAt(frame / 30)) - 1]); layers.push([frame / 30, Math.min(1, layersAt(frame / 30) / cap)]); }
+      return { uptime: { stacks: { average: mean, max: cap }, schedule: { kind: "steps", points: layers } }, stepParts: [stepsPart({ kind: "steps", points, sustained: expected - 1 })], text: `+${value}% additional Steep Strike Damage`, origin: "buff", summary: `the follower's own Steep Strike casts (${strikers.map((entry) => `${entry.skill.shortName || entry.name} ${round(steepRateOf(entry))}/s`).join(", ")}): ${round(mean)} layers on average in ${FOLLOWER_RECENT_SECONDS} s (each its own timer, up to ${cap}), E[(1 + ${round(Number(match[1]))}%)^layers] = +${value}% additional Steep Strike Damage (game record 14163733; provisional: the follower's cadence)` };
     },
     reason: "game code (record 14163733, written on the follower and its friendly units, filter target 20 under condition 324, with no range gate 189, so it reaches you close to the dummy and at the Distant alternative: the target class read as range-free, inferred): only the follower's own Steep Strike casts add layers (4 s each, up to 8); expected factor over the follower's Steep Strike rate; only Steep Strike hits take it (patch notes: \"Slash Damage\"); the 5 s / 20 s windows build the layers from the follower's first Steep Strike cast (provisional)"
   },
@@ -1200,7 +1229,7 @@ export const FOLLOWER_BUFFS = [
     pattern: /^Enemies take \+(\d+(?:\.\d+)?)% additional Spell Damage when this skill hits$/i,
     derive: (match, ctx) => {
       const entry = ctxEntry(ctx), uptime = uptimeOf(SPEED_PHANTOM_DEBUFF_SECONDS, entry), value = round(Number(match[1]) * uptime);
-      return { periodic: periodicTimed(entry, SPEED_PHANTOM_DEBUFF_SECONDS, Number(match[1])), text: `+${value}% additional Spell Damage taken`, origin: "derived", summary: `+${round(Number(match[1]))}% additional Spell Damage taken for ${SPEED_PHANTOM_DEBUFF_SECONDS} s per hit (game affix 3578901), ${cadenceText(entry)}: ${round(uptime * 100)}% uptime` };
+      return { uptime: { share: uptime, seconds: SPEED_PHANTOM_DEBUFF_SECONDS, entry }, periodic: periodicTimed(entry, SPEED_PHANTOM_DEBUFF_SECONDS, Number(match[1])), text: `+${value}% additional Spell Damage taken`, origin: "derived", summary: `+${round(Number(match[1]))}% additional Spell Damage taken for ${SPEED_PHANTOM_DEBUFF_SECONDS} s per hit (game affix 3578901), ${cadenceText(entry)}: ${round(uptime * 100)}% uptime` };
     },
     reason: "best case: the follower's Remnants reach the dummy each cast; Spell hits and a Spell skill's own damage over time (and its Reaps), not ailments (the record writes the Spell tag, no Hit tag; user decision 2026-11-13); time-averaged in the 5 s / 20 s windows"
   },
@@ -1217,7 +1246,7 @@ export const FOLLOWER_BUFFS = [
     derive: (match, ctx) => {
       const entry = ctxEntry(ctx), covered = (durationLine(ctx?.skill) || 4) * (entry?.durationFactor || 1) + Number(match[2]);
       const uptime = uptimeOf(covered, entry), value = round(Number(match[1]) * uptime);
-      return { text: `+${value}% additional Affliction effect`, origin: "follower", summary: `+${round(Number(match[1]))}% additional Affliction Effect, refreshed by every tick of the ${durationLine(ctx?.skill) || 4} s hole and lasting ${match[2]} s after it (${covered} s per cast), ${cadenceText(entry)}: ${round(uptime * 100)}% uptime` };
+      return { uptime: { share: uptime, seconds: covered, entry }, text: `+${value}% additional Affliction effect`, origin: "follower", summary: `+${round(Number(match[1]))}% additional Affliction Effect, refreshed by every tick of the ${durationLine(ctx?.skill) || 4} s hole and lasting ${match[2]} s after it (${covered} s per cast), ${cadenceText(entry)}: ${round(uptime * 100)}% uptime` };
     },
     reason: "best case: the follower casts Black Hole on cooldown at the dummy; the buff is refreshed while the hole deals damage, so it outlasts the cooldown and is held from t = 0 in the windows (it reaches every damage over time and Reap through Affliction)"
   },
@@ -1231,7 +1260,7 @@ export const FOLLOWER_BUFFS = [
       const entry = ctxEntry(ctx), uptime = uptimeOf(Number(match[1]), entry), value = round(10 * uptime);
       // A2 (2026-11-22, research/remediation-plumbing-2026-11-21.md): Ferocity (record 1033360331, filter 20: the holder's friendly units, inferred
       // reading filter-target-allies) is on your Minions too: their Physical damage at the same uptime (a Minion keeps the time average).
-      return { periodic: periodicTimed(entry, Number(match[1]), 10), texts: [{ text: `+${value}% additional Physical Damage for Minions`, origin: "buff" }], text: `+${value}% additional Physical Damage`, origin: "buff", summary: `Ferocity (+10% additional Physical Damage) for ${match[1]} s per cast, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime; its -3% damage taken is defence and "Physical Damage cannot be converted" is not modeled` };
+      return { uptime: { share: uptime, seconds: Number(match[1]), entry }, periodic: periodicTimed(entry, Number(match[1]), 10), texts: [{ text: `+${value}% additional Physical Damage for Minions`, origin: "buff" }], text: `+${value}% additional Physical Damage`, origin: "buff", summary: `Ferocity (+10% additional Physical Damage) for ${match[1]} s per cast, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime; its -3% damage taken is defence and "Physical Damage cannot be converted" is not modeled` };
     },
     reason: `the follower's Double Thrusts deals damage to the dummy and refreshes Ferocity each cast; ${noRangeReach(1033360331)}`
   },
@@ -1243,7 +1272,7 @@ export const FOLLOWER_BUFFS = [
     pattern: /^Inflicts Fire Infiltration when this skill hits, and \+(\d+(?:\.\d+)?)% Fire Infiltration Effect$/i,
     // Game affix 1033360328: gains buff 3441 (Fire Infiltration) on hit and attr 3401 (status effect) mod 3 on its tag 5200074.
     recipe: { 1: { concept: "statusEffect", bucket: "increased" } },
-    derive: (match, ctx) => { const value = round(13 * (1 + Number(match[1]) / 100)); return { periodic: periodicTimed(ctxEntry(ctx), null, value, { heldAfterFirst: true }), text: `+${value}% additional Fire Damage taken`, origin: "derived", infiltration: "Fire", summary: `Fire Infiltration 13% × (1 + ${match[1]}% effect) = +${value}% additional Fire Damage taken, ${cadenceText(ctxEntry(ctx))}` }; },
+    derive: (match, ctx) => { const value = round(13 * (1 + Number(match[1]) / 100)); return { uptime: { share: 1, entry: ctxEntry(ctx) }, periodic: periodicTimed(ctxEntry(ctx), null, value, { heldAfterFirst: true }), text: `+${value}% additional Fire Damage taken`, origin: "derived", infiltration: "Fire", summary: `Fire Infiltration 13% × (1 + ${match[1]}% effect) = +${value}% additional Fire Damage taken, ${cadenceText(ctxEntry(ctx))}` }; },
     reason: "best case: the follower keeps hitting the dummy, so Fire Infiltration is held (its keyword names no duration: provisional)"
   },
   {
@@ -1254,7 +1283,7 @@ export const FOLLOWER_BUFFS = [
       // A3 (2026-11-22, research/remediation-plumbing-2026-11-21.md): record 12172341 writes on filter 9 (the holder's allies, inferred reading
       // filter-target-allies), so your Minions take its Cooldown Recovery Speed too (their skills' cooldowns); its Skill Effect Duration has no
       // Minion reader (left).
-      return { text: `+${round(Number(match[1]) * uptime)}% Skill Effect Duration`, texts: [{ text: `+${round(Number(match[2]) * uptime)}% Cooldown Recovery Speed`, origin: "buff" }, { text: `+${round(Number(match[2]) * uptime)}% Cooldown Recovery Speed for Minions`, origin: "buff" }], origin: "buff", summary: `+${match[1]}% Skill Effect Duration and +${match[2]}% Cooldown Recovery Speed for ${match[3]} s, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime` };
+      return { uptime: { share: uptime, seconds: Number(match[3]), entry }, text: `+${round(Number(match[1]) * uptime)}% Skill Effect Duration`, texts: [{ text: `+${round(Number(match[2]) * uptime)}% Cooldown Recovery Speed`, origin: "buff" }, { text: `+${round(Number(match[2]) * uptime)}% Cooldown Recovery Speed for Minions`, origin: "buff" }], origin: "buff", summary: `+${match[1]}% Skill Effect Duration and +${match[2]}% Cooldown Recovery Speed for ${match[3]} s, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime` };
     },
     reason: "best case: the follower blinks on cooldown (shortened by the dummy within 10 m), so the buff is held; stats only, read wherever a skill's duration or cooldown is modeled"
   },
@@ -1267,7 +1296,7 @@ export const FOLLOWER_BUFFS = [
       const entry = ctxEntry(ctx), seconds = Number(match[2]), uptime = uptimeOf(seconds, entry);
       if (!(uptime > 0)) return { inactive: "the follower never casts it" };
       const timed = periodicTimed(entry, seconds, Number(match[1]));
-      return followerSkillAreaReading({ full: Number(match[1]), uptime, record: 1593589, label: "Leap Attack", schedule: { kind: "periodic", durationSeconds: timed.durationSeconds, periodSeconds: timed.periodSeconds, startSeconds: timed.startSeconds },
+      return followerSkillAreaReading({ full: Number(match[1]), uptime, shown: { share: uptime, seconds, entry }, record: 1593589, label: "Leap Attack", schedule: { kind: "periodic", durationSeconds: timed.durationSeconds, periodSeconds: timed.periodSeconds, startSeconds: timed.startSeconds },
         summary: `+${match[1]}% Skill Area for ${match[2]} s per hit (game record 1593589, untagged), ${cadenceText(entry)}: ${round(uptime * 100)}% uptime` });
     },
     reason: `the follower leaps at the dummy and hits it each cast; ${noRangeReach(1593589, 9)}`
@@ -1279,7 +1308,7 @@ export const FOLLOWER_BUFFS = [
     // time-averaged into one additional term (provisional at part uptime).
     id: "followerFrostSpikeShadow", skill: "Tartarus: Frost Spike", label: "Frost Spike: Shadow Damage", target: "self", positionInferred: true, engine: "shadow",
     pattern: /^\+(\d+(?:\.\d+)?)% additional Shadow Damage for nearby allies for (\d+(?:\.\d+)?) ?s when this skill hits$/i,
-    derive: (match, ctx) => { const entry = ctxEntry(ctx), uptime = uptimeOf(Number(match[2]), entry); return { periodic: periodicTimed(entry, Number(match[2]), Number(match[1])), text: `+${round(Number(match[1]) * uptime)}% additional Shadow Damage`, origin: "buff", summary: `+${match[1]}% additional Shadow Damage for ${match[2]} s, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime (record 1033360306; your Shadows' hits only, tag 6020014)` }; },
+    derive: (match, ctx) => { const entry = ctxEntry(ctx), uptime = uptimeOf(Number(match[2]), entry); return { uptime: { share: uptime, seconds: Number(match[2]), entry }, periodic: periodicTimed(entry, Number(match[2]), Number(match[1])), text: `+${round(Number(match[1]) * uptime)}% additional Shadow Damage`, origin: "buff", summary: `+${match[1]}% additional Shadow Damage for ${match[2]} s, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime (record 1033360306; your Shadows' hits only, tag 6020014)` }; },
     reason: `the follower's Frost Spike hits the dummy; ${noRangeReach(1033360306)}; your Shadow Strike skills' Shadows take it`
   },
   {
@@ -1301,14 +1330,14 @@ export const FOLLOWER_BUFFS = [
       for (let k = 0; k < cap; k += 1) { expected += p * (1 + v) ** k; below += p; p *= mean / (k + 1); }
       expected += (1 - below) * (1 + v) ** cap;
       const value = round((expected - 1) * 100);
-      return { text: `+${value}% additional Shadow Damage`, origin: "buff", summary: `the follower's hits on the dummy (${hits.sources.map((item) => `${item.shortName} ${round(item.hitsPerSecond)}/s`).join(", ")}): ${round(mean)} layers on average in ${FOLLOWER_RECENT_SECONDS} s (each its own timer, up to ${cap}), E[(1 + ${round(Number(match[1]))}%)^layers] = +${value}% additional Shadow Damage (record 7483005; your Shadows' hits only, tag 6020014; provisional: the follower's hits per use)` };
+      return { uptime: { stacks: { average: mean, max: cap } }, text: `+${value}% additional Shadow Damage`, origin: "buff", summary: `the follower's hits on the dummy (${hits.sources.map((item) => `${item.shortName} ${round(item.hitsPerSecond)}/s`).join(", ")}): ${round(mean)} layers on average in ${FOLLOWER_RECENT_SECONDS} s (each its own timer, up to ${cap}), E[(1 + ${round(Number(match[1]))}%)^layers] = +${value}% additional Shadow Damage (record 7483005; your Shadows' hits only, tag 6020014; provisional: the follower's hits per use)` };
     },
     reason: `game record 7483005: a layer per hit the follower lands (4 s each, up to the cap) on the follower and you; ${noRangeReach(7483005)}; your Shadow Strike skills' Shadows take it; the 5 s / 20 s windows read the steady expectation (provisional)`
   },
   {
     id: "followerSwiftShadowRaid", skill: "Tartarus: Swift Shadow Raid", label: "Swift Shadow Raid: Projectile Speed", target: "self", needsNear: false, engine: "stat", noDps: "Projectile Speed: counted in your stats; it has no damage effect on one dummy",
     pattern: /^\+(\d+(?:\.\d+)?)% Projectile Speed for this unit and allies for (\d+(?:\.\d+)?) ?s when casting this skill$/i,
-    derive: (match, ctx) => { const entry = ctxEntry(ctx), uptime = uptimeOf(Number(match[2]), entry); return { text: `+${round(Number(match[1]) * uptime)}% Projectile Speed`, origin: "buff", summary: `+${match[1]}% Projectile Speed for ${match[2]} s, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime` }; },
+    derive: (match, ctx) => { const entry = ctxEntry(ctx), uptime = uptimeOf(Number(match[2]), entry); return { uptime: { share: uptime, seconds: Number(match[2]), entry }, text: `+${round(Number(match[1]) * uptime)}% Projectile Speed`, origin: "buff", summary: `+${match[1]}% Projectile Speed for ${match[2]} s, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime` }; },
     reason: "the follower casts it back to back"
   },
   {
@@ -1334,7 +1363,7 @@ export const FOLLOWER_BUFFS = [
       const full = Number(match[1]) * effect, uptime = uptimeOf(duration, entry);
       if (!(uptime > 0)) return { inactive: "the follower never casts it" };
       const timed = periodicTimed(entry, duration, full);
-      return followerSkillAreaReading({ ...minionTexts(ctx, `+${round(full * uptime)}% Attack Skill Area for Minions`), full, uptime, tags: ["Attack"], record: 2278685, label: "Raging Warcry", schedule: { kind: "periodic", durationSeconds: timed.durationSeconds, periodSeconds: timed.periodSeconds, startSeconds: timed.startSeconds },
+      return followerSkillAreaReading({ ...minionTexts(ctx, `+${round(full * uptime)}% Attack Skill Area for Minions`), full, uptime, shown: { share: uptime, seconds: duration, entry }, tags: ["Attack"], record: 2278685, label: "Raging Warcry", schedule: { kind: "periodic", durationSeconds: timed.durationSeconds, periodSeconds: timed.periodSeconds, startSeconds: timed.startSeconds },
         summary: `Attack Skill Area: +${round(full)}%${effect !== 1 ? ` (×${round(effect)} Warcry Skill Effect)` : ""} for ${duration} s (buff 12030, affix 2278685 on the Attack tag), ${cadenceText(entry)}: ${round(uptime * 100)}% uptime, +${round(full * uptime)}% time-averaged` });
     },
     reason: `${WARCRY_AREA_REACH}; your Attack skills' Skill Area, time-averaged over the follower ring's cast period`
@@ -1350,7 +1379,7 @@ export const FOLLOWER_BUFFS = [
     // recast when it ends). Double Damage reaches hits only (src/double-damage.js), never damage over time.
     id: "followerTidewell", skill: "Tartarus: Tidewell", label: "Tidewell: Spell Double Damage", target: "self", areaRadiusMeters: TIDEWELL_AREA_METERS, engine: "spellHit",
     pattern: /Spell Skills of the allies within the Water Area have a \+(\d+(?:\.\d+)?)% chance to deal Double Damage$/i,
-    derive: (match, ctx) => { const entry = ctxEntry(ctx), uptime = uptimeOf(6, entry), value = round(Number(match[1]) * uptime); return { text: `+${value}% chance for Spells to deal Double Damage`, origin: "buff", summary: `+${match[1]}% chance for your Spells to deal Double Damage inside the 6 s Water Area, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime` }; },
+    derive: (match, ctx) => { const entry = ctxEntry(ctx), uptime = uptimeOf(6, entry), value = round(Number(match[1]) * uptime); return { uptime: { share: uptime, seconds: 6, entry }, text: `+${value}% chance for Spells to deal Double Damage`, origin: "buff", summary: `+${match[1]}% chance for your Spells to deal Double Damage inside the 6 s Water Area, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime` }; },
     reason: `the follower drops the Water Area on the dummy (Split 204541: a buff area at the skill's own position, 1000 units × 70% with the Skill Area bonus, about ${round(TIDEWELL_AREA_METERS)} m: inferred), so you stand inside it close to the dummy and up to ${round(TIDEWELL_AREA_METERS)} m away`
   },
   {
@@ -1367,10 +1396,11 @@ export const FOLLOWER_BUFFS = [
       if (period <= duration) {
         // R1 remainder (2026-11-22): one stack per cast from the dash's first cast on the ring (castSteps; was from t = 0).
         const valueAt = (stacks) => (1 + perStack / 100) ** stacks - 1, value = round(valueAt(max) * 100);
-        return { text: `+${value}% additional damage taken`, origin: "derived", parts: [stepsPart(castSteps([entry], { cap: max, value: valueAt, sustained: value / 100 }))].filter(Boolean), summary: `${max} stacks of +${perStack}%, multiplied = +${value}% additional damage taken: ${cadenceText(entry)} refreshes the ${duration} s debuff before it ends; one stack per cast from its first cast on the clean dummy (${max} after ${round((max - 1) * period)} s more)` };
+        const schedule = castSteps([entry], { cap: max, value: valueAt, sustained: value / 100 });
+        return { uptime: { seconds: duration, entry, stacks: { average: max, max }, schedule, level: stacksOfLevel(perStack / 100, max) }, text: `+${value}% additional damage taken`, origin: "derived", parts: [stepsPart(schedule)].filter(Boolean), summary: `${max} stacks of +${perStack}%, multiplied = +${value}% additional damage taken: ${cadenceText(entry)} refreshes the ${duration} s debuff before it ends; one stack per cast from its first cast on the clean dummy (${max} after ${round((max - 1) * period)} s more)` };
       }
       const uptime = duration / period;
-      return { text: `+${round(perStack * uptime)}% additional damage taken`, origin: "derived", parts: [{ type: null, reach: "all", percent: perStack, schedule: { kind: "periodic", durationSeconds: duration, periodSeconds: period, startSeconds: Math.max(0, Number(entry.firstUseSeconds) || 0) } }], summary: `1 stack of +${perStack}% for ${duration} s per cast, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime` };
+      return { uptime: { share: uptime, seconds: duration, entry }, text: `+${round(perStack * uptime)}% additional damage taken`, origin: "derived", parts: [{ type: null, reach: "all", percent: perStack, schedule: { kind: "periodic", durationSeconds: duration, periodSeconds: period, startSeconds: Math.max(0, Number(entry.firstUseSeconds) || 0) } }], summary: `1 stack of +${perStack}% for ${duration} s per cast, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime` };
     },
     reason: "best case: the follower dashes through the dummy on cooldown; every damage you deal takes it, one factor per stack"
   },
@@ -1385,7 +1415,7 @@ export const FOLLOWER_BUFFS = [
       const held = scorchingPulseStacks(ctx?.selection || soloSelection("Origin Tartarus: Scorching Pulse"), { match, cadence: ctx?.cadence });
       if (!(held.stacks > 0)) return { inactive: "the follower deals no Reap (it never casts Scorching Pulse)" };
       // The 5 s / 20 s windows read the clean-start averages (src/planner.js damagePaths: `reapWindow` on the derived line).
-      return { text: `+${round(held.percent)}% Reaping Duration`, origin: "buff", summary: held.text, reapWindow: { perStackPercent: held.perStackPercent, stacks: held.stacks, percent: { 5: held.windows[5].percent, 20: held.windows[20].percent } } };
+      return { uptime: { stacks: { average: held.stacks, max: held.cap }, windows: { window5: held.windows[5].stacks / held.cap, window20: held.windows[20].stacks / held.cap } }, text: `+${round(held.percent)}% Reaping Duration`, origin: "buff", summary: held.text, reapWindow: { perStackPercent: held.perStackPercent, stacks: held.stacks, percent: { 5: held.windows[5].percent, 20: held.windows[20].percent } } };
     },
     reason: "game data (affix 16649485, research/followers/scorching-pulse-2026-10-19.md): a stack per Reaping the follower deals (its Scorching Pulse casts, Rekindled Embers' extra casts, Reaping Agony), 4 s each, up to 10; you get it as the follower's ally; your own Reaps add no stack; the 5 s / 20 s windows build it from 0 (provisional: each stack keeps its own 4 s; open question follower-scorching-pulse-stacks)"
   },
@@ -1401,7 +1431,8 @@ export const FOLLOWER_BUFFS = [
       const stacks = Math.min(max, seconds * (entry?.castsPerSecond || 0));
       if (!(stacks > 0)) return { inactive: "the follower never casts it" };
       // R1 remainder (2026-11-22): a stack per cast from the first cast on the ring, each its own `seconds` (castSteps).
-      return { stepParts: [stepsPart(castSteps([entry], { durationSeconds: seconds, cap: max, value: (held) => perStack * held / 100, sustained: round(perStack * stacks) / 100 }))].filter(Boolean), text: `+${round(perStack * stacks)}% additional Spell Damage`, origin: "buff", summary: `Mystic Spread: ${round(stacks)} stacks on average (${seconds} s each, independent; ${cadenceText(entry)}) (up to ${max}) × ${perStack}% = +${round(perStack * stacks)}% additional Spell Damage; the extra stacks from the follower's Spell Burst are not modeled` };
+      const schedule = castSteps([entry], { durationSeconds: seconds, cap: max, value: (held) => perStack * held / 100, sustained: round(perStack * stacks) / 100 });
+      return { uptime: { seconds, entry, stacks: { average: stacks, max }, schedule, level: (level) => level * 100 / perStack / max }, stepParts: [stepsPart(schedule)].filter(Boolean), text: `+${round(perStack * stacks)}% additional Spell Damage`, origin: "buff", summary: `Mystic Spread: ${round(stacks)} stacks on average (${seconds} s each, independent; ${cadenceText(entry)}) (up to ${max}) × ${perStack}% = +${round(perStack * stacks)}% additional Spell Damage; the extra stacks from the follower's Spell Burst are not modeled` };
     },
     reason: "best case: cast on cooldown; Spell hits and a Spell skill's own damage over time take it (user-confirmed rule 2026-10-11), ailments do not"
   },
@@ -1440,7 +1471,7 @@ export const FOLLOWER_BUFFS = [
       // 4 s, the cap), not held from engagement; the Projectile factor on hits (the line's own reach), Glacial Trajectory's term on Cold damage.
       const steps = (stackValue, sustained, part) => stepsPart(castSteps([entry], { rate: totalCasts, perCast: projectiles.perCast, durationSeconds: seconds, cap: max, value: stackValue, sustained }), part);
       const stepParts = [steps((held) => (1 + perStack / 100) ** held - 1, value / 100, { reach: "hit" }), coldValue ? steps((held) => cold * held / 100, coldValue / 100, { type: "Cold" }) : null].filter(Boolean);
-      return { stepParts, text: `+${value}% additional Projectile Damage`, ...(coldValue ? { texts: [{ text: `+${coldValue}% additional Cold Damage`, origin: "buff" }] } : {}), origin: "buff", summary: `${round(stacks)} stacks (Ice Shot ${round(casts)} casts/s × ${projectiles.text} = ${round(perSecond)} projectiles per second × ${seconds} s, up to ${max}; each stack its own ${seconds} s) × ${perStack}% (multiplies) = +${value}% additional Projectile Damage${coldValue ? `; Glacial Trajectory ${cold}% × ${round(stacks)} stacks (one term) = +${coldValue}% additional Cold Damage` : ""}` };
+      return { uptime: { seconds, entry, stacks: { average: stacks, max }, schedule: stepParts[0]?.schedule, level: stacksOfLevel(perStack / 100, max) }, stepParts, text: `+${value}% additional Projectile Damage`, ...(coldValue ? { texts: [{ text: `+${coldValue}% additional Cold Damage`, origin: "buff" }] } : {}), origin: "buff", summary: `${round(stacks)} stacks (Ice Shot ${round(casts)} casts/s × ${projectiles.text} = ${round(perSecond)} projectiles per second × ${seconds} s, up to ${max}; each stack its own ${seconds} s) × ${perStack}% (multiplies) = +${value}% additional Projectile Damage${coldValue ? `; Glacial Trajectory ${cold}% × ${round(stacks)} stacks (one term) = +${coldValue}% additional Cold Damage` : ""}` };
     },
     reason: `game affix 1033360312: Ice Shot's own projectiles add the stacks (trigger 1001160 with the \"this skill\" tag), each stack its own 4 s (buff 12180, cap 40); the follower's other skills and your projectiles add none; the stacks need no hit on the dummy; ${noRangeReach(1033360312)}; the 5 s / 20 s windows and the loop build them from Ice Shot's first cast on the follower's ring`
   },
@@ -1461,7 +1492,7 @@ export const FOLLOWER_BUFFS = [
       const perStack = Number(match[1]) * effect, value = round(perStack * stacks);
       const schedule = { kind: "steps", points: timeline.steps((t) => perStack * timeline.ownStacksAt(t) / 100), sustained: value / 100 };
       const uptime = timeline.timeAverage(timeline.heldAt);
-      return { stepParts: [stepsPart(schedule)].filter(Boolean), text: `+${value}% additional Attack Damage`, ...minionTexts(ctx, `+${value}% additional Attack Damage for Minions`), origin: "buff", summary: `buff 11990 up ${round(uptime * 100)}% of the time (${round(timeline.buffSeconds)} s from each Origin Fearless Warcry cast, ${cadenceText(timeline.entry)}), reading the follower's Warcries on counter 11991 (each renews it for ${timeline.counterSeconds} s, up to ${timeline.cap}): ${round(stacks)} stacks × held on average × ${round(perStack)}% = +${value}% additional Attack Damage; its attack Ailment Damage half is not read` };
+      return { uptime: timeline.uptime(), stepParts: [stepsPart(schedule)].filter(Boolean), text: `+${value}% additional Attack Damage`, ...minionTexts(ctx, `+${value}% additional Attack Damage for Minions`), origin: "buff", summary: `buff 11990 up ${round(uptime * 100)}% of the time (${round(timeline.buffSeconds)} s from each Origin Fearless Warcry cast, ${cadenceText(timeline.entry)}), reading the follower's Warcries on counter 11991 (each renews it for ${timeline.counterSeconds} s, up to ${timeline.cap}): ${round(stacks)} stacks × held on average × ${round(perStack)}% = +${value}% additional Attack Damage; its attack Ailment Damage half is not read` };
     },
     reason: `${WARCRY_AREA_REACH}; buff 11990 only from the follower's Origin Fearless casts, its counter 11991 from the follower's Warcries (5.3 s each, record literal; provisional, open question follower-fearless-warcry-counter)`
   },
@@ -1475,7 +1506,7 @@ export const FOLLOWER_BUFFS = [
       // A Trauma only your Minions keep (src/minion-ailment-types.js; provisional) holds its uptime share: × that share.
       const share = minionAilmentShare(ctx, "Trauma");
       const entry = ctxEntry(ctx), uptime = uptimeOf(Number(match[2]), entry) * share, value = round(Number(match[1]) * uptime);
-      return { periodic: periodicTimed(entry, Number(match[2]), Number(match[1]) * share), text: `+${value}% additional Physical Damage taken`, origin: "derived", summary: `+${match[1]}% additional Physical Damage taken for ${match[2]} s per hit on the Traumatized dummy, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime${share < 1 ? ` (× ${round(share * 100)}%: Trauma from your Minions)` : ""}` };
+      return { uptime: { share: uptime, seconds: Number(match[2]), entry, level: (level) => level * share }, periodic: periodicTimed(entry, Number(match[2]), Number(match[1]) * share), text: `+${value}% additional Physical Damage taken`, origin: "derived", summary: `+${match[1]}% additional Physical Damage taken for ${match[2]} s per hit on the Traumatized dummy, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime${share < 1 ? ` (× ${round(share * 100)}%: Trauma from your Minions)` : ""}` };
     },
     reason: "best case: the follower keeps slashing the Traumatized dummy"
   },
@@ -1502,7 +1533,7 @@ export const FOLLOWER_BUFFS = [
       const types = held.map(([type, share]) => share < 1 ? `${type} ${round(share * 100)}%` : type).join(", ");
       const erosion = round(erosionPerLayer * layers), elemental = round(elementalPerLayer * layers);
       const illWill = { layers, uptime, perType, holdSeconds: seconds, firstSeconds: Math.max(0, entry.firstUseSeconds ?? 0), intervalSeconds: Math.max(entry.periodSeconds || 1 / entry.castsPerSecond, Number(match[2]) || gateSeconds), types: held.map(([type]) => type) };
-      return { displayText: `-${erosion}% Erosion and +${elemental}% Elemental Resistance on the dummy (Elemental up to its Max Resistance 60)${uptime < 1 ? `, ${round(uptime * 100)}% of the time` : ""}`, origin: "derived", illWill,
+      return { displayText: `-${erosion}% Erosion and +${elemental}% Elemental Resistance on the dummy (Elemental up to its Max Resistance 60)${uptime < 1 ? `, ${round(uptime * 100)}% of the time` : ""}`, origin: "derived", illWill, uptime: { share: uptime, seconds, entry, schedule: { kind: "periodic", durationSeconds: seconds, periodSeconds: illWill.intervalSeconds, startSeconds: illWill.firstSeconds } },
         summary: `${round(layers)} Ill Will layer${layers === 1 ? "" : "s"} (one per crowd control type on the dummy when the chain hits: ${types}; up to ${cap}; game affix ${affix}, buff ${buff}) × (-${erosionPerLayer}% Erosion, +${elementalPerLayer}% Elemental Resistance) for ${seconds} s, renewed by each chain hit, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime → the dummy's Erosion Resistance -${erosion}%, its Fire / Cold / Lightning Resistance +${elemental}% up to 60 (Max Resistance; before your penetration); in the 5 s / 20 s windows and the recount from the first chain hit (${round(illWill.firstSeconds)} s)` };
     },
     reason: "game records (affix 1778245, buff 12080): each chain hit gives the dummy one Ill Will layer per crowd control type it carries (up to 8, 4 s); best case: the follower's chain keeps hitting the dummy; the dummy's Erosion Resistance drops and its Fire, Cold and Lightning Resistance rise (capped at its Max Resistance 60) before your penetration, for every damage dealt to it (yours, your Minions', the follower's); in the windows and the recount from the follower's first chain hit (provisional: open question follower-ill-will)"
@@ -1515,7 +1546,7 @@ export const FOLLOWER_BUFFS = [
     pattern: /^Every (\d+(?:\.\d+)?) ?s, if there are enemies within \d+ ?m of you, inflicts Claw Mark on enemies within \d+ ?m, causing them to take \+(\d+(?:\.\d+)?)% additional Physical Damage for (\d+(?:\.\d+)?) ?s$/i,
     derive: (match) => {
       const period = Number(match[1]), duration = Number(match[3]), percent = Number(match[2]), uptime = Math.min(1, duration / period);
-      return { text: `+${round(percent * uptime)}% additional Physical Damage taken`, origin: "derived", parts: uptime < 1 ? [{ type: "Physical", reach: "all", percent, schedule: { kind: "periodic", durationSeconds: duration, periodSeconds: period } }] : [], summary: `Claw Mark +${percent}% additional Physical Damage taken for ${duration} s every ${period} s: ${round(uptime * 100)}% uptime, time-averaged (windows: on from t = 0)` };
+      return { uptime: { share: uptime, seconds: duration, entry: { periodSeconds: period } }, text: `+${round(percent * uptime)}% additional Physical Damage taken`, origin: "derived", parts: uptime < 1 ? [{ type: "Physical", reach: "all", percent, schedule: { kind: "periodic", durationSeconds: duration, periodSeconds: period } }] : [], summary: `Claw Mark +${percent}% additional Physical Damage taken for ${duration} s every ${period} s: ${round(uptime * 100)}% uptime, time-averaged (windows: on from t = 0)` };
     },
     reason: "best case: the follower stands within 6 m of the dummy"
   },
@@ -1528,7 +1559,7 @@ export const FOLLOWER_BUFFS = [
       const timing = (ctx?.selection?.follower?.traitLines || []).map((text) => String(text).match(/^Every (\d+(?:\.\d+)?) ?s, .*Rat Guard .*for (\d+(?:\.\d+)?) ?s$/i)).find(Boolean);
       const period = Number(timing?.[1]) || 10, duration = Number(timing?.[2]) || 5, uptime = Math.min(1, duration / period), value = round(Number(match[1]) * uptime);
       // R1 remainder (2026-11-22): the trait's own timer, from t = 0 as Relentless Claws' (periodic), keyed to the paths that hold the line.
-      return { periodic: uptime < 1 ? { durationSeconds: duration, periodSeconds: period, startSeconds: 0, fullPercent: Number(match[1]), heldAfterFirst: false } : null, text: `+${value}% additional Spell Damage`, origin: "buff", summary: `Rat Guard: +${match[1]}% additional Spell Damage for ${duration} s every ${period} s: ${round(uptime * 100)}% uptime, time-averaged` };
+      return { uptime: { share: uptime, seconds: duration, entry: { periodSeconds: period } }, periodic: uptime < 1 ? { durationSeconds: duration, periodSeconds: period, startSeconds: 0, fullPercent: Number(match[1]), heldAfterFirst: false } : null, text: `+${value}% additional Spell Damage`, origin: "buff", summary: `Rat Guard: +${match[1]}% additional Spell Damage for ${duration} s every ${period} s: ${round(uptime * 100)}% uptime, time-averaged` };
     },
     outsideReason: (meters) => `the Distant alternative stands ${meters} m away: the Rat Guard is placed only while an enemy is within ${RAT_GUARD_TRIGGER_METERS} m of you (record 624010432, node 189 range 800 from you), so none is placed`,
     reason: `every 10 s the Rat Guard is placed while the dummy is within ${RAT_GUARD_TRIGGER_METERS} m of you (record 624010432, node 189 range 800 from you); it stands where it is cast (Split 359224: offset 0), beside the follower, and its about 6 m area covers you (inferred); Spell hits and a Spell skill's own damage over time take it`
@@ -1556,7 +1587,7 @@ export const FOLLOWER_BUFFS = [
       const uptime = 1 - sources.reduce((rest, source) => rest * (1 - source.uptime), 1);
       const schedule = sources.length === 1 ? sources[0].schedule : { kind: "union", schedules: sources.map((source) => source.schedule) };
       const each = sources.map((source) => `${source.entry.skill.shortName || source.entry.name} ${round(source.rate)} casts/s × ${source.chance >= 1 ? "a certain crit" : `${round(source.chance * 100)}% crit chance (its Critical Strike Rating ${FOLLOWER_CRIT_RATING})`} → ${round(source.uptime * 100)}%`).join(", ");
-      return { text: `+${round(percent * uptime)}% additional damage taken`, origin: "derived", parts: uptime < 1 ? [{ type: null, reach: "all", percent, schedule }] : [], summary: `+${percent}% additional damage taken for ${duration} s after each Critical Strike of the follower's Projectile Skills (game affix 9561181): ${each}${sources.length > 1 ? `; together ${round(uptime * 100)}%` : ""} uptime, time-averaged` };
+      return { uptime: { share: uptime, seconds: duration }, text: `+${round(percent * uptime)}% additional damage taken`, origin: "derived", parts: uptime < 1 ? [{ type: null, reach: "all", percent, schedule }] : [], summary: `+${percent}% additional damage taken for ${duration} s after each Critical Strike of the follower's Projectile Skills (game affix 9561181): ${each}${sources.length > 1 ? `; together ${round(uptime * 100)}%` : ""} uptime, time-averaged` };
     },
     reason: "the follower's own Projectile crits only (game affix 9561181 on the follower; user-confirmed in game 2026-11-11); provisional: its 5% crit chance, open question follower-crit-chance"
   },
@@ -1576,7 +1607,7 @@ export const FOLLOWER_BUFFS = [
       const stacks = Math.min(30, windows.reduce((sum, window) => sum + seconds / window.periodSeconds, 0));
       if (!(stacks > 0)) return { inactive: "the follower inflicts no Wilt (its Witch Rat skills inflict none unless a support affix adds a 100% Wilt chance to a damaging skill)" };
       const value = round(((1 + Number(match[1]) / 100) ** stacks - 1) * 100);
-      return { text: `+${value}% additional Physical Damage taken`, texts: ["Fire", "Cold", "Lightning"].map((type) => ({ text: `+${value}% additional ${type} Damage taken`, origin: "derived" })), origin: "derived", summary: `the follower's Wilt: ${round(stacks)} stack(s) (${windows.map((window) => `${window.shortName} every ${round(window.periodSeconds)} s`).join(", ")} × ${round(seconds)} s: Wilt's ${ailmentDefinitions.wilt.baseDurationSeconds} s × (1 − ${shorter}%)) × ${match[1]}% (multiplies) = +${value}% additional Physical, Fire, Cold and Lightning Damage taken` };
+      return { uptime: { seconds, stacks: { average: stacks, max: 30 } }, text: `+${value}% additional Physical Damage taken`, texts: ["Fire", "Cold", "Lightning"].map((type) => ({ text: `+${value}% additional ${type} Damage taken`, origin: "derived" })), origin: "derived", summary: `the follower's Wilt: ${round(stacks)} stack(s) (${windows.map((window) => `${window.shortName} every ${round(window.periodSeconds)} s`).join(", ")} × ${round(seconds)} s: Wilt's ${ailmentDefinitions.wilt.baseDurationSeconds} s × (1 − ${shorter}%)) × ${match[1]}% (multiplies) = +${value}% additional Physical, Fire, Cold and Lightning Damage taken` };
     },
     reason: "game recipes 589368960 / 334360768: the effect rides the Wilt the follower inflicts; best case: its Wilt-inflicting skill keeps hitting the dummy (provisional: per stack, the follower's Wilt only)"
   },
@@ -1595,7 +1626,7 @@ export const FOLLOWER_BUFFS = [
       const rate = strikers.reduce((sum, entry) => sum + steepRateOf(entry), 0);
       if (!(rate > 0)) return { inactive: "the follower launches no Steep Strike (its Mammoth skills need a Steep Strike chance: Origin Focused Slash's own, or a support affix such as Raging Slash, Armorbreaker or Precision Slash)" };
       const uptime = Math.min(1, seconds * rate), value = round(percent * uptime);
-      return { text: `+${value}% additional damage on Critical Strikes`, origin: "derived", summary: `Barbarian Intimidation (game buff ${buff}: +${percent}% additional Critical Strike Damage taken, ${seconds} s) per follower Steep Strike: ${strikers.map((entry) => `${entry.skill.shortName || entry.name} ${round(steepRateOf(entry))}/s`).join(", ")} → ${round(uptime * 100)}% uptime, +${value}% on your crits (time-averaged)` };
+      return { uptime: { share: uptime, seconds }, text: `+${value}% additional damage on Critical Strikes`, origin: "derived", summary: `Barbarian Intimidation (game buff ${buff}: +${percent}% additional Critical Strike Damage taken, ${seconds} s) per follower Steep Strike: ${strikers.map((entry) => `${entry.skill.shortName || entry.name} ${round(steepRateOf(entry))}/s`).join(", ")} → ${round(uptime * 100)}% uptime, +${value}% on your crits (time-averaged)` };
     },
     reason: "best case: the follower's Steep Strikes keep hitting the dummy; the crit share of your hits takes it (provisional: the follower's own Steep Strikes)"
   }
@@ -1722,7 +1753,7 @@ const AFFIX_MARKERS = [
       if (!entry) return { status: "Inactive", reason: match[1] ? "the follower never casts it" : NO_DAMAGE };
       const uptime = Math.min(1, FOLLOWER_PARALYSIS_SECONDS * entry.castsPerSecond);
       const held = enemyBuffSet(ctx?.state)?.holds("Paralysis", { stage: "debuff" }) ?? Boolean(ctx?.state?.enemyDebuffs?.paralysis);
-      return { status: "In calc", reason: `Paralysis on the dummy each ${match[1] ? "cast" : "hit"} (${match[1] ? `the dummy within ${match[1]} m of the follower, which stays by you: best case` : "the follower's skill hits the dummy each cast"}): +${FOLLOWER_PARALYSIS_VALUE}% damage taken, 1 stack, ${FOLLOWER_PARALYSIS_SECONDS} s base duration (keyword 704, manual rule 1002020420), ${cadenceText(entry)}: ${round(uptime * 100)}% uptime (src/combat-states.js; provisional)${held ? "; your build already holds Paralysis on the dummy, so it adds nothing (one Paralysis whoever inflicts it)" : ""}` };
+      return { uptime: { share: uptime, seconds: FOLLOWER_PARALYSIS_SECONDS, entry, schedule: { kind: "periodic", durationSeconds: FOLLOWER_PARALYSIS_SECONDS, periodSeconds: 1 / entry.castsPerSecond, startSeconds: 0 } }, status: "In calc", reason: `Paralysis on the dummy each ${match[1] ? "cast" : "hit"} (${match[1] ? `the dummy within ${match[1]} m of the follower, which stays by you: best case` : "the follower's skill hits the dummy each cast"}): +${FOLLOWER_PARALYSIS_VALUE}% damage taken, 1 stack, ${FOLLOWER_PARALYSIS_SECONDS} s base duration (keyword 704, manual rule 1002020420), ${cadenceText(entry)}: ${round(uptime * 100)}% uptime (src/combat-states.js; provisional)${held ? "; your build already holds Paralysis on the dummy, so it adds nothing (one Paralysis whoever inflicts it)" : ""}` };
     }
   },
   {
@@ -1742,7 +1773,7 @@ const AFFIX_MARKERS = [
   {
     pattern: /^Generates a Shocked Terra when casting this skill\. Allies on the ground gain Lucky Damage for (\d+(?:\.\d+)?) ?s\.?$/i,
     texts: (match, ctx) => { const uptime = uptimeFor(Number(match[1]), ctx); return uptime >= 1 - 1e-9 ? ["Your damage gains Lucky"] : uptime > 0 ? [`Lucky Damage (${round(uptime * 100)}% of the time)`] : []; },
-    read: (match, ctx) => { const uptime = uptimeFor(Number(match[1]), ctx); return uptime > 0 ? { status: "In calc", reason: `you stand on the Shocked Terra (best case): Lucky Damage for ${match[1]} s per cast, ${cadenceText(cadenceOf(ctx))}: ${round(uptime * 100)}% uptime, your damage rolls Lucky that share of the time (the Shocked Terra's own effect is not modeled)` } : { status: "Inactive", reason: "the follower never casts it" }; }
+    read: (match, ctx) => { const uptime = uptimeFor(Number(match[1]), ctx); return uptime > 0 ? { uptime: { share: uptime, seconds: Number(match[1]), entry: cadenceOf(ctx) }, status: "In calc", reason: `you stand on the Shocked Terra (best case): Lucky Damage for ${match[1]} s per cast, ${cadenceText(cadenceOf(ctx))}: ${round(uptime * 100)}% uptime, your damage rolls Lucky that share of the time (the Shocked Terra's own effect is not modeled)` } : { status: "Inactive", reason: "the follower never casts it" }; }
   },
   {
     pattern: AILMENT_CHANCE,
@@ -1792,24 +1823,24 @@ const AFFIX_MARKERS = [
   {
     pattern: /^\+(\d+(?:\.\d+)?)% Numbed Effect for you when this skill deals damage\. Lasts (\d+(?:\.\d+)?) ?s$/i,
     texts: (match, ctx) => dealsDamage(ctx) ? [`+${round(Number(match[1]) * uptimeFor(Number(match[2]), ctx))}% Numbed Effect`] : [],
-    read: (match, ctx) => !dealsDamage(ctx) ? { status: "Inactive", reason: NO_DAMAGE } : !onDummy(ctx, "Numbed") ? { status: "Inactive", reason: "the dummy is not Numbed" } : { status: "In calc", reason: `+${match[1]}% Numbed Effect for ${match[2]} s per hit, ${cadenceText(cadenceOf(ctx))}: ${round(uptimeFor(Number(match[2]), ctx) * 100)}% uptime, time-averaged (src/combat-states.js)` }
+    read: (match, ctx) => !dealsDamage(ctx) ? { status: "Inactive", reason: NO_DAMAGE } : !onDummy(ctx, "Numbed") ? { status: "Inactive", reason: "the dummy is not Numbed" } : { uptime: { share: uptimeFor(Number(match[2]), ctx), seconds: Number(match[2]), entry: cadenceOf(ctx) }, status: "In calc", reason: `+${match[1]}% Numbed Effect for ${match[2]} s per hit, ${cadenceText(cadenceOf(ctx))}: ${round(uptimeFor(Number(match[2]), ctx) * 100)}% uptime, time-averaged (src/combat-states.js)` }
   },
   {
     pattern: /^\+(\d+(?:\.\d+)?)% Fervor Effect for nearby allies for (\d+(?:\.\d+)?) ?s when casting the supported skill$/i,
     texts: (match, ctx) => cadenceOf(ctx)?.castsPerSecond > 0 ? [`+${round(Number(match[1]) * uptimeFor(Number(match[2]), ctx))}% Fervor effect`] : [],
-    read: (match, ctx) => !(cadenceOf(ctx)?.castsPerSecond > 0) ? { status: "Inactive", reason: "the follower never casts it" } : !(heldBuffs(ctx?.state)?.fervorRating > 0) ? { status: "Inactive", reason: "the build has no Fervor" } : { status: "In calc", reason: `+${match[1]}% Fervor Effect for ${match[2]} s per cast, ${cadenceText(cadenceOf(ctx))}: ${round(uptimeFor(Number(match[2]), ctx) * 100)}% uptime, time-averaged (src/combat-states.js)` }
+    read: (match, ctx) => !(cadenceOf(ctx)?.castsPerSecond > 0) ? { status: "Inactive", reason: "the follower never casts it" } : !(heldBuffs(ctx?.state)?.fervorRating > 0) ? { status: "Inactive", reason: "the build has no Fervor" } : { uptime: { share: uptimeFor(Number(match[2]), ctx), seconds: Number(match[2]), entry: cadenceOf(ctx) }, status: "In calc", reason: `+${match[1]}% Fervor Effect for ${match[2]} s per cast, ${cadenceText(cadenceOf(ctx))}: ${round(uptimeFor(Number(match[2]), ctx) * 100)}% uptime, time-averaged (src/combat-states.js)` }
   },
   {
     pattern: /^(?:This unit and allies|The Follower and nearby allies) gain Hasten for (\d+(?:\.\d+)?) ?s when (?:this skill is used|casting this skill)$/i,
     texts: (match, ctx) => uptimeFor(Number(match[1]), ctx) >= 1 ? ["Has Hasten"] : [],
     // A part-time Hasten: AFFIX_EFFECTS followerAffixSynchronizedHaste (time-averaged, behind its switch).
-    read: (match, ctx) => { const uptime = uptimeFor(Number(match[1]), ctx); return uptime >= 1 ? { status: "In calc", reason: `Hasten held: ${match[1]} s per cast, ${cadenceText(cadenceOf(ctx))} (read as "Has Hasten", src/combat-states.js)` } : null; }
+    read: (match, ctx) => { const uptime = uptimeFor(Number(match[1]), ctx); return uptime >= 1 ? { uptime: { share: uptime, seconds: Number(match[1]), entry: cadenceOf(ctx) }, status: "In calc", reason: `Hasten held: ${match[1]} s per cast, ${cadenceText(cadenceOf(ctx))} (read as "Has Hasten", src/combat-states.js)` } : null; }
   },
   {
     // Evil Might held all the time: "Has Profane" (src/combat-states.js); part-time: AFFIX_EFFECTS followerAffixEvilMight.
     pattern: EVIL_MIGHT,
     texts: (match, ctx) => uptimeFor(Number(match[1]), ctx) >= 1 ? ["Has Profane"] : [],
-    read: (match, ctx) => uptimeFor(Number(match[1]), ctx) >= 1 ? { status: "In calc", reason: `Profane held: ${match[1]} s per cast, ${cadenceText(cadenceOf(ctx))} (read as "Has Profane", src/combat-states.js: +7% additional Erosion Damage and Wilt Duration)` } : null
+    read: (match, ctx) => uptimeFor(Number(match[1]), ctx) >= 1 ? { uptime: { share: uptimeFor(Number(match[1]), ctx), seconds: Number(match[1]), entry: cadenceOf(ctx) }, status: "In calc", reason: `Profane held: ${match[1]} s per cast, ${cadenceText(cadenceOf(ctx))} (read as "Has Profane", src/combat-states.js: +7% additional Erosion Damage and Wilt Duration)` } : null
   },
   {
     // Piercing Cold (Origin Frost Spike): "+20 Max Frostbite Rating for this unit and allies for 4s when this skill hits an enemy".
@@ -1819,7 +1850,7 @@ const AFFIX_MARKERS = [
       if (!dealsDamage(ctx)) return { status: "Inactive", reason: NO_DAMAGE };
       const uptime = hitUptime(Number(match[2]), ctx);
       if (uptime < 1) return { status: "Not modeled", reason: `+${match[1]} Max Frostbite Rating for ${match[2]} s per hit, ${cadenceText(cadenceOf(ctx))}: ${round(uptime * 100)}% uptime; a part-time rating is not modeled (the rating reader takes whole points)` };
-      return onDummy(ctx, "Frostbite") ? { status: "In calc", reason: `held: ${cadenceText(cadenceOf(ctx))}; read as "+${match[1]} Max Frostbite Rating" for your Frostbite on the dummy (src/combat-states.js; provisional)` } : { status: "Inactive", reason: "the dummy carries no Frostbite" };
+      return onDummy(ctx, "Frostbite") ? { uptime: { share: uptime, seconds: Number(match[2]), entry: cadenceOf(ctx) }, status: "In calc", reason: `held: ${cadenceText(cadenceOf(ctx))}; read as "+${match[1]} Max Frostbite Rating" for your Frostbite on the dummy (src/combat-states.js; provisional)` } : { status: "Inactive", reason: "the dummy carries no Frostbite" };
     }
   },
   {
@@ -1839,7 +1870,7 @@ const AFFIX_MARKERS = [
       if (!(rate > 0)) return { status: "Inactive", reason: "the skill launches no Steep Strike (no Steep Strike chance on it or its support affixes: the follower's stones start at 0%, game field 2011002; record 1033360263 needs this skill's own Steep Strike hit)" };
       if (!onDummy(ctx, "Numbed")) return { status: "Inactive", reason: "the dummy is not Numbed" };
       const uptime = steepUptime(entry, Number(match[2]));
-      return { status: "In calc", reason: `+${match[1]}% Numbed Effect for ${match[2]} s after each of this skill's Steep Strikes (${round(steepCastShare(entry) * 100)}% of its casts, ${round(rate)}/s; record 1033360263, one buff renewed per Steep Strike hit): ${round(uptime * 100)}% uptime, time-averaged (src/combat-states.js; provisional)` };
+      return { uptime: { share: uptime, seconds: Number(match[2]), entry }, status: "In calc", reason: `+${match[1]}% Numbed Effect for ${match[2]} s after each of this skill's Steep Strikes (${round(steepCastShare(entry) * 100)}% of its casts, ${round(rate)}/s; record 1033360263, one buff renewed per Steep Strike hit): ${round(uptime * 100)}% uptime, time-averaged (src/combat-states.js; provisional)` };
     }
   },
   {
@@ -1890,7 +1921,7 @@ function affixBuffReading(buff, match, ctx) {
   const own = share(ctx.entry);
   if (!(own > 0)) return { inactive: buff.hits ? NO_DAMAGE : "the follower never casts it" };
   const uptime = Math.min(1, total) * own / total;
-  return { text: buff.body(round(value * uptime)), origin: "buff", ...(buff.minionBody && (!buff.minionsOnlyOut || Number(ctx.state?.minionCount) > 0) ? { texts: [{ text: buff.minionBody(round(value * uptime)), origin: "buff" }] } : {}), summary: `+${value}% for ${seconds} s per ${buff.hits ? "hit" : "cast"}, ${cadenceText(cadenceOf(ctx))}: ${round(uptime * 100)}% uptime${carriers.length > 1 ? ` (its share of ${round(Math.min(1, total) * 100)}% across ${carriers.length} skills)` : ""}, +${round(value * uptime)}% time-averaged` };
+  return { uptime: { share: Math.min(1, total), seconds, entry: cadenceOf(ctx) }, text: buff.body(round(value * uptime)), origin: "buff", ...(buff.minionBody && (!buff.minionsOnlyOut || Number(ctx.state?.minionCount) > 0) ? { texts: [{ text: buff.minionBody(round(value * uptime)), origin: "buff" }] } : {}), summary: `+${value}% for ${seconds} s per ${buff.hits ? "hit" : "cast"}, ${cadenceText(cadenceOf(ctx))}: ${round(uptime * 100)}% uptime${carriers.length > 1 ? ` (its share of ${round(Math.min(1, total) * 100)}% across ${carriers.length} skills)` : ""}, +${round(value * uptime)}% time-averaged` };
 }
 
 // ---- Follower debuffs on the dummy and buffs for you (census item #10, 2026-10-27) ----------------------------------------
@@ -1963,7 +1994,7 @@ function armourShredReading(match, ctx) {
     uptime = Math.min(1, seconds * rate); when = `each Steep Strike (${round(steepShareOf(entry.skill) * 100)}% of its casts)`;
   }
   const label = ctx?.affix?.name || "Armor shred";
-  return { armour: [{ label, percent, uptime }], origin: "derived", text: null, summary: `-${percent}% Armor on the dummy for ${seconds} s after ${when}, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime; the dummy's Armor × ${round(1 - percent / 100)} while it holds: Physical Armor mitigation ${DUMMY_ARMOUR_DR * 100}% → ${round(armourDr(1 - percent / 100) * 100)}%, non-Physical ${DUMMY_ARMOUR_DR * 60}% → ${round(armourDr(1 - percent / 100) * 60)}% (reference data Armor formula, as for Juggernaut; time-averaged)` };
+  return { uptime: { share: uptime, seconds, entry }, armour: [{ label, percent, uptime }], origin: "derived", text: null, summary: `-${percent}% Armor on the dummy for ${seconds} s after ${when}, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime; the dummy's Armor × ${round(1 - percent / 100)} while it holds: Physical Armor mitigation ${DUMMY_ARMOUR_DR * 100}% → ${round(armourDr(1 - percent / 100) * 100)}%, non-Physical ${DUMMY_ARMOUR_DR * 60}% → ${round(armourDr(1 - percent / 100) * 60)}% (reference data Armor formula, as for Juggernaut; time-averaged)` };
 }
 
 /**
@@ -2047,7 +2078,7 @@ export const AFFIX_EFFECTS = [
       const layers = meanAt(rate * seconds);
       const first = Math.max(0, Number(entry.firstUseSeconds) || 0), points = [];
       for (let frame = 0; frame / 30 <= first + seconds + 1e-9; frame++) points.push([frame / 30, per * meanAt(rate * Math.max(0, Math.min(seconds, frame / 30 - first)))]);
-      return followerSkillAreaReading({ full: 1, uptime: per * layers, record: 1033360266, label: "Momentum Sweep", schedule: { kind: "steps", points, sustained: per * layers },
+      return followerSkillAreaReading({ full: 1, uptime: per * layers, shown: { seconds, entry, stacks: { average: layers, max: cap }, schedule: { kind: "steps", points }, level: (level) => level / per / cap }, record: 1033360266, label: "Momentum Sweep", schedule: { kind: "steps", points, sustained: per * layers },
         summary: `a layer per hit of ${ctx.skill.shortName || ctx.skill.name} (${round(rate)} hits/s, ${cadenceText(entry)}): E[min(${cap}, Poisson(${round(rate)} × ${seconds} s))] = ${round(layers)} layers × ${per}% = +${round(per * layers)}% Skill Area (game record 1033360266, untagged, each layer its own ${seconds} s)` });
     },
     reason: `the follower's skill keeps hitting the dummy; ${noRangeReach(1033360266)}; its layers build from its first cast on the ring` },
@@ -2081,7 +2112,7 @@ export const AFFIX_EFFECTS = [
       const area = String(OWN_DAMAGE[ctx.skill.name]?.text || "").match(/per second for its (\d+(?:\.\d+)?) s/);
       const held = area && Number(area[1]) >= entry.periodSeconds - 1e-9;
       const afflictionClear = { amount: Number(match[1]), gateSeconds: Number(match[2]), minRating: Number(match[1]), eventSeconds: held ? 1 / 30 : 1 / entry.castsPerSecond, firstSeconds: Math.max(0, entry.firstUseSeconds ?? 0), skill: ctx.skill.name };
-      return { afflictionClear, periodic: dealsDamage(ctx) ? periodicTimed(entry, Number(match[4]), Number(match[3])) : null, text: `+${value}% additional Damage Over Time`, origin: "buff", summary: `+${match[3]}% additional Damage Over Time taken for ${match[4]} s (game record 1033360284, needs ${match[1]} Affliction on the dummy), ${cadenceText(cadenceOf(ctx))}: ${round(uptime * 100)}% uptime; the ${match[1]} Affliction it clears every ${match[2]} s comes off your rating` };
+      return { uptime: { share: uptime, seconds: Number(match[4]), entry }, afflictionClear, periodic: dealsDamage(ctx) ? periodicTimed(entry, Number(match[4]), Number(match[3])) : null, text: `+${value}% additional Damage Over Time`, origin: "buff", summary: `+${match[3]}% additional Damage Over Time taken for ${match[4]} s (game record 1033360284, needs ${match[1]} Affliction on the dummy), ${cadenceText(cadenceOf(ctx))}: ${round(uptime * 100)}% uptime; the ${match[1]} Affliction it clears every ${match[2]} s comes off your rating` };
     },
     reason: "best case: the dummy holds 10 Affliction whenever the skill lands; your damage over time takes the debuff, hits do not" },
   { id: "followerAffixDeepCorrosion", label: "Deep Corrosion: Erosion Resistance", target: "enemy", needsNear: false, engine: "penetration",
@@ -2105,7 +2136,7 @@ export const AFFIX_EFFECTS = [
       const steps = Math.floor(lost / Number(match[3]) + 1e-9);
       if (!(steps > 0)) return { inactive: `the dummy loses ${round(lost)}% Armor to the follower's shreds, under ${match[3]}% (Juggernaut's Armor drop is not counted here; provisional)` };
       const uptime = hitUptime(Number(match[2]), ctx), value = round(Number(match[1]) * steps * uptime);
-      return { text: `+${value}% additional Physical Damage taken`, origin: "derived", summary: `${round(lost)}% Armor lost to the follower's shreds (${shreds.map((item) => `${item.label} -${item.percent}% × ${round(item.uptime * 100)}%`).join(", ")}) = ${steps} × ${match[3]}% → +${round(Number(match[1]) * steps)}% additional Physical Damage taken for ${match[2]} s per hit, ${cadenceText(cadenceOf(ctx))}: ${round(uptime * 100)}% uptime (provisional: the time-averaged Armor lost, whole ${match[3]}% steps)` };
+      return { uptime: { share: uptime, seconds: Number(match[2]), entry: cadenceOf(ctx) }, text: `+${value}% additional Physical Damage taken`, origin: "derived", summary: `${round(lost)}% Armor lost to the follower's shreds (${shreds.map((item) => `${item.label} -${item.percent}% × ${round(item.uptime * 100)}%`).join(", ")}) = ${steps} × ${match[3]}% → +${round(Number(match[1]) * steps)}% additional Physical Damage taken for ${match[2]} s per hit, ${cadenceText(cadenceOf(ctx))}: ${round(uptime * 100)}% uptime (provisional: the time-averaged Armor lost, whole ${match[3]}% steps)` };
     },
     reason: "best case: the follower keeps hitting the dummy while its Armor shreds hold" },
   { id: "followerAffixAilmentCatalysis", label: "Ailment Catalysis: damage taken per Ailment type", target: "enemy", needsNear: false, engine: "all",
@@ -2135,7 +2166,7 @@ export const AFFIX_EFFECTS = [
       // `infiltrationEffectTaken`: its write (record 1033360261: node 306 on the dummy, attr 34101 mod 3 on the Infiltration tag 5200086) and
       // Weakness Infiltration's (326961760, the same write) sum in the holder's 3410, so the share reads this line (src/support-chunk8.js; reach
       // census third follow-ups, 2026-11-25).
-      return { infiltrationEffectTaken: true, text: `+${value}% additional ${types[0]} Damage taken`, texts: types.slice(1).map((type) => ({ text: `+${valueOf(type)}% additional ${type} Damage taken`, origin: "derived" })), origin: "derived", summary: `${types.map((type) => `${type} Infiltration on the dummy: ${round(baseOf(type))}% × (1 + ${match[1]}% × ${round(uptime * 100)}% uptime) over its ${round(baseOf(type))}% = +${valueOf(type)}%`).join("; ")} additional damage taken (${cadenceText(cadenceOf(ctx))}; each held value keeps its own caster's Infiltration Effect: provisional)` };
+      return { uptime: { share: uptime, seconds: Number(match[2]), entry: cadenceOf(ctx) }, infiltrationEffectTaken: true, text: `+${value}% additional ${types[0]} Damage taken`, texts: types.slice(1).map((type) => ({ text: `+${valueOf(type)}% additional ${type} Damage taken`, origin: "derived" })), origin: "derived", summary: `${types.map((type) => `${type} Infiltration on the dummy: ${round(baseOf(type))}% × (1 + ${match[1]}% × ${round(uptime * 100)}% uptime) over its ${round(baseOf(type))}% = +${valueOf(type)}%`).join("; ")} additional damage taken (${cadenceText(cadenceOf(ctx))}; each held value keeps its own caster's Infiltration Effect: provisional)` };
     },
     reason: "best case: the follower's skill keeps hitting the dummy while it carries an Infiltration" },
   // High Voltage on a skill that does not always crit (2026-11-18; research/follower-crit-chance-2026-11-18.md): affix 1033360273, trigger 1000030
@@ -2160,7 +2191,7 @@ export const AFFIX_EFFECTS = [
       const schedule = sources.length === 1 ? sources[0].schedule : { kind: "union", schedules: sources.map((source) => source.schedule) };
       const each = sources.map((source) => `${source.entry.skill.shortName || source.entry.name}: ${critChanceText(source)} → 1 − (1 − ${round(source.chance)})^(${round(source.rate)} × ${FOLLOWER_INFILTRATION_SECONDS} s) = ${round(source.uptime * 100)}%`).join("; ");
       const summary = `Lightning Infiltration (buff 3461: +${percent}% additional Lightning Damage taken, ${FOLLOWER_INFILTRATION_SECONDS} s) on each crit of the follower's ${each}${sources.length > 1 ? `; together ${round(uptime * 100)}%` : ""} uptime, +${value}% time-averaged (from its first cast in the windows)`;
-      return { text: `+${value}% additional Lightning Damage taken`, origin: "derived", infiltration: "Lightning", parts: uptime < 1 ? [{ type: "Lightning", reach: "all", percent, schedule }] : [], summary,
+      return { uptime: { share: uptime, seconds: FOLLOWER_INFILTRATION_SECONDS, entry }, text: `+${value}% additional Lightning Damage taken`, origin: "derived", infiltration: "Lightning", parts: uptime < 1 ? [{ type: "Lightning", reach: "all", percent, schedule }] : [], summary,
         reason: `the follower's crits with this skill at its 5% crit chance (Critical Strike Rating ${FOLLOWER_CRIT_RATING}, one check per cast): ${round(uptime * 100)}% uptime, +${value}% additional Lightning Damage taken on average (provisional: open question follower-crit-chance)` };
     },
     reason: "the follower's own crits with this skill (provisional: its 5% crit chance, open question follower-crit-chance)" },
@@ -2178,7 +2209,7 @@ export const AFFIX_EFFECTS = [
       const entry = cadenceOf(ctx), uptime = uptimeFor(Number(match[2]), ctx);
       if (!(uptime > 0)) return { inactive: "the follower never casts it" };
       const value = round(Number(match[1]) * uptime);
-      return { text: `+${value}% Attack Critical Strike Rating`, origin: "buff", timeShare: uptime, summary: `+${match[1]}% Attack Critical Strike Rating against the dummy (hit by the Warcry) for ${match[2]} s per cast, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime, time-averaged (crit chance is linear in the rating below its cap)` };
+      return { uptime: { share: uptime, seconds: Number(match[2]), entry }, text: `+${value}% Attack Critical Strike Rating`, origin: "buff", timeShare: uptime, summary: `+${match[1]}% Attack Critical Strike Rating against the dummy (hit by the Warcry) for ${match[2]} s per cast, ${cadenceText(entry)}: ${round(uptime * 100)}% uptime, time-averaged (crit chance is linear in the rating below its cap)` };
     },
     reason: "the Warcry's searches are around the follower, which stands beside you (Split 300581: basePos 1; the enemy mark, buffs 12010 / 12013, in a 600 × 200% circle, about 12 m; the ally crit buff 12012 in a 1000 × 200% circle, about 20 m: inferred by file order), so you and the dummy are inside close to the dummy and at the Distant alternative; the crit rating counts only against a target in state 4015390 (buff 12012's affix 8878589; read as the Warcry's mark, inferred), the marked dummy; time-averaged" },
   { id: "followerAffixOverload", label: "Overload / Tenacious Warcry: Blessing stacks", target: "self", needsNear: false, engine: "stat",
@@ -2198,7 +2229,7 @@ export const AFFIX_EFFECTS = [
       // Hasten's record (config_char_buff 3471: 634601920 [8], attr 4 / 6001 / 6002 mod 4) writes Movement Speed beside the two speeds, an
       // additional factor on your movement speed (reach census follow-up, 2026-11-25; the held copy: src/combat-states.js).
       const [attack, cast, movement, mobilityCooldown] = timedBody(FOLLOWER_KEYWORD_VALUES.hasten, uptime, [(v) => `+${v}% additional Attack Speed`, (v) => `+${v}% additional Cast Speed`, (v) => `+${v}% additional Movement Speed`, (v) => `+${v}% additional Cooldown Recovery Speed for Mobility Skills`]);
-      return { text: attack, texts: [{ text: cast, origin: "buff" }, { text: movement, origin: "buff" }, { text: mobilityCooldown, origin: "buff" }], origin: "buff", summary: `Hasten (+${FOLLOWER_KEYWORD_VALUES.hasten}% additional Attack, Cast and Movement Speed, keyword 10000106, buff 3471) for ${match[1]} s per cast, ${cadenceText(cadenceOf(ctx))}: ${round(uptime * 100)}% uptime, time-averaged (your Hasten Effect lines are not folded in: provisional)` };
+      return { uptime: { share: uptime, seconds: Number(match[1]), entry: cadenceOf(ctx) }, text: attack, texts: [{ text: cast, origin: "buff" }, { text: movement, origin: "buff" }, { text: mobilityCooldown, origin: "buff" }], origin: "buff", summary: `Hasten (+${FOLLOWER_KEYWORD_VALUES.hasten}% additional Attack, Cast and Movement Speed, keyword 10000106, buff 3471) for ${match[1]} s per cast, ${cadenceText(cadenceOf(ctx))}: ${round(uptime * 100)}% uptime, time-averaged (your Hasten Effect lines are not folded in: provisional)` };
     },
     reason: "best case: the follower casts the skill at its cadence and you are its ally" },
   { id: "followerAffixEvilMight", label: "Evil Might: Profane", target: "self", positionInferred: true, engine: "all",
@@ -2209,17 +2240,17 @@ export const AFFIX_EFFECTS = [
       if (heldBuffs(ctx?.state)?.hasProfane) return { inactive: "you already hold Profane all the time (read by src/combat-states.js; one Profane whoever grants it)" };
       const effect = potentProfanePercent(ctx);
       const [damage, duration] = timedBody(FOLLOWER_KEYWORD_VALUES.profane * (1 + effect / 100), uptime, [(v) => `+${v}% additional Erosion Damage`, (v) => `+${v}% additional Wilt Duration`]);
-      return { text: damage, texts: [{ text: duration, origin: "buff" }], origin: "buff", summary: `Profane (+${FOLLOWER_KEYWORD_VALUES.profane}% additional Erosion Damage and Wilt Duration, game buff 3492)${effect ? ` × (1 + ${round(effect)}% Potent Profane)` : ""} for ${match[1]} s per cast, ${cadenceText(cadenceOf(ctx))}: ${round(uptime * 100)}% uptime, time-averaged` };
+      return { uptime: { share: uptime, seconds: Number(match[1]), entry: cadenceOf(ctx) }, text: damage, texts: [{ text: duration, origin: "buff" }], origin: "buff", summary: `Profane (+${FOLLOWER_KEYWORD_VALUES.profane}% additional Erosion Damage and Wilt Duration, game buff 3492)${effect ? ` × (1 + ${round(effect)}% Potent Profane)` : ""} for ${match[1]} s per cast, ${cadenceText(cadenceOf(ctx))}: ${round(uptime * 100)}% uptime, time-averaged` };
     },
     reason: `the follower casts the skill at its cadence; ${noRangeReach(1033360283)}` },
   { id: "followerAffixPotentProfane", label: "Potent Profane: Profane Effect", target: "self", needsNear: false, engine: "all",
     pattern: /^\+(\d+(?:\.\d+)?)% Profane Effect for you when this skill deals damage\. Lasts (\d+(?:\.\d+)?) ?s$/i,
     derive: (match, ctx) => {
       if (!dealsDamage(ctx)) return { inactive: NO_DAMAGE };
-      const effect = potentProfanePercent(ctx);
-      if (!heldBuffs(ctx?.state)?.hasProfane) return evilMightHeld(ctx) ? { text: null, origin: "buff", summary: `+${round(effect)}% Profane Effect (time-averaged) on the follower's Evil Might Profane (read there)` } : { inactive: "you hold no Profane (no \"Has Profane\" line, Wilt-gained Profane or follower Evil Might)" };
+      const effect = potentProfanePercent(ctx), uptime = { share: potentProfaneUptime(ctx.skill, match, cadenceOf(ctx)), seconds: Number(match[2]), entry: cadenceOf(ctx) };
+      if (!heldBuffs(ctx?.state)?.hasProfane) return evilMightHeld(ctx) ? { uptime, text: null, origin: "buff", summary: `+${round(effect)}% Profane Effect (time-averaged) on the follower's Evil Might Profane (read there)` } : { inactive: "you hold no Profane (no \"Has Profane\" line, Wilt-gained Profane or follower Evil Might)" };
       const base = FOLLOWER_KEYWORD_VALUES.profane, value = round(((1 + base * (1 + effect / 100) / 100) / (1 + base / 100) - 1) * 100);
-      return { text: `+${value}% additional Erosion Damage`, texts: [{ text: `+${value}% additional Wilt Duration`, origin: "buff" }], origin: "buff", summary: `your Profane (${base}%) × (1 + ${round(effect)}% Profane Effect time-averaged: +${match[1]}% for ${match[2]} s after each damage tick) over its ${base}% = +${value}% additional Erosion Damage and Wilt Duration` };
+      return { uptime, text: `+${value}% additional Erosion Damage`, texts: [{ text: `+${value}% additional Wilt Duration`, origin: "buff" }], origin: "buff", summary: `your Profane (${base}%) × (1 + ${round(effect)}% Profane Effect time-averaged: +${match[1]}% for ${match[2]} s after each damage tick) over its ${base}% = +${value}% additional Erosion Damage and Wilt Duration` };
     },
     reason: "best case: the follower's skill keeps dealing damage to the dummy" },
   { id: "followerAffixSpellAggression", label: "Spell Aggression (follower)", target: "self", needsNear: false, engine: "spell",
@@ -2230,7 +2261,7 @@ export const AFFIX_EFFECTS = [
       if (heldBuffs(ctx?.state)?.hasSpellAggression) return { inactive: "you already hold Spell Aggression all the time" };
       const casts = Number(match[2]) * entry.castsPerSecond, uptime = 1 - (1 - Number(match[1]) / 100) ** casts;
       const [damage, speed, mobilityCooldown] = timedBody(FOLLOWER_KEYWORD_VALUES.spellAggression, uptime, [(v) => `+${v}% additional Spell Damage`, (v) => `+${v}% additional Cast Speed`, (v) => `+${v}% Cooldown Recovery Speed for Mobility Skills`]);
-      return { text: damage, texts: [{ text: speed, origin: "buff" }, { text: mobilityCooldown, origin: "buff" }], origin: "buff", summary: `Spell Aggression (+${FOLLOWER_KEYWORD_VALUES.spellAggression}% additional Spell Damage and Cast Speed, keyword 10000101) for ${match[2]} s at a ${match[1]}% chance per cast: ${round(casts)} casts per ${match[2]} s (${cadenceText(entry)}) → 1 − ${round(1 - Number(match[1]) / 100)}^${round(casts)} = ${round(uptime * 100)}% uptime, time-averaged` };
+      return { uptime: { share: uptime, seconds: Number(match[2]), entry }, text: damage, texts: [{ text: speed, origin: "buff" }, { text: mobilityCooldown, origin: "buff" }], origin: "buff", summary: `Spell Aggression (+${FOLLOWER_KEYWORD_VALUES.spellAggression}% additional Spell Damage and Cast Speed, keyword 10000101) for ${match[2]} s at a ${match[1]}% chance per cast: ${round(casts)} casts per ${match[2]} s (${cadenceText(entry)}) → 1 − ${round(1 - Number(match[1]) / 100)}^${round(casts)} = ${round(uptime * 100)}% uptime, time-averaged` };
     },
     reason: "best case: the follower casts the skill at its cadence and you are its ally" },
   { id: "followerAffixSlashAggression", label: "Slash Aggression: Attack Aggression", target: "self", positionInferred: true, engine: "attack",
@@ -2244,7 +2275,7 @@ export const AFFIX_EFFECTS = [
       // Attack Aggression's record (config_char_buff 3411) also holds 200000402 [10]: +10% Movement Speed (attr 4 mod 3), at the same uptime (reach
       // census follow-up, 2026-11-25; the held copy: src/combat-states.js).
       const [movement] = timedBody(FOLLOWER_KEYWORD_VALUES.attackAggressionMovementSpeed, uptime, [(v) => `+${v}% Movement Speed`]);
-      return { text: damage, texts: [{ text: speed, origin: "buff" }, { text: movement, origin: "buff" }], origin: "buff", summary: `Attack Aggression (+${FOLLOWER_KEYWORD_VALUES.attackAggression}% additional Attack Damage and Speed, +${FOLLOWER_KEYWORD_VALUES.attackAggressionMovementSpeed}% Movement Speed, keyword 10000100, buff 3411) for ${match[1]} s per ${match[2]} Steep Strikes: ${round(steepShareOf(entry.skill) * 100)}% of ${round(entry.castsPerSecond)} casts/s launch one → ${round(uptime * 100)}% uptime, time-averaged` };
+      return { uptime: { share: uptime, seconds: Number(match[1]), entry }, text: damage, texts: [{ text: speed, origin: "buff" }, { text: movement, origin: "buff" }], origin: "buff", summary: `Attack Aggression (+${FOLLOWER_KEYWORD_VALUES.attackAggression}% additional Attack Damage and Speed, +${FOLLOWER_KEYWORD_VALUES.attackAggressionMovementSpeed}% Movement Speed, keyword 10000100, buff 3411) for ${match[1]} s per ${match[2]} Steep Strikes: ${round(steepShareOf(entry.skill) * 100)}% of ${round(entry.castsPerSecond)} casts/s launch one → ${round(uptime * 100)}% uptime, time-averaged` };
     },
     reason: `the follower keeps slashing the dummy; ${noRangeReach(1033360299)}` }
 ];
@@ -2259,17 +2290,17 @@ function resistanceShred(ctx, type, percent, seconds, extra) {
 function targetResistanceShred(ctx, type, percent, seconds) {
   if (!dealsDamage(ctx)) return { inactive: NO_DAMAGE };
   const uptime = hitUptime(seconds, ctx), value = round(percent * uptime);
-  return { resistanceShred: { type, percent, seconds, uptime, value }, displayText: `-${value}% ${type} Resistance on the dummy`, summary: `-${percent}% ${type} Resistance on the dummy for ${seconds} s per hit, ${cadenceText(cadenceOf(ctx))}: ${round(uptime * 100)}% uptime, the dummy's own ${type} Resistance -${value}% (time-averaged; every attacker's ${type} reads it)` };
+  return { uptime: { share: uptime, seconds, entry: cadenceOf(ctx) }, resistanceShred: { type, percent, seconds, uptime, value }, displayText: `-${value}% ${type} Resistance on the dummy`, summary: `-${percent}% ${type} Resistance on the dummy for ${seconds} s per hit, ${cadenceText(cadenceOf(ctx))}: ${round(uptime * 100)}% uptime, the dummy's own ${type} Resistance -${value}% (time-averaged; every attacker's ${type} reads it)` };
 }
 // Potent Profane's time-averaged Profane Effect from every equipped skill that carries it (the buff lasts its N s after each
 // damage tick of the skill: a DoT skill's own ticks for its DoT window plus N s, else N s per cast).
 const POTENT_PROFANE = /^\+(\d+(?:\.\d+)?)% Profane Effect for you when this skill deals damage\. Lasts (\d+(?:\.\d+)?) ?s$/i;
+const potentProfaneUptime = (skill, match, cadence) => uptimeOf((Number(OWN_DAMAGE[skill.name].text.match(FOLLOWER_OWN_DOT)?.[2]) || 0) + Number(match[2]), cadence);
 function potentProfanePercent(ctx) {
   return (ctx?.selection?.skills || []).reduce((sum, entry) => {
     const cadence = ctx.cadence?.get(entry.skill.name);
     if (!OWN_DAMAGE[entry.skill.name] || !(cadence?.castsPerSecond > 0)) return sum;
-    const own = Number(OWN_DAMAGE[entry.skill.name].text.match(FOLLOWER_OWN_DOT)?.[2]) || 0;
-    return sum + (entry.affixes || []).flatMap((item) => item.lines).map(clean).map((text) => text.match(POTENT_PROFANE)).filter(Boolean).reduce((total, match) => total + Number(match[1]) * uptimeOf(own + Number(match[2]), cadence), 0);
+    return sum + (entry.affixes || []).flatMap((item) => item.lines).map(clean).map((text) => text.match(POTENT_PROFANE)).filter(Boolean).reduce((total, match) => total + Number(match[1]) * potentProfaneUptime(entry.skill, match, cadence), 0);
   }, 0);
 }
 const evilMightHeld = (ctx) => (ctx?.selection?.skills || []).some((entry) => (entry.affixes || []).some((item) => item.lines.some((text) => EVIL_MIGHT.test(clean(text)))) && ctx.cadence?.get(entry.skill.name)?.castsPerSecond > 0);
@@ -2279,7 +2310,7 @@ const evilMightHeld = (ctx) => (ctx?.selection?.skills || []).some((entry) => (e
 const AFFIX_MODIFIERS = [
   { pattern: DISARM_LINE, read: (match, ctx) => {
     const disarm = cadenceOf(ctx)?.disarm;
-    return disarm?.held ? { status: "In calc", reason: `provisional: the follower stays Disarmed (record 1033360290: a 6 s buff after each cast of ${disarm.carrier}, recast within 6 s on the ring): +${round(disarm.percent)}% Cast Speed on its Cast Speed skills, held from engagement (inferred; open question follower-disarm-cast-speed); its Skill Area has no DPS effect on one dummy` }
+    return disarm?.held ? { uptime: { share: 1, seconds: disarm.seconds, entry: ctx.cadence.get(disarm.carrier) }, status: "In calc", reason: `provisional: the follower stays Disarmed (record 1033360290: a 6 s buff after each cast of ${disarm.carrier}, recast within 6 s on the ring): +${round(disarm.percent)}% Cast Speed on its Cast Speed skills, held from engagement (inferred; open question follower-disarm-cast-speed); its Skill Area has no DPS effect on one dummy` }
       : { status: disarm?.reason === "the follower never casts the Disarm carrier" ? "Inactive" : "Not modeled", reason: disarm?.reason || "the follower's cadence while Disarmed is not modeled" };
   } },
   { pattern: STEEP_CHANCE, read: (match, ctx) => steepRead(ctx) },
@@ -2290,10 +2321,10 @@ const AFFIX_MODIFIERS = [
     if (ctx?.skill?.name !== ORIGIN_FEARLESS_WARCRY.skill) return { status: "Not modeled", reason: "Hasty Howl is read on Origin Tartarus: Fearless Warcry only" };
     if (!(cadenceOf(ctx)?.castsPerSecond > 0)) return { status: "Inactive", reason: "the follower never casts it" };
     if (ctx?.state?.followerFearlessWarcryOrigin === false || ctx?.state?.requestedConditions?.followerFearlessWarcryOrigin === false) return { status: "Inactive", reason: `the "Origin Fearless Warcry: Attack Damage" best-case switch is off: buff 11992 rides on the same cast and search as buff 11990` };
-    return { status: "In calc", reason: HASTY_HOWL_REASON };
+    return { uptime: originFearlessTimeline(ctx.cadence)?.uptime(), status: "In calc", reason: HASTY_HOWL_REASON };
   } },
   { pattern: OWN_WARCRY_EFFECT, read: (match, ctx) => warcryRead(ctx) },
-  { pattern: ECHOING_WARCRY, read: (match, ctx) => warcryRead(ctx) },
+  { pattern: ECHOING_WARCRY, read: (match, ctx) => ({ uptime: { seconds: ECHOING_WARCRY_TIMER_SECONDS, entry: cadenceOf(ctx), stacks: { average: echoingWarcryStacks(cadenceOf(ctx), Number(match[2])), max: Number(match[2]) } }, ...warcryRead(ctx) }) },
   { pattern: /^\+(\d+) Max Mystic Spread$/i, read: (match, ctx) => cadenceOf(ctx)?.castsPerSecond > 0 ? { status: "In calc", reason: `raises the Mystic Spread cap of the follower's Arcane Circle by ${match[1]} (its stacks = min(cap, 8 s × casts per second))` } : { status: "Inactive", reason: "the follower never casts it" } },
   { pattern: MAX_AMPLIFICATION_STACKS, read: (match) => ({ status: "In calc", reason: `raises the Projectile Amplification cap by ${match[1]} on the follower and on you (game affix 1033360310: attr 3440 flat on the buff's tag 5200102, filter targets [1] and [38]); its stacks = min(cap, Ice Shot's projectiles in 4 s)` }) },
   { pattern: GLACIAL_TRAJECTORY, read: (match) => ({ status: "In calc", reason: `+${match[1]}% additional Cold Damage × the Projectile Amplification stacks, one term (game affix 1033360311: one attr 5109 mod 4 write of GetBuffStack(12180) × ${match[1]} on the follower and on you), read with the follower's Ice Shot buff` }) },
@@ -2656,6 +2687,21 @@ export function followerArmorBuffs(selection, requestedConditions = {}) {
   return out;
 }
 
+// The display uptime of the follower's defence and recovery lines the planner reads elsewhere: Fortify Line (your combat Armor), Charging Armor
+// (Effective HP), Resurrection Warcry and Life Tonic (the Life balance).
+function recoveryUptime(line, text, selection, cadence) {
+  if (!line.skill || !RECOVERY_LINES.some(([pattern]) => pattern.test(text))) return null;
+  const buff = followerRecoveryBuffs(selection).find((item) => item.source === `Follower: ${line.skill.name}`);
+  return buff ? { uptime: { share: buff.uptime, seconds: buff.seconds, entry: cadence.get(line.skill.name) } } : null;
+}
+const fortifyUptime = (buff) => ({ uptime: { share: buff.uptime, seconds: buff.seconds } });
+function defenceUptime(line, text, selection, state) {
+  if (FORTIFY_LINE.test(text)) { const buff = followerArmorBuffs(selection, state?.requestedConditions || {}).find((item) => item.source === line.source); return buff ? fortifyUptime(buff) : null; }
+  if (!CHARGING_ARMOR_LINE.test(text)) return null;
+  const armor = followerChargingArmor(selection);
+  return armor?.skill === line.skill?.name ? { uptime: { share: armor.uptime, seconds: armor.seconds, stacks: { average: armor.meanInstances, max: armor.cap } } } : null;
+}
+
 export function followerBlurSources(selection) {
   if (!selection) return [];
   return selection.skills.flatMap(({ skill }) => skill.lines.filter((text) => /^Grants you Blur when the Shadows of this skill hit$/i.test(clean(text))).map((text) => ({ source: `${selection.follower.displayName}: ${skill.shortName} (follower)`, text, trigger: "Follower skill hit", available: true, reason: "the follower's Thunder Spike Shadows hit the dummy: Blur assumed up while the Blur condition is on" })));
@@ -2703,7 +2749,7 @@ function applyAffixEffect(result, reading, base, { selection, near, on }) {
   const derivedText = [derived.skillArea ? derived.displayText : null, ...texts.map((item) => item.text)].filter(Boolean).join("; ") || derived.displayText || derived.summary;
   // A follower ally Skill Area buff (followerSkillAreaReading): In calc where a Skill Area reader of yours takes it, else No DPS effect.
   const area = active && derived.skillArea ? skillAreaStatus(reading.ctx?.state, derived) : null;
-  result.lines.push({ ...base, status: active ? area?.status || "In calc" : "Inactive", reason: area ? `${reason}; ${area.note}` : reason, toggle: effect.id, derivedText, active, summary: derived.summary });
+  result.lines.push({ ...base, status: active ? area?.status || "In calc" : "Inactive", reason: area ? `${reason}; ${area.note}` : reason, toggle: effect.id, derivedText, active, summary: derived.summary, ...(active ? lineUptime(derived) : {}) });
   if (area?.status === "In calc") (result.skillArea ||= []).push({ ...derived.skillArea, source: `${base.source}: ${effect.label}`, text: derived.displayText, summary: derived.summary });
   result.buffs.push({ id: effect.id, label: effect.label, source: base.source, active, on, text: derivedText, summary: derived.summary, reason });
   // `parts`: a timed effect for the 5 s / 20 s windows and the loop (High Voltage's chance schedule); none on the other readings.
@@ -2750,10 +2796,10 @@ export function resolveFollowerEffects(selection, state = {}, { infiltrationHeld
       if (reading.effect) { applyAffixEffect(result, reading, base, { selection, near, on: conditionOn(reading.effect.id) }); continue; }
       if (!reading.buff && FORTIFY_LINE.test(text) && state.armorReaderLive) {
         const buff = followerArmorBuffs(selection, state.requestedConditions || {}).find((item) => item.source === line.source);
-        result.lines.push({ ...base, status: buff ? "In calc" : "Inactive", reason: buff ? `+${buff.armor} Armor for ${buff.seconds} s per cast, ${round(buff.uptime * 100)}% uptime: time-averaged into the combat Armor the build's per-Armor lines read (src/combat-armor.js; provisional, combat-armor-buffs)` : "the follower never casts it, or its best-case switch is off" });
+        result.lines.push({ ...base, status: buff ? "In calc" : "Inactive", reason: buff ? `+${buff.armor} Armor for ${buff.seconds} s per cast, ${round(buff.uptime * 100)}% uptime: time-averaged into the combat Armor the build's per-Armor lines read (src/combat-armor.js; provisional, combat-armor-buffs)` : "the follower never casts it, or its best-case switch is off", ...(buff ? lineUptime(fortifyUptime(buff)) : {}) });
         continue;
       }
-      if (!reading.buff) { result.lines.push({ ...base, status: reading.status, reason: reading.reason, ...(affixMarkerTexts(line, { selection, cadence }).length ? { markerTexts: affixMarkerTexts(line, { selection, cadence }) } : {}) }); continue; }
+      if (!reading.buff) { result.lines.push({ ...base, status: reading.status, reason: reading.reason, ...(affixMarkerTexts(line, { selection, cadence }).length ? { markerTexts: affixMarkerTexts(line, { selection, cadence }) } : {}), ...(reading.status === "Inactive" || reading.status === "Not modeled" ? {} : lineUptime(reading.uptime ? reading : defenceUptime(line, text, selection, state))) }); continue; }
       const { buff } = reading;
       const derived = affixBuffReading(buff, reading.match, reading.ctx);
       const on = conditionOn(buff.id);
@@ -2765,7 +2811,7 @@ export function resolveFollowerEffects(selection, state = {}, { infiltrationHeld
       }
       const active = on && followerBuffInside(buff, near, state);
       const reason = !on ? `the "${buff.label}" best-case switch is off: left out` : !active ? followerBuffOutsideReason(buff, state) : buff.reason;
-      result.lines.push({ ...base, status: active ? "In calc" : "Inactive", reason, toggle: buff.id, derivedText: derived.text, active, summary: derived.summary });
+      result.lines.push({ ...base, status: active ? "In calc" : "Inactive", reason, toggle: buff.id, derivedText: derived.text, active, summary: derived.summary, ...(active ? lineUptime(derived) : {}) });
       result.buffs.push({ id: buff.id, label: buff.label, source: line.source, active, on, text: derived.text, summary: derived.summary, reason });
       result.timedEffects.push({ id: buff.id, label: buff.label, source: `${selection.follower.displayName} follower`, target: buff.target, toggle: true, enabled: on, config: followerConfig(derived, cadence.get(line.skill?.name), line.skill?.name || null, selection), active, reason, summary: derived.summary, parts: [] });
       if (active) result.derived.push({ text: derived.text, source: `${line.source}: ${buff.label}`, origin: derived.origin, multiplier: 1, derivedFrom: line.text, lineEffect: { conditional: true, key: "follower", conditionText: reason, provisional: true, ...followerTimeShare(derived, derived) } });
@@ -2797,7 +2843,7 @@ export function resolveFollowerEffects(selection, state = {}, { infiltrationHeld
       const status = active ? (area ? area.status : buff.noDps ? "No DPS effect" : "In calc") : "Inactive";
       // `displayText`: a reading the planner applies itself (Ill Will on the dummy's resistances), with no modifier line of its own.
       const shown = [derived.skillArea ? derived.displayText : null, ...texts.map((item) => item.text)].filter(Boolean).join("; ") || derived.displayText || "";
-      result.lines.push({ text: line.text, source: line.source, skill: line.skill?.name || null, status, reason: area ? `${reason}; ${area.note}; ${derived.summary}` : buff.noDps && active ? `${buff.noDps}; ${derived.summary}` : reason, toggle: buff.id, derivedText: shown, active, summary: derived.summary });
+      result.lines.push({ text: line.text, source: line.source, skill: line.skill?.name || null, status, reason: area ? `${reason}; ${area.note}; ${derived.summary}` : buff.noDps && active ? `${buff.noDps}; ${derived.summary}` : reason, toggle: buff.id, derivedText: shown, active, summary: derived.summary, ...(active ? lineUptime(derived) : {}) });
       if (area?.status === "In calc") (result.skillArea ||= []).push({ ...derived.skillArea, source: `${line.source}: ${buff.label}`, text: derived.displayText, summary: derived.summary });
       result.buffs.push({ id: buff.id, label: buff.label, source: line.source, active, on, text: shown, summary: derived.summary, reason });
       if (active && derived.illWill) result.illWill = { ...derived.illWill, source: line.source };
@@ -2812,7 +2858,7 @@ export function resolveFollowerEffects(selection, state = {}, { infiltrationHeld
       const own = OWN_DAMAGE_LINE.test(text) && damage.get(line.skill.name);
       const reason = typeof marker.reason === "function" ? marker.reason(match, entry) : marker.reason;
       const active = marker.active ? marker.active(match, entry) : true;
-      result.lines.push({ text: line.text, source: line.source, skill: line.skill.name, status: active ? "In calc" : "Inactive", reason: `${own ? `${own.text}; ` : ""}${reason}`, markerTexts: marker.texts(match, entry).map((item) => typeof item === "string" ? item : item.text) });
+      result.lines.push({ text: line.text, source: line.source, skill: line.skill.name, status: active ? "In calc" : "Inactive", reason: `${own ? `${own.text}; ` : ""}${reason}`, markerTexts: marker.texts(match, entry).map((item) => typeof item === "string" ? item : item.text), ...(active && marker.uptime ? lineUptime({ uptime: marker.uptime(match, entry) }) : {}) });
       continue;
     }
     if (plain) { result.lines.push({ text: line.text, source: line.source, skill: line.skill?.name || null, status: null, reason: `read as "${plain}" for you`, plainText: plain }); continue; }
@@ -2831,7 +2877,7 @@ export function resolveFollowerEffects(selection, state = {}, { infiltrationHeld
       if (OWN_DAMAGE[line.skill.name] === undefined) { result.lines.push({ text: line.text, source: line.source, skill: line.skill.name, status: "Not modeled", reason: "the follower's own damage: no hit count or interval is published for it" }); continue; }
     }
     const { status, reason } = followerLineStatus(line.text, line.kind);
-    result.lines.push({ text: line.text, source: line.source, skill: line.skill?.name || null, status, reason });
+    result.lines.push({ text: line.text, source: line.source, skill: line.skill?.name || null, status, reason, ...lineUptime(recoveryUptime(line, text, selection, cadence)) });
   }
   // A second Origin Tartarus Skill (saved builds; Max 1 per follower): every line of it and its affixes reads Inactive.
   for (const entry of selection.inactiveSkills || []) {
@@ -2936,7 +2982,7 @@ export function settleFollowerBuffs(planner, engines) {
     const missing = missingFollowerEngine(buff.engine, planner, engines, { minions: buff.minions });
     if (!missing) continue;
     for (const effect of (planner.lineEffects?.combat?.timedEffects || []).filter((item) => item.id === buff.id && item.active)) { effect.active = false; effect.reason = missing; }
-    for (const line of follower.lines.filter((item) => item.toggle === buff.id && item.active)) { line.active = false; line.status = "Inactive"; line.reason = missing; }
+    for (const line of follower.lines.filter((item) => item.toggle === buff.id && item.active)) { line.active = false; line.status = "Inactive"; line.reason = missing; delete line.uptime; }
     for (const item of follower.buffs.filter((entry) => entry.id === buff.id && entry.active)) { item.active = false; item.reason = missing; }
   }
 }

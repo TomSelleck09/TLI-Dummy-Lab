@@ -1,5 +1,6 @@
 import { escapeHtml } from "./html.js";
 import { displayGameLine, displayGameText, t } from "./i18n.js";
+import { percentText } from "./skill-uptime.js";
 const gameName = (kind, text) => escapeHtml(displayGameText(kind, text));
 const gameLineHtml = (kind, text) => escapeHtml(displayGameLine(kind, text));
 import { tartarusSkillTiming } from "./data/followers/tartarus-skill-timing.generated.js";
@@ -397,6 +398,54 @@ export function setFollowerSkill(state, index, name) {
 // The tooltip head's icon (user report 2026-12-03: the image the slots draw, at the left of the title; src/styles.css
 // .tooltip-head-icon). Nothing when the item has no image.
 export const tooltipHeadIcon = (src, kind) => src ? `<span class="tooltip-head-icon ${kind}" aria-hidden="true"><img src="${escapeHtml(src)}" alt=""></span>` : "";
+// The Uptime section (user request 2026-12-23): how often the follower casts the skill, then one row per effect whose share of the time the
+// planner's reading holds (the line's `uptime`, src/follower-model.js lineUptime: the value the calculation takes). Equipped skills with a
+// planner only; a line that reads Inactive or Not modeled claims none.
+const LEADING_NOTE = /^(?:Casts|Clears|Interval|Disarms|Generates)\b/i, TRAILING_NOTE = /^(?:Stacks up to|Lasts|Interval|Loses|There is a 50%)\b/i;
+/** A line's effect without its timing: "+80% Attack Skill Area for allies". */
+export function followerEffectLabel(text) {
+  const line = String(text || "").replace(/\s+/g, " ").trim();
+  // "Casts this skill to …: +6% …" and "Grants 1 stack of buff to …, +10% …" name the effect after the lead.
+  const body = line.replace(/^.*?: (?=[+-]\d)/, "").replace(/^(?:Grants|Applies) \d+ stack of buff [^,]*, /i, "").replace(/^For every [^,]*, /i, "");
+  let sentences = body.split(/\. (?=[A-Z+-])/);
+  while (sentences.length > 1 && LEADING_NOTE.test(sentences[0])) sentences = sentences.slice(1);
+  sentences = sentences.filter((sentence, index) => index === 0 || !TRAILING_NOTE.test(sentence));
+  const label = sentences.join(". ").replace(/ within \d+(?:\.\d+)? ?m of this unit/i, "").replace(/ \(multiplies\)/i, "").replace(/,? (?:when|for \d+(?:\.\d+)? ?s|for (?:each|every)|if)\b.*$/i, "").replace(/[.,:\s]+$/, "");
+  return label || line;
+}
+// The game's own Chinese for the short form where its table holds all of it, else for the whole line.
+function effectLabelHtml(text) {
+  const label = followerEffectLabel(text), shown = displayGameLine("tartarus", label);
+  if (shown !== label && !/[A-Za-z]{3}/.test(shown)) return escapeHtml(shown);
+  const whole = displayGameLine("tartarus", text);
+  return escapeHtml(whole !== text ? whole : shown);
+}
+const oneDecimal = (value) => String(Math.round(value * 10) / 10);
+function uptimeRowHtml(text, uptime) {
+  const { stacks, windows } = uptime, sustained = stacks ? stacks.average / stacks.max : uptime.share;
+  const differs = (value, from) => Math.abs(value - from) * 100 >= 0.5;
+  // A stacking buff that is itself up part of the time (Origin Fearless Warcry) shows both.
+  const value = [!stacks || differs(uptime.share, sustained) ? `<b>${percentText(uptime.share)}</b>` : "", stacks ? t("{average} of {max} stacks on average", { average: `<b>${oneDecimal(stacks.average)}</b>`, max: oneDecimal(stacks.max) }) : ""].filter(Boolean).join(" · ");
+  const shown = (share) => stacks ? oneDecimal(share * stacks.max) : percentText(share);
+  const opening = [["5 s window", windows?.window5], ["20 s window", windows?.window20]].filter(([, share]) => Number.isFinite(share));
+  return `<p>${effectLabelHtml(text)} · ${value}</p>${opening.some(([, share]) => differs(share, sustained)) ? `<p class="skill-tooltip-uptime-reason">${opening.map(([label, share]) => `${t(label)} ${shown(share)}`).join(" · ")}</p>` : ""}`;
+}
+function followerUptimeHtml(skill, planner, affixes) {
+  // A follower changed since the last result has no calculated uptime yet (src/stand-in-planner.js), as its badges.
+  if (planner?.standIn?.pending?.has("follower")) return "";
+  const cadence = (planner?.follower?.cadence || []).find((entry) => entry.skill === skill.name);
+  if (!cadence) return "";
+  const casts = cadence.castsPerSecond > 0 && Number.isFinite(cadence.periodSeconds);
+  const lines = [
+    ...skill.lines.map((text) => ({ text, affix: null, status: () => followerLineCoverage(text, { skill, planner }).status })),
+    ...affixes.flatMap((item) => item.lines.map((text) => ({ text, affix: item.affix.id, status: () => followerAffixLineCoverage(text, { skill, affix: item.affix, planner }).status })))
+  ];
+  const rows = casts ? lines.flatMap(({ text, affix, status }) => {
+    const entry = (planner.follower.lines || []).find((line) => line.text === text && line.skill === skill.name && (line.affix ?? null) === affix);
+    return entry?.uptime && !["Inactive", "Not modeled"].includes(status()) ? [uptimeRowHtml(text, entry.uptime)] : [];
+  }) : [];
+  return `<div class="skill-tooltip-effect-list skill-tooltip-uptime"><h4>${t("Uptime")}</h4><p>${casts ? t("Cast every {seconds} s", { seconds: Math.round(cadence.periodSeconds * 100) / 100 }) : t("The follower never casts it")}</p>${[...new Set(rows)].join("")}</div>`;
+}
 /** Tooltip (hero-trait layout) of an equipped Tartarus Skill. */
 export function followerSkillTooltipHtml(skillName, { state, planner = null } = {}) {
   const skill = tartarusSkillByName(skillName);
@@ -414,7 +463,7 @@ export function followerSkillTooltipHtml(skillName, { state, planner = null } = 
   const timing = [useTime ? `Cast ${useTime} s` : "", skill.cooldown ? `Cooldown ${skill.cooldown} s` : "", skill.level ? `Lv. ${skill.level}` : ""].filter(Boolean).join(" · ");
   const keywords = (skill.keywords || []).map((name) => tartarusKeyword(name)).filter(Boolean);
   const affixMarkup = affixes.map((item) => item.lines.map((text, index) => { const line = followerAffixLineCoverage(text, { skill, affix: item.affix, planner }); return `<p>${index ? "" : `<b>${gameName("tartarus",item.affix.name)}:</b> `}${gameLineHtml("tartarus",text)} ${coverageBadge(line.status, line.reason)}</p>`; }).join("")).join("");
-  return `<div class="hero-trait-tooltip-head with-icon">${tooltipHeadIcon(skill.icon, "follower-skill")}<strong>${gameName("tartarus",tartarusSkillTierName(skill, tier))}</strong>${coverageBadge(coverage.status, coverage.reason)}<em>${escapeHtml(t(KIND_LABEL[skill.kind] || "Tartarus Skill"))}</em></div><small class="hero-trait-unlock">${escapeHtml([skill.tags.join(", "), t("Followers: {names}", { names: skill.species.map((name) => displayGameText("follower", name)).join(", ") })].filter(Boolean).join(" · "))}</small><div class="hero-trait-effects">${skill.lines.map((text) => `<p>${gameLineHtml("tartarus",text)}</p>`).join("")}${keywords.map((keyword) => `<p class="follower-keyword"><b>${gameName("keyword",keyword.name)}:</b> ${escapeHtml(keyword.text.join(" "))}</p>`).join("")}${affixMarkup ? `<p><b>${t("Support affixes")}</b></p>${affixMarkup}` : ""}</div><small class="hero-trait-source">${escapeHtml([timing, tier ? `${t("Tier {tier}", { tier })}: ${supportText}` : ""].filter(Boolean).join(" · "))}</small>`;
+  return `<div class="hero-trait-tooltip-head with-icon">${tooltipHeadIcon(skill.icon, "follower-skill")}<strong>${gameName("tartarus",tartarusSkillTierName(skill, tier))}</strong>${coverageBadge(coverage.status, coverage.reason)}<em>${escapeHtml(t(KIND_LABEL[skill.kind] || "Tartarus Skill"))}</em></div><small class="hero-trait-unlock">${escapeHtml([skill.tags.join(", "), t("Followers: {names}", { names: skill.species.map((name) => displayGameText("follower", name)).join(", ") })].filter(Boolean).join(" · "))}</small><div class="hero-trait-effects">${skill.lines.map((text) => `<p>${gameLineHtml("tartarus",text)}</p>`).join("")}${keywords.map((keyword) => `<p class="follower-keyword"><b>${gameName("keyword",keyword.name)}:</b> ${escapeHtml(keyword.text.join(" "))}</p>`).join("")}${affixMarkup ? `<p><b>${t("Support affixes")}</b></p>${affixMarkup}` : ""}</div>${equipped && !inactive ? followerUptimeHtml(skill, planner, affixes) : ""}<small class="hero-trait-source">${escapeHtml([timing, tier ? `${t("Tier {tier}", { tier })}: ${supportText}` : ""].filter(Boolean).join(" · "))}</small>`;
 }
 
 // The ULT special effect in the follower tooltip (user request 2026-12-08): the effect's name in the blue keyword style of the

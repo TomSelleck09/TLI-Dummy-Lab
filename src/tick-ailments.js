@@ -308,7 +308,7 @@ function streamRolls(planner, ailment, streams) {
   const own = planner.ailments?.[ailment.key], ignite = own ? null : planner.theoretical?.combat?.expectedActiveIgnite;
   const main = streams.find((stream) => stream.applier?.main)?.applier ?? null;
   const range = own ? own.base : ignite.baseRange;
-  // The beam's Ignite: its value (damagePerBase) is the beam ledger's, which already holds the beam's own layers (Overly Modified's −50% among them),
+  // The beam's Ignite: its value (damagePerBase) is the beam ledger's, which already holds the beam's own layers,
   // so each stream's scale is relative to the beam's. An ailment model's appliers carry their whole scale in the roll (src/ailment-model.js rollFor).
   const beamScale = own ? 1 : streams.find((stream) => stream.key === "beam")?.applier?.scale || 1;
   return streams.map(({ applier }) => {
@@ -612,7 +612,9 @@ export function compileAilmentProgram(planner, readings = {}, timerFields = {}, 
       // A hit skill's own Reap (Scorching Pulse) counts its uses.
       const ownReaps = reapSpecs.filter(({ source, spec }) => spec.trigger === "uses" && hit.builtInReaping?.source === source.source && !usesOf({ source, spec })).map(({ spec }) => spec);
       if (!onHit.length && !ownReaps.length) continue;
-      const events = hitsIn([...actions, ...triggers, ...periodics].find((item) => hitsIn(item, series) > 0) ?? {}, series);
+      // (A Combo skill cast only by a trigger, src/tick-trigger-main.js: its cycle's hits, `cycleHits`, not every step its cast could play.)
+      const landing = [...actions, ...triggers, ...periodics].find((item) => hitsIn(item, series) > 0);
+      const events = landing?.cycleHits ?? hitsIn(landing ?? {}, series);
       if (!events) continue;
       for (const spec of ownReaps) { spec.usesPerTrigger = events; hitReaps.add(spec.key); }
       const eventsPerSecond = (/^channel \(/.test(String(hit.rate.useModel || "")) ? hit.rate.hitsPerSecond : hit.rate.usesPerSecond * events);

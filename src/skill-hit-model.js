@@ -11,7 +11,7 @@ import { HitPool, hitPoolMode, PROJECTILE_SPEED, ATTACK_SPEED, CAST_SPEED } from
 import { sumValues, productValues, POOL_TAG } from "./attribute-pool.js";
 import { tracedConversionLines, lineKeyOf } from "./attribute-pool-build.js";
 import { luckyRollFraction } from "./lucky-damage.js";
-import { critChanceOverTime, attackLuckyChance } from "./crit-time-states.js";
+import { critChanceOverTime, attackLuckyChance, partTimeCritTerms } from "./crit-time-states.js";
 import { wholePercentRoll } from "./whole-percent-roll.js";
 import { finisherAmplificationPercent, CONSUMED_COMBO_POINTS, comboPointState, comboExtraState, expectedConsumedWithCritPoints, finisherConsumedPoints, finisherChargeInstances, MAX_COMBO_POINTS_DEFAULT, comboCountFromPoints } from "./combo-points.js";
 import { doubleDamageForSkill } from "./double-damage.js";
@@ -597,7 +597,13 @@ export function multistrikeSequence({ chancePercent = 0, incrementPercent = 0, i
 //   (label 3050340; then all three land at full damage, the reactions' falloff tables being empty). `clusterGenerated` = N, and
 //   `clusterHits` = N only with Shotgun Effect (`shotgunEffect`), else 0. Before 2026-11-04 (user-supplied answer 2026-10-15):
 //   every launch dealt × (1 + N) Steep Strike hits.
-export function steepStrikeState({ profile, supportLines = [], passiveLines = [], shotgunEffect = null } = {}) {
+// - Attempts from a Frozen target (spec.frozenAttempts: Icy Blade, record 23042; research/build-icy-blade-2026-12-23/audit.md F1): each hit of the
+//   skill on a Frozen enemy stores an attempt, and any cast that finds one is a Steep Strike and spends it, yours or a triggered one (client
+//   0x142405310 / 0x141def6b0, proven; no cap that matters). A Steep Strike hits a Frozen enemy twice (its own hit and its Explosion), so on a
+//   Frozen dummy every use has one: `frozen` holds the dummy's Frozen `share`, the Steep Strikes per use then (`steep`) and otherwise (`otherwise`,
+//   the chance's), and `share` is their mean. A support that takes away only the attempts from Steep Strike Chance (spec.noChanceAttempts:
+//   Hidden Edge, label 3100422, which record 530503264 alone asks for) leaves these.
+export function steepStrikeState({ profile, supportLines = [], passiveLines = [], shotgunEffect = null, frozenShare = 0 } = {}) {
   const spec = profile?.steepStrike;
   if (!spec) return null;
   const window = supportLines.find((line) => line.kind === "guaranteedAfterMoving") || null;
@@ -611,7 +617,10 @@ export function steepStrikeState({ profile, supportLines = [], passiveLines = []
   const chancePercent = sources.reduce((total, line) => total + (Number(line.value) || 0), 0);
   const fromChance = spec.fromChance !== false;
   const perChance = spec.multistrikeIncrementPerChancePercent || 0;
-  return { chancePercent, sources, fromChance, share: fromChance ? (Number.isFinite(spec.forcedShare) ? spec.forcedShare : Math.min(1, Math.max(0, chancePercent / 100))) : null, ...(Number.isFinite(spec.forcedShare) ? { forcedShare: spec.forcedShare, forcedSource: spec.forcedSource || null } : {}), perChance, incrementAdditionalPercent: perChance * Math.max(0, chancePercent), source: spec.source || null,
+  const chanceShare = Number.isFinite(spec.forcedShare) ? spec.forcedShare : spec.noChanceAttempts ? 0 : Math.min(1, Math.max(0, chancePercent / 100));
+  const frozen = fromChance && spec.frozenAttempts && !Number.isFinite(spec.forcedShare) && frozenShare > 0
+    ? { share: Math.min(1, frozenShare), steep: 1 - (1 - chanceShare) * (1 - spec.frozenAttempts.chancePercent / 100), otherwise: chanceShare, record: spec.frozenAttempts.record } : null;
+  return { chancePercent, sources, fromChance, share: !fromChance ? null : frozen ? frozen.share * frozen.steep + (1 - frozen.share) * frozen.otherwise : chanceShare, ...(frozen ? { frozen } : {}), ...(spec.noChanceAttempts ? { noChanceAttempts: spec.noChanceAttempts } : {}), ...(Number.isFinite(spec.forcedShare) ? { forcedShare: spec.forcedShare, forcedSource: spec.forcedSource || null } : {}), perChance, incrementAdditionalPercent: perChance * Math.max(0, chancePercent), source: spec.source || null,
     multistrikeAttempts: spec.multistrikeAttempts || null, window: window ? { source: window.source, text: window.text, meters: window.meters ?? null, seconds: window.seconds ?? null } : null, extraAttempts: extraAttempts.map((line) => ({ source: line.source, text: line.text, attempts: Number(line.attempts) || 0 })),
     clusterGenerated: extraAttempts.reduce((total, line) => total + (Number(line.attempts) || 0), 0),
     clusterHits: shotgunEffect ? extraAttempts.reduce((total, line) => total + (Number(line.attempts) || 0), 0) : 0,
@@ -882,7 +891,7 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
   // / off states at their full value (as src/weapon-damage-model.js reads them), the permanent lines and the skill's own supports and
   // tag-scoped lines in every state. The weapon's permanent additional rating factor stays out, as the rating above leaves it out.
   const attackLuck = attackLuckInput ?? { rolls: crit.luckyCritCombat ? 2 : 1, partialShare: 0 };
-  const weaponCritTerms = (base) => (base?.sources || []).filter((line) => line.timeShare).map((line) => ({ share: line.timeShare, source: line.source, text: line.text, ...(line.layer === "flat" ? { flat: line.value / line.timeShare } : line.layer === "increased" ? { increased: line.value / line.timeShare } : { additionalFactor: Math.max(0, 1 + line.value / line.timeShare / 100) }) }));
+  const weaponCritTerms = (base) => partTimeCritTerms(base?.sources);
   // `base` the weapon model's crit (its `sources`), `states` the weapon's (or the hand's) time states when it has part-time lines.
   // "+X% Sentry Skill Critical Strike Rating" (src/scorching-beam-critical.js lineCrit.sentryRating, a Sentry skill's own increased rating, as the
   // planner's attack chance reads it without supports) joins the increased pool here too: it was dropped when the skill had its own crit lines.
@@ -899,8 +908,12 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     return terms.length && (plainStates.some((state) => state.plainChancePercent >= 100) || terms.some((term) => term.additionalFactor != null)) ? plainStates.reduce((total, state) => total + state.weight * state.plainChancePercent, 0) : Math.min(100, rating / 100);
   };
   // Steep Strike chance (Slash-Strike skills; steepStrikeState above).
-  const steepStrike = steepStrikeState({ profile, supportLines: supportsRaw.effects.steepStrike || [], passiveLines: passive.steepStrike || [], shotgunEffect: profile?.steepStrike ? shotgunEffectGrant({ setup, modifierTexts, tags: [...scopeTags] }) : null });
-  if (steepStrike) notes.push(steepStrike.fromChance
+  const frozenShare = targetFrozenShare ?? enemyBuffSet(enemyAilments)?.share("Frozen") ?? 0;
+  const steepStrike = steepStrikeState({ profile, frozenShare, supportLines: supportsRaw.effects.steepStrike || [], passiveLines: passive.steepStrike || [], shotgunEffect: profile?.steepStrike ? shotgunEffectGrant({ setup, modifierTexts, tags: [...scopeTags] }) : null });
+  if (steepStrike) notes.push(steepStrike.frozen
+    ? `${profile.name}: every hit on a Frozen enemy stores a Steep Strike attempt, so on the Frozen dummy (${round(steepStrike.frozen.share * 100)}% of the time) every use, triggered ones too, is a Steep Strike; otherwise ${round(steepStrike.frozen.otherwise * 100)}% of them (${steepStrike.noChanceAttempts ? `${steepStrike.noChanceAttempts.source}: none from Steep Strike chance` : `Steep Strike chance ${round(steepStrike.chancePercent)}%`}).`
+    : steepStrike.noChanceAttempts ? `${profile.name}: no Steep Strike: ${steepStrike.noChanceAttempts.source} takes away those from Steep Strike chance, and the dummy is not Frozen.`
+    : steepStrike.fromChance
     ? `${profile.name}: Steep Strike chance ${round(steepStrike.chancePercent)}% (${steepStrike.sources.map((line) => `${line.source} +${round(line.value)}%`).join(", ")}) → ${round(steepStrike.share * 100)}% of attacks are Steep Strikes replacing the Sweep Slash (observed reading, Whirlwind Lv16 run 2026-10-12).`
     : `${profile.name}: cannot obtain Steep Strikes from Steep Strike chance; ${round(steepStrike.chancePercent)}% chance${steepStrike.sources.length ? ` (${steepStrike.sources.map((line) => `${line.source} +${round(line.value)}%`).join(", ")})` : ""}${steepStrike.perChance ? ` × ${steepStrike.perChance}% = +${round(steepStrike.incrementAdditionalPercent)}% additional Multistrike damage increment (provisional)` : ""}.`);
   for (const line of supports.unmodeled) warnings.push(`${line.source}: "${line.text}" is not read by the ${profile.name} hit model.`);
@@ -2129,6 +2142,11 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
   // is read at the skill's own chance (the query is inferred: open question blazing-sun-steep-chance).
   const blazingSun = steepStrike ? modifierTexts.find((line) => /^Gains Blazing Sun$/i.test(String(line.text ?? "").trim())) : null;
   if (blazingSun && steepStrike.chancePercent > 0) steepDamageLines.push({ source: blazingSun.source, text: `Blazing Sun: +1% additional Steep Strike Damage per 6% Steep Strike chance × ${round(steepStrike.chancePercent)}% = +${round(steepStrike.chancePercent / 6)}% (affix 882869952, node 114; Steep Strike hits only)`, value: steepStrike.chancePercent / 6 });
+  // "For every +1% Steep Strike chance, +X% additional Hit Damage for this skill's Steep Strike form" (Icy Blade: Hidden Edge, record 631397440: node 114
+  // from field 2011002, base, into attr 57191 mod 4 on [this skill, Steep Strike 5006010]; linear, no cap): one factor on the Steep Strike and, like
+  // the "+X% additional Steep Strike Damage" lines, on its Explosion (inferred: open question icy-blade-steep-attempts).
+  const steepPerChance = profile.steepStrike?.damagePerChance;
+  if (steepPerChance && steepStrike?.chancePercent > 0) steepDamageLines.push({ source: steepPerChance.source, text: `+${steepPerChance.percent}% additional Hit Damage for the Steep Strike form for every 1% Steep Strike chance × ${round(steepStrike.chancePercent)}% (Steep Strike hits only)`, value: steepPerChance.percent * steepStrike.chancePercent });
   // "-X% additional Sweep Slash Damage" (Highest Glance, "…; +120% additional Steep Strike Damage"; legendary audit 2026-10-22): the
   // same independent multiplier on the Sweep Slash hits (the components marked steep role "sweep").
   const sweepDamageLines = steepStrike ? modifierTexts.flatMap((line) => String(line.text ?? "").split(/;|\n/).flatMap((part) => {
@@ -2246,11 +2264,16 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
   // The profile component a typed part comes from (its census batch 5 fields: quantityBonus, extraClones, allLastWave).
   const profileComponentOf = (component) => profile.components.find((item) => item.key === String(component.componentKey ?? "").split(/[+>:]/)[0]) || {};
   // The share of the time a part's state holds (profile `onTarget`, read by hitsFor).
-  const targetStateShare = { cursed: targetCurse.share, uncursed: 1 - targetCurse.share, frozen: targetFrozenShare ?? enemyBuffSet(enemyAilments)?.share("Frozen") ?? 0 };
+  const targetStateShare = { cursed: targetCurse.share, uncursed: 1 - targetCurse.share, frozen: frozenShare };
   // What the loop needs to place a part that lands only in a state of the dummy (src/tick-layers.js curseLayer / frostbiteLayer): the state, its steady share,
   // and what each curse on the dummy multiplies the part by, with the mean the steady figure holds.
   const stateGateOf = (component) => {
-    const { onTarget: state, additionalPerCursePercent: perCurse } = profileComponentOf(component);
+    const { onTarget: state, additionalPerCursePercent: perCurse, steep } = profileComponentOf(component);
+    // A Steep Strike or Sweep Slash whose share follows the dummy's Frozen state (steepStrikeState `frozen`): its uses while Frozen and otherwise.
+    if (!state && steep && steepStrike?.frozen) {
+      const { share, steep: whenFrozen, otherwise } = steepStrike.frozen, sweep = steep.role === "sweep";
+      return { state: "frozen", share, when: sweep ? 1 - whenFrozen : whenFrozen, otherwise: sweep ? 1 - otherwise : otherwise };
+    }
     if (!state) return null;
     const perStack = perCurse ? 1 + perCurse / 100 : 1;
     return { state, share: targetStateShare[state], perStack, mean: targetCurse.counts.reduce((total, [count, weight]) => total + weight * perStack ** count, 0) };
@@ -2276,9 +2299,11 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     const steepRole = (steepStrike?.fromChance || attemptMode) && component.steep ? component.steep : null;
     // Blade Cluster: each launched Steep Strike → 1 + clusterHits Steep Strike hits, clusterHits 0 without Shotgun Effect (steepStrikeState).
     const clusterFactor = steepRole?.role === "steep" ? 1 + (steepStrike.clusterHits || 0) : 1;
+    // A part that lands only on a Frozen enemy (the Explosion) takes the Steep Strikes per use while the dummy is Frozen; hitsFor adds the Frozen share.
+    const steepShare = !steepRole ? 0 : steepStrike.frozen && profileComponentOf(component).onTarget === "frozen" ? steepStrike.frozen.steep : steepStrike.share;
     const steepPerUse = !steepRole ? null : attemptMode
       ? (steepRole.role === "sweep" ? Math.max(0, (typeof component.perUse === "number" ? component.perUse : 1) - steepStrike.share) : steepStrike.share * (steepRole.perSteep ?? 1) * clusterFactor)
-      : (steepRole.role === "sweep" ? 1 - steepStrike.share : steepStrike.share * (steepRole.perSteep ?? 1) * clusterFactor);
+      : (steepRole.role === "sweep" ? 1 - steepShare : steepShare * (steepRole.perSteep ?? 1) * clusterFactor);
     // A Finisher's count follows the consumed Combo Points (Crescent Slash: 1 hit + 1 per point; Spectral Slash: 1 Clone + 1 per point).
     // The points are not capped (field 2012115); the hits / Clones they buy are, "up to 4" (comboCountFromPoints).
     const comboSpec = singleHitFinisher && component.comboPerPoint === "hits" ? 1 : !(comboPoints?.changed || laterCharge) ? null : component.comboPerPoint === "hits" ? 1 + comboCountFromPoints(pointsHere)
@@ -2290,7 +2315,7 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     const steppedPerUse = hitsFor({ ...component, perUse: spec });
     const rawPerUse = !steepRole ? steppedPerUse : attemptMode
       ? { ...steppedPerUse, detail: `${steppedPerUse.detail} (${steepRole.role === "sweep" ? `${typeof component.perUse === "number" ? component.perUse : 1} − ${round(steepStrike.share)}` : `${round(steepStrike.share)}${clusterFactor !== 1 ? ` × ${clusterFactor}` : ""}`}: Steep Strikes per use from stored attempts${steepStrike.attempts.window ? ", Big Stride's window open" : ""}${clusterFactor !== 1 ? `; × ${clusterFactor} Blade Cluster hits per launched Steep Strike` : ""}; user-supplied mechanism, provisional)` }
-      : { ...steppedPerUse, detail: `${steppedPerUse.detail} (${steepRole.role === "sweep" ? `1 − ${round(steepStrike.share)}` : `${round(steepStrike.share)}${(steepRole.perSteep ?? 1) !== 1 ? ` × ${steepRole.perSteep}` : ""}${clusterFactor !== 1 ? ` × ${clusterFactor}` : ""}`}: Steep Strike share min(100%, ${round(steepStrike.chancePercent)}% chance))` };
+      : { ...steppedPerUse, detail: `${steppedPerUse.detail} (${steepRole.role === "sweep" ? `1 − ${round(steepShare)}` : `${round(steepShare)}${(steepRole.perSteep ?? 1) !== 1 ? ` × ${steepRole.perSteep}` : ""}${clusterFactor !== 1 ? ` × ${clusterFactor}` : ""}`}: ${steepStrike.frozen ? "Steep Strike share, an attempt from every hit on a Frozen enemy" : `Steep Strike share min(100%, ${round(steepStrike.chancePercent)}% chance)`})` };
     const extraVolley = projectileBoost && !component.perUse?.falloff ? shotgunVolley({ count: extraProjectiles + 1, factor: falloffFactor, reach: fanReach(volleyRule?.reach || "fan", fanLandsAll) }, { nearTarget, landed: profile.noProjectileControl ? null : landedOverride }) : null;
     if (extraVolley && !profile.noProjectileControl) projectileVolleys.push(extraVolley);
     // Psionic Missile: Convergence (census batch 5): each explosion after the first takes +X% × min(cap, projectiles fired).
@@ -3712,7 +3737,7 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
       // A shared sequence (sharedMine): this caster's step weights, casts per second and mean points; on your own hit also the walk's
       // ghost part, which the planner hands to the ghost's hit (`ghost`).
       const shared = sharedMine ? { caster: comboShared.resolved ? "ghost" : "you", stepWeights: [...sharedMine.stepWeights], castsPerSecond: [...sharedMine.castsPerSecond], meanPoints: [...sharedMine.meanPoints], instances: sharedMine.instances.map((instance) => ({ ...instance })), ...(sharedSequence.walk ? { shares: sharedSequence.walk.shares, activeRates: sharedSequence.walk.activeRates, sharedMeanPoints: [...sharedSequence.walk.sharedMeanPoints], ghost: sharedSequence.walk.ghost } : {}) } : null;
-      return { finisherHitShare: total > 0 ? finisher / total : 0, finishersPerCycle: finisherRepeats, ...(finisherCharges ? { finisherPoints: [...finisherCharges] } : {}), ...(shared ? { shared } : {}), finisherDamageLines: damageLines.map((line) => ({ source: line.source, text: line.text, value: line.value })), lines: lines.map((line) => ({ kind: line.kind, source: line.source, text: line.text })) };
+      return { finisherHitShare: total > 0 ? finisher / total : 0, finishersPerCycle: finisherRepeats, ...(finisherCharges ? { finisherPoints: [...finisherCharges] } : {}), ...(shared ? { shared } : {}), finisherDamageLines: damageLines.map((line) => ({ source: line.source, text: line.text, value: line.value })), ...((supports.effects.finisherHits || []).length ? { extraHits: { increasedSpeedPercent: (attackSpeed?.increasedPercent || 0) + supportIncreasedSpeed, lines: supports.effects.finisherHits.map(({ value, every, cap }) => ({ value, every, cap })) } } : {}), lines: lines.map((line) => ({ kind: line.kind, source: line.source, text: line.text })) };
     })() : null,
     spellRipple, sweepingFury, mainSpellRepeat, projectileLimit: Number.isFinite(projectileLimit) ? { limit: projectileLimit, baseProjectiles, extraBefore: uncappedExtraProjectiles, extraAfter: extraProjectiles, capped: extraProjectiles < uncappedExtraProjectiles } : null,
     deterioration: deteriorationPerUse > 0 ? { source: deterioration.source, erosionPerUse, factor: deteriorationFactor, perUse: deteriorationPerUse, dps: deteriorationPerUse * usesPerSecond, applicationsPerSecond: deteriorationApplicationsPerSecond, heldSeconds: deteriorationHeldSeconds, ...(deterioration.tickFactor ? { ticking: true, ticks: (deterioration.tickFactor.schedule || []).map((tick) => ({ frame: tick.frame, share: tick.weight / deterioration.tickFactor.factor })) } : {}), ...(rampedDeteriorationPerUse > 0 ? { rampedPerUse: rampedDeteriorationPerUse } : {}), ...(deteriorationByCharge ? { charge: deteriorationByCharge } : {}), instancesHeld: deteriorationStacks, ...(deteriorationAccepted < 1 ? { acceptedShare: deteriorationAccepted, offeredInstances: deteriorationOffered } : {}), ...(deteriorationShared ? { sharedApplicationsPerSecond: deteriorationTargetRate } : {}), rule: `60% of each Erosion hit dealt, as True Damage ${deterioration.tickFactor ? `on each tick, every ${deterioration.tickFactor.every} s while the stack lasts (${round(deteriorationHeldSeconds)} s: the windows place each tick on its frame; Ruinous Star, client)` : `when the stack ends (${round(deteriorationHeldSeconds)} s after the hit: the windows place it there; manual, records)`}; chance × (1 + extra stacks) × (1 + increased) × Π(1 + additional)` } : null,

@@ -123,6 +123,21 @@ export function scheduleEdges(schedule, horizon = TIMED_EFFECT_HORIZON_SECONDS) 
   return [...edges].sort((a, b) => a - b);
 }
 
+/**
+ * Time average of a schedule's level over [0, horizon) for the tooltips' opening windows (display only): piecewise constant, each segment read at
+ * its midpoint and at most 1. `level` maps a schedule level to the shown share (a stacking part's bonus to its stacks ÷ max).
+ */
+export function scheduleWindowAverage(schedule, horizon, level = (value) => value) {
+  if (!schedule || !(horizon > 0)) return null;
+  const edges = [0, ...scheduleEdges(schedule, horizon), horizon];
+  let total = 0;
+  for (let index = 1; index < edges.length; index++) {
+    const from = edges[index - 1], to = edges[index];
+    if (to > from) total += (to - from) * Math.min(1, level(scheduleLevelAt(schedule, (from + to) / 2)));
+  }
+  return Math.max(0, Math.min(1, total / horizon));
+}
+
 /** A part's factor at `time` relative to the sustained value the ledgers hold: (1 + p·L(t)) / (1 + p·L̄). */
 export function partFactorAt(part, time) {
   const percent = Number(part?.percent) || 0;

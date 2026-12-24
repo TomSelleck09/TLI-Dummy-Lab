@@ -211,9 +211,8 @@ export function ailmentAppliersFor({ ailmentKey, candidates = [], modifierTexts 
       if (mainScopedFactor !== 1) scaleSources.push({ source: "Main skill layers removed", text: (shared.mainScopedLines || []).map((line) => line.source).join(", "), factor: 1 / mainScopedFactor });
       scale = own / mainScopedFactor;
     }
-    // Overly Modified (src/sentry-cores.js): an ailment inherits the inflicting skill's classification, +30% from a Sentry skill,
-    // -50% from another Active skill (user-supplied 2026-10-19, Google AI Mode answer, not tested in game); a Reap settles the
-    // scaled DoT, so it inherits it too.
+    // Overly Modified (src/sentry-cores.js): an ailment inherits the inflicting skill's classification, +30% from a Sentry skill
+    // (user-supplied 2026-10-19, not tested in game); a Reap settles the scaled DoT, so it inherits it too.
     const overly = overlyModified && candidate.setup ? overlyModifiedLine(overlyModified, candidate.setup) : null;
     if (overly) { scale *= 1 + overly.value / 100; scaleSources.push({ source: overly.source, text: `${overly.text}; the ailment inherits the inflicting skill's classification (user-supplied 2026-10-19)`, factor: 1 + overly.value / 100, overlyModified: overly.overlyModified }); }
     // Rehan – Anger: the factors on the ailments Burst itself inflicts (src/rehan-traits.js burstAilmentScale).

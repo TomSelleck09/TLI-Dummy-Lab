@@ -942,18 +942,30 @@ export const OPEN_QUESTIONS = Object.freeze([
     appliesWhen: (ctx) => ctx.setups.some((setup) => setup.name === "Lightning Shot" && setup.enabled !== false)
   },
   {
-    id: "icy-blade-explosion-state",
-    title: "Icy Blade: what its Explosion needs",
-    question: "Icy Blade's Steep Strike explodes on some enemies only. Does it need a Frozen enemy, or does another state set it off too?",
+    id: "overly-modified-non-sentry",
+    title: "Overly Modified: the \"-50% non-Sentry Active Skill damage\" half",
+    question: "The core's text cuts your other Active Skills' damage in half. Does it in game?",
     evidence: "game data (partial)",
-    current: "It explodes only while the dummy is Frozen (100 or more Frostbite Rating), at that share of the time, and in the fight from the first hit that Freezes it. The game file (Split 177593) checks the hit enemy for Freeze (buff 110) or for state 4000113; that state's name is in no table we can read, so only Freeze is counted.",
+    current: "Not applied. The game's list of what this core starts holds only its Sentry half (+30% additional Sentry Damage); the -50% half is written in the table but nothing starts it, and no other record carries it.",
+    alternatives: [{ reading: "It applies as the text says", effect: "×0.5 on every hit, damage over time and ailment of a skill that is no Sentry" }],
+    test: "Any skill that is no Sentry against the dummy, with and without Overly Modified: is one number half the other?",
+    source: "game record 734641; tests/idle-recipe-rows.test.js",
+    appliesWhen: (ctx) => ctx.hasText(/% additional Sentry Damage, -?[\d.]+% non-Sentry Active Skill damage$/i)
+  },
+  {
+    id: "icy-blade-steep-attempts",
+    title: "Icy Blade: Steep Strikes on a Frozen enemy",
+    question: "On a Frozen enemy, is every Icy Blade a Steep Strike that explodes, and does the Explosion take the bonuses to Steep Strikes?",
+    evidence: "game code (not tested)",
+    current: "Yes to both. Each hit on a Frozen enemy stores a Steep Strike attempt, and the next cast, yours or a triggered one, uses it (game code). The Steep Strike and its Explosion are two hits, so each cast stores at least as many attempts as it uses; that they land on two frames is inferred. Hidden Edge stops only the attempts that come from Steep Strike chance. Its +X% Hit Damage for every 1% of that chance, and \"additional Steep Strike Damage\" lines, reach the Explosion too: the skill text calls it a part of the Steep Strike, the game code link is inferred.",
     alternatives: [
-      { reading: "every Steep Strike explodes (the reading until 2026-12-23)", effect: "×1.30 with no gear on a dummy that is not Frozen; nothing on a Frozen one" },
-      { reading: "state 4000113 is Frostbite below 100 Rating, or another state the build puts on the dummy", effect: "the same ×1.30 on a build that holds it without Freezing" }
+      { reading: "The hit and its Explosion share a frame, and so does a second triggered use: some casts find no attempt (3 in 4 do)", effect: "×0.775 on the Icy Blade Vendetta build" },
+      { reading: "Hidden Edge's bonus per Steep Strike chance stops at the first hit", effect: "×0.628 on that build" },
+      { reading: "No Steep Strike bonus reaches the Explosion", effect: "×0.529 on that build" }
     ],
-    test: "Icy Blade alone against the dummy, no Frostbite: does a Steep Strike ever show a second, larger number? Then with Frostbite below 100 Rating, then with 100 or more.",
-    source: "Split 177593 (reaction_hit); research/hits-per-cast-audit-attacks-2026-12-23.md; src/attack-hit-profiles.js",
-    appliesWhen: (ctx) => ctx.setups.some((setup) => setup.name === "Icy Blade" && setup.enabled !== false)
+    test: "Icy Blade with 100 Frostbite Rating against the dummy: does the ice burst follow every swing? Then read the two numbers with and without Hidden Edge.",
+    source: "game records 23042, 877315584 and 631397440; research/build-icy-blade-2026-12-23/audit.md",
+    appliesWhen: (ctx) => ctx.skillHits.some((hit) => hit.modeled && hit.steepStrike?.frozen)
   },
   // A Lonely Hunter's Bow on Blazing Bullet (2026-12-14; src/penetration-quantity.js).
   {
@@ -1999,17 +2011,30 @@ export const OPEN_QUESTIONS = Object.freeze([
   },
   {
     id: "erika-feline-fury-vendetta",
-    title: "Feline Fury: Vendetta's extra triggers",
-    question: "Feline Fury's game record reads Vendetta's own crit chance and, above 100%, rolls two more extra triggers. How do those rolls add up, do they hold across an Endless Vendetta run, and does its label 3050417 spawn a Phantom on every cast?",
+    title: "Feline Fury: does its extra trigger last through an Endless Vendetta?",
+    question: "Feline Fury rolls its extra Main Skill trigger when Vendetta is used. Endless Vendetta casts Vendetta 30 times in one use: does it roll once for the whole run, or again for every cast?",
     evidence: "game data (partial)",
-    current: "Game data (partial; research/hero-erika-chunk1-2026-10-31.md). Proven: GetCurSkillCritValue on trigger 1000069 [6100075] is Vendetta's own crit chance (the token reads \"the Critical Strike Chance of the supported skill\" in 6347850), with no whole steps. Row 1 is min(crit ÷ P1, 100 ÷ P1)% for +1 trigger; above 100%, row 2 rolls (crit - 100)% and 100 ÷ P1% for +1 each. Excess is (crit - 100) ÷ 0.6%. Read: each success adds one full triggered use, at Vendetta's own crit chance (2026-11-13, 9 T Double Thrusts audit G2: the attack crit base with the tag-scoped lines Vendetta's tags take, the Auras' Melee crit and its own supports' crit lines; src/vendetta-model.js vendettaCritChances). Vengeful Night Wraith's Phantom: one triggered use per 3 Vendetta casts at +30% additional Phantom Damage, taking no player time. Not modeled: Feline Fury's row 0 also writes label 3050417, which Split 363570 reads before spawning the Phantom.",
+    current: "Every cast rolls (inferred). Game record 401776160: one extra trigger at min(Vendetta's Critical Strike Chance, 100%) ÷ P1%, on Vendetta's use; crit above 100% gives none (its other rows never run). Settled 2026-12-23, only the Endless Vendetta part is open.",
     alternatives: [
-      { reading: "Row 2's writes do not add to row 1's (bOnceToSkill differs between them)", effect: "above 100% crit, 1.55 → 0.5 extra triggers at 155%: up to ×0.5 on the triggered part" },
-      { reading: "The owner label 3050417 counts for the Split's \"skill action has label\" check", effect: "a Phantom on every Vendetta cast with Feline Fury: about +1 triggered use per cast" }
+      { reading: "One roll holds for the whole run", effect: "the same average; whole runs with the extra trigger and whole runs without" },
+      { reading: "Only the run's first cast can get it", effect: "1/30 of the extra triggers: about ×0.68 on the triggered damage at LV.5 with 100% crit" }
     ],
-    test: "§6 test 35: Feline Fury, a high crit chance, Vendetta's Sting at LV.5: count the Main Skill hits per Vendetta cast at 90% and at 150% crit, and watch for a Phantom.",
-    source: `${HERO_TRAIT_AUDIT} (§5 B5); research/hero-erika-chunk1-2026-10-31.md`,
-    appliesWhen: (ctx) => ctx.heroId === "erika-vendettas-sting" && (traitPicked(ctx, "erika-vendettas-sting", "Feline Fury") || ctx.hasText(/^For every 3 casts of Vendetta, generates/i))
+    test: "Swift Stalk with Feline Fury and a high crit chance: count the Main Skill hits of single Endless Vendetta runs.",
+    source: "research/google-ai-mode-answers-2026-12-23-vendetta.md; research/hero-erika-chunk1-2026-10-31.md",
+    appliesWhen: (ctx) => traitPicked(ctx, "erika-vendettas-sting", "Feline Fury") && traitPicked(ctx, "erika-vendettas-sting", "Swift Stalk")
+  },
+  {
+    id: "erika-vendetta-hares-agility",
+    title: "Hare's Agility while you hold Vendetta",
+    question: "Hare's Agility gains a stack each time you leave Stand Still. Holding Vendetta teleports you around the enemy without a step: does that keep its 5 stacks up?",
+    evidence: "user-supplied",
+    current: "Held at 5 stacks: a player's dummy comparison with and without the talent, from an earlier season, showed a large increase while holding Vendetta. That it is all 5 stacks is inferred, and whether a teleport ends Stand Still was not found in the client.",
+    alternatives: [
+      { reading: "A teleport leaves you standing still: no stacks (Config tab, Movement: Standing still)", effect: "×0.527 on the Crescent Slash build, ×0.521 on the Double Thrusts build" }
+    ],
+    test: "Hold Vendetta beside the dummy with nothing else pressed and read the Attack Speed on the character panel with and without Hare's Agility: +8% a stack.",
+    source: "research/build-crescent-slash-2026-12-23/audit.md F2; research/google-ai-mode-answers-2026-12-23-vendetta.md; game record 1525925",
+    appliesWhen: (ctx) => (ctx.planner.triggerSkills || []).some((trigger) => trigger?.modeled) && ctx.hasText(/^When exiting Stand Still, gains 1 stack of buff/i)
   },
   {
     id: "erika-hunting-instinct-interest",
@@ -3050,17 +3075,6 @@ export const OPEN_QUESTIONS = Object.freeze([
     source: "research/hero-selena-chunk1-2026-10-31.md §5",
     appliesWhen: (ctx) => Boolean(ctx.planner.singWithTheTide?.artificialMoon?.active)
   },
-  {
-    id: "selena-cycle-strength-row",
-    title: "The Cycle I Resist: a hidden Strength write",
-    question: "Game affix 591569216 has a row with no text: flat Strength equal to the Main Terra's remaining duration in seconds. Is it real?",
-    evidence: "game data (partial)",
-    current: "Not modeled: no tooltip names it, and it looks like a leftover. It moves nothing on Intelligence Terras.",
-    alternatives: [{ reading: "It applies", effect: "+0 to +T Strength (at most 99): +0.5% per point on a skill with Strength as a main stat" }],
-    test: "With The Cycle I Resist and a Main Terra up, read Strength on the character panel, then let the Terra end.",
-    source: "research/hero-selena-chunk1-2026-10-31.md §5",
-    appliesWhen: (ctx) => Boolean(ctx.planner.cycleResist?.active)
-  },
   // Hero trait audit B10 (2026-10-19; src/rehan-traits.js, src/hero-trait-modules.js, src/planner.js): Rehan (Anger, Seething Silhouette)
   // and its revived affixes. Shown only for Rehan.
   {
@@ -3836,7 +3850,7 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Dual Onslaught: alternating casts while Dual Wielding",
     question: "Do the supported skill's casts alternate strictly (1st: +X% Attack and Cast Speed; 2nd: +Y% additional damage), and does the speed apply to the 1st cast's own use time?",
     evidence: "provisional",
-    current: "Provisional: the use interval averages the two casts' (the harmonic mean of the two speed pools) and the damage is +Y% on every 2nd cast (+Y / 2 on average); Skill Area has no effect on one dummy.",
+    current: "Provisional: the use interval averages the two casts' (the harmonic mean of the two speed pools) and the damage is +Y% on every 2nd cast (+Y / 2 on average); Skill Area has no effect on one dummy. On Vendetta (2026-12-23, game affix 381754400) only the speed counts, averaged the same way over its own casts: its 2nd cast deals no damage of its own.",
     alternatives: [
       { reading: "The speed applies to the cast after the 1st", effect: "the same average" },
       { reading: "Multistrike repeats count as casts", effect: "a different split between the two bonuses" }
@@ -5717,7 +5731,7 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Vendetta and the Main Skill on one pair of hands: does a ready cast wait for the attack under way?",
     question: "On the tick engine Vendetta's casts and the Main Skill's own uses share one queue: Vendetta goes first whenever it is ready, the Main Skill fills the rest. A cast that comes off cooldown during a Main Skill use waits for that use to end. Does the game queue it like that, or does the cast interrupt the attack (or can the player time it so nothing is lost)?",
     evidence: "provisional",
-    current: "Provisional: one queue, no interrupt, the planner's cast time and cooldown from the press. Each cast end lands its triggered Main Skill uses (combat.perTrigger each, the base trigger and Feline Fury's expected extras as one fractional use group; each group fires the Main Skill's on-hit events once) on the Main Skill's layered path. A no-cooldown Vendetta (Leisurely Stroll with Hasten, the 9 T Double Thrusts build) leaves no manual use, so the question does not move it. On a cooldown Vendetta the wait slows the casts: the B5 harness (Hammer of Ash, 3 s cooldown) lands 36 casts in 120 s for the planner's 40, long-run ×0.988 of the closed form (×0.939 with Leisurely Stroll, whose −80% now reads Incisive on the loop).",
+    current: "Provisional: one queue, no interrupt, the planner's cast time and cooldown from the press. Each cast end lands its triggered Main Skill uses (combat.perTrigger each, the base trigger and Feline Fury's expected extra as one fractional use group; each group fires the Main Skill's on-hit events once) on the Main Skill's layered path. A no-cooldown Vendetta (Leisurely Stroll with Hasten, the 9 T Double Thrusts build) leaves no manual use, so the question does not move it. On a cooldown Vendetta the wait slows the casts: the B5 harness (Hammer of Ash, 3 s cooldown) lands 36 casts in 120 s for the planner's 40, long-run ×0.988 of the closed form (×0.939 with Leisurely Stroll, whose −80% now reads Incisive on the loop).",
     alternatives: [
       { reading: "A ready cast interrupts the attack under way, or the player times it to the cooldown", effect: "the planner's cadence (one cast every max(cast, cooldown)): the B5 harness's long run at the closed form" },
       { reading: "Each extra trigger fires its own events", effect: "the on-hit events of a cast's expected extras counted per use, not once per group: no move on the fixtures (their events saturate)" }
@@ -6166,9 +6180,9 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "hit-count-batch5-steep-burst",
     title: "Census batch 5: Steep Strike overrides and Spell Burst consumption (Focused Slash: Behead, Whirlwind: Wind Barrier, Icy Blade: Hidden Edge, Fire Burst: Heart of Flame / Prairie Fire)",
-    question: "Do these readings match the game: (1) Behead makes every attack a Steep Strike replacing the Sweep Slash; Wind Barrier makes none; Hidden Edge leaves Icy Blade no Steep Strike from chance (its Freeze-granted attempts are not modeled, so its per-chance bonus lands nowhere); (2) Heart of Flame: +19% per Spell Burst stack consumed (Max Spell Burst, up to 4) on the Spell Burst casts with the dummy at the centre; (3) Prairie Fire: held at 4 stacks (no duration published) with own buffs built before engaging?",
+    question: "Do these readings match the game: (1) Behead makes every attack a Steep Strike replacing the Sweep Slash; Wind Barrier makes none; Hidden Edge leaves Icy Blade no Steep Strike from chance (its attempts from Frozen enemies stay: open question icy-blade-steep-attempts); (2) Heart of Flame: +19% per Spell Burst stack consumed (Max Spell Burst, up to 4) on the Spell Burst casts with the dummy at the centre; (3) Prairie Fire: held at 4 stacks (no duration published) with own buffs built before engaging?",
     evidence: "provisional",
-    current: "Provisional (2026-10-28): src/support-hit-count-batch5.js (steepForced, steepPerChance, resolveBatch5Clause Spell Burst values); src/skill-hit-model.js steepStrikeState forcedShare.",
+    current: "Provisional (2026-10-28): src/support-hit-count-batch5.js (steepForced, resolveBatch5Clause Spell Burst values); src/skill-hit-model.js steepStrikeState forcedShare.",
     alternatives: [{ reading: "Prairie Fire's stacks last only the activation's casts", effect: "+36% instead of +144%" }],
     test: "Dummy runs with and without each support.",
     source: "game recipes 136539824 / 236915184; reference data texts",
@@ -6312,7 +6326,7 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Activation Medium on a Combo skill: one cycle step per trigger",
     question: "When an Activation Medium (Rhythm, Instruction, Boss / Elite …) triggers a Combo skill (Serpent Beam, Crescent Slash …), does each trigger play the next step of the Combo cycle (Starter, Starter, Finisher), with its Combo Points, and is the skill then never used manually?",
     evidence: "provisional",
-    current: "Batch 7 damage fixes (2026-10-28; src/skill-hit-model.js cycleTriggerSteps): each trigger plays the next step, so a cycle takes steps × max(trigger interval, cooldown); the steps' own times do not apply; only triggered uses are modeled, so the -80% manual-use penalty does not apply (as for other triggered skills). Before, the cycle ignored the trigger and took the penalty.",
+    current: "The step half has game code behind it since 2026-12-23: every cast asks one step picker (SS14 client 0x141df2c00 and 0x141dee5a0), triggered or not, and Vendetta's triggers are read by it (src/vendetta-model.js); that an Activation Medium's cast (node 2320) runs the same routine is inferred. Batch 7 damage fixes (2026-10-28; src/skill-hit-model.js cycleTriggerSteps): each trigger plays the next step, so a cycle takes steps × max(trigger interval, cooldown); the steps' own times do not apply; only triggered uses are modeled, so the -80% manual-use penalty does not apply (as for other triggered skills). Before, the cycle ignored the trigger and took the penalty.",
     alternatives: [{ reading: "a trigger always casts a Combo Starter (no Finisher)", effect: "no Finisher hits; lower damage" }, { reading: "the player keeps using the cycle manually beside the triggers", effect: "manual cycles at -80% added to the triggered steps" }],
     test: "Serpent Beam with Activation Medium: Rhythm on the dummy: watch the Combo Point counter and the hit numbers per trigger.",
     source: "game manual 1001013029 (Combo cycle); reference data Activation Medium texts",

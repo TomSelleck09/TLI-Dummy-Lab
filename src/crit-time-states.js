@@ -77,6 +77,11 @@ export function critChanceOverTime({ baseRating = 0, flat = 0, increased = 0, ad
   return { chancePercent: chance, plainChancePercent: plain, averagedRating, averagedChancePercent: luckyRolls > 1 ? luckyCritChance(Math.min(100, averagedRating / 100), luckyRolls) : Math.min(100, averagedRating / 100), states, terms: kept, folded };
 }
 
+/** The part-time terms of a crit line list ({ layer: "flat" | "increased" | "additional", value, timeShare }), each at its full (on-state) value. */
+export function partTimeCritTerms(lines = []) {
+  return lines.filter((line) => line.timeShare).map((line) => ({ share: line.timeShare, source: line.source, text: line.text, ...(line.layer === "flat" ? { flat: line.value / line.timeShare } : line.layer === "increased" ? { increased: line.value / line.timeShare } : { additionalFactor: Math.max(0, 1 + line.value / line.timeShare / 100) }) }));
+}
+
 /** The crit chance of a set of states ({ weight, plainChancePercent }) under `rolls` crit rolls, converted per state. */
 export function luckyChanceOverStates(states = [], rolls = 1) {
   return states.reduce((total, state) => { const n = Math.max(rolls, state.rolls || 1); return total + state.weight * (n > 1 ? luckyCritChance(state.plainChancePercent, n) : state.plainChancePercent); }, 0);

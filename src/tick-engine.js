@@ -512,6 +512,13 @@ function timelineByFrame(items) {
 
 // A cycle's next step. Past the list it repeats from loopFrom, so a list with an opening stays out of the repeat.
 const stepIndex = ({ steps, loopFrom = 0 }, presses) => presses < steps.length ? presses : loopFrom + (presses - loopFrom) % (steps.length - loopFrom);
+// A Combo skill's sequence shared by your own uses (an action's `sequence`) and the casts something else triggers (the effect "sequence"): one
+// counter a key, every cast instance taking the next step (SS14 client, the step picker 0x141dee5a0; src/tick-trigger-main.js).
+function takeSequenceStep(world, key) {
+  const at = world.sequences.get(key) || 0;
+  world.sequences.set(key, at + 1);
+  return at;
+}
 
 function createCollectorFor({ windowSeconds, seed = [] }) {
   const collector = createCollector(windowSeconds);
@@ -558,7 +565,7 @@ function createWorld(spec, frames, trace) {
     triggers: byActor(spec.triggers).map((item) => ({ spec: item, gate: newGate(), cooldown: item.cooldown ? newCooldown(item.cooldown) : null, fires: 0 })),
     // Skills cast on an event of the loop (src/demolisher-events.js: an Activation Medium: Demolisher on each Demolisher Charge gained).
     eventCasts: byActor(spec.eventCasts).map((item) => ({ spec: item, caster: item.create(), frames: [] })), eventCastBuffs: new Set((spec.eventCasts || []).map((item) => item.buff)),
-    accumulators: new Map(), buffTicks: new Map(), buffExpiries: new Map(), buffWindowTicks: new Map(),
+    accumulators: new Map(), sequences: new Map(), buffTicks: new Map(), buffExpiries: new Map(), buffWindowTicks: new Map(),
     dotSpecs: new Map([...(spec.dots || []), ...(spec.ailments || [])].map((item) => [item.key, item])),
     reaps, reapByKey: new Map(reaps.map((reap) => [reap.spec.key, reap])),
     // Approaching Nightfall (spec.nightfall): the share of the remaining DoT each Reap of yours settles, then every DoT record goes.
@@ -1295,6 +1302,10 @@ function fireEffects(world, effects = [], origin) {
       case "chance":
         rollAccumulator(world, effect, origin);
         break;
+      case "sequence":
+        // A triggered cast of a Combo skill: it plays the shared sequence's next step.
+        fireEffects(world, effect.effects[takeSequenceStep(world, effect.sequence) % effect.effects.length].effects, origin);
+        break;
       case "use":
         // A skill use of yours for the trigger bus (W10 step 3b, src/trigger-bus.js emitUse): its listeners' effects land here, at the use. Nothing
         // on the layers (no bus, no use effect is compiled).
@@ -1429,7 +1440,7 @@ const STAGES = {
       if (spec.queue ? world.queues.has(spec.queue) || chosen.get(spec.queue) !== action : !canPress(action)) continue;
       // A use reads its speed at the press (decision 2026-10-31). The overshoot carries only into a use that starts straight after the last one.
       // A cycle (a Combo skill): each use is the next step, with its own use time and effects.
-      action.step = spec.steps ? spec.steps[stepIndex(spec, action.presses)] : null;
+      action.step = spec.steps ? spec.steps[stepIndex(spec, spec.sequence ? takeSequenceStep(world, spec.sequence) : action.presses)] : null;
       const seconds = action.presses === 0 && spec.firstUseSeconds !== undefined ? spec.firstUseSeconds : secondsOf(action.step ? action.step.useSeconds : spec.useSeconds, world);
       const last = spec.queueCarry ? world.queueEnds.get(spec.queue) : action;
       const carried = last?.endFrame === world.frame - 1 ? last.carried : 0;
@@ -1749,7 +1760,7 @@ export const firstHitTimeline = (run) => ({ ...run, firstDamageSeconds: Number.i
  *   read at each press), firstUseSeconds, timer ("carry" | "drop" | "nearest"; default CAST_OVERSHOOT_RULE), maxUses, requiresBuff,
  *   cooldown: { baseSeconds, speedFactor (number, function or { speed }), maxCharges, startCharges }, pressEffects, effects,
  *   steps: [{ useSeconds, effects, label }] (a cycle, one step per use, in place of useSeconds and effects), loopFrom (the step the cycle repeats
- *   from past its end; default 0), queue (actions of one queue are one actor: one use at a time), priority (the lowest ready action of a queue
+ *   from past its end; default 0), sequence (the steps follow the shared counter of that key, which the effect "sequence" moves too), queue (actions of one queue are one actor: one use at a time), priority (the lowest ready action of a queue
  *   goes next), ring and ringSize (the first ready action after the last one used, in ring order), queueCarry (the overshoot carries into the
  *   queue's next use, whichever action it is),
  *   timeline: [{ frame, effects }] (whole ticks in place of uses: a schedule, in its actor's place in the Skill stage) }
@@ -1790,7 +1801,7 @@ export const firstHitTimeline = (run) => ({ ...run, firstDamageSeconds: Number.i
  * { kind: "dot", dot, seconds } | { kind: "collect", collector, value, seconds (an entry's own life; default the collector's window) } | { kind: "delay", seconds, effects } |
  * { kind: "chance", key, probability, gate: { fixedSeconds }, requiresAny: [buff], unlessCollector, requiresCollector, effects } | { kind: "reduceCooldowns", seconds } |
  * { kind: "run", run: (world) => void, ownUse } (a layer's own state fed by a use; `ownUse`: not by a triggered cast) | { kind: "use", event, units } (a skill use for the trigger bus, W10 step 3b) | { kind: "consume", buff, stacks } | { kind: "whenBuff", buff, effects } (only while the buff is held) | { kind: "ailment", ailment, key, chance, notActiveChance, attempts, stream, stacks, value, reapUses: [reap key] } |
- * { kind: "reapUse", reap } | { kind: "area", area, checks: [frame offsets], lifeFrames, layerFrames, effects, readd, removalTicks } (a buff area replacing the previous
+ * { kind: "sequence", sequence, effects: [{ kind: "sequenceStep", effects }] } (a triggered cast of a Combo skill: the shared counter's next step) | { kind: "reapUse", reap } | { kind: "area", area, checks: [frame offsets], lifeFrames, layerFrames, effects, readd, removalTicks } (a buff area replacing the previous
  *   one of its key: `effects` at its creation, `readd` at each later check once its last layer has ended, the replaced area's live layer removed
  *   `removalTicks` ticks after the recast frame (Infinity or absent: it ticks to its end); src/area-dot-layers.js).
  * { kind: "areaStream", stream, everySeconds, count, effect } (a held area's ticks: `effect`, a hit or an event, every `everySeconds` from one

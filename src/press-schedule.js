@@ -257,6 +257,7 @@ export function resolveSkillUse(saved, setups = [], { mainKey = null, tangleKeys
 // lines). With a trigger the whole skill stays (its models cast it on their own schedule; Aim alone reads its prepared casts apart:
 // src/aim-model.js castByYou). Item-cast copies ("Triggers Lv. N …") are their own setups and are untouched. Returns setupKey → { name, castBy }.
 const NOT_CAST_TYPES = ["Summon", "Spirit Magus", "Synthetic Troop", "Minion", "Curse", "Elixir", "Empower", "Warcry", "Defensive"];
+const RESONANCE = "Activation Medium: Resonance";
 const MAIN_TRIGGER_LINE = /^Triggers the Main (?:(Active|Summon) )?Skill\b/i;
 /** The lines that trigger the Main Skill (`kind`: Active, Summon or any), as { kind, source }. */
 export function mainSkillTriggerLines(modifierTexts = []) {
@@ -268,20 +269,27 @@ export function mainSkillTriggerLines(modifierTexts = []) {
 }
 // Hold (2026-12-21, the Hold rule: holding a key takes all your time): every other such skill on the board is not used by you either, by the
 // same rule (`heldOff` the held skill's name), the Main Skill included; saved Nevers come first, in their saved order.
+// A skill a hero trait puts on the board (Vendetta, Youga's Stasis Vault / Supreme Descent / Selves of All Realms; key "trait:…") takes a saved
+// Never too, whatever its tags (user request 2026-12-23): not cast, so nothing its casts give exists. Under a Hold it keeps its own model.
 export function notCastByYouKeys(saved, setups = [], { tangleKeys = new Set(), mainKey = null, mainTriggers = [], saltTags = [] } = {}) {
   const out = new Map();
   if (!saved || typeof saved !== "object") return out;
   const hold = resolveSkillUse(saved, setups, { mainKey, tangleKeys }).hold;
   const candidates = [...Object.entries(saved).filter(([, raw]) => skillUseChoice(raw)?.mode === "never").map(([key]) => [key, null]),
     ...(hold ? setups.filter((setup) => setup?.setupKey && setup.setupKey !== hold.key && skillUseChoice(saved[setup.setupKey])?.mode !== "never").map((setup) => [setup.setupKey, hold.name]) : [])];
+  // Resonance comes from the uses of the skills that carry Resonance Activation: with every one of them set to Never (and nothing casting it),
+  // a skill Resonance triggers is not cast either.
+  const resonators = setups.filter((setup) => setup?.enabled !== false && setup?.role !== "support" && enabledSupports(setup).some((support) => support.name === `${RESONANCE} Activation`));
+  const resonanceOff = resonators.length > 0 && resonators.every((setup) => skillUseChoice(saved[setup.setupKey])?.mode === "never" && !triggerOf(setup, null, tangleKeys));
   for (const [key, heldOff] of candidates) {
     const setup = setups.find((item) => item?.setupKey === key);
     if (!setup || setup.enabled === false || setup.role === "support" || setupBoardTab(setup) !== "skills") continue;
-    if (String(key).startsWith("trait:") || String(key).startsWith("item-trigger") || setup.itemGranted || setup.traitGranted) continue;
-    if (setup.name !== "Aim" && !NOT_CAST_TYPES.some((tag) => hasTag(setup, tag))) continue;
+    if (String(key).startsWith("item-trigger") || setup.itemGranted) continue;
+    if (setup.traitGranted ? heldOff : String(key).startsWith("trait:") || (setup.name !== "Aim" && !NOT_CAST_TYPES.some((tag) => hasTag(setup, tag)))) continue;
     const salt = saltTags.find((tag) => hasTag(setup, tag)) ? "Pungent Stimulant Salt (prepared casts)" : null;
     const main = key === mainKey ? mainTriggers.find((item) => item.kind !== "Summon" || hasTag(setup, "Summon")) : null;
-    out.set(key, { name: setup.name, castBy: triggerOf(setup, null, tangleKeys) || salt || (main ? main.source : null), ...(heldOff ? { heldOff } : {}) });
+    const trigger = triggerOf(setup, null, tangleKeys);
+    out.set(key, { name: setup.name, castBy: (trigger === RESONANCE && resonanceOff ? null : trigger) || salt || (main ? main.source : null), ...(heldOff ? { heldOff } : {}) });
   }
   return out;
 }
@@ -449,7 +457,7 @@ function headerUseTime(name, castSpeedFactor) {
  *   pressSeconds, reason, demolisher, cadence, notPressed, windows, droppedWindows }
  */
 export function collectPressInputs(inputs = {}) {
-  const { setups = [], activeNames = new Set(), mainKey = null, skillHits = [], empowerEntries = [], aim = null, elixirSetups = [], periodicBurst = [], mobilityNeeds = [], pureHeart = null, mobilityItemTriggers = [], tangleKeys = new Set(), ownTimeKeys = new Set(), skillDots = [], inactiveReasons = new Map(), freeKeys = new Map(), idleBuff = () => null, modifierTexts = [], castSpeedFactor = 1, damageWindows = false, moves = null, mobilitySetupNeeds = null, skillUse = null } = inputs;
+  const { triggerCasts = 0, setups = [], activeNames = new Set(), mainKey = null, skillHits = [], empowerEntries = [], aim = null, elixirSetups = [], periodicBurst = [], mobilityNeeds = [], pureHeart = null, mobilityItemTriggers = [], tangleKeys = new Set(), ownTimeKeys = new Set(), skillDots = [], inactiveReasons = new Map(), freeKeys = new Map(), idleBuff = () => null, modifierTexts = [], castSpeedFactor = 1, damageWindows = false, moves = null, mobilitySetupNeeds = null, skillUse = null } = inputs;
   const skills = [];
   for (const setup of setups) {
     if (!setup || setup.enabled === false || !activeNames.has(setup.name) || setup.setupKey === mainKey || setup.role === "support" || setupBoardTab(setup) !== "skills") continue;
@@ -690,7 +698,7 @@ export function collectPressInputs(inputs = {}) {
     const by = [...new Set(entry.windows.map((window) => keeperOf(window).name))].join(", ");
     skills[index] = { key: entry.key, name: entry.name, kind: "notNeeded", notPressed: true, reason: `a Mobility skill not pressed: ${entry.idleEmpower}, and the windows it would renew (${entry.windows.map((window) => `${window.source}: ${round(window.seconds)} s`).join("; ")}) are already kept by ${by}'s presses (user decision 2026-11-23: Mobility skills are used only as often as keeps the damage buffs and lines they feed), so it takes none of your time and its own hits and damage over time deal nothing` };
   }
-  return { skills, ...(held ? { held } : {}), ...(skillUse?.mainNever ? { mainNever: { key: skillUse.mainNever.key, name: skillUse.mainNever.name } } : {}), ...((skillUse?.mainNever || held) && mainSkillKey ? { mainSkillKey } : {}) };
+  return { skills, ...(held ? { held } : {}), ...(skillUse?.mainNever ? { mainNever: { key: skillUse.mainNever.key, name: skillUse.mainNever.name, ...(triggerCasts > 0 ? { castShare: triggerCasts } : {}) } } : {}), ...((skillUse?.mainNever || held) && mainSkillKey ? { mainSkillKey } : {}) };
 }
 
 /**
@@ -773,6 +781,12 @@ export function mobilityNeeds(lines = [], blessings = [], { setups = null, activ
   return needs;
 }
 
+/** The share of your time the other pressed skills leave (a pressRotation result): 1 with no press, or with the press switch off. */
+export function pressedTimeLeft(rotation) {
+  if (!(rotation?.busy > 0)) return 1;
+  return Math.max(0, 1 - (rotation.skills || []).filter((skill) => skill.kind === "pressed" && skill.intervalSeconds > 0).reduce((total, skill) => total + skill.pressSeconds / skill.intervalSeconds, 0));
+}
+
 /**
  * The press rotation: the Main Skill's share of the action time and each pressed skill's press interval. `inputs` is the first pass's
  * collectPressInputs; without it the hit pass's facts (`bySetup[key].press`) are classified on the old rules (cast skills only).
@@ -785,6 +799,10 @@ function mainManualOff(inputs, fillerKey) {
   if (inputs?.mainNever?.key === fillerKey) return "not pressed by hand: set to Never on the Config tab (Skill use); its triggered uses stay";
   return null;
 }
+// The share of the time the casts of a skill that triggers the Main Skill take (Vendetta: `mainNever.castShare`, src/planner.js). The Vendetta
+// model counts its triggered uses net of the Main Skill uses its casts replace, so a Main Skill set to Never keeps that share (all of which the
+// model takes off again) and only its triggered uses remain. 0 without such a skill, and under a Hold.
+const triggerCastShare = (inputs, key) => (!inputs?.held && inputs?.mainNever?.key === key ? inputs.mainNever.castShare || 0 : 0);
 export function pressRotation({ setups = [], mainKey = null, bySetup = null, inputs = null, enabled = true, main = null } = {}) {
   if (!enabled || !mainKey) {
     // The user's Skill use choices still set those skills' own cadence with the press switch off or no Main Skill (no press time is taken
@@ -795,11 +813,11 @@ export function pressRotation({ setups = [], mainKey = null, bySetup = null, inp
     const rotation = new Map();
     for (const skill of user) {
       if (skill.notPressed) rotation.set(skill.key, { share: 0, notPressed: true, text: `not pressed: ${skill.reason}` });
-      else if (skill.manualOff) rotation.set(skill.key, { share: 0, text: skill.reason });
+      else if (skill.manualOff) rotation.set(skill.key, { share: triggerCastShare(inputs, skill.key), text: skill.reason });
       else if (skill.cadence) rotation.set(skill.key, { pressEverySeconds: skill.intervalSeconds, pressSeconds: skill.pressSeconds, cadence: true, text: `pressed every ${round(skill.intervalSeconds)} s (${skill.reason}); no press time is taken from another skill (${enabled ? "no Main Skill" : "the press switch is off"})` });
     }
     // Hold or Main Skill Never is the user's choice: the Main Skill (the filler) takes no manual press with the press switch off too.
-    if (off && mainKey && main?.kind !== "free" && !rotation.has(mainKey)) rotation.set(mainKey, { share: 0, timeBound: main?.timeBound !== false, text: off });
+    if (off && mainKey && main?.kind !== "free" && !rotation.has(mainKey)) rotation.set(mainKey, { share: triggerCastShare(inputs, mainKey), timeBound: main?.timeBound !== false, text: off });
     return rotation.size ? { bySetup: rotation, assumptions: [], share: off && mainKey && main?.kind !== "free" ? 0 : 1, busy: 0, skills: user } : null;
   }
   const nameOf = (key) => setups.find((setup) => setup.setupKey === key)?.name || key;
@@ -838,11 +856,11 @@ export function pressRotation({ setups = [], mainKey = null, bySetup = null, inp
   // skill-hit model's rotation share), so they deal nothing; src/planner.js leaves its damage over time out the same way.
   for (const skill of skills.filter((item) => item.notPressed)) rotation.set(skill.key, { share: 0, notPressed: true, text: `not pressed: ${skill.reason}` });
   // The Main Skill with a press entry of its own (not the filler) under Hold or Never: its manual presses off, its triggered uses kept.
-  for (const skill of skills.filter((item) => item.manualOff)) rotation.set(skill.key, { share: 0, text: skill.reason });
+  for (const skill of skills.filter((item) => item.manualOff)) rotation.set(skill.key, { share: triggerCastShare(inputs, skill.key), text: skill.reason });
   const off = mainManualOff(inputs, mainKey);
   if (off && main?.kind !== "free") {
     // Hold or Main Skill Never (user decision 2026-12-20): the filler takes no manual press, whatever time is left.
-    rotation.set(mainKey, { share: 0, text: off, timeBound: main?.timeBound !== false });
+    rotation.set(mainKey, { share: triggerCastShare(inputs, mainKey) * Math.max(0, 1 - busy), text: off, timeBound: main?.timeBound !== false });
     if (inputs?.held) assumptions.unshift({ id: "pressRotation", value: 0, text: `${mainName}: ${off} (Config tab, Skill use).` });
     const free = skills.filter((item) => ["triggered", "held", "notNeeded"].includes(item.kind) && !item.manualOff && !item.heldOff);
     if (free.length) assumptions.push({ id: "pressRotation:free", value: free.map((item) => item.name).join(", "), text: `Not pressed during the fight: ${free.map((item) => `${item.name} (${item.reason})`).join("; ")}.` });

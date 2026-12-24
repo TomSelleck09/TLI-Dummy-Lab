@@ -121,8 +121,9 @@ export const BATCH4_SUPPORT_RULES = [
   // Moon's Dawn: Resplendence (Magnificent; recipe 801932480: once per use on hit (1000033) a 4 s stack of buff 12100 on the enemy, renewing every stack (its refresh rule 1); on a
   // trigger 1000031, no Hit tag: attr 5719 additional × stacks on this skill's damage, up to P2).
   rule(new RegExp(`^Enemies take ${N}% additional damage from the supported skill each time they were hit by the supported skill recently\\. Stacks up to (\\d+) time\\(s\\)$`, "i"), (m) => ({ value: num(m[1]), seconds: RECENTLY_SECONDS, cap: num(m[2]), condition: "usesRecently", renews: true, recipe: 801932480 })),
-  // Shadow Swamp: Overlapping Waves (Noble; recipe 169621872: each Shadow Shot hit (tag 6101307) adds a 4 s stack of buff 10131 on the
-  // target, up to 66; this skill's damage (1000031, no Hit tag) takes attr 5719 additional × stacks).
+  // Shadow Swamp: Overlapping Waves (Noble; recipe 169621872: this skill's damage (1000031, no Hit tag) takes attr 5719 additional × the target's
+  // stacks of buff 10131). The stacks come from Shadow Shot's own stone (record 107547224, "Shadow Shot hit buff", its one entry row: each of its hits
+  // adds one for 4 s, up to 66); the support's own copy of that row never runs (2026-12-23, tests/idle-recipe-rows.test.js).
   rule(new RegExp(`^For every time the enemy has been hit by Shadow Shot recently, the supported skill deals ${N}% additional damage to it\\. Stacks up to (\\d+) times$`, "i"), (m) => ({ value: num(m[1]), seconds: RECENTLY_SECONDS, cap: num(m[2]), skill: "Shadow Shot", condition: "otherSkillHitsRecently", recipe: 169621872 })),
   // Icebound Beam: Frostbitten (Magnificent; recipe 921903104: the Beam's hits add a 1 s debuff stack, up to 8; this skill's hits
   // (1000031, no Hit tag) and its ailments take attr 5719 additional × stacks).
@@ -411,7 +412,7 @@ const hasComponent = (full, key) => (full.profile?.components || []).some((compo
  * @returns {{ active, appliedValue, conditionText, provisional?, componentParts?, shadowParts?, demolisherConsumedValue?, barragePerWave?, minionSkill?, unmodeled? }}
  */
 // The dummy's Frostbite Rating from its unit buff set (W8 step 2), else the state's field.
-const frostbiteRatingOf = (state) => { const level = enemyBuffSet(state)?.level("Frostbite"); return level != null ? Number(level) || 0 : Number(state?.frostbiteRating) || 0; };
+export const frostbiteRatingOf = (state) => { const level = enemyBuffSet(state)?.level("Frostbite"); return level != null ? Number(level) || 0 : Number(state?.frostbiteRating) || 0; };
 
 export function resolveBatch4Condition(clause, full, siblings = [], setupKey = null) {
   const state = full.conditions;

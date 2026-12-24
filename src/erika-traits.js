@@ -49,7 +49,7 @@
 // - Leisurely Stroll: field 2006030 -999 and the Attack Speed write are on tag 6100075, which both stones carry (402052, 402053), so
 //   Endless Vendetta loses its cooldown under Hasten too (proven). Tier records: +0 / 5 / 10 / 15 / 20% Attack Speed.
 // - Feline Fury (401776160, 77730640): GetCurSkillCritValue on trigger 1000069 [6100075] is Vendetta's own crit chance, not the Main
-//   Skill's; the planner has no Vendetta crit figure, so the Main Skill's stands in (provisional proxy). See felineFuryChances.
+//   Skill's (src/vendetta-model.js vendettaCritChances). See felineFuryChances.
 // - Vengeful Night Wraith (6200909): one Phantom per 3 Vendetta casts, each a triggered use at +30% additional (Phantom) damage,
 //   taking no player time; the Phantom's cast grants no Incisive (provisional).
 
@@ -307,20 +307,22 @@ export function vendettaStingState({ heroId = "", modifierTexts = [], blessingSt
 /**
  * Feline Fury per Vendetta cast, from the crit chance (percent, uncapped; 10000 in the game's unit is 100%), game affixes 401776160
  * and 77730640, no whole steps in either:
- *   row 1: min(crit ÷ P1, 100 ÷ P1)% for +1 trigger;
- *   row 2, crit above 100%: (crit − 100) ÷ P2% for +1, and 100 ÷ P1% for +1, each rolled on its own;
+ *   401776160 row 2: min(crit, 100%) ÷ P1% for one extra trigger, as its text says (Effective Critical Strike Chance). Its rows 1 (label
+ *   3050417, a Phantom's) and 3 (two more rolls above 100% crit) never run: config_affix_class lists row 2 alone as an entry row and no node
+ *   names the others (2026-12-23, research/google-ai-mode-answers-2026-12-23-vendetta.md; row 3 was read until then);
  *   the Excess line: (crit − 100) ÷ its P1% for +P3% on the skills that cast triggers.
+ * `critStates` ([{ weight, critPercent }], part-time crit lines on and off): each roll reads the chance of its own moment, so the two chances are the
+ * states' means. (The extra trigger and the Excess are averaged apart: a cast below 100% has both lower.)
  * @returns {{ extraTriggers: number, excessChance: number }} expected extra triggers per cast, the Excess chance (0..1)
  */
-export function felineFuryChances({ critPercent = 0, extraTrigger = null, excess = null } = {}) {
+export function felineFuryChances({ critPercent = 0, critStates = null, extraTrigger = null, excess = null } = {}) {
+  if (critStates?.length) {
+    const each = critStates.map((state) => ({ weight: state.weight, ...felineFuryChances({ critPercent: state.critPercent, extraTrigger, excess }) }));
+    return { extraTriggers: each.reduce((total, state) => total + state.weight * state.extraTriggers, 0), excessChance: each.reduce((total, state) => total + state.weight * state.excessChance, 0) };
+  }
   const crit = Math.max(0, Number(critPercent) || 0), over = Math.max(0, crit - 100);
   const chance = (percent) => Math.max(0, Math.min(100, percent)) / 100;
-  let extraTriggers = 0;
-  if (extraTrigger?.perCritPercent > 0) {
-    const { perCritPercent: per, chancePercent = 1 } = extraTrigger;
-    extraTriggers = chance(Math.min(crit, 100) / per);
-    if (over > 0) extraTriggers += chance(over / chancePercent) + chance(100 / per);
-  }
+  const extraTriggers = extraTrigger?.perCritPercent > 0 ? chance(Math.min(crit, 100) / extraTrigger.perCritPercent) : 0;
   const excessChance = excess?.perExcessPercent > 0 ? chance(over / excess.perExcessPercent) : 0;
   return { extraTriggers, excessChance };
 }

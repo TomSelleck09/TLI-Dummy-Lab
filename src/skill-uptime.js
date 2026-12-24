@@ -17,7 +17,7 @@
 //
 // This module is pure: it never mutates the planner.
 
-import { scheduleEdges, scheduleLevelAt } from "./timed-effects.js";
+import { scheduleWindowAverage } from "./timed-effects.js";
 import { aegisOfFireState, AEGIS_OF_FIRE } from "./aegis-of-fire.js";
 import { miraculousBlessingEntries, randomBlessingEntries } from "./tick-random-blessings.js";
 
@@ -25,18 +25,12 @@ const finite = (value) => Number.isFinite(value);
 const clamp01 = (value) => Math.max(0, Math.min(1, value));
 const round = (value, digits = 4) => Math.round(value * 10 ** digits) / 10 ** digits;
 const seconds = (value) => `${Math.round(value * 100) / 100} s`;
-const percentText = (share) => `${Math.round(share * 1000) / 10}%`;
+export const percentText = (share) => `${Math.round(share * 1000) / 10}%`;
 
-// Time average of a schedule's level over [0, horizon) (piecewise constant: each segment read at its midpoint).
+// Time average of a schedule's level over [0, horizon).
 function windowLevel(schedule, horizon) {
-  if (!schedule || !(horizon > 0)) return null;
-  const edges = [0, ...scheduleEdges(schedule, horizon), horizon];
-  let total = 0;
-  for (let index = 1; index < edges.length; index++) {
-    const from = edges[index - 1], to = edges[index];
-    if (to > from) total += (to - from) * Math.min(1, scheduleLevelAt(schedule, (from + to) / 2));
-  }
-  return round(clamp01(total / horizon));
+  const average = scheduleWindowAverage(schedule, horizon);
+  return average === null ? null : round(average);
 }
 
 // The opening windows of one schedule: the 5 s and 20 s windows and the 60 s recount timeline (the tick engine's length).

@@ -234,6 +234,8 @@ export const ZH_CN = Object.freeze({
   "Not used by you": "你不使用",
   "Not used by you · cast by {trigger}": "你不使用 · 由 {trigger} 释放",
   "Not used by you: you hold {skill}": "你不使用：你按住了 {skill}",
+  "Not pressed: you hold {skill}. Its effect still counts": "未按下：你按住了 {skill}。其效果仍计入",
+  "Hero trait": "英雄特性",
   "cast by {trigger}": "由 {trigger} 释放",
   "Off: you don't press it. It stays on your skill bar, so anything that triggers it still does.": "关闭：你不按此技能。它仍在技能栏上，因此任何触发它的效果仍会触发。",
   "Worked out from the build": "由构筑推算",
@@ -714,8 +716,6 @@ export const ZH_CN = Object.freeze({
   "Assumed state": "假定状态",
   "Blur active": "迷踪生效",
   "Within 3 s after Blur ends": "迷踪结束后 3 秒内",
-  "Aim Max Charges (derived)": "瞄准充能上限（推导）",
-  "Aim uptime % (auto)": "瞄准持续率 %（自动）",
   "The Character stats panel lists only what the build has: stat totals sum every recognized stat line from gear, talents, cores, prisms, slates, pacts, kismets, hero memories and traits, including lines with no dummy-damage effect, and each row opens to its lines by source (sums for flat and increased, products for additional). Life, Mana, Energy Shield, Armor and Evasion combine those lines with the reference data's per-level base values at the Effective HP banner's character level (the build's stored level, else 100). Resistances show the applied value with the uncapped total and maximum. Values with incomplete formulas are omitted.": "角色属性面板只列出构筑拥有的内容：属性总计汇总装备、天赋、核心、棱镜、石板、契约、天命、英雄追忆与特性中所有可识别的属性词条（包括不影响木桩伤害的词条），每行可按来源展开（固定值与提高为求和，额外为相乘）。生命、魔力、护盾、护甲与闪避结合这些词条与参考数据在有效生命栏角色等级（构筑保存的等级，否则为 100）下的每级基础值。抗性显示实际生效值，以及未封顶总值与上限。公式不完整的数值不显示。",
 
   // Game stat terms (the game's own Chinese wording)
@@ -1366,6 +1366,11 @@ export const ZH_CN = Object.freeze({
   "Agility": "灵动",
   "Focus": "聚能",
   "Tenacity": "坚韧",
+  "Blessing": "祝福",
+  "<Random Blessing affix>": "<随机祝福词缀>",
+  "<Random Resistance>": "<随机抗性>",
+  "Gains 1 stack of <Random Blessing> upon inflicting damage. Interval: {seconds} s": "造成伤害时，获得 1 层<随机祝福>，间隔 {seconds} 秒",
+  "Pick a Blessing first": "请先选择一种祝福",
   "Steps": "步骤",
   "tries": "次",
   "per try": "每次",
@@ -1705,5 +1710,10 @@ export const ZH_CN = Object.freeze({
   "held to its cooldown": "受其冷却限制",
   "Set: held down": "已设置：按住",
   "Played by holding {skill}? Choose Hold.": "是按住{skill}来玩的吗？请选择长按。",
-  "{skill} held: pressed every {seconds} s ({share} of your time)": "按住{skill}：每 {seconds} 秒按下一次（占你 {share} 的时间）"
+  "{skill} held: pressed every {seconds} s ({share} of your time)": "按住{skill}：每 {seconds} 秒按下一次（占你 {share} 的时间）",
+  // Follower skill tooltip: the Uptime section (2026-12-23).
+  "Uptime": "持续率",
+  "Cast every {seconds} s": "每 {seconds} 秒施放一次",
+  "The follower never casts it": "追随者从不施放该技能",
+  "{average} of {max} stacks on average": "平均 {average} 层（上限 {max} 层）"
 });

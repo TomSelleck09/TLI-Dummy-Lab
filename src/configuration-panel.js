@@ -6,10 +6,9 @@
 // Calculations are unchanged; every control writes the same combat state keys as before.
 import { escapeHtml } from "./html.js";
 import { displayGameText, t } from "./i18n.js";
-import { aimUptimeControl } from "./aim-controls.js";
 import { PRESS_SWITCH, PRESS_SWITCH_LABEL, PRESS_SWITCH_HELP, SKILL_USE_MIN_SECONDS, SKILL_USE_MAX_SECONDS, skillUseChoice, skillUseEntryEligible } from "./press-schedule.js";
 import { mobilityTriggeredDamage, holdHintApplies } from "./skill-use-hints.js";
-import { boardSkillToggleRows } from "./config-board-skills.js";
+import { boardSkillToggleRows, mainTriggerSkills } from "./config-board-skills.js";
 import { nameList, noteFrom } from "./config-chips.js";
 
 // Manual mode lists only the conditions this build has a source for (read from the automatic-mode probe planner).
@@ -54,7 +53,7 @@ function manualConditionsHtml(planner, probe, activeNames) {
 }
 
 // Advanced (user-approved cleanup 2026-11-12, research/advanced-inputs-and-projectiles-2026-11-12.md Part A): only the inputs that
-// can move a figure for this build show. Peak Affliction, Target Fire Resistance, manual Aim uptime, Well-Fought Battle stacks and
+// can move a figure for this build show. Peak Affliction, Target Fire Resistance, Aim's charges and uptime (user 2026-12-23; its tooltip shows them), Well-Fought Battle stacks and
 // Idyll stacks are gone (their keys stay valid in saves; the calculation reads their defaults: src/combat-condition-mode.js
 // withRemovedCombatDefaults). Returns "" when nothing applies, and the section is then left out.
 const safetyInNumbersOnBoard = (planner) => (planner.activation?.setups || []).some((setup) => setup.enabled !== false
@@ -62,7 +61,6 @@ const safetyInNumbersOnBoard = (planner) => (planner.activation?.setups || []).s
   && (setup.supports || []).some((support) => support.enabled !== false && support.name === "Precise: Safety in Numbers"));
 
 function advancedHtml(planner, combat, probe) {
-  const aimUptime = aimUptimeControl(undefined, planner.aim);
   const toggles = planner.firesAllure?.active ? toggleRow({ label: "Fire's Allure · enemy within 10 m", attrs: 'data-combat-condition="firesAllureNearby"', checked: combat.conditions?.firesAllureNearby !== false }) : "";
   const number = (label, key, value, { min, max, step = 1, readonly = false, title = "" } = {}) =>
     `<label${title ? ` title="${escapeHtml(title)}"` : ""}><span>${escapeHtml(t(label))}</span><input type="number"${min != null ? ` min="${min}"` : ""}${max != null ? ` max="${max}"` : ""} step="${step}"${key ? ` data-combat-value="${key}"` : ""} value="${escapeHtml(String(value ?? ""))}"${readonly ? " readonly" : ""}></label>`;
@@ -73,9 +71,7 @@ function advancedHtml(planner, combat, probe) {
     safetyInNumbersOnBoard(planner) ? (planner.auraAllies?.derived
       ? number("Allies affected by aura (Safety in Numbers, derived)", "", planner.auraAllies.count, { readonly: true, title: `Your Minions out: ${planner.auraAllies.minionsOut}, all inside the Aura (best case), up to 7` })
       : number("Allies affected by aura (Safety in Numbers)", "auraAffectedAllies", combat.auraAffectedAllies ?? 1, { min: 0, max: 7 })) : "",
-    manualAffliction ? number("Average Affliction", "afflictionAverage", combat.afflictionAverage, { min: 0, max: 100 }) : "",
-    planner.aim?.active ? number("Aim Max Charges (derived)", "", planner.aim?.maxCharges ?? 0, { readonly: true, title: (planner.aim?.chargeSources || []).map((entry) => `${entry.source}: +${entry.value}`).join(" · ") }) : "",
-    planner.aim?.active ? number("Aim uptime % (auto)", "", aimUptime.value, { readonly: true, title: aimUptime.label }) : ""
+    manualAffliction ? number("Average Affliction", "afflictionAverage", combat.afflictionAverage, { min: 0, max: 100 }) : ""
   ].join("");
   const seaFoam = planner.seaFoamNocturne?.selected ? `<div class="combat-number-controls">${number("Extra max Channeled Stacks · Sea Foam", "extraMaxChanneledStacks", combat.extraMaxChanneledStacks, { min: -20, max: 20 })}${number("Extra min/initial Channeled Stacks · Sea Foam", "extraInitialChanneledStacks", combat.extraInitialChanneledStacks, { min: -20, max: 20 })}<small>Enter effective extra stacks after any Bard Song bonus. Sea Foam uses their sum, capped at 5. Current Tide Effect: +${planner.seaFoamNocturne.tideEffectPercent}%${planner.seaFoamNocturne.applied ? "" : " · inactive without Tide Contact"}.</small></div>` : "";
   if (!toggles && !inputs && !seaFoam) return "";
@@ -151,7 +147,7 @@ export function skillUseMainRow(planner, combat = {}, otherRows = []) {
   const entry = (inputs?.skills || []).find((item) => item.key === main.setupKey);
   const fillerIsMain = !inputs?.fillerKey || inputs.fillerKey === main.setupKey;
   const free = fillerIsMain && inputs?.main?.kind === "free" ? inputs.main.reason || "triggered" : entry?.kind === "triggered" ? entry.reason : null;
-  return { setupKey: main.setupKey, name: main.name, never, triggeredUses: Number(hit?.rate?.usesBySource?.triggered) || 0, free, held: inputs?.held || null };
+  return { setupKey: main.setupKey, name: main.name, never, triggeredUses: (Number(hit?.rate?.usesBySource?.triggered) || 0) + mainTriggerSkills(planner, main.setupKey).reduce((sum, item) => sum + item.usesPerSecond, 0), free, held: inputs?.held || null };
 }
 function skillUseMainHtml(row, icon) {
   if (!row) return "";
@@ -381,7 +377,7 @@ const subSwitchesHtml = (items) => items.length ? `<div class="config-sub-switch
 // "Skills on the board" (user request 2026-12-20; user decision 2026-12-21; src/config-board-skills.js): the active-slot skills (the Main Skill
 // first and tagged), each with a "Used by you" switch (the Skill use Never choice: off, you don't press it, it stays on the skill bar and
 // whatever triggers it still does), and the Aura-slot skills with an "Active" switch (skills.setupEnabled). "All on" / "All off" per group;
-// "All off" leaves the Main Skill on. `level(setup)` gives the row's level text (markup; src/app.js passes skillLevelLabel).
+// "All off" leaves the Main Skill on. A skill a hero trait grants (Vendetta, Youga's) sits in its slot, tagged Hero trait. `level(setup)` gives the row's level text (markup; src/app.js passes skillLevelLabel).
 const defaultLevel = (setup) => {
   const added = Number(setup?.addedLevels) || 0;
   return Number.isFinite(setup?.baseLevel) ? escapeHtml(`Lv.${setup.baseLevel}${added ? ` ${added > 0 ? "+" : ""}${added}` : ""}`) : "";
@@ -390,11 +386,12 @@ function boardSkillRowHtml(row, icon, level) {
   const name = displayGameText("skill", row.name);
   const sub = row.kind === "equip" ? escapeHtml(t("Not equipped: switched off here before"))
     : row.kind === "use" && row.heldOff ? escapeHtml(`${t("Not used by you: you hold {skill}", { skill: displayGameText("skill", row.heldOff) })}${row.castBy ? ` · ${t("cast by {trigger}", { trigger: row.castBy })}` : ""}`)
+    : row.heldModel ? escapeHtml(t("Not pressed: you hold {skill}. Its effect still counts", { skill: displayGameText("skill", row.heldModel) }))
     : row.kind === "use" && !row.on ? escapeHtml(row.castBy ? t("Not used by you · cast by {trigger}", { trigger: row.castBy }) : t("Not used by you"))
     : level(row.setup) || "";
   const caption = t(row.kind === "active" ? "Active" : row.kind === "equip" ? "Equip" : "Used by you");
   const attr = row.kind === "use" ? "data-config-board-use" : "data-config-board-equip";
-  return `<label class="toggle-row config-switch-row config-board-row${row.on ? "" : " is-off"}"${row.main ? " data-board-main=\"true\"" : ""}>${((picture) => picture ? `<span class="config-row-icon">${picture}</span>` : placeholder(null, ROW_GLYPHS.spark))(icon(row.name))}<span class="config-row-text"><strong>${escapeHtml(name)}${row.main ? ` · ${escapeHtml(t("Main Skill"))}` : ""}</strong>${sub ? `<small>${sub}</small>` : ""}</span><span class="config-board-switch-label" aria-hidden="true">${escapeHtml(caption)}</span><input type="checkbox" ${attr}="${escapeHtml(row.setupKey)}"${row.main ? " data-board-main=\"true\"" : ""} aria-label="${escapeHtml(`${name}: ${caption}`)}"${row.on ? " checked" : ""}></label>`;
+  return `<label class="toggle-row config-switch-row config-board-row${row.on ? "" : " is-off"}"${row.main ? " data-board-main=\"true\"" : ""}>${((picture) => picture ? `<span class="config-row-icon">${picture}</span>` : placeholder(null, ROW_GLYPHS.spark))(icon(row.name))}<span class="config-row-text"><strong>${escapeHtml(name)}${row.main || row.trait ? ` · ${escapeHtml(t(row.main ? "Main Skill" : "Hero trait"))}` : ""}</strong>${sub ? `<small>${sub}</small>` : ""}</span><span class="config-board-switch-label" aria-hidden="true">${escapeHtml(caption)}</span><input type="checkbox" ${attr}="${escapeHtml(row.setupKey)}"${row.main ? " data-board-main=\"true\"" : ""} aria-label="${escapeHtml(`${name}: ${caption}`)}"${row.on ? " checked" : ""}></label>`;
 }
 function boardSkillGroupHtml(tab, title, rows, icon, level, note = "") {
   if (!rows.length) return "";

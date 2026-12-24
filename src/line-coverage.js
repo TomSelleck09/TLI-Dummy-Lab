@@ -711,6 +711,22 @@ export function blurLineStatus(text, planner = context) {
   return reads ? null : "No DPS effect";
 }
 
+/**
+ * A build-wide "+X% Knockback distance" line: In calc where a line in force turns the distance into damage ("X% of the increase/decrease on Knockback
+ * distance is also applied to damage bonuses", "+X% … for every +Y% Knockback distance"; src/line-conditions.js knockbackShare / perKnockbackDistance) and
+ * this line moves what it gives, i.e. its cap is not reached without it. null for another line or with no such reader (the push itself does no damage).
+ */
+export function knockbackDistanceLineStatus(text, planner = context) {
+  const clean = normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim(), own = Number(clean.match(/^([+-]?\d+(?:\.\d+)?)% Knockback distance$/i)?.[1]);
+  const state = planner?.lineEffects?.state;
+  if (!own || !state) return null;
+  const total = Number(state.knockbackDistancePercent) || 0;
+  const carried = (state.knockbackDistanceSources || []).filter((item) => normalizePercentageText(String(item.text ?? "")).replace(/\s+/g, " ").trim() === clean || item.value === own).map((item) => item.value);
+  const other = carried.length ? total - carried.reduce((best, value) => Math.abs(value) > Math.abs(best) ? value : best, 0) : total + own;
+  const given = ({ condition, params }, distance) => condition === "knockbackShare" ? Math.min(distance, params.cap / (params.share / 100)) : Math.min(params.stacks, Math.floor(Math.max(0, distance) / params.every + 1e-9));
+  return (planner.lineEffects.lines || []).some((line) => ["knockbackShare", "perKnockbackDistance"].includes(line.condition) && ["In calc", "Provisional"].includes(line.status) && Math.abs(given(line, total) - given(line, other)) > 1e-9) ? "In calc" : null;
+}
+
 /** A plain "+X% (additional) Movement Speed" line's badge, on any origin (pact nodes and hero memories too; F2, 2026-12-22). null for another line. */
 export function movementSpeedLineStatus(text, planner = context) {
   const clean = normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim();
@@ -1021,7 +1037,11 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
   const censusLine = normalizePercentageText(String(text)).replace(/\s+/g, " ").replace(/\s+([,.])/g, "$1").trim();
   if (COMBO_EXTRA_LINE.test(censusLine) || /^Each skill cast can only trigger this effect once\.?$/i.test(censusLine)) {
     if (/^The time before Combo Sequence resets is fixed at/i.test(censusLine)) return "No DPS effect";
-    return !planner?.activation ? "In calc" : (planner.skillHits || []).some((hit) => hit.modeled && hit.combo) ? "In calc" : "Inactive";
+    const comboHits = (planner?.skillHits || []).filter((hit) => hit.modeled && hit.combo);
+    // The Starters' and Finishers' own attack times, on a Combo skill cast only by another skill's back-to-back casts (Vendetta), change nothing.
+    const triggeredOnly = (hit) => (planner.triggerSkills || []).some((trigger) => trigger.modeled && trigger.main?.setupKey === hit.setupKey && trigger.rate.cycleSeconds - trigger.rate.sequenceSeconds <= 1e-9);
+    if (comboHits.length && /% additional Attack and Cast Speed for Combo (?:Starters|Finishers)$/i.test(censusLine) && comboHits.every(triggeredOnly)) return "No DPS effect";
+    return !planner?.activation ? "In calc" : comboHits.length ? "In calc" : "Inactive";
   }
   if (/^During Spell Burst, this effect only takes effect on the first skill cast when Spell Burst is activated\.?$/i.test(censusLine)) return "No DPS effect";
   if (SENTRY_IDLE_LINE.test(censusLine)) return !planner?.activation ? "In calc" : (planner.skillHits || []).some((hit) => hit.modeled && (hit.rate?.sentryTiming?.idle || []).some((item) => item.value > 0)) ? "In calc" : "Inactive";
@@ -1701,11 +1721,9 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
   if (planner?.activation && /^\+\d+ to Max Spirit Magi In Map$/i.test(text)) return (planner.minions || []).some((minion) => minion.modeled && minion.magus && (minion.count || 1) > 1) ? "In calc" : "No DPS effect";
   // Added flat damage with no player hit on the build (a Minion-only build).
   if (planner?.activation && /^Adds [\d.]+ - [\d.]+ \w+ Damage to Attacks and Spells$/i.test(String(text).trim()) && !(planner.skillHits || []).some((hit) => hit.modeled) && !planner.directHit?.toTarget) return "Inactive";
-  // Overly Modified (src/sentry-cores.js; read per skill on its own hits and DoT, and on the ailments each skill inflicts, which
-  // Reaps settle: user-supplied 2026-10-19): In calc where a modeled hit, DoT or ailment applier took it, Scorching Beam's hit and
-  // Ignite ledgers included (chunk 4, 2026-11-01).
+  // Overly Modified (src/sentry-cores.js; a Sentry skill's own hits and DoT, and the ailments it inflicts, which Reaps settle: user-supplied
+  // 2026-10-19): In calc where a modeled hit, DoT or ailment applier took it, else Inactive (its half for other skills never runs).
   if (planner?.activation && /^\+?[\d.]+% additional Sentry Damage, [+-]?[\d.]+% non-Sentry Active Skill damage$/i.test(text)) {
-    if (planner.activation.activeNames?.has("Scorching Beam")) return "In calc";
     const took = (entry) => entry.modeled !== false && (entry.profile?.grantedAdditional || []).some((line) => line.overlyModified);
     const applierTook = Object.values(planner.ailments || {}).some((ailment) => ailment?.modeled && (ailment.appliers || []).some((applier) => (applier.scaleSources || []).some((line) => line.overlyModified)));
     const applied = (planner.skillHits || []).some(took) || applierTook || (planner.skillDots || []).some((dot) => dot.modeled !== false && (dot.overlyModified || (dot.extraAdditional || []).some((line) => line.overlyModified)));
@@ -2500,7 +2518,7 @@ export function refineCoverage(status, text, planner = context, baseForClause = 
   // Minions. Counted in stats.
   if (status === "In calc" && /^\+?[\d.]+% Attack Speed$/i.test(String(text || "").trim()) && planner?.activation && !plainAttackSpeedReader(planner)) return "Counted in stats";
   if (["In calc", "Counted in stats", "No DPS effect", "Not modeled", "Partly modeled"].includes(status)) { const block = blockLineStatus(text, planner) ?? sealedCompensationLineStatus(text, planner); if (block) return block; }
-  if (["In calc", "Counted in stats", "No DPS effect", "Not modeled", "Partly modeled"].includes(status)) { const blur = blurLineStatus(text, planner); if (blur) return blur; }
+  if (["In calc", "Counted in stats", "No DPS effect", "Not modeled", "Partly modeled"].includes(status)) { const blur = blurLineStatus(text, planner) ?? knockbackDistanceLineStatus(text, planner); if (blur) return blur; }
   if (["In calc", "Counted in stats", "No DPS effect", "Not modeled", "Partly modeled"].includes(status)) { const own = defenceOrRemovedDot(text, planner); if (own) return own; }
   if (settled.includes(status)) return status;
   // A skill a line casts on your Reaps (src/reap-triggered-casts.js; the Contamination Brand's Scorching Pulse, record 96616504): the planner's entry

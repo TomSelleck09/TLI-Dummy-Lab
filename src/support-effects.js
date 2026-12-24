@@ -1092,6 +1092,14 @@ function clauseStatus(clause, support, ctx) {
     if (clause.kind === "attack" || clause.kind === "both") return s("In calc", "the trigger skill's own use time (an attack-speed use, Split 363570), so its trigger rate (src/vendetta-model.js ownSupportSpeedFactor)", ["trigger-main"]);
     return s("No DPS effect", clause.kind === "cast" ? "the trigger skill's use is an attack-speed use" : "the skill deploys no Sentry");
   }
+  // Dual Onslaught on them (record 381754400): the 1st cast's speed on their own use time; the 2nd cast's damage and Skill Area sit on their own
+  // cast, which deals none (the Main Skill's cast is another skill's).
+  if (engine === "trigger-main" && clause.family === "buffHeader") return s("No DPS effect", "introduces the buff on the next line");
+  if (engine === "trigger-main" && clause.family === "alternating") {
+    if (clause.kind !== "speed") return s("No DPS effect", "on the trigger skill's own cast, which deals no damage of its own");
+    if (ctx.conditions && !ctx.conditions.dualWielding) return s("Inactive", "not Dual Wielding (the effect needs two one-handed weapons)");
+    return s("Provisional", "every other cast (the 1st) takes the speed: the use time is the mean of the two casts' (src/vendetta-model.js; provisional)", ["trigger-main"]);
+  }
   // Multistrike on Vendetta / Endless Vendetta (9 T Double Thrusts audit G7, closed): user-stated 2026-11-13, "Multistrike doesn't work on
   // Vendetta". Its clauses change no figure (the trigger model never read them).
   if (engine === "trigger-main" && (clause.family === "multistrike" || name === "Multistrike")) return s("No DPS effect", "Multistrike has no effect on Vendetta (user-stated 2026-11-13)");

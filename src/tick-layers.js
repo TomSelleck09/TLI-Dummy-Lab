@@ -167,7 +167,7 @@ export function addTarget(ctx, hit, path, { speedKey = `cast:${hit.key}`, core =
   const attackKey = attack ? `attack:${hit.key}` : null;
   const target = {
     hit, path, core, speedKey: castSpeed ? speedKey : attackSources ? attackKey : null, speedKind: attackSources ? "attack" : castSpeed ? "cast" : null, attackSources, timedIds: new Set(),
-    parts: path.parts.map((part) => ({ ...part })), crit: null, doubleDamage: null, modifiers: [], onUse: [], onHit: [], after: [], rateGroups: new Set()
+    parts: [...path.parts.map((part) => ({ ...part })), ...gateOnlyParts(ctx, hit)], crit: null, doubleDamage: null, modifiers: [], onUse: [], onHit: [], after: [], rateGroups: new Set()
   };
   if (castSpeed) ctx.speeds[speedKey] = { increasedPercent: (speedFactor / ctx.castAdditional - 1) * 100, additionalFactor: ctx.castAdditional, modifiers: [] };
   else if (attackSources) ctx.speeds[attackKey] = { increasedPercent: attackIncreased, additionalFactor: speedFactor / (1 + attackIncreased / 100), modifiers: [] };
@@ -1076,6 +1076,17 @@ function placeStateGates(ctx, layer, states, buff) {
   for (const target of ctx.targets) for (const part of target.parts) {
     const component = target.componentOf(part), gate = component?.stateGate;
     if (!gate || !states.includes(gate.state) || !(gate.share > 0)) continue;
+    // A Steep Strike or Sweep Slash that follows the state (src/skill-hit-model.js steepStrikeState `frozen`): its uses in the state and out of it over
+    // the steady ones. A part with none at the steady share (gateOnlyParts) is held at one use, taken out of the steady value.
+    if (gate.when != null) {
+      const steady = part.gateOnly ? 1 : gate.share * gate.when + (1 - gate.share) * gate.otherwise;
+      const text = `${component.label}: ${gate.when} a use while the dummy is Frozen, ${gate.otherwise} otherwise`;
+      target.modifiers.push({ source: target.hit.name, text, layer: "additional", liveKey: layer, parts: [part.key], steadyAmount: part.gateOnly ? -100 : 0,
+        amount: (world) => (((world.buffs.get(buff)?.stacks || 0) > 0 ? gate.when : gate.otherwise) / steady - 1) * 100 });
+      ctx.reported(layer).lines.push({ layer: "additional", source: target.hit.name, text, value: 0 });
+      any = true;
+      continue;
+    }
     const text = `${component.label}: lands only while the dummy is ${gate.state === "uncursed" ? "not Cursed" : gate.state === "cursed" ? "Cursed" : "Frozen"}`;
     target.modifiers.push({ source: target.hit.name, text, layer: "additional", liveKey: layer, parts: [part.key], steadyAmount: 0,
       amount: (world) => { const stacks = world.buffs.get(buff)?.stacks || 0; return ((gate.state === "uncursed") === (stacks > 0) ? -1 : gate.perStack ** stacks / (gate.share * gate.mean) - 1) * 100; } });
@@ -1083,6 +1094,19 @@ function placeStateGates(ctx, layer, states, buff) {
     any = true;
   }
   return any;
+}
+
+// The Frozen gates run on the loop: your own hits inflict the Frostbite that freezes the dummy (frostbiteLayer).
+const frozenOnLoop = (ctx) => {
+  const buffs = enemyBuffSet(ctx.planner.lineEffects?.state);
+  return ctx.isLive("frostbite") && Boolean(buffs?.holds("Frostbite", { stage: "model" })) && !buffs.heldOnlyBy("Frostbite", "minion", { stage: "model" });
+};
+// Parts that land only out of the steady state (Icy Blade's Sweep Slash on a dummy Frozen all the time): the planner's per-use value holds none of
+// them, so src/tick-ledger.js compileParts drops them; on the loop they get a part of their own, at one use, for placeStateGates.
+function gateOnlyParts(ctx, hit) {
+  if (!hit.components.some((component) => component.stateGate?.when != null) || !frozenOnLoop(ctx)) return [];
+  return hit.components.flatMap((component, index) => component.stateGate?.when != null && component.hitsPerUse === 0 && component.stateGate.otherwise > 0 && component.perHit > 0 && component.increasedFactor > 0 && component.additionalFactor > 0
+    ? [{ key: `${component.key}#${index}`, label: component.label, type: component.type, hitsPerUse: 0, roll: { ...component.roll }, increasedFactor: component.increasedFactor, additionalFactor: component.additionalFactor, base: component.perHit / (component.increasedFactor * component.additionalFactor), increasedPercent: (component.increasedFactor - 1) * 100, perHit: component.perHit, perUse: 0, gateOnly: true }] : []);
 }
 
 export function frostbiteLayer(ctx) {

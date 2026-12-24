@@ -239,8 +239,8 @@
   :is(#import-build-dialog,#import-game-log-dialog)>div:last-of-type{position:sticky;z-index:2;bottom:0;display:flex;gap:8px;margin:auto -14px 0!important;padding:10px 12px var(--phone-foot-pad);border-top:1px solid #806037;background:linear-gradient(180deg,#1d242b,#171d25)}
   :is(#import-build-dialog,#import-game-log-dialog)>div:last-of-type>button:not([hidden]){flex:1 1 0;min-height:44px}
   .import-game-log-dialog .game-log-link{min-height:40px}
-  #feedback-dialog:not(#_)>header{margin:0}
-  #feedback-dialog:not(#_)>.feedback-body{flex:1 1 0;min-height:0;margin:0;padding:12px 14px}
+  :is(#feedback-dialog,#my-reports-dialog):not(#_)>header{margin:0}
+  :is(#feedback-dialog,#my-reports-dialog):not(#_)>.feedback-body{flex:1 1 0;min-height:0;margin:0;padding:12px 14px}
   #feedback-dialog:not(#_)>.feedback-note{flex:none;margin:0;padding:8px 14px 0;font-size:12px}
   #feedback-dialog:not(#_)>.feedback-actions{flex:none;gap:8px;margin:0;padding:10px 12px var(--phone-foot-pad)}
   #feedback-dialog:not(#_)>.feedback-actions>button{flex:1 1 0;min-height:44px}
@@ -252,6 +252,12 @@
   #feedback-dialog:not(#_) .feedback-attach-row>.feedback-help{flex:none}
   #feedback-dialog:not(#_) .feedback-attach-add{min-height:44px}
   #feedback-dialog:not(#_) .feedback-thumb-remove{width:28px;height:28px}
+  #my-reports-dialog:not(#_)>:is(.my-reports-intro,.my-reports-status){flex:none;margin:0;padding:10px 14px 0;font-size:13px}
+  #my-reports-dialog:not(#_)>.my-reports-status[hidden]{display:none}
+  #my-reports-dialog:not(#_)>.my-reports-add{flex:none;margin:0;padding:10px 12px var(--phone-foot-pad)}
+  #my-reports-dialog:not(#_)>.my-reports-add>label{flex:1 0 100%}
+  #my-reports-dialog:not(#_)>.my-reports-add>input{flex:1 1 0;height:44px}
+  #my-reports-dialog:not(#_) :is(button,.my-report-link):not(.feedback-close){min-height:44px}
 
   /* --- The small ones stay centred: the confirms and an inventory item's actions. --- */
   .reset-build-confirm:not(.import-build-dialog){box-sizing:border-box;width:min(340px,calc(100vw - 24px));max-width:none;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);padding:20px}

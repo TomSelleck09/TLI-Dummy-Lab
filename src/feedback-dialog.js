@@ -1,5 +1,5 @@
 import { escapeHtml } from "./html.js";
-import { AUTO_FIELD_IDS, BUILD_CODE_FIELD, TITLE_FIELD, buildCodeIncluded, clearDraft, defaultIssueTitle, dialogHeading, draftKeyFor, draftValues, feedbackForm, feedbackSubmission, missingRequired, prefillValues, readDraft, saveDraft, sendToast } from "./feedback-dialog-model.js";
+import { AUTO_FIELD_IDS, BUILD_CODE_FIELD, TITLE_FIELD, buildCodeIncluded, clearDraft, defaultIssueTitle, dialogHeading, draftKeyFor, draftValues, FOLLOW_UP_FIELD, followUpBlank, followUpText, feedbackForm, feedbackSubmission, missingRequired, prefillValues, readDraft, saveDraft, sendToast } from "./feedback-dialog-model.js";
 import { compactBuildCode } from "./build-code-compact.js";
 import { DIRECT_SEND_IMAGES_TIMEOUT_MS, DIRECT_SEND_TIMEOUT_MS, IMAGE_REFUSALS, directFailureMessage, directReportPayload, reportInstallId, resolveReportEndpoint, safeIssueUrl, sendDirectReport } from "./feedback-direct-send.js";
 import { IMAGES_NOT_ATTACHED_NOTE, IMAGES_ON_GITHUB_NOTE, MAX_REPORT_IMAGES, PASTE_ON_GITHUB_NOTE, attachImagesMarkup, imageErrorMessage, imageFilesFrom, imageThumbsMarkup, imagesToAdd, shrinkImage } from "./feedback-images.js";
@@ -81,12 +81,13 @@ export function feedbackDialogMarkup(formKey, { heading = "", values = {}, build
   return `${head}<p class="feedback-note" data-feedback-note>${escapeHtml(directNote(codeIncluded))}</p><p class="feedback-send-status" data-feedback-status role="alert" hidden></p><div class="feedback-actions"><button type="button" data-feedback-cancel>${escapeHtml(t("Cancel"))}</button><button type="button" class="feedback-send" data-feedback-send disabled>${escapeHtml(t("Send report"))}</button></div><p class="feedback-alt"><button type="button" class="feedback-github-link" data-feedback-github disabled>${escapeHtml(t("Open on GitHub instead"))}</button></p>`;
 }
 
-/** The view after a direct send worked: the thanks, the issue link (when it is a github.com address) and Close (pure). */
-export function feedbackSentMarkup(heading, url, { imagesDropped = false } = {}) {
+/** The view after a direct send worked: the thanks, the issue link (when it is a github.com address), where our replies show (`listed`: it is in My reports) and Close (pure). */
+export function feedbackSentMarkup(heading, url, { imagesDropped = false, listed = false } = {}) {
   const link = safeIssueUrl(url);
   const view = link ? `<p><a class="feedback-sent-link" href="${escapeHtml(link)}" target="_blank" rel="noopener">${escapeHtml(t("View it on GitHub"))}</a></p>` : "";
   const dropped = imagesDropped ? `<p class="feedback-images-dropped" data-feedback-images-dropped>${escapeHtml(t(IMAGES_NOT_ATTACHED_NOTE))}</p>` : "";
-  return `<header><h2 id="feedback-dialog-title">${escapeHtml(headingText(heading))}</h2><button type="button" class="feedback-close" data-feedback-close aria-label="${t("Close")}">×</button></header><section class="feedback-body feedback-sent" data-feedback-done><p>${escapeHtml(t("Report sent. Thank you!"))}</p>${dropped}${view}</section><div class="feedback-actions"><button type="button" data-feedback-cancel>${escapeHtml(t("Close"))}</button></div>`;
+  const replies = listed ? `<p class="feedback-help" data-feedback-listed>${escapeHtml(t("You'll find it and our replies under My reports."))}</p>` : "";
+  return `<header><h2 id="feedback-dialog-title">${escapeHtml(headingText(heading))}</h2><button type="button" class="feedback-close" data-feedback-close aria-label="${t("Close")}">×</button></header><section class="feedback-body feedback-sent" data-feedback-done><p>${escapeHtml(t("Report sent. Thank you!"))}</p>${dropped}${view}${replies}</section><div class="feedback-actions"><button type="button" data-feedback-cancel>${escapeHtml(t("Close"))}</button></div>`;
 }
 
 const safeStorage = () => { try { return globalThis.localStorage || null; } catch { return null; } };
@@ -106,10 +107,11 @@ export function initialIncludeBuildCode(formKey, buildCode, draft) {
  * Wires the <dialog>. deps: { dialog, toast(message), openWindow(url), writeClipboard(text) → Promise, storage,
  * compactCode, reportEndpoint (the report helper's base URL; "" turns direct sending off; by default REPORT_ENDPOINT or a
  * localhost "?report-endpoint="), fetchImpl, timeoutMs, cryptoObject, search, shrink (file → shrinkImage's result),
- * createObjectUrl / revokeObjectUrl (thumbnail URLs) }.
- * Returns { open(formKey, context) } where context is what prefillValues takes plus { buildCode }.
+ * createObjectUrl / revokeObjectUrl (thumbnail URLs), onSent({ number, url, title, kind }) → whether it is kept in My reports }.
+ * Returns { open(formKey, context) } where context is what prefillValues takes plus { buildCode } and, on the bug form,
+ * { followUp }: the number of the report this one answers.
  */
-export function createFeedbackDialog({ dialog, toast = () => {}, openWindow = (url) => window.open(url, "_blank", "noopener,noreferrer"), writeClipboard = (text) => navigator.clipboard.writeText(text), storage = safeStorage(), compactCode = compactBuildCode, reportEndpoint, fetchImpl = (...args) => globalThis.fetch(...args), timeoutMs, cryptoObject = globalThis.crypto, search = addressSearch(), shrink = (file) => shrinkImage(file), createObjectUrl = (blob) => URL.createObjectURL(blob), revokeObjectUrl = (url) => URL.revokeObjectURL(url) }) {
+export function createFeedbackDialog({ dialog, toast = () => {}, openWindow = (url) => window.open(url, "_blank", "noopener,noreferrer"), writeClipboard = (text) => navigator.clipboard.writeText(text), storage = safeStorage(), compactCode = compactBuildCode, reportEndpoint, fetchImpl = (...args) => globalThis.fetch(...args), timeoutMs, cryptoObject = globalThis.crypto, search = addressSearch(), shrink = (file) => shrinkImage(file), createObjectUrl = (blob) => URL.createObjectURL(blob), revokeObjectUrl = (url) => URL.revokeObjectURL(url), onSent = () => false }) {
   let current = null;
   const endpoint = resolveReportEndpoint({ override: reportEndpoint, search });
 
@@ -126,7 +128,9 @@ export function createFeedbackDialog({ dialog, toast = () => {}, openWindow = (u
     input?.setAttribute("aria-invalid", show ? "true" : "false");
   }
   function refresh() {
-    const missing = missingRequired(current.formKey, values(), options());
+    const checked = values();
+    if (current.followUp && followUpBlank(current.followUp.number, checked[FOLLOW_UP_FIELD])) checked[FOLLOW_UP_FIELD] = "";
+    const missing = missingRequired(current.formKey, checked, options());
     const blocked = missing.length > 0 || Boolean(current.sending) || current.pendingImages > 0;
     dialog.querySelector("[data-feedback-send]").disabled = blocked;
     const add = dialog.querySelector("[data-feedback-add-image]");
@@ -140,7 +144,11 @@ export function createFeedbackDialog({ dialog, toast = () => {}, openWindow = (u
   }
   function persist() {
     if (!current || current.done) return;
-    saveDraft(storage, current.draftKey, { values: draftValues(current.formKey, values(), current.prefilled, current.context), includeBuildCode: current.formKey === "calculation" || !(current.codeChoice || current.legacyInclude) ? false : includeCode(), codeChoice: current.formKey !== "calculation" && current.codeChoice });
+    const kept = values();
+    // The follow-up line alone is no draft: untouched, the text is saved as it was before.
+    if (current.followUp && kept[FOLLOW_UP_FIELD] === current.followUp.shown) kept[FOLLOW_UP_FIELD] = current.followUp.draft;
+    else if (current.followUp && followUpBlank(current.followUp.number, kept[FOLLOW_UP_FIELD])) kept[FOLLOW_UP_FIELD] = "";
+    saveDraft(storage, current.draftKey, { values: draftValues(current.formKey, kept, current.prefilled, current.context), includeBuildCode: current.formKey === "calculation" || !(current.codeChoice || current.legacyInclude) ? false : includeCode(), codeChoice: current.formKey !== "calculation" && current.codeChoice });
   }
   // ---- Images: kept in memory only (never in the draft); each thumbnail's object URL is released when it goes. ----
   function releaseImages(state) {
@@ -246,7 +254,9 @@ export function createFeedbackDialog({ dialog, toast = () => {}, openWindow = (u
       sending.done = true;
       sending.sending = false;
       releaseImages(sending);
-      dialog.innerHTML = feedbackSentMarkup(sending.heading, result.url, { imagesDropped });
+      let listed = false;
+      try { listed = onSent({ number: result.number, url: result.url, title: payload.title, kind: sending.formKey }) === true; } catch { /* the report is sent all the same */ }
+      dialog.innerHTML = feedbackSentMarkup(sending.heading, result.url, { imagesDropped, listed });
       (dialog.querySelector(".feedback-sent-link") || dialog.querySelector("[data-feedback-cancel]"))?.focus({ preventScroll: true });
       return;
     }
@@ -391,14 +401,21 @@ export function createFeedbackDialog({ dialog, toast = () => {}, openWindow = (u
     const heading = dialogHeading(formKey, context);
     const includeBuildCode = initialIncludeBuildCode(formKey, buildCode, draft);
     current = { formKey, context, prefilled, draftKey, buildCode, compactCode: compact, heading, codeChoice: Boolean(draft?.codeChoice), legacyInclude: Boolean(draft?.includeBuildCode), titleEdited: Boolean(draft?.values?.[TITLE_FIELD]), shownErrors: new Set(), touched: new Set(), sendAttempted: false, images: [], pendingImages: 0 };
-    dialog.innerHTML = feedbackDialogMarkup(formKey, { heading, values: { ...prefilled, ...(draft?.values || {}) }, buildCode, includeBuildCode, direct: Boolean(endpoint), codeIncluded: buildCodeIncluded(formKey, { buildCode, includeBuildCode }) });
+    const shown = { ...prefilled, ...(draft?.values || {}) };
+    if (context.followUp && formKey === "bug") {
+      const text = shown[FOLLOW_UP_FIELD] || "";
+      shown[FOLLOW_UP_FIELD] = followUpText(context.followUp, text);
+      current.followUp = { number: context.followUp, draft: text, shown: shown[FOLLOW_UP_FIELD] };
+    }
+    dialog.innerHTML = feedbackDialogMarkup(formKey, { heading, values: shown, buildCode, includeBuildCode, direct: Boolean(endpoint), codeIncluded: buildCodeIncluded(formKey, { buildCode, includeBuildCode }) });
     // The read-only build code box shows the compact code once it is ready.
     const opened = current;
     compact.then((short) => { const box = short && current === opened ? dialog.querySelector("[data-feedback-build-code]") : null; if (box) box.value = short; });
     refresh();
     if (!dialog.open) dialog.showModal();
-    const first = dialog.querySelector("[data-feedback-input]:not([readonly])");
+    const first = dialog.querySelector(current.followUp ? `[data-feedback-input="${FOLLOW_UP_FIELD}"]` : "[data-feedback-input]:not([readonly])");
     first?.focus({ preventScroll: true });
+    if (current.followUp) first?.setSelectionRange?.(first.value.length, first.value.length);
     const body = dialog.querySelector(".feedback-body");
     if (body) body.scrollTop = 0;
   }

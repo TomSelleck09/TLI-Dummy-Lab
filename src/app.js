@@ -5,6 +5,7 @@ import { damagePathPanelMarkup } from "./damage-path-panel.js";
 import { OPEN_QUESTIONS, openQuestionsFor, openQuestionsText } from "./open-questions.js";
 import { bugAreaForView, platformName } from "./feedback-links.js";
 import { createFeedbackDialog } from "./feedback-dialog.js";
+import { createMyReports } from "./my-reports-dialog.js";
 import { compactBuildCode, expandBuildCode } from "./build-code-compact.js";
 import { calculationReportContext } from "./feedback-report-context.js";
 import { APP_VERSION } from "./app-version.js";
@@ -1812,6 +1813,7 @@ onLanguageChange((_language, { arrived = false } = {}) => {
   const selector = document.querySelector(".site-header .language-selector");
   if (selector) selector.outerHTML = languageSelectorMarkup();
   renderPhoneMenu();
+  myReports.refresh();
   renderCandidateViewsNow();
   if (activeWorkspaceView !== "builds") renderBuilds();
   markHiddenSectionTabs(); keepActiveSectionTabInView();
@@ -5428,7 +5430,15 @@ async function copyOpenQuestions(button) {
 // Report buttons: each opens the in-planner feedback dialog (src/feedback-dialog.js) with its GitHub form's fields; "Send to
 // GitHub" puts the compact build code in the URL when it is included and fits (else copies it) and opens the pre-filled
 // issue form in a new tab (the desktop app hands it to the system browser, electron/main.cjs setWindowOpenHandler).
-const feedbackDialog = createFeedbackDialog({ dialog: $("#feedback-dialog"), toast: showToast });
+const feedbackDialog = createFeedbackDialog({ dialog: $("#feedback-dialog"), toast: showToast, onSent: (report) => myReports.recordSent(report) });
+// "My reports" (user request 2026-12-24; src/my-reports.js, src/my-reports-dialog.js): what was sent from this browser and our replies.
+// Answer is a new bug report that names the first one ("Follow-up to #7"), so it needs no GitHub account either.
+const myReports = createMyReports({ dialog: $("#my-reports-dialog"), onAnswer: (followUp) => {
+  persistPlannerState();
+  feedbackDialog.open("bug", { area: "Other", followUp, version: APP_VERSION, platform: platformName(window), buildCode: currentBuildCode() });
+} });
+$("[data-my-reports]").addEventListener("click", () => { myReports.open(); });
+myReports.start();
 function currentBuildCode() {
   try { return encodePlannerState(plannerState); } catch { return ""; }
 }

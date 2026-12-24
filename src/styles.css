@@ -3650,6 +3650,32 @@ body.unified-planner #equipment-view .inventory-item .inventory-item-icon img[sr
 .reset-build-confirm .feedback-github-link:focus-visible{outline:2px solid #f9ca65;outline-offset:2px}
 .feedback-sent{align-content:start}
 .feedback-sent-link{color:#f0c77e}
+/* My reports (src/my-reports-dialog.js) in the feedback dialog's shell: the cards scroll between the intro and the add row. */
+.my-reports-dialog>.feedback-body{flex:1 1 auto;align-content:start;gap:10px;margin-top:12px}
+.my-reports-dialog [hidden]{display:none}
+.my-report{display:grid;gap:8px;min-width:0;padding:12px;border:1px solid #3a4352;border-radius:3px;background:#111922}
+.my-report:focus-visible{outline:2px solid #f9ca65;outline-offset:2px}
+.my-report h3{margin:0;color:#f0c77e;font-family:inherit;font-size:.85rem;font-weight:700;line-height:1.35;overflow-wrap:anywhere}
+.my-report-replies{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.my-report-reply{min-width:0;padding:8px 10px;border-left:2px solid #3a4352;background:#1a222c}
+.my-report-reply.new{border-left:3px solid #f9ca65}
+.reset-build-confirm .my-report-author{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;color:#a9b5c4;font-size:.74rem}
+.my-report-author strong{color:#ffe0a0}
+.my-report-new{padding:1px 6px;border-radius:3px;color:#1b1408;background:#f9ca65;font-size:.66rem;font-weight:700}
+.my-report-text{margin-top:4px;color:#e9dfd0;font-size:.82rem;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.my-report-text a{color:#f0c77e}
+.my-report-actions{display:flex;flex-wrap:wrap;align-items:center;gap:9px}
+.my-report-link{display:inline-flex;align-items:center;box-sizing:border-box;min-height:38px;padding:7px 13px;border:1px solid #a67736;border-radius:3px;color:#ffe0a0;background:linear-gradient(180deg,#483723,#191d22);font-size:.72rem;font-weight:700;text-decoration:none}
+.my-report-link:hover,.my-report-link:focus-visible{filter:brightness(1.17)}
+.my-report-remove{margin-left:auto}
+.reset-build-confirm .my-reports-empty{color:#a9b5c4}
+.reset-build-confirm .my-reports-status{margin-top:10px}
+.my-reports-add{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid #3a4352}
+.my-reports-add>label{flex:1 1 auto;color:#f0c77e;font-size:.76rem;font-weight:700}
+.my-reports-add>input{box-sizing:border-box;flex:0 1 150px;min-width:0;height:38px;padding:0 10px;border:1px solid #806341;border-radius:3px;color:#eee5d7;background:#111922;font:inherit;font-size:.82rem}
+.my-reports-add>input:focus-visible{outline:2px solid #f9ca65;outline-offset:2px}
+.my-reports-add>button:disabled{opacity:.45;cursor:default;filter:none}
+.my-reports-add>.feedback-error{flex:1 0 100%}
 /* Attached images (src/feedback-images.js, 2026-12-20): Add image, the hint, 64 px thumbnails with a × each. */
 .feedback-attach{display:grid;gap:8px;margin-top:2px}
 .feedback-attach-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0}
@@ -4907,9 +4933,15 @@ body.layout-tabs .tab-row-actions .button{display:inline-flex;align-items:center
 body.layout-tabs .tab-row-actions .button svg{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 body.layout-tabs .tab-row-actions .report-bug-button{border:1px solid #a67736;color:#f9ca65;background:linear-gradient(180deg,#3c3224,#202025)}
 body.layout-tabs .tab-row-actions .report-bug-button:hover,body.layout-tabs .tab-row-actions .report-bug-button:focus-visible{border-color:#e7b35d;color:#fff1bd;background:linear-gradient(180deg,#604525,#3c2f20 52%,#222329)}
+/* My reports, left of Report bug: its icon alone at every width, and the unread replies in a red badge on its corner (not a span: the
+   rules that keep only the icons of this row hide spans). The phone menu's row has the same badge. */
+body.layout-tabs .tab-row-actions .button.my-reports-button{position:relative;box-sizing:border-box;flex:none;justify-content:center;width:30px;padding:0;overflow:visible}
+.my-reports-badge{display:grid;place-items:center;box-sizing:border-box;min-width:16px;height:16px;padding:0 4px;border-radius:8px;color:#fff;background:#d5362c;font:700 10px/1 "Segoe UI",Arial,sans-serif;letter-spacing:0;pointer-events:none}
+.my-reports-badge[hidden]{display:none}
+.my-reports-button>.my-reports-badge{position:absolute;top:-6px;right:-6px}
 body.layout-tabs .tab-row-actions #reset-build{border:1px solid #c46b39;color:#ffbd8b;background:linear-gradient(180deg,#633025 0%,#43231f 50%,#251a1c 100%)}
 body.layout-tabs .tab-row-actions #reset-build:hover,body.layout-tabs .tab-row-actions #reset-build:focus-visible{border-color:#f0a165;color:#ffe0ba;background:linear-gradient(180deg,#7b3b29,#522920 52%,#302020)}
-@media(max-width:1100px){body.layout-tabs .tab-row-actions .button>span{display:none}body.layout-tabs .tab-row-actions .button{padding:0 8px}}
+@media(max-width:1200px){body.layout-tabs .tab-row-actions .button>span{display:none}body.layout-tabs .tab-row-actions .button{padding:0 8px}}
 /* Both tab-row button labels take the button's own type (an older command-button span rule gave Reset build's label 16px). */
 body.layout-tabs .section-tab-row .tab-row-actions .button>span{font:inherit;letter-spacing:inherit;color:inherit;text-transform:inherit;line-height:1}
 /* Tab-row build name (user request 2026-10-30): the name block spans the stats sidebar column (page edge to the content column,
@@ -4931,10 +4963,10 @@ body.layout-tabs .section-tab-row .tab-row-actions .button>span{font:inherit;let
 /* Tab-row priority (user decision 2026-10-30): every tab visible first. Short of room the tabs' side padding tightens from 20 px
    to 5 px (font unchanged), then the name block gives way from 332 px to 200 px (flex-shrink 1000 against the tabs' 1), and only
    then do the tabs scroll inside the row, with a soft fade on the side that hides tabs (classes set by keepActiveSectionTabInView).
-   The padding follows the room left by the 332 px name, the buttons (259 px wide above 1100 px, 88 px icon-only), the
+   The padding follows the room left by the 332 px name, the buttons (297 px wide above 1200 px, 126 px icon-only; My reports is 38 of them), the
    8 tabs' text (about 583 px) and a 15 px page scrollbar. */
-@media(min-width:1024px){body.layout-tabs .section-tab-row>.section-tabs [data-section-tab]{padding-left:clamp(5px,calc((calc(100vw / var(--page-zoom)) - 1207px) / 16),20px)!important;padding-right:clamp(5px,calc((calc(100vw / var(--page-zoom)) - 1207px) / 16),20px)!important}}
-@media(min-width:1024px) and (max-width:1100px){body.layout-tabs .section-tab-row>.section-tabs [data-section-tab]{padding-left:clamp(5px,calc((calc(100vw / var(--page-zoom)) - 1036px) / 16),20px)!important;padding-right:clamp(5px,calc((calc(100vw / var(--page-zoom)) - 1036px) / 16),20px)!important}}
+@media(min-width:1024px){body.layout-tabs .section-tab-row>.section-tabs [data-section-tab]{padding-left:clamp(5px,calc((calc(100vw / var(--page-zoom)) - 1245px) / 16),20px)!important;padding-right:clamp(5px,calc((calc(100vw / var(--page-zoom)) - 1245px) / 16),20px)!important}}
+@media(min-width:1024px) and (max-width:1100px){body.layout-tabs .section-tab-row>.section-tabs [data-section-tab]{padding-left:clamp(5px,calc((calc(100vw / var(--page-zoom)) - 1074px) / 16),20px)!important;padding-right:clamp(5px,calc((calc(100vw / var(--page-zoom)) - 1074px) / 16),20px)!important}}
 body.layout-tabs .section-tab-row>.section-tabs.tabs-hidden-end{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 48px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 48px),transparent)}
 body.layout-tabs .section-tab-row>.section-tabs.tabs-hidden-start{-webkit-mask-image:linear-gradient(90deg,transparent,#000 48px);mask-image:linear-gradient(90deg,transparent,#000 48px)}
 body.layout-tabs .section-tab-row>.section-tabs.tabs-hidden-start.tabs-hidden-end{-webkit-mask-image:linear-gradient(90deg,transparent,#000 48px,#000 calc(100% - 48px),transparent);mask-image:linear-gradient(90deg,transparent,#000 48px,#000 calc(100% - 48px),transparent)}
@@ -6196,8 +6228,8 @@ body:not(:lang(en)) .ehp-check-status{white-space:normal;text-align:right;overfl
 /* Longer words: the Report / Reset buttons keep their icons only, so every tab shows; the sidebar heading gives way to its two pickers
    (its full text is its title); the Calculations skill picker starts after wider view buttons. */
 @media(max-width:1760px){
-  body.layout-tabs:is(:lang(ru),:lang(id),:lang(de),:lang(fr),:lang(es),:lang(pt)) .tab-row-actions .button>span{display:none}
-  body.layout-tabs:is(:lang(ru),:lang(id),:lang(de),:lang(fr),:lang(es),:lang(pt)) .tab-row-actions .button{padding:0 8px}
+  body.layout-tabs:is(:lang(ru),:lang(id),:lang(de),:lang(fr),:lang(es),:lang(pt),:lang(vi)) .tab-row-actions .button>span{display:none}
+  body.layout-tabs:is(:lang(ru),:lang(id),:lang(de),:lang(fr),:lang(es),:lang(pt),:lang(vi)) .tab-row-actions .button{padding:0 8px}
 }
 body.layout-tabs:not(:lang(en)) .killtime-head .dummy-recount-tab{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;letter-spacing:0}
 body.layout-tabs:not(:lang(en)) .killtime-head .killtime-pickers{flex:none}
@@ -6207,4 +6239,3 @@ body.layout-tabs:not(:lang(en)) .killtime-current{max-width:62px}
 }}
 body.layout-tabs:not(:lang(en)) .sidebar-skill-picker{grid-template-columns:minmax(0,1fr)}
 body.layout-tabs:not(:lang(en)) :is(.sidebar-skill-picker,.sidebar-skill-picker>.dummy-recount-panel,.killtime-head){min-width:0;max-width:100%;box-sizing:border-box}
-@media(max-width:1440px){body.layout-tabs:lang(vi) .tab-row-actions .button>span{display:none}body.layout-tabs:lang(vi) .tab-row-actions .button{padding:0 8px}}

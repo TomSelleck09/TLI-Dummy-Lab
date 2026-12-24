@@ -8,7 +8,7 @@ export const PHONE_QUERY = `(max-width: ${PHONE_MAX_WIDTH}px)`;
 
 /**
  * The menu's rows in order: the label (an English key), the button the row clicks and its own icon where that button has none. The
- * Language row holds one button per language.
+ * Language row holds one button per language, My reports the count of unread replies (src/my-reports-dialog.js showUnreadCount).
  */
 export const PHONE_MENU = [
   { label: "Builds", target: '.header-actions [data-view="builds"]' },
@@ -20,6 +20,7 @@ export const PHONE_MENU = [
   { label: "Copy Torch of Building code", target: "#export-tob1" },
   { label: "Backup", target: "#backup-build" },
   { label: "Language", languages: true },
+  { label: "My reports", target: ".tab-row-actions [data-my-reports]", badge: '<b class="my-reports-badge" data-unread-replies hidden></b>' },
   { label: "Report bug", target: ".tab-row-actions [data-report-bug]" },
   { label: "Reset build", target: "#reset-build", danger: true },
 ];
@@ -38,10 +39,10 @@ export function phoneMenuMarkup({ t = (text) => text, icon = () => "", languages
       const options = languages.map((entry) => `<button type="button" role="menuitemradio" aria-checked="${entry.code === lang}" data-language="${escapeHtml(entry.code)}" lang="${escapeHtml(entry.htmlLang)}">${flag(entry.code)}<span>${escapeHtml(entry.name)}</span></button>`).join("");
       return `<div class="phone-menu-row phone-menu-languages" role="group" aria-label="${label}">${GLOBE}<span>${label}</span>${options}</div>`;
     }
-    return `<button type="button" role="menuitem" class="phone-menu-row${item.danger ? " danger" : ""}" data-phone-menu-row="${index}">${item.icon || icon(item.target)}<span>${label}</span></button>`;
+    return `<button type="button" role="menuitem" class="phone-menu-row${item.danger ? " danger" : ""}" data-phone-menu-row="${index}">${item.icon || icon(item.target)}<span>${label}</span>${item.badge || ""}</button>`;
   };
   const name = escapeHtml(t("Menu"));
-  return `<div class="header-menu-wrap phone-menu-wrap"><button class="phone-menu-button" type="button" data-header-menu="phone-menu" aria-label="${name}" aria-haspopup="true" aria-expanded="false" aria-controls="phone-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><div id="phone-menu" class="header-menu phone-menu" role="menu" aria-label="${name}" hidden>${PHONE_MENU.map(row).join("")}</div><div class="phone-menu-cover"></div></div>`;
+  return `<div class="header-menu-wrap phone-menu-wrap"><button class="phone-menu-button" type="button" data-header-menu="phone-menu" aria-label="${name}" aria-haspopup="true" aria-expanded="false" aria-controls="phone-menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg><i class="phone-menu-dot" data-unread-replies hidden></i></button><div id="phone-menu" class="header-menu phone-menu" role="menu" aria-label="${name}" hidden>${PHONE_MENU.map(row).join("")}</div><div class="phone-menu-cover"></div></div>`;
 }
 
 // The stats card: closed unless this viewer left it open.

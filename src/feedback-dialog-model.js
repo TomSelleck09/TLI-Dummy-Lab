@@ -93,6 +93,16 @@ export function completeIssueTitle(formKey, title, values = {}, context = {}) {
   return `${base}${joiner}${snippet}`.trim();
 }
 
+/** The field and first line of a follow-up to an earlier report ("My reports" › Answer): GitHub links "#7" to that issue. */
+export const FOLLOW_UP_FIELD = "what_happened";
+const followUpLine = (number) => `Follow-up to #${number}`;
+/** The follow-up's starting text: the line, then the unsent draft; a draft that already names the number stays as it is. */
+export function followUpText(number, draft = "") {
+  return new RegExp(`(?:#|/issues/)${number}(?!\\d)`).test(draft) ? draft : `${followUpLine(number)}\n\n${draft}`;
+}
+/** Whether nothing was written yet but that line. */
+export const followUpBlank = (number, text) => String(text ?? "").trim() === followUpLine(number);
+
 /** Whether the build code goes with the report: always on the calculation form (when there is one), opt-in elsewhere. */
 export function buildCodeIncluded(formKey, { buildCode = "", includeBuildCode = false } = {}) {
   if (blank(buildCode)) return false;

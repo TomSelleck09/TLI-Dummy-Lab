@@ -65,8 +65,11 @@ html[data-pointer="touch"] :is(.catalogue-skill-row .skill-primary-socket,.catal
 
   /* The menu: a panel the width of the page under the header, over a cover that closes it. */
   body.layout-tabs .site-header .phone-menu-wrap{position:static;display:block}
-  .phone-menu-button{display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;background:none;color:#f9ca65;cursor:pointer}
+  .phone-menu-button{position:relative;display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;background:none;color:#f9ca65;cursor:pointer}
   .phone-menu-button svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+  .phone-menu-dot{position:absolute;top:7px;right:5px;width:9px;height:9px;border-radius:50%;background:#d5362c;font-size:0}
+  .phone-menu-dot[hidden]{display:none}
+  .phone-menu-row>.my-reports-badge{min-width:20px;height:20px;margin-left:auto;border-radius:10px;font-size:12px}
   .phone-menu-button:focus-visible,body.layout-tabs .site-header .loadout-tab:focus-visible{outline:2px solid #f9ca65;outline-offset:-4px}
   body.layout-tabs .site-header .phone-menu{top:100%;right:0;left:0;gap:0;min-width:0;max-height:calc(100vh - 60px);max-height:calc(100dvh - 60px);padding:4px 8px calc(8px + env(safe-area-inset-bottom));overflow-y:auto;overscroll-behavior:contain;border-width:1px 0;border-radius:0}
   body.layout-tabs .site-header .phone-menu[hidden]{display:none}

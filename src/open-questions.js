@@ -6868,6 +6868,20 @@ export const OPEN_QUESTIONS = Object.freeze([
     appliesWhen: (ctx) => (ctx.planner.modifierTexts || []).some((line) => /chance to gain a stack of Fortitude when using a Melee Skill$/i.test(String(line.text ?? "").trim()))
   },
   {
+    // 2026-12-24, issue 8 (src/support-hit-count-batch5.js frequencyPerStack; research/howling-gale-rate-2026-12-24.md).
+    id: "howling-gale-furious-sweep",
+    title: "Howling Gale: Furious Sweep: the Gale's hits at full stacks",
+    question: "Howling Gale: Furious Sweep gives the Gale \"+X% additional Attack Frequency for each channeled stack\". Does the Gale hit the dummy 1.5 × Cast Speed × (1 + X% × stacks) times a second, with your Max Channeled Stacks as the limit and the Gale on the dummy all the time?",
+    evidence: "game code (not tested)",
+    current: "Yes. The client's own timer for the Gale reads 1.5 × (1 + increased Cast Speed) × (1 + X% × stacks) × each additional Cast Speed, linear in the stacks, with the overshoot carried. Inferred: the stacks stop at Max Channeled Stacks, and the Gale always covers a lone dummy. The windows hold full stacks from the start (the real climb takes about 2 to 3 s).",
+    alternatives: [
+      { reading: "The Gale circles and leaves the dummy for part of the time", effect: "lower, by the share of the time it is away" }
+    ],
+    test: "Channel Howling Gale on the dummy at full stacks and count the damage numbers in one second, with and without Furious Sweep.",
+    source: "game record 498367264 (field 2600271), Split 883816; player report 2026-12-24 (29 s run: average 724.9 B; the planner reads about 1,006 B with this rule, 426 B without it)",
+    appliesWhen: (ctx) => (ctx.planner.activation?.setups || []).some((setup) => (setup.supports || []).some((support) => support.enabled !== false && /Furious Sweep/.test(support.name)))
+  },
+  {
     id: "eye-of-the-gale-held",
     title: "Is Eye of the Gale's buff held while Howling Gale channels?",
     question: "Howling Gale: Eye of the Gale (Noble) makes the Gale follow you and gives \"+X% additional Attack and Cast Speed and +20% Projectile Speed when your character is within this skill's Gale\" (record 239448224 on buff 10851). Is it on all the time while you channel, and does it reach every skill you use?",

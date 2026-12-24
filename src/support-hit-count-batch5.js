@@ -231,6 +231,8 @@ export const BATCH5_RULES = [
   rule(new RegExp(`^${N}\\s*s Damage Interval for the supported skill's Projectiles$`, "i"), (m) => ({ kind: "damageInterval", value: num(m[1]), recipe: 45197912 })),
   rule(/^Bonuses and additional bonuses to Cast Speed are also applied to the Damage Interval of the supported skill's Projectiles$/i, () => ({ kind: "intervalCastSpeed", recipe: 113254192 })),
   rule(/^The supported skill's Eruption Interval is no longer affected by Cast Speed$/i, () => ({ kind: "eruptionFixed" })),
+  // Howling Gale: Furious Sweep (498367264: field 2600271, client-read 2026-12-24): one linear factor per channeled stack beside Cast Speed.
+  rule(new RegExp(`^${N}% additional Attack Frequency for this skill's Gale for each channeled stack instead of increasing the Skill Area of this skill's Gale$`, "i"), (m) => ({ kind: "frequencyPerStack", value: num(m[1]), recipe: 498367264 })),
   // Lightning Storm: Surging Thunder (234412672: fields 2600151–2600153) and Whirlwind Blade: Sharpen (362224192: fields 2600122 / 2600123).
   rule(new RegExp(`^For every ${N}\\s*s duration of the supported skill, ${N}% additional damage and ${N}% base radius\\. Stacks up to (\\d+) time\\(s\\)$`, "i"), (m) => ({ kind: "durationStacks", every: num(m[1]), value: num(m[2]), cap: num(m[4]), recipe: 234412672 })),
   rule(new RegExp(`^For every ${N}\\s*s duration of the supported skill's Projectiles, ${N}% additional Hit Damage, stacking up to (\\d+) time\\(s\\)$`, "i"), (m) => ({ kind: "projectileDurationStacks", every: num(m[1]), value: num(m[2]), cap: num(m[3]), recipe: 362224192 })),
@@ -279,7 +281,7 @@ const NEEDS = {
   attackOnce: { Bombard: "explosions" }, triggerable: { Bombard: "explosions" }, setCooldown: { "Burning Shot": "shot" }, addCooldown: { "Shadow Shot": "hit" },
   smash: { "Acuteness Focus": "strike", "Precise: Acuteness Focus": "strike" },
   focusRequired: { "Thunder Focus": "thunderstrike", "Precise: Thunder Focus": "thunderstrike", "Acuteness Focus": "strike", "Precise: Acuteness Focus": "strike" },
-  damageInterval: { Sparkle: "hit", "Whirlwind Blade": "hit" }, intervalCastSpeed: { "Whirlwind Blade": "hit" }, eruptionFixed: { "Flame Jet": "bombs" },
+  damageInterval: { Sparkle: "hit", "Whirlwind Blade": "hit" }, intervalCastSpeed: { "Whirlwind Blade": "hit" }, eruptionFixed: { "Flame Jet": "bombs" }, frequencyPerStack: { "Howling Gale": "gale" },
   durationStacks: { "Lightning Storm": "hit" }, projectileDurationStacks: { "Whirlwind Blade": "hit" }, maxProjectiles: { "Ring of Blades": "blades" },
   steepForced: { "Focused Slash": "steep", Whirlwind: "steep", "Icy Blade": "steep" }, steepPerChance: { "Icy Blade": "steep" }
 };
@@ -335,6 +337,7 @@ const READINGS = {
   focusRequired: "Focus Pts per triggered strike: uses per second = Focus Pts gained per second ÷ (100 + N)",
   damageInterval: "added to the projectile's damage interval: hits per projectile = duration ÷ interval",
   intervalCastSpeed: "the projectile's damage interval ÷ the Cast Speed factor",
+  frequencyPerStack: "the Gale's hits a second × (1 + X% × the channeled stacks held), beside its Cast Speed (client: the Gale's own timer, linear in the stacks)",
   eruptionFixed: "the Fire Bomb eruptions keep the base 0.7 s interval (penalty)",
   durationStacks: "stacks = min(cap, the storm's duration ÷ every) (static reading of \"for every X s duration\"), one additional term on its strikes",
   projectileDurationStacks: "stacks = min(cap, the blade's 5 s duration ÷ every) (static reading), one additional term on its hits",
@@ -344,7 +347,7 @@ const READINGS = {
 };
 // The Enemy Count rule (src/dummy-target.js BOSS_ENEMY_COUNT: each Boss counts as 5), read by Legion's calcCountByRarity (record 506057920).
 export const LEGION_BOSS_ENEMY_COUNT = BOSS_ENEMY_COUNT;
-const PROVISIONAL = new Set(["smash", "shotgunGained", "volley", "coefficientAdd", "splashProjectiles", "coefficientSet", "chainMerge", "glaciate", "impale", "fangVolley", "allLastWave", "waveBonus", "replenishWave", "waveProjectiles", "waveInterval", "starfall", "pulse", "dispersed", "convergence", "secondaryExplosion", "ashCount", "largeBlades", "critRetrigger", "converge", "stationary", "fissureLinger", "fissurePulse", "fissureCollapse", "finisherRepeat", "intervalCastSpeed", "durationStacks", "projectileDurationStacks", "maxProjectiles"]);
+const PROVISIONAL = new Set(["frequencyPerStack", "smash", "shotgunGained", "volley", "coefficientAdd", "splashProjectiles", "coefficientSet", "chainMerge", "glaciate", "impale", "fangVolley", "allLastWave", "waveBonus", "replenishWave", "waveProjectiles", "waveInterval", "starfall", "pulse", "dispersed", "convergence", "secondaryExplosion", "ashCount", "largeBlades", "critRetrigger", "converge", "stationary", "fissureLinger", "fissurePulse", "fissureCollapse", "finisherRepeat", "intervalCastSpeed", "durationStacks", "projectileDurationStacks", "maxProjectiles"]);
 
 /** Settle the clauses that read the planner's state (src/support-effects.js resolveSupportEffects). */
 export function resolveBatch5Clause(clause, full, setupKey = null) {
@@ -748,6 +751,12 @@ export function applyBatch5ProfileEdits(profile, effects, { weapon = null, chain
     note(clause, `the projectile hits every ${spec.intervalSeconds} s${first("intervalCastSpeed") ? " ÷ the Cast Speed factor" : ""} for ${spec.durationSeconds} s`);
   }
   if (first("intervalCastSpeed")) { const spec = tickSpec(find("hit"), WHIRLWIND_BLADE); spec.castSpeedScaled = true; if (!first("damageInterval")) note(first("intervalCastSpeed"), "the projectile's damage interval ÷ the Cast Speed factor"); }
+  for (const clause of kinds.get("frequencyPerStack") || []) {
+    const spec = find("gale")?.perUse, base = spec?.intervalSeconds;
+    if (!(base > 0)) continue;
+    spec.intervalAtStacks = (stacks) => base / (1 + (clause.value / 100) * stacks);
+    note(clause, `the Gale hits ${clause.value}% more often per channeled stack held`);
+  }
   if (first("eruptionFixed")) { const bombs = find("bombs"); if (bombs?.perUse) bombs.perUse.castSpeedScaled = false; note(first("eruptionFixed"), "the Fire Bomb eruptions keep the base 0.7 s interval (Cast Speed no longer shortens it)"); }
   if ((durations.length || first("durationStacks")) && BATCH5_DURATION_SKILLS.has(profile.name) && find("hit")) {
     const increased = durations.filter((line) => !line.additional).reduce((total, line) => total + line.value, 0);

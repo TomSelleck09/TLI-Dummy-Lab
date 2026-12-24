@@ -403,11 +403,11 @@ export function renderStatSheet(planner, selectedKey, resources, format, escapeH
   // The dummy recount (fixed 10 s span) replaces the older 5 s / 20 s tiles; those remain the fallback
   // for a planner without a recount timeline.
   const recountTiles = recountTilesMarkup(planner.dummyRecount, { totalModeledDps: model.totalDps, totalModeledParts: model.totalParts });
-  const dummyTiles = recountTiles || `<div><span>${fiveSecondLabel}</span><strong>${model.dummyFiveSecondDamage === null ? "—" : format(model.dummyFiveSecondDamage)}</strong><small>Estimated total damage during the first five seconds, including buildup. This is damage, not DPS.</small></div>
-    <div><span>${fiveSecondEquivalentLabel}</span><strong>${model.dummyFiveSecondEquivalentFromTwentySecondDps === null ? "—" : format(model.dummyFiveSecondEquivalentFromTwentySecondDps)}</strong><small>20-second average DPS × 5 seconds. Compare this damage amount with the first five seconds above.</small></div>
-    <div><span>${dummyLabel}</span><strong>${model.dummyDps === null ? "—" : format(model.dummyDps)}</strong><small>${dummyNote}</small></div>`;
+  const dummyTiles = recountTiles || `<div><span>${t(fiveSecondLabel)}</span><strong>${model.dummyFiveSecondDamage === null ? "—" : format(model.dummyFiveSecondDamage)}</strong><small>Estimated total damage during the first five seconds, including buildup. This is damage, not DPS.</small></div>
+    <div><span>${t(fiveSecondEquivalentLabel)}</span><strong>${model.dummyFiveSecondEquivalentFromTwentySecondDps === null ? "—" : format(model.dummyFiveSecondEquivalentFromTwentySecondDps)}</strong><small>20-second average DPS × 5 seconds. Compare this damage amount with the first five seconds above.</small></div>
+    <div><span>${t(dummyLabel)}</span><strong>${model.dummyDps === null ? "—" : format(model.dummyDps)}</strong><small>${dummyNote}</small></div>`;
   const totalModeled = `<span>${t("Total modeled DPS")}</span>${model.totalDps === null ? "<strong>—</strong>" : toggleNumberMarkup("stat:totalModeledDps", recountTiles ? recountTotalModeledDps(planner.dummyRecount, model.totalDps, { parts: model.totalParts }) : model.totalDps)}<small>${t("Theoretical source damage mix; this is not the level-85 dummy estimate.")}</small>`;
-  const beamLine = `<span>Beam and explosion: ${format(planner.nativeHitCycle?.expectedDps)} source DPS · ${format(planner.directHit?.toTarget)} target hit DPS.</span>`;
+  const beamLine = `<span>${t("Beam and explosion: {source} source DPS · {target} target hit DPS.", { source: format(planner.nativeHitCycle?.expectedDps), target: format(planner.directHit?.toTarget) })}</span>`;
   // With a recount timeline: the in-game-style panel is the focal point, and Total modeled DPS, the beam
   // line and the details sit in a muted footer beneath it; Total modeled DPS and the beam line are collapsed
   // (data-persist-open: src/app.js keeps the open state across re-renders).

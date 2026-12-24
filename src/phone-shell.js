@@ -31,11 +31,11 @@ const GLOBE = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="1
  * a time, closed by a choice, a tap outside or Esc. `icon(target)` is the svg of the button a row stands for, `languages` the
  * [{ code, name, htmlLang }] of src/i18n.js and `lang` the current one.
  */
-export function phoneMenuMarkup({ t = (text) => text, icon = () => "", languages = [], lang = "en" } = {}) {
+export function phoneMenuMarkup({ t = (text) => text, icon = () => "", languages = [], lang = "en", flag = () => "" } = {}) {
   const row = (item, index) => {
     const label = escapeHtml(t(item.label));
     if (item.languages) {
-      const options = languages.map((entry) => `<button type="button" role="menuitemradio" aria-checked="${entry.code === lang}" data-language="${escapeHtml(entry.code)}" lang="${escapeHtml(entry.htmlLang)}">${escapeHtml(entry.name)}</button>`).join("");
+      const options = languages.map((entry) => `<button type="button" role="menuitemradio" aria-checked="${entry.code === lang}" data-language="${escapeHtml(entry.code)}" lang="${escapeHtml(entry.htmlLang)}">${flag(entry.code)}<span>${escapeHtml(entry.name)}</span></button>`).join("");
       return `<div class="phone-menu-row phone-menu-languages" role="group" aria-label="${label}">${GLOBE}<span>${label}</span>${options}</div>`;
     }
     return `<button type="button" role="menuitem" class="phone-menu-row${item.danger ? " danger" : ""}" data-phone-menu-row="${index}">${item.icon || icon(item.target)}<span>${label}</span></button>`;

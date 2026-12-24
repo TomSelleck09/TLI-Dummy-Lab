@@ -6,10 +6,12 @@
 // Calculations are unchanged; every control writes the same combat state keys as before.
 import { escapeHtml } from "./html.js";
 import { displayGameText, t } from "./i18n.js";
+import { tForm, textForms } from "./i18n-forms.js";
 import { PRESS_SWITCH, PRESS_SWITCH_LABEL, PRESS_SWITCH_HELP, SKILL_USE_MIN_SECONDS, SKILL_USE_MAX_SECONDS, skillUseChoice, skillUseEntryEligible } from "./press-schedule.js";
 import { mobilityTriggeredDamage, holdHintApplies } from "./skill-use-hints.js";
 import { boardSkillToggleRows, mainTriggerSkills } from "./config-board-skills.js";
 import { nameList, noteFrom } from "./config-chips.js";
+import { configLabelText, configNoteText } from "./config-text.js";
 
 // Manual mode lists only the conditions this build has a source for (read from the automatic-mode probe planner).
 const manualConditionLabels = [
@@ -44,8 +46,8 @@ function manualConditionsHtml(planner, probe, activeNames) {
     const sealed = id === "lowLifeAssumed" ? planner.lowResources?.lowLife : id === "lowManaAssumed" ? planner.lowResources?.lowMana : false;
     const active = sealed || (groupConditions[id] && id !== "moving" && id !== "nearTarget" ? planner.conditions?.[id] === true : planner.conditions?.[id] !== false);
     const skill = energySkills[id];
-    const note = sealed ? `Sealed ${id === "lowLifeAssumed" ? "Life" : "Mana"} keeps it below 35%`
-      : skill && !activeNames.has(skill) ? `${skill} inactive: switched off on the board`
+    const note = sealed ? (id === "lowLifeAssumed" ? t("Sealed Life keeps it below 35%") : t("Sealed Mana keeps it below 35%"))
+      : skill && !activeNames.has(skill) ? t("{skill} inactive: switched off on the board", { skill: displayGameText("skill", skill) })
       : active ? "On" : "Off";
     return toggleRow({ label, note, attrs: `data-combat-condition="${id}"`, checked: active, disabled: Boolean(sealed) });
   });
@@ -69,11 +71,11 @@ function advancedHtml(planner, combat, probe) {
     planner.firesAllure?.active ? number("Scorch stacks for resistance reduction (best case by default)", "firesAllureScorchStacks", combat.firesAllureScorchStacks ?? planner.igniteLimit, { min: 0, max: planner.igniteLimit }) : "",
     // With Minions out the count is derived (G13, user decision 2026-11-12: your Minions are allies, up to 7; src/planner.js auraAllies).
     safetyInNumbersOnBoard(planner) ? (planner.auraAllies?.derived
-      ? number("Allies affected by aura (Safety in Numbers, derived)", "", planner.auraAllies.count, { readonly: true, title: `Your Minions out: ${planner.auraAllies.minionsOut}, all inside the Aura (best case), up to 7` })
+      ? number("Allies affected by aura (Safety in Numbers, derived)", "", planner.auraAllies.count, { readonly: true, title: t("Your Minions out: {count}, all inside the Aura (best case), up to 7", { count: planner.auraAllies.minionsOut }) })
       : number("Allies affected by aura (Safety in Numbers)", "auraAffectedAllies", combat.auraAffectedAllies ?? 1, { min: 0, max: 7 })) : "",
     manualAffliction ? number("Average Affliction", "afflictionAverage", combat.afflictionAverage, { min: 0, max: 100 }) : ""
   ].join("");
-  const seaFoam = planner.seaFoamNocturne?.selected ? `<div class="combat-number-controls">${number("Extra max Channeled Stacks · Sea Foam", "extraMaxChanneledStacks", combat.extraMaxChanneledStacks, { min: -20, max: 20 })}${number("Extra min/initial Channeled Stacks · Sea Foam", "extraInitialChanneledStacks", combat.extraInitialChanneledStacks, { min: -20, max: 20 })}<small>Enter effective extra stacks after any Bard Song bonus. Sea Foam uses their sum, capped at 5. Current Tide Effect: +${planner.seaFoamNocturne.tideEffectPercent}%${planner.seaFoamNocturne.applied ? "" : " · inactive without Tide Contact"}.</small></div>` : "";
+  const seaFoam = planner.seaFoamNocturne?.selected ? `<div class="combat-number-controls">${number("Extra max Channeled Stacks · Sea Foam", "extraMaxChanneledStacks", combat.extraMaxChanneledStacks, { min: -20, max: 20 })}${number("Extra min/initial Channeled Stacks · Sea Foam", "extraInitialChanneledStacks", combat.extraInitialChanneledStacks, { min: -20, max: 20 })}<small>${t("Enter effective extra stacks after any Bard Song bonus. Sea Foam uses their sum, capped at 5. Current Tide Effect: +{percent}%", { percent: planner.seaFoamNocturne.tideEffectPercent })}${planner.seaFoamNocturne.applied ? "" : ` · ${t("inactive without Tide Contact")}`}.</small></div>` : "";
   if (!toggles && !inputs && !seaFoam) return "";
   return `${toggles}${inputs ? `<div class="combat-number-controls">${inputs}</div>` : ""}${seaFoam}`;
 }
@@ -92,10 +94,10 @@ function projectileHitsHtml(rows, combat, icon) {
   return rows.map((row) => {
     const saved = combat.projectileHits?.[row.setupKey];
     const head = `<span class="config-projectile-skill">${icon(row.name)}<span><strong>${escapeHtml(displayGameText("skill", row.name))}</strong>`;
-    if (!row.canHitSame) return `<div class="config-choice config-projectile-row">${head}<small>1 of ${row.fired} fired: extra projectiles can't hit the same enemy</small></span></span><span class="config-projectile-fixed" aria-label="${escapeHtml(row.name)}: 1 projectile hits the dummy">1</span></div>`;
+    if (!row.canHitSame) return `<div class="config-choice config-projectile-row">${head}<small>${t("1 of {fired} fired: extra projectiles can't hit the same enemy", { fired: row.fired })}</small></span></span><span class="config-projectile-fixed" aria-label="${escapeHtml(t("{skill}: 1 projectile hits the dummy", { skill: displayGameText("skill", row.name) }))}">1</span></div>`;
     const set = Number.isInteger(saved) && saved >= 1;
-    const note = set ? `Set: ${row.landed} of ${row.fired}${saved > row.fired ? ` (saved ${saved}, ${row.fired} fired now)` : ""} · best case ${row.auto}` : t("Auto: {auto} of {fired} (best case)", { auto: row.auto, fired: row.fired });
-    const label = `Projectiles of ${row.name} hitting the dummy`;
+    const note = set ? `${t("Set: {count} of {fired}", { count: row.landed, fired: row.fired })}${saved > row.fired ? ` (${t("saved {saved}, {fired} fired now", { saved, fired: row.fired })})` : ""} · ${t("best case {count}", { count: row.auto })}` : t("Auto: {auto} of {fired} (best case)", { auto: row.auto, fired: row.fired });
+    const label = t("Projectiles of {skill} hitting the dummy", { skill: displayGameText("skill", row.name) });
     return `<div class="config-choice config-projectile-row">${head}<small>${escapeHtml(note)}</small></span></span><span class="config-projectile-control"><input type="number" min="1" max="${row.fired}" step="1" inputmode="numeric" data-projectile-hits="${escapeHtml(row.setupKey)}" value="${set ? row.landed : ""}" placeholder="${escapeHtml(t("Auto: {auto} of {fired}", { auto: row.auto, fired: row.fired }))}" aria-label="${escapeHtml(label)}"><span class="config-segmented"><button type="button" class="${set ? "" : "active"}" aria-pressed="${!set}" data-projectile-hits-reset="${escapeHtml(row.setupKey)}" title="${t("Back to the automatic best case")}">${t("Auto")}</button></span></span></div>`;
   }).join("");
 }
@@ -109,6 +111,7 @@ function projectileHitsHtml(rows, combat, icon) {
 // A text the planner has not calculated yet: its line stays, empty (a no-break space).
 const BLANK = "\u00a0";
 const roundSeconds = (value) => Math.round(value * 10) / 10;
+const AUTO_TEXTS = textForms("every {seconds} s", "its own rate beside the Main Skill", "not pressed");
 const roundUse = (value) => Math.round(value * 10000) / 10000;
 export function skillUseRows(planner) {
   const skills = planner?.hitRateFacts?.pressInputs?.skills || [];
@@ -157,7 +160,7 @@ function skillUseMainHtml(row, icon) {
   const note = row.held && !row.never ? t("Not pressed: you hold {skill}", { skill: displayGameText("skill", row.held.name) })
     : mode === "never" ? `${t("Set: no manual presses")}; ${triggered}`
     : t("Auto: pressed by you");
-  const label = `How often ${row.name} is used`;
+  const label = t("How often {skill} is used", { skill: displayGameText("skill", row.name) });
   const button = (value, text) => `<button type="button" class="${mode === value ? "active" : ""}" aria-pressed="${mode === value}" data-skill-use-mode="${value}" data-skill-use-key="${escapeHtml(row.setupKey)}" data-skill-use-main="true">${t(text)}</button>`;
   return `<div class="config-choice config-projectile-row config-skill-use-row config-skill-use-main">${head}<small>${escapeHtml(note)}</small></span></span><span class="config-projectile-control config-skill-use-control"><span class="config-segmented" role="group" aria-label="${escapeHtml(label)}">${button("auto", "Auto")}${button("never", "Never")}</span></span></div>`;
 }
@@ -170,14 +173,14 @@ function skillUseHtml(rows, combat, icon) {
     const heldText = row.held ? `${t("Set: held: every {seconds} s", { seconds: roundUse(row.held.intervalSeconds) })} (${t("{frames} frames a use, A = {use} s", { frames: row.held.frames, use: roundUse(row.held.useSeconds) })}${row.held.bound === "cooldown" ? `; ${t("held to its cooldown")}` : ""})` : t("Set: held down");
     const note = row.heldOff ? t("Not pressed: you hold {skill}", { skill: displayGameText("skill", row.heldOff) })
       : mode === "hold" ? heldText
-      : mode === "auto" ? row.pending ? BLANK : t("Auto: {auto}", { auto: t(row.autoText || "not pressed") })
+      : mode === "auto" ? row.pending ? BLANK : t("Auto: {auto}", { auto: tForm(row.autoText || "not pressed", AUTO_TEXTS) })
       : mode === "never" ? t("Set: never pressed; its windows lapse unless another skill renews them")
       : `${t("Set: every {seconds} s", { seconds: saved.seconds })}${!row.pending && row.intervalSeconds > saved.seconds + 1e-9 ? ` (${t("held to {seconds} s by its cooldown or press time", { seconds: roundSeconds(row.intervalSeconds) })})` : ""}`;
     const hint = row.holdHint ? `<small class="config-skill-use-hint">${escapeHtml(t("Played by holding {skill}? Choose Hold.", { skill: displayGameText("skill", row.name) }))} <span class="config-segmented"><button type="button" data-skill-use-mode="hold" data-skill-use-key="${escapeHtml(row.setupKey)}">${t("Hold")}</button></span></small>` : "";
-    const label = `How often ${row.name} is used`;
+    const label = t("How often {skill} is used", { skill: displayGameText("skill", row.name) });
     const button = (value, text) => `<button type="button" class="${mode === value ? "active" : ""}" aria-pressed="${mode === value}" data-skill-use-mode="${value}" data-skill-use-key="${escapeHtml(row.setupKey)}">${t(text)}</button>`;
     const fallback = roundSeconds(row.autoSeconds ?? 4) || SKILL_USE_MIN_SECONDS;
-    const input = mode === "every" ? `<input type="number" min="${SKILL_USE_MIN_SECONDS}" max="${SKILL_USE_MAX_SECONDS}" step="0.1" inputmode="decimal" data-skill-use-seconds="${escapeHtml(row.setupKey)}" value="${saved.seconds}" aria-label="${escapeHtml(`Seconds between uses of ${row.name}`)}"><span class="config-skill-use-unit" aria-hidden="true">s</span>` : "";
+    const input = mode === "every" ? `<input type="number" min="${SKILL_USE_MIN_SECONDS}" max="${SKILL_USE_MAX_SECONDS}" step="0.1" inputmode="decimal" data-skill-use-seconds="${escapeHtml(row.setupKey)}" value="${saved.seconds}" aria-label="${escapeHtml(t("Seconds between uses of {skill}", { skill: displayGameText("skill", row.name) }))}"><span class="config-skill-use-unit" aria-hidden="true">s</span>` : "";
     return `<div class="config-choice config-projectile-row config-skill-use-row">${head}<small>${escapeHtml(note)}</small>${hint}</span></span><span class="config-projectile-control config-skill-use-control"><span class="config-segmented" role="group" aria-label="${escapeHtml(label)}" data-skill-use-default="${fallback}">${button("auto", "Auto")}${button("every", "Every")}${button("never", "Never")}${button("hold", "Hold")}</span>${input}</span></div>`;
   }).join("");
 }
@@ -304,13 +307,13 @@ const turnsOffText = (option) => option.turnsOff?.length ? t("Turns off: {names}
 function choiceGroupsHtml(assumptions, format) {
   return assumptions.map((item) => {
     const best = item.best ?? item.chosen;
-    const figures = item.compared.map((option) => `${t(option.label)}: ${format(option.twentySecondDps)}`).join(" · ");
+    const figures = item.compared.map((option) => `${configLabelText(option.label)}: ${format(option.twentySecondDps)}`).join(" · ");
     const title = `${t("20 s DPS, steady comparison (the sidebar's window is the tick engine's)")} · ${figures}`;
     const buttons = item.compared.map((option, index) => {
       const selected = option.label === item.chosen;
-      return `<button type="button" class="${selected ? "active" : ""}" aria-pressed="${selected}" data-config-choice="${escapeHtml(item.group)}" data-choice-index="${index}">${choiceIcon(option)}${escapeHtml(t(option.label))}${option.label === best ? `<em>${t("best")}</em>` : ""}</button>`;
+      return `<button type="button" class="${selected ? "active" : ""}" aria-pressed="${selected}" data-config-choice="${escapeHtml(item.group)}" data-choice-index="${index}">${choiceIcon(option)}${escapeHtml(configLabelText(option.label))}${option.label === best ? `<em>${t("best")}</em>` : ""}</button>`;
     }).join("");
-    return `<div class="config-choice config-choice-group" title="${escapeHtml(title)}"><span><strong>${escapeHtml(t(item.group))}</strong><small>${escapeHtml(t("Best: {option}", { option: t(best) }))}</small>${item.compared.filter((option) => option.turnsOff?.length).map((option) => `<small>${escapeHtml(`${t(option.label)} · ${turnsOffText(option)}`)}</small>`).join("")}</span><div class="config-segmented" role="group" aria-label="${escapeHtml(item.group)}">${buttons}</div></div>`;
+    return `<div class="config-choice config-choice-group" title="${escapeHtml(title)}"><span><strong>${escapeHtml(configLabelText(item.group))}</strong><small>${escapeHtml(t("Best: {option}", { option: configLabelText(best) }))}</small>${item.compared.filter((option) => option.turnsOff?.length).map((option) => `<small>${escapeHtml(`${configLabelText(option.label)} · ${turnsOffText(option)}`)}</small>`).join("")}</span><div class="config-segmented" role="group" aria-label="${escapeHtml(configLabelText(item.group))}">${buttons}</div></div>`;
   }).join("");
 }
 
@@ -338,7 +341,7 @@ export function timeBarSegments(planner) {
 function timeBarHtml(bar, icon) {
   const parts = bar.segments.filter((segment) => segment.share > 0);
   // A Main Skill you do not cast yourself (a Tangle's, a trigger's) loses no time: the rest of the bar is free time.
-  const label = (segment) => segment.free ? t("Free time") : segment.via ? `${segment.via} → ${segment.name}` : segment.name;
+  const label = (segment) => segment.free ? t("Free time") : segment.via ? `${displayGameText("skill", segment.via)} → ${displayGameText("skill", segment.name)}` : displayGameText("skill", segment.name);
   const segmentsHtml = parts.map((segment) => {
     const wide = segment.share >= 0.14;
     const text = `${label(segment)}: ${pct(segment.share)}`;
@@ -353,19 +356,19 @@ function timeBarHtml(bar, icon) {
   return `<div class="config-time" title="${escapeHtml(bar.texts.join("\n"))}"><div class="config-time-bar" role="img" aria-label="${escapeHtml(parts.map((segment) => `${label(segment)} ${pct(segment.share)}`).join(", "))}">${segmentsHtml}</div><ul class="config-time-lines">${lines.join("")}</ul></div>`;
 }
 
-const rowLabel = (item) => t(item.rowLabel || item.label);
+const rowLabel = (item) => configLabelText(item.rowLabel || item.label);
 // A note made of parts (`noteText`) shows in the shown language; any other is its own text.
-const noteOf = (item) => item.noteText ? noteFrom(item.noteText, { translate: t, name: (name) => displayGameText(name === item.noteText.params?.skill ? "skill" : "core", name) }) : item.note;
+const noteOf = (item) => item.noteText ? noteFrom(item.noteText, { translate: t, name: (name) => displayGameText(name === item.noteText.params?.skill ? "skill" : "core", name) }) : configNoteText(item.note);
 // A `fixed` row is on by another choice of the user's: no switch, its note says which.
 const switchInput = (item) => item.fixed ? "" : `<input type="checkbox" data-best-case="${escapeHtml(item.toggle)}"${item.on !== false ? " checked" : ""}>`;
 const uptimeHtml = (uptime) => Number.isFinite(uptime) ? `<span class="config-uptime" title="${escapeHtml(t("Up {share} of the time", { share: pct(uptime) }))}"><span class="config-uptime-track"><span style="width:${(uptime * 100).toFixed(1)}%"></span></span><small>${pct(uptime)}</small></span>` : "";
 
 function switchRowHtml(item, picture) {
   const off = item.on === false;
-  const sub = item.pendingNote ? BLANK : off ? noteOf(item) : item.sourceText || noteOf(item) || "";
+  const sub = item.pendingNote ? BLANK : off ? noteOf(item) : item.sourceText ? configNoteText(item.sourceText) : noteOf(item) || "";
   const tag = item.fixed ? "div" : "label";
   const chips = [
-    item.effect && !off && !item.pendingNote ? `<span class="config-chip config-chip-effect">${escapeHtml(item.effect)}</span>` : "",
+    item.effect && !off && !item.pendingNote ? `<span class="config-chip config-chip-effect">${escapeHtml(configNoteText(item.effect))}</span>` : "",
     item.notOnDummy ? `<span class="config-chip config-chip-warn">${t("not on the dummy")}</span>` : "",
     off || item.pendingNote ? "" : uptimeHtml(item.uptime)
   ].join("");

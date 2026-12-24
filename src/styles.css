@@ -5421,15 +5421,49 @@ body.unified-planner.layout-tabs #overview-gear .equipment-item.two-handed-block
    short label; its menu is the Import ▾ header menu. The flags are filled SVG, not the header's stroked icons. */
 body .site-header .header-actions .command-button svg.language-flag,body.layout-tabs .site-header .header-menu>button svg.language-flag{width:18px;height:12px;flex:none;fill:none;stroke:none;border:1px solid rgba(255,230,166,.35);border-radius:2px;box-sizing:content-box;overflow:hidden}
 body .site-header .header-actions svg.language-flag path[stroke]{stroke:#fff}
-body.layout-tabs .header-menu.language-menu{min-width:170px}
-body.layout-tabs .site-header .header-menu>button.language-option{justify-content:flex-start}
+/* Thirteen languages: two columns of seven rows, filled downwards (about 290 px tall). */
+body.layout-tabs .header-menu.language-menu{grid-template-rows:repeat(7,auto);grid-auto-columns:186px;grid-auto-flow:column}
+body.layout-tabs .site-header .header-menu>button.language-option{justify-content:flex-start;white-space:nowrap}
 body.layout-tabs .site-header .header-menu>button.language-option .language-option-name{flex:1}
 body.layout-tabs .site-header .header-menu>button.language-option .language-check{width:14px;color:#f9ca65;font-weight:700;text-align:center}
 body.layout-tabs .site-header .header-menu>button.language-option.current{color:#fff1bd}
-/* Display language (2026-11-24): CSS-generated labels in Simplified Chinese (html lang set by src/i18n.js). */
+/* Display language (2026-11-24, 2026-12-24): CSS-generated labels, the game's own words (html lang set by src/i18n.js). */
 html[lang="zh-CN"] body.unified-planner .hero-identity:before{content:"英雄特性";letter-spacing:.08em}
 html[lang="zh-CN"] body.unified-planner .follower-identity:before{content:"追随者"}
 html[lang="zh-CN"] .talent-board-tabs:before{content:"天赋面板"}
+html[lang="zh-TW"] body.unified-planner .hero-identity:before{content:"英雄特性";letter-spacing:.08em}
+html[lang="zh-TW"] body.unified-planner .follower-identity:before{content:"追隨者"}
+html[lang="zh-TW"] .talent-board-tabs:before{content:"天賦面板"}
+html[lang="ja"] body.unified-planner .hero-identity:before{content:"ヒーロー特性";letter-spacing:.08em}
+html[lang="ja"] body.unified-planner .follower-identity:before{content:"眷属"}
+html[lang="ja"] .talent-board-tabs:before{content:"アビリティパネル";letter-spacing:.04em}
+html[lang="ko"] body.unified-planner .hero-identity:before{content:"히어로 특성";letter-spacing:.08em}
+html[lang="ko"] body.unified-planner .follower-identity:before{content:"추종자"}
+html[lang="ko"] .talent-board-tabs:before{content:"재능 보드"}
+html[lang="ru"] body.unified-planner .hero-identity:before{content:"ХАРАКТЕРИСТИКИ ГЕРОЯ";letter-spacing:.08em}
+html[lang="ru"] body.unified-planner .follower-identity:before{content:"ПОСЛЕДОВАТЕЛЬ"}
+html[lang="ru"] .talent-board-tabs:before{content:"ПАНЕЛЬ ТАЛАНТОВ";letter-spacing:.06em}
+html[lang="de"] body.unified-planner .hero-identity:before{content:"HELDENEIGENSCHAFT";letter-spacing:.08em}
+html[lang="de"] body.unified-planner .follower-identity:before{content:"BEGLEITER"}
+html[lang="de"] .talent-board-tabs:before{content:"TALENTTAFELN";letter-spacing:.1em}
+html[lang="fr"] body.unified-planner .hero-identity:before{content:"CARACTÉRISTIQUE DE HÉROS";letter-spacing:.08em}
+html[lang="fr"] body.unified-planner .follower-identity:before{content:"SUIVANT"}
+html[lang="fr"] .talent-board-tabs:before{content:"PANNEAUX DE TALENTS";letter-spacing:.06em}
+html[lang="es"] body.unified-planner .hero-identity:before{content:"RASGO DE HÉROE";letter-spacing:.08em}
+html[lang="es"] body.unified-planner .follower-identity:before{content:"SEGUIDOR"}
+html[lang="es"] .talent-board-tabs:before{content:"PANELES DE TALENTOS";letter-spacing:.06em}
+html[lang="pt"] body.unified-planner .hero-identity:before{content:"TRAÇO DE HERÓI";letter-spacing:.08em}
+html[lang="pt"] body.unified-planner .follower-identity:before{content:"SEGUIDOR"}
+html[lang="pt"] .talent-board-tabs:before{content:"PAINÉIS DE TALENTOS";letter-spacing:.06em}
+html[lang="th"] body.unified-planner .hero-identity:before{content:"คุณสมบัติ";letter-spacing:0}
+html[lang="th"] body.unified-planner .follower-identity:before{content:"ผู้ติดตาม";letter-spacing:0}
+html[lang="th"] .talent-board-tabs:before{content:"กระดานพรสวรรค์";letter-spacing:0}
+html[lang="vi"] body.unified-planner .hero-identity:before{content:"ĐẶC TÍNH ANH HÙNG";letter-spacing:.08em}
+html[lang="vi"] body.unified-planner .follower-identity:before{content:"NGƯỜI ĐI THEO"}
+html[lang="vi"] .talent-board-tabs:before{content:"BẢNG THIÊN PHÚ";letter-spacing:.08em}
+html[lang="id"] body.unified-planner .hero-identity:before{content:"KARAKTERISTIK KARAKTER";letter-spacing:.08em}
+html[lang="id"] body.unified-planner .follower-identity:before{content:"PENGIKUT"}
+html[lang="id"] .talent-board-tabs:before{content:"PAPAN TALENTA";letter-spacing:.1em}
 /* The stats sidebar's damage rows open one damage-limit tooltip (user decision 2026-12-01; src/damage-limit-tooltip.js). It is a skill tooltip
    (the slate look above); these rules only lay out its title without an icon, its table and its lines. Lost figures take the negative
    red (#ff777b), "within the limit" the level-value green (#9fec65). */
@@ -6154,3 +6188,23 @@ body.unified-planner .character-level :is(button,input):focus-visible{outline:2p
 .planner-tooltip.gear-tooltip .gear-tooltip-head .saints-levels b{display:inline;margin:0;padding:0;border:0;background:none;color:inherit;font-size:.8rem}
 :is(#equipment-crafter-body,#hero-memory-content,#slate-crafter-body,#prism-crafter-form) .craft-card-head:has(>.saints-levels){grid-template-columns:58px minmax(0,1fr) auto}
 .craft-card-head>.saints-levels{align-self:start}
+/* Languages other than English (2026-12-24): their header buttons are longer, so the season heading gives way earlier; the footer note
+   may take a second line; an Effective HP state word may wrap. */
+@media(max-width:1740px){body.layout-tabs:not(:lang(en)) .site-header .season-heading{display:none!important}}
+body.layout-tabs:not(:lang(en)) .site-disclaimer,body.layout-tabs:not(:lang(en)) .site-disclaimer p{white-space:normal}
+body:not(:lang(en)) .ehp-check-status{white-space:normal;text-align:right;overflow-wrap:anywhere}
+/* Longer words: the Report / Reset buttons keep their icons only, so every tab shows; the sidebar heading gives way to its two pickers
+   (its full text is its title); the Calculations skill picker starts after wider view buttons. */
+@media(max-width:1760px){
+  body.layout-tabs:is(:lang(ru),:lang(id),:lang(de),:lang(fr),:lang(es),:lang(pt)) .tab-row-actions .button>span{display:none}
+  body.layout-tabs:is(:lang(ru),:lang(id),:lang(de),:lang(fr),:lang(es),:lang(pt)) .tab-row-actions .button{padding:0 8px}
+}
+body.layout-tabs:not(:lang(en)) .killtime-head .dummy-recount-tab{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;letter-spacing:0}
+body.layout-tabs:not(:lang(en)) .killtime-head .killtime-pickers{flex:none}
+body.layout-tabs:not(:lang(en)) .killtime-current{max-width:62px}
+@container style(--page-short: 1){@media(min-width:761px){
+  body:is(:lang(ja),:lang(ru),:lang(de),:lang(fr),:lang(es),:lang(pt),:lang(th),:lang(vi),:lang(id)) #stat-sheet>.stat-sheet-controls{padding-left:302px}
+}}
+body.layout-tabs:not(:lang(en)) .sidebar-skill-picker{grid-template-columns:minmax(0,1fr)}
+body.layout-tabs:not(:lang(en)) :is(.sidebar-skill-picker,.sidebar-skill-picker>.dummy-recount-panel,.killtime-head){min-width:0;max-width:100%;box-sizing:border-box}
+@media(max-width:1440px){body.layout-tabs:lang(vi) .tab-row-actions .button>span{display:none}body.layout-tabs:lang(vi) .tab-row-actions .button{padding:0 8px}}

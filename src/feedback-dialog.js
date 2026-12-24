@@ -4,6 +4,7 @@ import { compactBuildCode } from "./build-code-compact.js";
 import { DIRECT_SEND_IMAGES_TIMEOUT_MS, DIRECT_SEND_TIMEOUT_MS, IMAGE_REFUSALS, directFailureMessage, directReportPayload, reportInstallId, resolveReportEndpoint, safeIssueUrl, sendDirectReport } from "./feedback-direct-send.js";
 import { IMAGES_NOT_ATTACHED_NOTE, IMAGES_ON_GITHUB_NOTE, MAX_REPORT_IMAGES, PASTE_ON_GITHUB_NOTE, attachImagesMarkup, imageErrorMessage, imageFilesFrom, imageThumbsMarkup, imagesToAdd, shrinkImage } from "./feedback-images.js";
 import { t } from "./i18n.js";
+import { tForm, textForms } from "./i18n-forms.js";
 
 // The in-planner feedback dialog behind "Report calculation issue", "Report bug" and "Submit an answer" (src/app.js).
 // It shows an editable issue Title, then the GitHub form's fields (src/feedback-forms.js) in the import-build dialog's
@@ -27,6 +28,9 @@ const NOTE = "GitHub opens with everything filled in. Click Create to post it pu
 const fieldDomId = (id) => `feedback-field-${id}`;
 const SCREENSHOTS_FIELD = "screenshots";
 const TITLE_LABEL = "Title";
+const HEADINGS = textForms("Answer: {title}");
+// The dialog's heading in the current language; the report itself (labels, options, title) stays English.
+const headingText = (heading) => tForm(heading, HEADINGS);
 
 /** The muted line above the buttons when the report is sent directly. */
 export function directNote(codeIncluded) {
@@ -44,7 +48,7 @@ export function feedbackDialogMarkup(formKey, { heading = "", values = {}, build
   const auto = [];
   {
     const id = fieldDomId(TITLE_FIELD);
-    editable.push(`<div class="feedback-field" data-feedback-field="${TITLE_FIELD}"><label for="${id}">${TITLE_LABEL} <span class="feedback-required" aria-hidden="true">*</span></label><input type="text" id="${id}" name="${TITLE_FIELD}" data-feedback-input="${TITLE_FIELD}" required aria-required="true" aria-describedby="${id}-error" value="${escapeHtml(values[TITLE_FIELD] ?? "")}"><p class="feedback-error" id="${id}-error" hidden>This field is required.</p></div>`);
+    editable.push(`<div class="feedback-field" data-feedback-field="${TITLE_FIELD}"><label for="${id}">${escapeHtml(t(TITLE_LABEL))} <span class="feedback-required" aria-hidden="true">*</span></label><input type="text" id="${id}" name="${TITLE_FIELD}" data-feedback-input="${TITLE_FIELD}" required aria-required="true" aria-describedby="${id}-error" value="${escapeHtml(values[TITLE_FIELD] ?? "")}"><p class="feedback-error" id="${id}-error" hidden>${t("This field is required.")}</p></div>`);
   }
   for (const field of form.fields) {
     if (AUTO_FIELD_IDS.includes(field.id)) { auto.push(field); continue; }
@@ -52,28 +56,28 @@ export function feedbackDialogMarkup(formKey, { heading = "", values = {}, build
     const star = field.required ? ` <span class="feedback-required" aria-hidden="true">*</span>` : "";
     if (field.id === BUILD_CODE_FIELD) {
       if (formKey === "calculation") {
-        editable.push(`<div class="feedback-field" data-feedback-field="${field.id}"><label for="${id}">${escapeHtml(field.label)}${star}</label><div class="feedback-code-row"><textarea id="${id}" rows="3" readonly data-feedback-build-code>${escapeHtml(buildCode)}</textarea><button type="button" data-feedback-copy-code>Copy</button></div></div>`);
+        editable.push(`<div class="feedback-field" data-feedback-field="${field.id}"><label for="${id}">${escapeHtml(t(field.label))}${star}</label><div class="feedback-code-row"><textarea id="${id}" rows="3" readonly data-feedback-build-code>${escapeHtml(buildCode)}</textarea><button type="button" data-feedback-copy-code>${t("Copy")}</button></div></div>`);
       } else {
-        editable.push(`<div class="feedback-field" data-feedback-field="${field.id}"><label class="feedback-check"><input type="checkbox" data-feedback-include-code${includeBuildCode ? " checked" : ""}${buildCode ? "" : " disabled"}> Include my build code</label></div>`);
+        editable.push(`<div class="feedback-field" data-feedback-field="${field.id}"><label class="feedback-check"><input type="checkbox" data-feedback-include-code${includeBuildCode ? " checked" : ""}${buildCode ? "" : " disabled"}> ${t("Include my build code")}</label></div>`);
       }
       continue;
     }
     const value = values[field.id] ?? "";
     const label = field.dialogLabel || field.label;
-    const help = field.description ? `<p class="feedback-help" id="${id}-help">${escapeHtml(field.description)}</p>` : "";
+    const help = field.description ? `<p class="feedback-help" id="${id}-help">${escapeHtml(t(field.description))}</p>` : "";
     const describedBy = [field.description ? `${id}-help` : "", field.required ? `${id}-error` : ""].filter(Boolean).join(" ");
     const attrs = `id="${id}" name="${field.id}" data-feedback-input="${field.id}"${field.required ? ` required aria-required="true"` : ""}${describedBy ? ` aria-describedby="${describedBy}"` : ""}${field.placeholder ? ` placeholder="${escapeHtml(field.placeholder)}"` : ""}`;
     let control;
-    if (field.type === "dropdown") control = `<select class="planner-select" ${attrs} data-native-select><option value="">Select…</option>${field.options.map((option) => `<option${option === value ? " selected" : ""}>${escapeHtml(option)}</option>`).join("")}</select>`;
+    if (field.type === "dropdown") control = `<select class="planner-select" ${attrs} data-native-select><option value="">${t("Select…")}</option>${field.options.map((option) => `<option value="${escapeHtml(option)}"${option === value ? " selected" : ""}>${escapeHtml(t(option))}</option>`).join("")}</select>`;
     else if (field.type === "textarea") control = `<textarea ${attrs} rows="${Math.min(6, Math.max(3, String(value).split("\n").length))}">${escapeHtml(value)}</textarea>`;
     else control = `<input type="text" ${attrs} value="${escapeHtml(value)}">`;
-    const error = field.required ? `<p class="feedback-error" id="${id}-error" hidden>This field is required.</p>` : "";
+    const error = field.required ? `<p class="feedback-error" id="${id}-error" hidden>${t("This field is required.")}</p>` : "";
     const attach = field.id !== SCREENSHOTS_FIELD ? "" : direct ? attachImagesMarkup(images) : `<p class="feedback-help feedback-paste-note">${escapeHtml(t(PASTE_ON_GITHUB_NOTE))}</p>`;
-    editable.push(`<div class="feedback-field" data-feedback-field="${field.id}"><label for="${id}">${escapeHtml(label)}${star}</label>${help}${control}${error}${attach}</div>`);
+    editable.push(`<div class="feedback-field" data-feedback-field="${field.id}"><label for="${id}">${escapeHtml(t(label))}${star}</label>${help}${control}${error}${attach}</div>`);
   }
-  const autoBlock = auto.length ? `<div class="feedback-auto"><p>Included automatically</p><dl>${auto.map((field) => `<div><dt>${escapeHtml(field.label)}</dt><dd data-feedback-auto="${field.id}">${escapeHtml(values[field.id] || "—")}</dd></div>`).join("")}</dl></div>` : "";
-  const head = `<header><h2 id="feedback-dialog-title">${escapeHtml(heading)}</h2><button type="button" class="feedback-close" data-feedback-close aria-label="Close">×</button></header><section class="feedback-body">${editable.join("")}${autoBlock}</section>`;
-  if (!direct) return `${head}<p class="feedback-note">${escapeHtml(NOTE)}</p><div class="feedback-actions"><button type="button" data-feedback-cancel>Cancel</button><button type="button" class="feedback-send" data-feedback-send disabled>Send to GitHub</button></div>`;
+  const autoBlock = auto.length ? `<div class="feedback-auto"><p>${t("Included automatically")}</p><dl>${auto.map((field) => `<div><dt>${escapeHtml(t(field.label))}</dt><dd data-feedback-auto="${field.id}">${escapeHtml(values[field.id] || "—")}</dd></div>`).join("")}</dl></div>` : "";
+  const head = `<header><h2 id="feedback-dialog-title">${escapeHtml(headingText(heading))}</h2><button type="button" class="feedback-close" data-feedback-close aria-label="${t("Close")}">×</button></header><section class="feedback-body">${editable.join("")}${autoBlock}</section>`;
+  if (!direct) return `${head}<p class="feedback-note">${escapeHtml(t(NOTE))}</p><div class="feedback-actions"><button type="button" data-feedback-cancel>${t("Cancel")}</button><button type="button" class="feedback-send" data-feedback-send disabled>${t("Send to GitHub")}</button></div>`;
   return `${head}<p class="feedback-note" data-feedback-note>${escapeHtml(directNote(codeIncluded))}</p><p class="feedback-send-status" data-feedback-status role="alert" hidden></p><div class="feedback-actions"><button type="button" data-feedback-cancel>${escapeHtml(t("Cancel"))}</button><button type="button" class="feedback-send" data-feedback-send disabled>${escapeHtml(t("Send report"))}</button></div><p class="feedback-alt"><button type="button" class="feedback-github-link" data-feedback-github disabled>${escapeHtml(t("Open on GitHub instead"))}</button></p>`;
 }
 
@@ -82,7 +86,7 @@ export function feedbackSentMarkup(heading, url, { imagesDropped = false } = {})
   const link = safeIssueUrl(url);
   const view = link ? `<p><a class="feedback-sent-link" href="${escapeHtml(link)}" target="_blank" rel="noopener">${escapeHtml(t("View it on GitHub"))}</a></p>` : "";
   const dropped = imagesDropped ? `<p class="feedback-images-dropped" data-feedback-images-dropped>${escapeHtml(t(IMAGES_NOT_ATTACHED_NOTE))}</p>` : "";
-  return `<header><h2 id="feedback-dialog-title">${escapeHtml(heading)}</h2><button type="button" class="feedback-close" data-feedback-close aria-label="Close">×</button></header><section class="feedback-body feedback-sent" data-feedback-done><p>${escapeHtml(t("Report sent. Thank you!"))}</p>${dropped}${view}</section><div class="feedback-actions"><button type="button" data-feedback-cancel>${escapeHtml(t("Close"))}</button></div>`;
+  return `<header><h2 id="feedback-dialog-title">${escapeHtml(headingText(heading))}</h2><button type="button" class="feedback-close" data-feedback-close aria-label="${t("Close")}">×</button></header><section class="feedback-body feedback-sent" data-feedback-done><p>${escapeHtml(t("Report sent. Thank you!"))}</p>${dropped}${view}</section><div class="feedback-actions"><button type="button" data-feedback-cancel>${escapeHtml(t("Close"))}</button></div>`;
 }
 
 const safeStorage = () => { try { return globalThis.localStorage || null; } catch { return null; } };
@@ -279,10 +283,10 @@ export function createFeedbackDialog({ dialog, toast = () => {}, openWindow = (u
     const copy = event.target.closest("[data-feedback-copy-code]");
     if (copy) {
       // The toast sits under the modal dialog, so the button itself says what happened (as "Copy questions" does).
-      const label = (text) => { copy.textContent = text; clearTimeout(copy.copiedTimer); copy.copiedTimer = setTimeout(() => { copy.textContent = "Copy"; }, 1600); };
+      const label = (text) => { copy.textContent = text; clearTimeout(copy.copiedTimer); copy.copiedTimer = setTimeout(() => { copy.textContent = t("Copy"); }, 1600); };
       // The compact code when it is ready (it is prepared on open), else the original code.
       const { buildCode: code, compactCode: compact } = current;
-      Promise.resolve(compact).then((short) => writeClipboard(short || code)).then(() => label("Copied"), () => label("Copy failed"));
+      Promise.resolve(compact).then((short) => writeClipboard(short || code)).then(() => label(t("Copied")), () => label(t("Copy failed")));
     }
   });
   function validateField(el) {

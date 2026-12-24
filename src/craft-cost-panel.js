@@ -30,7 +30,7 @@ import { isCorrodedTier, isGraftTier } from "./affix-tier-eligibility.js";
 import { CRAFTING_SS14 } from "./data/gear/crafting-ss14.js";
 import { craftAffixCatalog, isDropOnlyTier } from "./craft-affix-catalog.js";
 import { craftingMaterialIcon } from "./data/gear/crafting-material-icons.js";
-import { t, displayGameText, displayGameLine, displayGameTemplate, onLanguageChange } from "./i18n.js";
+import { t, currentLanguage, displayGameText, displayGameLine, displayGameTemplate, onLanguageChange } from "./i18n.js";
 import { toPagePx } from "./page-scale.js";
 import { PHONE_QUERY } from "./phone-shell.js";
 
@@ -260,8 +260,21 @@ export function affixShortName(label) {
   return text;
 }
 const shortAffix = (label) => shortAffixText(label);
+// The languages with Latin letters and Thai: a number ("#", "10", "(8–12)", "# - #") goes with its sign, "%" and unit, and in the Romance
+// languages with the preposition that joined it ("+#% de dégâts de feu" → "dégâts de feu", "Augmente la vie de #" → "Augmente la vie").
+const ONE_NUMBER = "(?:#|\\d+(?:\\.\\d+)?|\\(\\s*[\\d.]+\\s*[-–]\\s*[\\d.]+\\s*\\))%?";
+const NUMBER_AND_UNIT = new RegExp(`(?:[+–-]\\s?)?${ONE_NUMBER}(?:\\s*[-–~]\\s*${ONE_NUMBER})?(?:\\s*(?:แต้ม|วินาที|(?:pts?\\.?|punto\\(s\\)|puntos?|ponto\\(s\\)|pontos?|point\\(s\\)|points?|punkte?|điểm|poin|sekunden|secondes?|segundos?|giây|detik)(?!\\p{L})))?`, "giu");
+const JOINED = { fr: /^(?:de la |de l'|de |des |du |d'|à la |à l'|à |aux |au )/i, es: /^(?:de la |del |de |a la |al |a )/i, pt: /^(?:de |da |do |das |dos |a |à |ao |na |no )/i };
+const JOINING = { de: /\s(?:um|von|auf)$/i, fr: /\s(?:de|à|en|d')$/i, es: /\s(?:de|en|a)$/i, pt: /\s(?:de|em|a)$/i };
+function bareLine(line, lang) {
+  const first = line.split(/(?<=\p{Ll}{3})\.\s+(?=\p{Lu})/u)[0].trim();
+  const bare = first.replace(NUMBER_AND_UNIT, " ").replace(/[()]/g, " ").replace(/\s+(?=[,.;:])/g, "").replace(/\s{2,}/g, " ").replace(/^[\s,.;:]+|[\s,.;:]+$/g, "");
+  // Only a line that began with its number has a preposition left over in front ("Al bloquear, …" keeps its first word).
+  const led = first.search(NUMBER_AND_UNIT) === 0 && JOINED[lang] ? bare.replace(JOINED[lang], "") : bare;
+  return (JOINING[lang] ? led.replace(JOINING[lang], "") : led).replace(/\b(de) \1\b/g, "$1").trim();
+}
 /**
- * affixShortName as shown: in Chinese the family label's game text (displayGameTemplate) with its numbers and "#" taken out
+ * affixShortName as shown: in another language the family label's game text (displayGameTemplate) with its numbers and "#" taken out
  * ("+# Max Life" -> "最大生命"); the English short name when the line has no game row or the language is English.
  */
 export function affixShortDisplay(label) {
@@ -269,11 +282,19 @@ export function affixShortDisplay(label) {
   const source = String(label || "").replace(/^\[[^\]]*\]\s*/, "").split("\n")[0];
   const shown = source.includes("#") ? displayGameTemplate("affix", source) : displayGameLine("affix", source);
   if (!shown || shown === source) return english;
+  const lang = currentLanguage();
+  if (!/^(?:zh|ja|ko|ru)/.test(lang)) return bareLine(shown, lang) || english;
+  if (!/^zh/.test(lang)) {
+    // Languages with spaces or their own particles: the first sentence, its numbers (with their unit) and brackets taken out.
+    const first = shown.split(/。|(?<=다)\.\s|\.\s+(?=[А-ЯЁ])/)[0];
+    const bare = first.replace(/[+-]?(?:#|\d+(?:\.\d+)?)%?(?:\s*[-–~～]\s*(?:#|\d+(?:\.\d+)?)%?)?\s*(?:pt|ポイント|秒|포인트|초|ед\.|сек\.)?/g, " ").replace(/[()（）]/g, " ").replace(/\s{2,}/g, " ").trim();
+    return bare || english;
+  }
   let text = shown.split("。")[0];
   // A leading condition ("若…，+#% 连携伤害加深", "开始移动时，…") keeps the effect after it.
   const clauses = text.split("，");
-  if (clauses.length > 1 && (/^(若|当|在|每|开始|对)/.test(clauses[0]) || /时$/.test(clauses[0]))) text = clauses[1];
-  text = text.replace(/[+-]?#%?(\s*-\s*#%?)?\s*(点|级|秒|层)?/g, "").replace(/[+-]?\d+(\.\d+)?%?/g, "").replace(/[()（）–~]/g, "").replace(/\s+/g, "").trim();
+  if (clauses.length > 1 && (/^(若|当|當|在|每|开始|開始|对|對)/.test(clauses[0]) || /[时時]$/.test(clauses[0]))) text = clauses[1];
+  text = text.replace(/[+-]?#%?(\s*-\s*#%?)?\s*(点|级|秒|层|點|級|層)?/g, "").replace(/[+-]?\d+(\.\d+)?%?/g, "").replace(/[()（）–~]/g, "").replace(/\s+/g, "").trim();
   return text || english;
 }
 const affixName = (label) => affixShortDisplay(label);
@@ -283,7 +304,7 @@ const SIDE_NAME = { prefix: "Prefix", suffix: "Suffix" };
 // the short tag.
 const poolName = (pool) => {
   const full = t(pool || "");
-  return pool && full !== pool ? full.replace(/词缀$/, "") : t(POOL_SHORT[pool] || pool || "");
+  return pool && full !== pool ? full.replace(/(词缀|詞綴)$/, "") : t(POOL_SHORT[pool] || pool || "");
 };
 const LOCATION = (side, slot) => `${t(SIDE_NAME[side] || side)}${slot ? ` ${slot}` : ""}`;
 

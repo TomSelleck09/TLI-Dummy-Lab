@@ -4,6 +4,7 @@
 // the index from the same functions that render those tooltips and panels; this module holds the pure parts: turning
 // rendered HTML into searchable lines, the index, matching, grouping and highlighting. It never touches planner state.
 import { escapeHtml } from "./html.js";
+import { t } from "./i18n.js";
 import { normalizePercentageText } from "./percentage-text.js";
 
 /** Result groups, in display order. */
@@ -264,14 +265,14 @@ export function highlightSearchText(text, ranges) {
 /** The match count line: "12 matches", "1 match", "No matches on this page"; "" below the minimum query length. */
 export function searchCountLabel(search) {
   if (!search || normalizeSearchText(search.query).length < PLANNER_SEARCH_MIN_LENGTH) return "";
-  if (!search.total) return "No matches on this page";
-  return `${search.total} match${search.total === 1 ? "" : "es"}`;
+  if (!search.total) return t("No matches on this page");
+  return t(search.total === 1 ? "{count} match" : "{count} matches", { count: search.total });
 }
 
 /** The highlight chip's text: `Highlighting "<query>"`, the query cut to `max` characters. */
 export function highlightChipLabel(query, max = 24) {
   const text = normalizeSearchText(query);
-  return `Highlighting "${text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text}"`;
+  return t("Highlighting {query}", { query: `"${text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text}"` });
 }
 
 /**

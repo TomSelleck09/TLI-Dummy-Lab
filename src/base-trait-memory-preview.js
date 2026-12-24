@@ -5,6 +5,8 @@
 import { reduceBaseTraitMemoryStat } from "./hero-memory-rules.js";
 import { memoryFitsBaseTraitSlot } from "./data/heroes/memory-revival-ss13.js";
 import { memoryRarityLabel } from "./affix-tier-eligibility.js";
+import { displayGameText, t } from "./i18n.js";
+import { tForm, textForms } from "./i18n-forms.js";
 
 const RARITY_ORDER = ["normal", "magic", "epic", "legendary", "ultimate"];
 const escapeText = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" })[character]);
@@ -17,7 +19,7 @@ export function baseTraitReductionLabel(reduction) {
 
 /** The small "(−57%)" tag after a reduced line, on the same line: a non-breaking space keeps it with the line's last word. */
 export function baseTraitReductionTagHtml(reduction) {
-  return `&nbsp;<span class="memory-base-reduction-tag" title="Base Trait Slot reduction">(${baseTraitReductionLabel(reduction)})</span>`;
+  return `&nbsp;<span class="memory-base-reduction-tag" title="${t("Base Trait Slot reduction")}">(${baseTraitReductionLabel(reduction)})</span>`;
 }
 
 /** A line as the slot shows it: reduced, with its tag, or as given when there is no reduction (null). */
@@ -48,9 +50,12 @@ export function baseTraitSlotFit(memory, slot) {
   return memoryFitsBaseTraitSlot(memory, slot, []) ? { fits: true, reason: "" } : { fits: false, reason: "it does not match the slot" };
 }
 
+const FIT_REASONS = textForms("the slot takes {rarity} or lower", "the slot takes {type}", "no base trait slot", "this memory opens the slot", "a revived memory cannot sit in it", "it does not match the slot");
+const fitReasonText = (reason) => tForm(reason, FIT_REASONS, (value, name) => (name === "type" ? displayGameText("memory", value) : t(value)));
+
 /** The line under Trait Level: the slot's reduction, or why the memory does not fit. */
 export function baseTraitSlotNoteHtml(fit, reduction) {
   return fit.fits
-    ? `<span class="memory-base-slot-line">Base Trait Slot <b>${baseTraitReductionLabel(reduction)} to base stat and random affixes</b></span>`
-    : `<span class="memory-base-slot-note">Does not fit the base trait slot: ${escapeText(fit.reason)}</span>`;
+    ? `<span class="memory-base-slot-line">${t("Base Trait Slot")} <b>${t("{percent} to base stat and random affixes", { percent: baseTraitReductionLabel(reduction) })}</b></span>`
+    : `<span class="memory-base-slot-note">${t("Does not fit the base trait slot: {reason}", { reason: escapeText(fitReasonText(fit.reason)) })}</span>`;
 }

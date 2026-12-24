@@ -182,10 +182,10 @@ const FOOTER = "Anywhere: click a dropdown or type to search it; Enter picks, Es
 export function qolHelpButton(key) {
   const section = SECTION_HELP[key];
   if (!section) return "";
-  return `<button type="button" class="qol-help" data-qol-help="${escapeHtml(key)}" aria-label="${escapeHtml(section.title)} controls">?</button>`;
+  return `<button type="button" class="qol-help" data-qol-help="${escapeHtml(key)}" aria-label="${escapeHtml(t("{name} controls", { name: t(section.title) }))}">?</button>`;
 }
 
-const listHtml = (items) => `<ul class="qol-help-list">${items.map((item) => `<li><kbd>${escapeHtml(item.action)}</kbd><span>${escapeHtml(item.text)}</span></li>`).join("")}</ul>`;
+const listHtml = (items) => `<ul class="qol-help-list">${items.map((item) => `<li><kbd>${escapeHtml(t(item.action))}</kbd><span>${escapeHtml(t(item.text))}</span></li>`).join("")}</ul>`;
 
 /**
  * Tooltip body for a section: only that section's controls. Talents (talent panel header) and
@@ -194,7 +194,7 @@ const listHtml = (items) => `<ul class="qol-help-list">${items.map((item) => `<l
 export function qolHelpTooltipHtml(key) {
   const section = SECTION_HELP[key];
   if (!section) return "";
-  return `<strong>Controls · ${escapeHtml(section.title)}</strong>${listHtml(section.items)}${section.note ? `<small class="qol-help-note">${escapeHtml(section.note)}</small>` : ""}${section.noFooter ? "" : `<small class="qol-help-footer">${escapeHtml(FOOTER)}</small>`}`;
+  return `<strong>${escapeHtml(t("Controls · {title}", { title: t(section.title) }))}</strong>${listHtml(section.items)}${section.note ? `<small class="qol-help-note">${escapeHtml(section.note)}</small>` : ""}${section.noFooter ? "" : `<small class="qol-help-footer">${escapeHtml(t(FOOTER))}</small>`}`;
 }
 
 // The same sections by touch (user request 2026-12-12; the touch model in src/app.js, src/touch-sheet.js TOUCH_ACTIONS): what a tap, a
@@ -255,5 +255,5 @@ export const TOUCH_HELP = {
 export function touchHelpTooltipHtml(key) {
   const section = SECTION_HELP[key], items = TOUCH_HELP[key];
   if (!section || !items) return "";
-  return `<strong>${escapeHtml(t("Controls · {title}", { title: t(section.title) }))}</strong>${listHtml(items.map((item) => ({ action: t(item.action), text: t(item.text) })))}`;
+  return `<strong>${escapeHtml(t("Controls · {title}", { title: t(section.title) }))}</strong>${listHtml(items)}`;
 }

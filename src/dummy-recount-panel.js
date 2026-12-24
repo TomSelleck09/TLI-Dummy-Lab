@@ -1,8 +1,9 @@
 import { escapeHtml } from "./html.js";
 import { qolHelpButton } from "./qol-help.js";
 import { summarizeRecount, windowTotals, excludeRecountSources, excludedSteadyDps } from "./dummy-recount.js";
-import { chineseMagnitude, formatChineseShort, splitUnitWord, usesChineseUnits } from "./number-units.js";
-import { t, tParts } from "./i18n.js";
+import { localMagnitude, formatLocalShort, splitUnitWord, usesLocalUnits } from "./number-units.js";
+import { t } from "./i18n.js";
+import { calcText } from "./calc-text.js";
 
 // Recount panel and "How this is calculated" details for the stat sheet's main-skill card: the in-game
 // recount fields over a fixed 60 s span of the planner's 60 s dummy timeline (planner.dummyRecount), the same run the stats
@@ -21,7 +22,7 @@ const magnitudes = [[1e15, "Quadrillion"], [1e12, "Trillion"], [1e9, "Billion"],
 /** Magnitude word shown to the right of a large value (14,913,986,413,374 → "Trillion"); "" below a million. */
 export function formatRecountMagnitude(value) {
   if (!Number.isFinite(value)) return "";
-  if (usesChineseUnits()) return chineseMagnitude(value);
+  if (usesLocalUnits()) return localMagnitude(value);
   const entry = magnitudes.find(([size]) => Math.abs(value) >= size);
   return entry ? entry[1] : "";
 }
@@ -34,7 +35,7 @@ const shortFormat = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, m
  */
 export function formatShortNumber(value) {
   if (!Number.isFinite(value)) return DASH;
-  if (usesChineseUnits()) return formatChineseShort(value);
+  if (usesLocalUnits()) return formatLocalShort(value);
   const index = shortUnits.findIndex(([size]) => Math.abs(value) >= size);
   if (index < 0) {
     const rounded = Math.round(value);
@@ -52,7 +53,7 @@ const expandedNumbers = new Set();
 const SHORT_HINT = "Click to show the full number";
 const FULL_HINT = "Click to shorten";
 
-/** Short text as HTML; with `unitClass`, a trailing unit word (English or Chinese) sits in its own span so it keeps that class's styling. */
+/** Short text as HTML; with `unitClass`, a trailing unit word (of any language) sits in its own span so it keeps that class's styling. */
 function shortHtml(short, unitClass) {
   const match = unitClass ? splitUnitWord(short) : null;
   return match ? `${escapeHtml(match.number)}${match.gap}<span class="${escapeHtml(unitClass)}">${match.unit}</span>` : escapeHtml(short);
@@ -249,9 +250,9 @@ export function recountCompositionMarkup(recount, { excluded = excludedSources }
   const colored = shares.map((item, index) => ({ ...item, color: recountSourceColor(index) }));
   // Legend items and bar segments are toggle buttons; aria-pressed is "true" while the source is in the view.
   const toggle = (item, prefix = "") => `role="button" tabindex="0" data-recount-source="${escapeHtml(item.key)}" aria-pressed="${!item.excluded}" title="${escapeHtml(prefix)}${t(item.excluded ? EXCLUDED_HINT : INCLUDED_HINT)}"`;
-  const bar = colored.filter((item) => !item.excluded).map((item) => `<i style="--mix-color:${item.color};width:${(item.share * 100).toFixed(2)}%" ${toggle(item, `${tParts(item.label)}: ${percent(item)}. `)} aria-label="${escapeHtml(`${tParts(item.label)}: ${percent(item)}`)}"></i>`).join("");
-  const legend = colored.map((item) => `<li${item.excluded ? ' class="is-excluded"' : ""} style="--mix-color:${item.color}" ${toggle(item)}><span>${escapeHtml(tParts(item.label))}</span><b>${percent(item)}</b></li>`).join("");
-  const summary = colored.map((item) => `${tParts(item.label)} ${percent(item)}`).join(", ");
+  const bar = colored.filter((item) => !item.excluded).map((item) => `<i style="--mix-color:${item.color};width:${(item.share * 100).toFixed(2)}%" ${toggle(item, `${calcText(item.label)}: ${percent(item)}. `)} aria-label="${escapeHtml(`${calcText(item.label)}: ${percent(item)}`)}"></i>`).join("");
+  const legend = colored.map((item) => `<li${item.excluded ? ' class="is-excluded"' : ""} style="--mix-color:${item.color}" ${toggle(item)}><span>${escapeHtml(calcText(item.label))}</span><b>${percent(item)}</b></li>`).join("");
+  const summary = colored.map((item) => `${calcText(item.label)} ${percent(item)}`).join(", ");
   const shown = colored.filter((item) => !item.excluded).length;
   const note = shown < colored.length ? `<p class="dummy-recount-mix-note">${t("Showing {shown} of {count} sources", { shown, count: colored.length })} · <a href="#" data-recount-show-all>${t("Show all")}</a></p>` : "";
   return `<div class="dummy-recount-mix"><span class="dummy-recount-mix-title">${t("Share by source over {seconds} s", { seconds: RECOUNT_SPAN_SECONDS })}</span><div class="dummy-recount-mix-bar" role="group" aria-label="${escapeHtml(summary)}">${bar}</div><ul class="dummy-recount-mix-legend">${legend}</ul>${note}</div>`;
@@ -295,7 +296,7 @@ export function recountTotalModeledDps(recount, totalDps, { excluded = excludedS
 export function recountDetailsMarkup(recount, { detailsOpen = false, excluded = excludedSources } = {}) {
   if (!recount?.timeline) return "";
   const shares = recountSourceShares(recount, { excluded });
-  const table = shares.length ? `<table class="dummy-recount-sources"><thead><tr><th scope="col">${t("Source")}</th><th scope="col">${t("DPS over {seconds} s", { seconds: RECOUNT_SPAN_SECONDS })}</th><th scope="col">${t("Share")}</th></tr></thead><tbody>${shares.map((item) => `<tr><th scope="row">${escapeHtml(tParts(item.label))}</th><td>${item.excluded ? t("off") : formatRecountInteger(item.dps)}</td><td>${item.excluded ? t("off") : `${escapeHtml((item.share * 100).toFixed(1))}%`}</td></tr>`).join("")}</tbody></table>` : "";
+  const table = shares.length ? `<table class="dummy-recount-sources"><thead><tr><th scope="col">${t("Source")}</th><th scope="col">${t("DPS over {seconds} s", { seconds: RECOUNT_SPAN_SECONDS })}</th><th scope="col">${t("Share")}</th></tr></thead><tbody>${shares.map((item) => `<tr><th scope="row">${escapeHtml(calcText(item.label))}</th><td>${item.excluded ? t("off") : formatRecountInteger(item.dps)}</td><td>${item.excluded ? t("off") : `${escapeHtml((item.share * 100).toFixed(1))}%`}</td></tr>`).join("")}</tbody></table>` : "";
   const assumptions = (recount.assumptions || []).map((item) => item?.text).filter(Boolean);
   const list = assumptions.length ? `<ul class="dummy-recount-assumptions">${assumptions.map((text) => `<li>${escapeHtml(text)}</li>`).join("")}</ul>` : "";
   return `<details class="dummy-recount-details"${detailsOpen ? " open" : ""}><summary>${t("How this is calculated")}</summary>${table}${list}<p class="damage-bucket-footnote">${t("Values are expected values; the in-game meter varies run to run.")}</p></details>`;
@@ -370,11 +371,11 @@ function niceStep(max, count = 4) {
 
 const axisUnits = [[1e15, "Q"], [1e12, "T"], [1e9, "B"], [1e6, "M"], [1e3, "K"]];
 const axisFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
-/** Compact axis label: "2.5 T", "750 B"; Chinese units in Chinese ("2.5万亿"). */
+/** Compact axis label: "2.5 T", "750 B"; another language's own units ("2.5万亿"). */
 export function formatAxisNumber(value) {
   if (!Number.isFinite(value)) return DASH;
   if (value === 0) return "0";
-  if (usesChineseUnits()) return formatChineseShort(value);
+  if (usesLocalUnits()) return formatLocalShort(value);
   const entry = axisUnits.find(([size]) => Math.abs(value) >= size);
   return entry ? `${axisFormat.format(value / entry[0])} ${entry[1]}` : axisFormat.format(value);
 }
@@ -494,7 +495,7 @@ function showChartPoint(plot, index) {
     item.append(strong, name);
     list.append(item);
   };
-  for (const band of [...series.bands].reverse()) row(band.values[index], band.other ? t("Other") : tParts(band.label), { color: band.color });
+  for (const band of [...series.bands].reverse()) row(band.values[index], band.other ? t("Other") : calcText(band.label), { color: band.color });
   row(series.total[index], t("Total"), { divider: true });
   row(series.average[index], t("Average so far"), { kind: "average" });
   if (series.sustained !== null) row(series.sustained, t("Sustained"), { kind: "sustained" });

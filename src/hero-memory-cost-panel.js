@@ -10,7 +10,7 @@
 
 import { MEMORY_ENHANCE, MEMORY_MATERIALS, MEMORY_RECONSTRUCT, MEMORY_SCRAP, MEMORY_THREAD_EPIC } from "./data/heroes/memory-crafting-ss14.js";
 import { allowedTiers, enhancementTargets, memoryCostCovers, memoryCraftingCostPlan, poolWeight, rowChance } from "./memory-crafting-cost.js";
-import { affixShortDisplay, createPriceStore, movableBox } from "./craft-cost-panel.js";
+import { affixShortDisplay, affixShortName, createPriceStore, movableBox } from "./craft-cost-panel.js";
 import { craftingMaterialIcon } from "./data/gear/crafting-material-icons.js";
 import { normalizePercentageText } from "./percentage-text.js";
 import { heroMemoryTierAffixesSs13 } from "./data/heroes/hero-memory-tiers-ss13.js";
@@ -95,11 +95,11 @@ export const randomTierText = (type, family, tier) => TIER_TEXT.get(`${type}|${f
 function shortFamily(text) {
   return lineText(String(text || "").split(" · ")[0]).replace(/^[+-]?\(?[\d.–-]+\)?%?\s*/, "");
 }
-/** The family's short name as shown: English as shortFamily; in Chinese the line's game text without its numbers (affixShortDisplay). */
+/** The family's short name as shown: English as shortFamily; in another language the line's game text without its numbers (affixShortDisplay). */
 function familyName(text) {
   const english = shortFamily(text);
-  const shown = affixShortDisplay(lineText(String(text || "").split(" · ")[0]));
-  return /[㐀-鿿]/.test(shown) ? shown : english;
+  const line = lineText(String(text || "").split(" · ")[0]), shown = affixShortDisplay(line);
+  return shown !== affixShortName(line) ? shown : english; // affixShortDisplay gives that English name when the line has no translation
 }
 
 function itemMarkup(draft, icon, selection, targetLevel) {

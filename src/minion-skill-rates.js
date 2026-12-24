@@ -9,6 +9,8 @@
 // events only (a buff-only skill such as Gold Rush reads 0) over the steady part from 20 s. A triggered buff-only skill has no event
 // and no logged use, so it is not counted (known limit).
 
+import { displayGameText, t } from "./i18n.js";
+
 const EPS = 1e-9;
 
 /**
@@ -65,15 +67,15 @@ export function castRateText(value) {
 export function minionSkillRatesHtml(groups, escapeHtml = (value) => String(value)) {
   if (!groups?.length) return "";
   const rows = groups.map((group) => {
-    const each = group.count > 1 ? " each" : "";
+    const each = group.count > 1 ? ` ${t("each")}` : "";
     // Triggered casts (no use time, e.g. Frequent Quake's) are marked: "(triggered)" when all of the skill's casts are, else
     // "(N triggered)" for that part (user request 2026-11-19).
     const triggeredTag = (skill) => skill.triggeredPerSecond > EPS
-      ? ` <span class="skill-tooltip-minion-muted">(${skill.castsPerSecond > EPS ? `${castRateText(skill.triggeredPerSecond)} ` : ""}triggered)</span>` : "";
+      ? ` <span class="skill-tooltip-minion-muted">(${skill.castsPerSecond > EPS ? t("{count} triggered", { count: castRateText(skill.triggeredPerSecond) }) : t("triggered")})</span>` : "";
     const lines = group.skills.map((skill) => skill.totalPerSecond > EPS
-      ? `<p><strong>${escapeHtml(skill.name)}</strong> · <span class="skill-damage-value">${castRateText(skill.totalPerSecond)}</span> casts/s${each}${triggeredTag(skill)}</p>`
-      : `<p><strong>${escapeHtml(skill.name)}</strong> · <span class="skill-tooltip-minion-muted">not cast</span></p>`).join("");
-    return `${groups.length > 1 ? `<p class="skill-tooltip-minion-name">${escapeHtml(group.name)}${group.count > 1 ? ` ×${group.count}` : ""}</p>` : ""}${lines}`;
+      ? `<p><strong>${escapeHtml(displayGameText("skill", skill.name))}</strong> · <span class="skill-damage-value">${castRateText(skill.totalPerSecond)}</span> ${t("casts/s")}${each}${triggeredTag(skill)}</p>`
+      : `<p><strong>${escapeHtml(displayGameText("skill", skill.name))}</strong> · <span class="skill-tooltip-minion-muted">${t("not cast")}</span></p>`).join("");
+    return `${groups.length > 1 ? `<p class="skill-tooltip-minion-name">${escapeHtml(displayGameText("skill", group.name))}${group.count > 1 ? ` ×${group.count}` : ""}</p>` : ""}${lines}`;
   }).join("");
-  return `<div class="skill-tooltip-effect-list skill-tooltip-minion-rates"><h4>Minion skills</h4>${rows}</div>`;
+  return `<div class="skill-tooltip-effect-list skill-tooltip-minion-rates"><h4>${t("Minion skills")}</h4>${rows}</div>`;
 }

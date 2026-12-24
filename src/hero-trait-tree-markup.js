@@ -4,7 +4,7 @@
 // cell reads the fixed maximum level (5) with a "MAX" caption. Hovering the row (outside its trait) shows where it comes
 // from; the trait's own tooltip carries the same note.
 import { escapeHtml } from "./html.js";
-import { displayGameText } from "./i18n.js";
+import { displayGameLine, displayGameText, t } from "./i18n.js";
 import { TREE_ROW_LEVELS, EXTRA_PICK_AFFIX, EXTRA_PICK_LEVEL, treeRowLevelKey } from "./hero-trait-tree.js";
 
 export const EXTRA_ROW_CHIP = "+1 Youga Count";
@@ -12,7 +12,7 @@ export const EXTRA_ROW_NOTE = `This fourth trait row comes from the "${EXTRA_PIC
 
 /** Planner tooltip content (hero-trait style) for the fourth row. */
 export function treeExtraRowTooltipHtml() {
-  return `<div class="hero-trait-tooltip-head"><strong>${escapeHtml(EXTRA_ROW_CHIP)}</strong><em>Level ${EXTRA_PICK_LEVEL} · Max</em></div><div class="hero-trait-effects"><p>${escapeHtml(EXTRA_ROW_NOTE)}</p></div>`;
+  return `<div class="hero-trait-tooltip-head"><strong>${escapeHtml(t(EXTRA_ROW_CHIP))}</strong><em>${t("Level {level}", { level: EXTRA_PICK_LEVEL })} · ${t("Max")}</em></div><div class="hero-trait-effects"><p>${escapeHtml(t("This fourth trait row comes from the \"{affix}\" memory affix. Its trait is at max level ({level}) and needs the three memory rows filled first.", { affix: displayGameLine("memory", EXTRA_PICK_AFFIX), level: EXTRA_PICK_LEVEL }))}</p></div>`;
 }
 
 /**
@@ -22,10 +22,10 @@ export function treeExtraRowTooltipHtml() {
  */
 export function treeExtraRowMarkup(heroId, traits = [], selections = [], artwork = () => "") {
   const row = TREE_ROW_LEVELS.length, pick = selections[row], trait = pick ? traits.find((item) => item.name === pick && item.level > 1) : null;
-  const head = `<header class="hero-col-head"><span class="tier-level tier-level-max"><strong>${EXTRA_PICK_LEVEL}</strong><small>MAX</small></span></header>`;
-  const foot = `<div class="hero-col-memory"><span class="tree-extra-row-chip">${escapeHtml(EXTRA_ROW_CHIP).replace(" ", "&nbsp;")}</span></div>`; // "+1 Youga" / "Count"
-  const attributes = `data-selena-dance-row="${row}" data-tree-extra-row-tooltip aria-label="Fourth trait row, ${escapeHtml(EXTRA_ROW_CHIP)}, level ${EXTRA_PICK_LEVEL} (max)"`;
+  const head = `<header class="hero-col-head"><span class="tier-level tier-level-max"><strong>${EXTRA_PICK_LEVEL}</strong><small>${t("MAX")}</small></span></header>`;
+  const foot = `<div class="hero-col-memory"><span class="tree-extra-row-chip">${escapeHtml(t(EXTRA_ROW_CHIP)).replace(" ", "&nbsp;")}</span></div>`; // "+1 Youga" / "Count"
+  const attributes = `data-selena-dance-row="${row}" data-tree-extra-row-tooltip aria-label="${t("Fourth trait row, {name}, level {level} (max)", { name: escapeHtml(t(EXTRA_ROW_CHIP)), level: EXTRA_PICK_LEVEL })}"`;
   if (!trait) return `<div class="hero-trait-col hero-col-empty tree-extra-row" ${attributes}>${head}<div class="hero-col-choices"></div>${foot}</div>`;
   const name = escapeHtml(trait.name), shown = escapeHtml(displayGameText("trait", trait.name));
-  return `<div class="hero-trait-col tree-extra-row" ${attributes}>${head}<div class="hero-col-choices"><button type="button" class="hero-choice selected selena-dance-pick" data-selena-dance-pick="${row}" data-hero-trait-tooltip="${name}" data-hero-trait-level-key="${escapeHtml(treeRowLevelKey(heroId, row))}" aria-label="${shown}, level ${EXTRA_PICK_LEVEL}" aria-pressed="true"><span class="hero-choice-icon">${artwork(trait.icon, trait.name, "hero-choice-art")}</span><span class="hero-choice-name">${shown}</span><span class="hero-choice-level">LV.${EXTRA_PICK_LEVEL}</span></button></div>${foot}</div>`;
+  return `<div class="hero-trait-col tree-extra-row" ${attributes}>${head}<div class="hero-col-choices"><button type="button" class="hero-choice selected selena-dance-pick" data-selena-dance-pick="${row}" data-hero-trait-tooltip="${name}" data-hero-trait-level-key="${escapeHtml(treeRowLevelKey(heroId, row))}" aria-label="${t("{name}, level {level}", { name: shown, level: EXTRA_PICK_LEVEL })}" aria-pressed="true"><span class="hero-choice-icon">${artwork(trait.icon, trait.name, "hero-choice-art")}</span><span class="hero-choice-name">${shown}</span><span class="hero-choice-level">LV.${EXTRA_PICK_LEVEL}</span></button></div>${foot}</div>`;
 }

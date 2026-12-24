@@ -4,6 +4,8 @@
 // under the source this module names, so the hover shows exactly the lines the calculation counts. A slate or belt copy of the core is not that
 // panel's core and shows nothing.
 
+import { t } from "./i18n.js";
+
 /** The source src/modifier-texts.js gives a panel's Haze base-affix lines. */
 export const hazeBaseSource = (panelName) => `${panelName} · Haze base affix`;
 
@@ -27,7 +29,7 @@ export function hazeCoreSectionHtml({ prism, panelName, modifierTexts, statusOf,
   const rows = lines.map((line) => {
     const status = statusOf(line.text);
     const reason = status === "In calc" ? "" : reasonOf(line.text, status);
-    return `<div class="talent-prism-affix ${status === "Inactive" ? "inactive" : "active"}"><b>Base affix</b><p>${renderLine(line.text)} ${badge(status, reason)}</p>${reason ? `<small>${escapeHtml(reason)}</small>` : ""}</div>`;
+    return `<div class="talent-prism-affix ${status === "Inactive" ? "inactive" : "active"}"><b>${t("Base affix")}</b><p>${renderLine(line.text)} ${badge(status, reason)}</p>${reason ? `<small>${escapeHtml(reason)}</small>` : ""}</div>`;
   }).join("");
-  return `<section class="basic-talent-prism"><h4>Prism effects <span>${escapeHtml(prismName)}</span></h4>${rows}</section>`;
+  return `<section class="basic-talent-prism"><h4>${t("Prism effects")} <span>${escapeHtml(prismName)}</span></h4>${rows}</section>`;
 }

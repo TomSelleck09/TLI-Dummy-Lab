@@ -1,3 +1,4 @@
+import { calcLines, calcText } from "./calc-text.js";
 import { poolMaximaOf } from "./energy-seal-bars.js";
 import { statSheetModel } from "./stat-sheet.js";
 import { statSheetPanelModel } from "./stat-sheet-panel.js";
@@ -5,6 +6,7 @@ import { formatShortNumber, toggleNumberMarkup } from "./dummy-recount-panel.js"
 import { summarizeRecount } from "./dummy-recount.js";
 import { ALL_SKILLS, skillDamageWindows } from "./sidebar-skill-damage.js";
 import { displayGameText, t } from "./i18n.js";
+import { tForm, textForms } from "./i18n-forms.js";
 import { damageLimitAriaSummary, damageLimitRows, damageLimitTooltipHtml } from "./damage-limit-tooltip.js";
 import { recountWindowLimit } from "./damage-limit.js";
 import { killTimePickersMarkup } from "./kill-time-tooltip.js";
@@ -177,13 +179,24 @@ export function sidebarKillTimeInputs(planner, view) {
   return { sustainedDps: view.figures?.sustained, setupKey: picked || planner?.mainSkill?.setupKey || null, modeled: Boolean(view.modeled), allSkills: view.allSkills !== false };
 }
 
+// The damage rows' notes, shown in the current language (the view keeps the English: a skill's own note is made from the build's).
+const NOTES = textForms(
+  "Total modeled DPS: steady state, every source as dealt to the dummy",
+  "{skill}'s own DPS: steady state, its hits, own DoT, the ailments it inflicts and the Reaps settling them as dealt to the dummy",
+  "Average DPS over a {seconds} s run on the level 85 dummy, starting clean, like the in-game recount's average",
+  "{skill}'s average DPS over a {seconds} s run on the level 85 dummy, starting clean, like the in-game recount's average",
+  "Best 5-second window in that {seconds} s run, like the in-game Highest DPS in 5s", "{skill}'s best 5-second window in that {seconds} s run, like the in-game Highest DPS in 5s",
+  "The last 5 seconds of that {seconds} s run, like the in-game Average DPS in 5s", "{skill}'s last 5 seconds of that {seconds} s run, like the in-game Average DPS in 5s",
+  "Damage not modeled for {skill}");
+const noteText = (note) => tForm(note, NOTES, (value, name) => (name === "skill" ? displayGameText("skill", value) : value));
+
 /**
  * The damage rows' hover (#planner-tooltip, src/app.js): the damage limit's table over the build's totals, with each row's own note kept.
  * Empty when the build has no limit figures (no modeled damage or no engine timeline).
  */
 export function sidebarDamageLimitHtml(view) {
   if (!view?.damageLimit) return "";
-  const notes = (view.damage || []).map((item) => ({ label: item.key === "recount" ? t("{seconds} s average", { seconds: SIDEBAR_RECOUNT_SECONDS }) : t(item.label), note: item.note || "" }));
+  const notes = (view.damage || []).map((item) => ({ label: item.key === "recount" ? t("{seconds} s average", { seconds: SIDEBAR_RECOUNT_SECONDS }) : t(item.label), note: noteText(item.note) }));
   return damageLimitTooltipHtml(view.damageLimit, { notes, recountSeconds: SIDEBAR_RECOUNT_SECONDS, wholeBuild: view.allSkills === false });
 }
 
@@ -213,7 +226,7 @@ export function fitSidebarSpacing(sidebar) {
 }
 
 export function statsSidebarMarkup(view, format, escapeHtml, icon, killTime = null) {
-  const row = (item) => `<div class="stat-sheet-row"${item.title ? ` title="${escapeHtml(item.title)}"` : ""}><span class="stat-row-label">${escapeHtml(t(item.label))}</span><strong class="stat-row-value">${escapeHtml(item.value)}${item.detail ? `<small>${escapeHtml(item.detail)}</small>` : ""}</strong></div>`;
+  const row = (item) => `<div class="stat-sheet-row"${item.title ? ` title="${escapeHtml(calcLines(item.title))}"` : ""}><span class="stat-row-label">${escapeHtml(t(item.label))}</span><strong class="stat-row-value">${escapeHtml(calcText(item.value))}${item.detail ? `<small>${escapeHtml(calcText(item.detail))}</small>` : ""}</strong></div>`;
   // Offence / Defence headings: the Damage panel heading-tab style, no row count (user request 2026-10-29).
   // The section key (its data attribute and the closed-section memory) stays English; the heading is shown in the language.
   const section = (key, body, title = t(key)) => `<details class="stat-section" open data-sidebar-section="${escapeHtml(key.toLowerCase())}"><summary class="sidebar-section-head"><span class="sidebar-section-tab">${escapeHtml(title)}</span></summary><div class="stat-section-body">${body}</div></details>`;
@@ -223,13 +236,13 @@ export function statsSidebarMarkup(view, format, escapeHtml, icon, killTime = nu
   const rowLabel = (item) => (item.key === "recount" ? t("{seconds} s average", { seconds: SIDEBAR_RECOUNT_SECONDS }) : t(item.label));
   const rowHover = (item) => view.damageLimit
     ? ` data-damage-limit="${escapeHtml(item.key)}" tabindex="0" aria-describedby="planner-tooltip" aria-label="${escapeHtml(`${rowLabel(item)}: ${Number.isFinite(item.value) ? formatShortNumber(item.value) : "—"}. ${limitSummary}`)}"`
-    : ` title="${escapeHtml(item.note)}"`;
+    : ` title="${escapeHtml(noteText(item.note))}"`;
   const damageRow = (item, hero) => `<div class="dummy-recount-row${hero ? " dummy-recount-hero" : ""}"${rowHover(item)}><span class="dummy-recount-label">${escapeHtml(rowLabel(item))}</span>${Number.isFinite(item.value) ? toggleNumberMarkup(`sidebar:${item.key}`, item.value, { className: "dummy-recount-value" }) : '<strong class="dummy-recount-value">—</strong>'}</div>`;
   // The "Calculating…" chip (src/app.js setStatsCalculating): hidden until the sidebar root has calc-chip-on (a planner worker calculation
   // running for more than 150 ms), so a re-render while it runs keeps it.
   // "More stats" is the phone card's (src/mobile.css; src/app.js showPhoneStats): hidden on every wider window.
   const [hero, ...rest] = view.damage;
-  const headingNote = view.notModeled ? ` title="${escapeHtml(view.notModeled)}"` : "";
+  const headingNote = view.notModeled ? ` title="${escapeHtml(noteText(view.notModeled))}"` : "";
   const damage = `<section class="dummy-recount-panel" aria-label="${t("Estimated damage")}"><header class="dummy-recount-head"><span class="dummy-recount-tab"${headingNote}>${t("Estimated damage (Level 85)")}</span><span class="calc-chip" aria-hidden="true"><i class="calc-chip-spinner"></i>${t("Calculating…")}</span></header><div class="dummy-recount-body">${damageRow(hero, true)}<div class="dummy-recount-pair sidebar-recount-trio">${rest.map((item) => damageRow(item, false)).join("")}</div><button type="button" class="stats-more" data-phone-stats-toggle aria-expanded="false"><span>${t("More stats")}</span><b aria-hidden="true">▾</b></button></div></section>`;
   const resistanceGrid = `<div class="resistance-grid sidebar-resistances">${view.resistances.map((item) => `<article class="${item.element.toLowerCase()}"><span><i class="sidebar-element sidebar-element-${item.element.toLowerCase()}" aria-hidden="true"></i>${escapeHtml(t(item.element))}</span><strong>${escapeHtml(`${format(item.value)}%`)}</strong></article>`).join("")}</div>`;
   const offence = view.offence.length ? section("Offence", view.offence.map(row).join("")) : "";

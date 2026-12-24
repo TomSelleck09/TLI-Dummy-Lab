@@ -1,5 +1,6 @@
-// Number-agnostic matching of displayed English game text to the game's own Chinese text (display only).
-// Used by src/data/i18n/zh-cn.generated.js at runtime and by scripts/build-zh-cn-text.mjs when it builds that table.
+// Number-agnostic matching of displayed English game text to the game's own text in another language (display only).
+// Used by the tables src/data/i18n/<lang>.generated.js at runtime and by scripts/build-game-text.mjs when it builds them.
+// Written for Simplified Chinese first; "Chinese" below stands for the table's language.
 // No dependencies, no planner imports: the calculation, the item reader and every stored state stay English.
 //
 // A line's "slots" are its numbers in reading order (a rolled "(10–20)" range, a signed "+12.5", a template's "$+P1$",
@@ -118,22 +119,41 @@ const NUMERIC_VALUE = new RegExp(`^${NUM}(?:\\s*[-–]\\s*${NUM})?$`);
 const unglue = (text) => text.replace(/\b(Spell|Attack)(Fire|Cold|Lightning|Physical|Erosion)\b/g, "$1 $2");
 const phraseFold = (text) => text.toLowerCase().replace(/\s+/g, " ");
 
-// Builds translateGameText(kind, english, { partial }) over a table { names, kindNames, lines, phrases }.
-// Order: the kind's own name, any name, the whole text as one line, a "Name:" header (its colon kept as "："), a phrase
+// Builds translateGameText(kind, english, { partial }) over a table { names, kindNames, lines, phrases, style? }. style is the
+// language's own { colon: the joiner of "Name: rest" ("：", or ": " in Korean and Russian), script: a character class source its
+// text is written in, or null for a language in Latin letters, whose text only its own rows tell from English }; without one, Chinese.
+// Order: the kind's own name, any name, the whole text as one line, a "Name:" header (its colon the language's own), a phrase
 // (each word group translated by the same rules), then clause by clause on the first separator present. Returns null
 // unless every clause is translated, or the text with the untranslated clauses left in English when { partial: true }.
 // Last-resort splits for texts that join game lines with a plain space: before a sentence, or before a clause that starts
 // with a signed number ("… for the supported skill +5% additional …"). The pieces are rejoined with a space.
 const LOOSE_SPLITS = [/(?<=[.!?])\s+(?=[A-Z+\-−(\d])/, /(?<=[A-Za-z%)])\s+(?=[+\-−]\(?\d)/];
 const CJK = /[㐀-鿿]/;
+const NO_SCRIPT = /(?!)/;
 
 export function makeTranslator(table) {
+  const colon = table.style?.colon ?? "：", script = table.style?.script ? new RegExp(table.style.script) : table.style?.script === null ? NO_SCRIPT : CJK;
   const names = table.names || {}, kindNames = table.kindNames || {}, lines = table.lines || {}, phrases = table.phrases || [];
   // table.nameOf(kind, key) replaces the two maps (the build uses it to choose and record names per kind).
   const name = (kind, text) => {
     const key = nameKey(text);
     if (!key) return null;
     return (table.nameOf ? table.nameOf(kind, key) : kindNames[kind]?.[key] ?? names[key]) ?? null;
+  };
+  // Latin letters: a text no English row has, which is one of the table's own names or lines, is already translated and stays (the
+  // other languages tell it by their script). Asked only when the text is no English name or line; the set is made on first need.
+  // A text this translator gave out as a whole counts too ("Buff:\n…", whose header is an English word as well).
+  let ownKeys = null;
+  const latin = table.style?.script === null, given = new Set();
+  const ownText = (text) => {
+    if (!latin) return false;
+    if (given.has(text)) return true;
+    if (!ownKeys) {
+      ownKeys = new Set();
+      for (const map of [names, ...Object.values(kindNames)]) for (const value of Object.values(map)) ownKeys.add(lineKey(value));
+      for (const entry of Object.values(lines)) for (const item of typeof entry === "string" ? [entry] : entry) ownKeys.add(lineKey((typeof item === "string" ? item : item[0]).replace(/\{\d+[+-]?\}/g, "0")));
+    }
+    return ownKeys.has(lineKey(text));
   };
   const pieces = (kind, list, partial, depth, joiner) => {
     const parts = list.map((part) => {
@@ -150,11 +170,12 @@ export function makeTranslator(table) {
   const one = (kind, text, partial, depth) => {
     const source = String(text ?? "");
     if (!source.trim()) return source;
-    if (CJK.test(source) && !/[A-Za-z]{2}/.test(stripRichText(source).replace(/[A-Z]{2,}|Lv\./g, ""))) return source; // already Chinese
+    if (script.test(source) && !/[A-Za-z]{2}/.test(stripRichText(source).replace(/[A-Z]{2,}|Lv\./g, ""))) return source; // already translated
     const direct = name(kind, source) ?? translateLine(lines, source);
     if (direct != null) return direct;
+    if (ownText(source)) return source;
     const header = source.match(/^(\s*)(.+?)\s*[:：]\s*$/);
-    if (header) { const head = name(kind, header[2]) ?? translateLine(lines, header[2]); if (head != null) return `${header[1]}${head}：`; }
+    if (header) { const head = name(kind, header[2]) ?? translateLine(lines, header[2]); if (head != null) return `${header[1]}${head}${colon.trimEnd()}`; }
     const bracket = source.match(/^(\s*)\[([^\]]+)\]\s*(.+)$/s);
     if (bracket) {
       const label = name("core", bracket[2]) ?? name(kind, bracket[2]);
@@ -181,12 +202,12 @@ export function makeTranslator(table) {
       if (list.length > 1) { const done = pieces(kind, list, false, depth, " "); if (done != null) return done; }
     }
     // "Prefix: Name" the game has no row for as a whole ("Tartarus: Thunder Spike"): the prefix as a name (the game's own
-    // "Tartarus: X" rows give it), the rest by the same rules, joined with "：" as those rows are.
+    // "Tartarus: X" rows give it), the rest by the same rules, joined with the language's colon as those rows are.
     const prefixed = source.match(/^([^:\n]{2,40}):\s+([^\n]+)$/);
     if (prefixed && depth < 4) {
       const head = name(kind, prefixed[1]);
       const rest = head == null ? null : one(kind, prefixed[2], false, depth + 1);
-      if (head != null && rest != null) return `${head}：${rest}`;
+      if (head != null && rest != null) return `${head}${colon}${rest}`;
     }
     if (partial && depth < 4) for (const split of LOOSE_SPLITS) { const list = source.split(split); if (list.length > 1) return pieces(kind, list, true, depth, " "); }
     return null;
@@ -198,7 +219,8 @@ export function makeTranslator(table) {
     const id = `${kind}\u0000${partial ? 1 : 0}\u0000${english}`;
     if (cache.has(id)) return cache.get(id);
     const result = one(kind, String(english).replace(/\\n/g, "\n"), partial, 0);
-    if (cache.size >= 20000) cache.clear();
+    if (cache.size >= 20000) { cache.clear(); given.clear(); }
+    if (latin && result != null && result !== english) given.add(result);
     cache.set(id, result);
     return result;
   };

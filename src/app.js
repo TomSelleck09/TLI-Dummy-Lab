@@ -4705,7 +4705,7 @@ function slatePanelOptions(row){
 }
 // The filter buttons over the list (user request 2026-12-25): one per kind the list holds, none pressed at first; a click shows
 // that kind alone, another switches, the same one again shows all.
-const slateFilterLabel=(filter)=>filter==="newgod"?gameName("talent","New God"):t({micro:"Micro",medium:"Medium",legendary:"Legendary",ultimate:"Ultimate",nether:"Nether King",core:"Core Talent"}[filter]);
+const slateFilterLabel=(filter)=>filter==="newgod"?gameName("talent","New God"):t({micro:"Micro",medium:"Medium",legendary:"Legendary",ultimate:"Nether King",nether:"Nether King",core:"Core Talent"}[filter]);
 const slateListFilters=()=>SLATE_AFFIX_FILTERS.filter((filter)=>slatePanelEntries.some((entry)=>entry.filter===filter));
 function slateFilterMarkup(){
   const filters=slateListFilters(); if(filters.length<2)return "";

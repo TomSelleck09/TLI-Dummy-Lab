@@ -20,12 +20,13 @@ const BARD_SONG_TEXT = "0.8 s channel interval, 4 max stacks, the bubble uses th
 //   Skill Area share and Chantey of Sinking. User-confirmed 2026-10-13: Chantey adds increased (additive) Tide Effect and
 //   Murmurs additional (multiplicative) Tide Effect; Undersea Ballad counts only your own Skill Area, as increased Tide Effect.
 // User-confirmed 2026-10-13 (Selena traits batch answers): without Ceaseless Tide the planner always keeps the Bard state
-// (Loud Song only through Ceaseless Tide: "Deemed to be in the Loud Song state while in the Bard state", keyword 12039); the
-// Tide is always up (also with Murmurs' -50% Tide Duration), the player and the dummy on it; Minions do not get the Tide's
-// player buffs but do take the enemy-on-Tide damage. Idyll sits at its 15-stack cap (user-confirmed 2026-10-09: the stacks
+// (Loud Song only through Ceaseless Tide: "Deemed to be in the Loud Song state while in the Bard state", keyword 12039); a build
+// that makes a Tide (tideSourceState below) always has it up (also with Murmurs' -50% Tide Duration), the player and the dummy on it;
+// Minions do not get the Tide's player buffs but do take the enemy-on-Tide damage. Idyll sits at its 15-stack cap (user-confirmed 2026-10-09: the stacks
 // persist while the Tide is up).
 
 export const SING_WITH_THE_TIDE = "selena-sing-with-the-tide";
+export const NO_TIDE_REASON = "No Tide on this build: it needs Wave Aria or a skill you cast that makes bubbles (not a channeled, instant or Mobility skill)";
 const choice = (tier, name) => tideData.choices[tier].find((entry) => entry.name === name);
 const WAVE_ARIA = choice("level45", "Wave Aria").valuesByTraitLevel.additionalDamageAgainstEnemiesOnTidePercent;
 const UNDERSEA_CAP = choice("level45", "Undersea Ballad").valuesByTraitLevel.tideEffectFromSkillAreaCapPercent;
@@ -38,6 +39,19 @@ const TIDE_BASE_PERCENT = tideData.baseStates.tide.additionalDamagePercent;
 const BARD_CHANNELED_PERCENT = tideData.baseStates.bard.additionalChanneledSkillDamagePercent;
 const LOUD_SONG_TIDE_EFFECT_PERCENT = tideData.baseStates.loudSong.additionalTideEffectPercent;
 const round = (value) => Math.round(value * 10000) / 10000;
+
+/**
+ * What leaves the Tide (user-approved 2026-12-24; research/howling-gale-rate-2026-12-24.md §6, open question selena-tide-source): Wave Aria
+ * with a memory in its slot (a Tide along your path), else the bubbles of a skill you cast (`casters`: src/selena-leftover-traits.js
+ * bardSongCasters). With neither there is no Tide, in automatic and manual mode alike.
+ */
+export function tideSourceState({ hero = {}, traitLevelBonus = {}, casters = [] } = {}) {
+  const skills = [...new Set(casters.map((setup) => setup.name))];
+  const level = hero.selectedTraits?.level45 === "Wave Aria" ? slotTraitLevel(hero, ["level45"], (traitLevelBonus.all || 0) + (traitLevelBonus.nonBase || 0)) : 0;
+  if (level > 0) return { held: true, by: "Wave Aria", skills, reason: `Wave Aria (LV.${level}) leaves a Tide along your path` };
+  if (skills.length) return { held: true, by: "Bard Song", skills, reason: `the bubbles of ${skills.join(", ")} leave a Tide` };
+  return { held: false, by: null, skills, reason: NO_TIDE_REASON };
+}
 
 /** Σ character "+X% Skill Area" lines (the increased pool; skill-scoped support lines are not character Skill Area). */
 export function characterSkillAreaPercent(modifierTexts = []) {
@@ -57,10 +71,11 @@ export function characterSkillAreaPercent(modifierTexts = []) {
  * @param {object[]} p.modifierTexts the build's lines (Skill Area for Undersea Ballad)
  * @param {object} p.channel build-mechanics channel (line / support Max and Min Channeled Stacks for Sea Foam)
  * @param {number} p.idyllStacks configured Idyll stacks (15 by default)
- * @param {string[]} p.bardSongSkills active non-channeled, non-Mobility skills (Bard Song channels them; hero trait audit B13)
+ * @param {string[]} p.bardSongSkills active skills Bard Song sings (src/selena-leftover-traits.js singsBardSong; hero trait audit B13)
+ * @param {object|null} p.tideSource tideSourceState output (its conditions are already off without a source)
  * @param {object} p.requestedConditions the combat conditions (the Bard Song switch bardSongChannel)
  */
-export function resolveSingWithTheTide({ state, conditions = {}, heroMemories = {}, traitLevelBonus = { all: 0, nonBase: 0 }, modifierTexts = [], channel = {}, idyllStacks = IDYLL_MAX, bardSongSkills = [], requestedConditions = {} } = {}) {
+export function resolveSingWithTheTide({ state, conditions = {}, heroMemories = {}, traitLevelBonus = { all: 0, nonBase: 0 }, modifierTexts = [], channel = {}, idyllStacks = IDYLL_MAX, bardSongSkills = [], tideSource = null, requestedConditions = {} } = {}) {
   const hero = state?.hero || {};
   const selected = hero.selectedHeroId === SING_WITH_THE_TIDE;
   const traits = hero.selectedTraits || {};
@@ -135,17 +150,19 @@ export function resolveSingWithTheTide({ state, conditions = {}, heroMemories = 
   ].filter(Boolean);
   const takenLines = selected && conditions.onTheTide && enemyOnTideDamageTakenPercent > 0
     ? [{ source: "Selena: enemy on the Tide (Sing with the Tide)", text: `+${enemyOnTideDamageTakenPercent}% additional damage taken (enemy on the Tide)`, value: enemyOnTideDamageTakenPercent }] : [];
+  // Without a Tide the Tide Effect's own entries say so instead of a figure nothing uses.
+  const noTide = tideSource?.held === false;
   const assumptions = !selected ? [] : [
     { id: "selena:state", value: ceaselessTide ? "Bard + Loud Song" : "Bard", text: `Selena state: Bard${ceaselessTide ? " and Loud Song (Ceaseless Tide: deemed Loud Song while Bard; +80% additional Tide Effect, -20% additional Attack and Cast Speed)" : " (always Bard without Ceaseless Tide: user-confirmed 2026-10-13)"}; Bard: -20% additional Channeled Skill Damage on Channeled skills' hits, their own DoT and the ailments they inflict, so also the Reaps that settle those (game affix 311410880).` },
-    { id: "selena:bardSong", value: bardSong.applied ? bardSong.stacksPerBubble : 0, text: `Bard Song (hero trait audit B13, provisional; user-stated 2026-10-13: it turns non-channeled skills into channeled ones; keyword: ${BARD_SONG_TEXT}): ${!bardSong.enabled ? "switched off (Bard Song cadence not applied): these skills keep their normal casts" : `a bubble every ${bardSong.detail}, each bubble one use of the skill (not a Channeled use: the Bard -20% does not reach it); never faster than the skill's cooldown or Terra duration; triggered, rate-driven, channel, Combo and Sentry skills keep their own use model`}${bardSongSkills.length ? `: ${bardSongSkills.join(", ")}` : " (none active in this build)"}. Scorching Beam keeps its measured Bard residual. Instant skills, which Bard Song skips, cannot be told apart in the data.` },
-    { id: "selena:tide", value: Boolean(conditions.tideContact), text: `Tide: ${conditions.tideContact ? "always up, the player and the dummy on it, also with Murmurs' -50% Tide Duration (user-confirmed 2026-10-13; Tide uptime not simulated)" : "off (condition)"}; Tide Effect ×${round(tideEffectFactor)}${tideEffect.increased.length || tideEffect.additional.length ? ` = ${[...tideEffect.increased.map((line) => `(1 + ${line.value}% ${line.source})`), ...tideEffect.additional.map((line) => `(1 + ${line.value}% ${line.source})`)].join(" × ")}` : ""}.` },
-    undersea.selected && { id: "selena:underseaBallad", value: undersea.tideEffectPercent, text: `Undersea Ballad: character Skill Area ${undersea.skillAreaPercent}% → +${undersea.tideEffectPercent}% Tide Effect (cap +${undersea.capPercent}%; your own "+X% Skill Area" lines as increased Tide Effect: user-confirmed 2026-10-13).` },
-    chantey.selected && { id: "selena:chantey", value: chantey.stacks, text: chantey.loudSong ? `Chantey of Sinking: ${chantey.stacks} stacks (Loud Song through Ceaseless Tide; pre-built) → +${chantey.tideEffectPercent}% increased Tide Effect, added to Undersea Ballad's before the additional sources multiply (user-confirmed 2026-10-13).` : "Chantey of Sinking: inactive (needs the Loud Song state; the planner keeps Bard without Ceaseless Tide)." },
-    seaFoamNocturne.selected && { id: "selena:seaFoam", value: seaFoamNocturne.stacks, text: `Sea Foam Nocturne: ${seaFoamNocturne.stacks} stack(s) (${seaFoamNocturne.buildStacks} from the build's Max / Min Channeled Stacks, supports included (user-confirmed 2026-10-13), + the manual extra fields; cap 5) → +${seaFoamNocturne.tideEffectPercent}% additional Tide Effect.` },
-    artificialMoon.active && { id: "selena:artificialMoon", value: tideUp, text: `Artificial Moon (Sing with the Tide): ${tideUp ? "+10% Skill Area and +15% Skill Effect Duration (on the Tide)" : "inactive (Tide Contact off)"}.` }
+    { id: "selena:bardSong", value: bardSong.applied ? bardSong.stacksPerBubble : 0, text: `Bard Song (hero trait audit B13, provisional; user-stated 2026-10-13: it turns non-channeled skills into channeled ones; keyword: ${BARD_SONG_TEXT}): ${!bardSong.enabled ? "switched off (Bard Song cadence not applied): these skills keep their normal casts" : `a bubble every ${bardSong.detail}, each bubble one use of the skill (not a Channeled use: the Bard -20% does not reach it); never faster than the skill's cooldown or Terra duration; triggered, rate-driven, channel, Combo and Sentry skills keep their own use model`}${bardSongSkills.length ? `: ${bardSongSkills.join(", ")}` : " (none active in this build)"}. Scorching Beam keeps its measured Bard residual. Instant skills (no attacking or casting action) are never sung.${tideSource?.by === "Wave Aria" ? " With Wave Aria your path leaves the Tide, not the bubbles." : tideSource?.held ? ` The bubbles of ${tideSource.skills.join(", ")} leave the Tide.` : ""}` },
+    { id: "selena:tide", value: Boolean(conditions.tideContact), text: noTide ? `Tide: none. ${tideSource.reason}.` : `Tide: ${conditions.tideContact ? `${tideSource ? `${tideSource.reason}; ` : ""}always up, the player and the dummy on it, also with Murmurs' -50% Tide Duration (user-confirmed 2026-10-13; Tide uptime not simulated)` : "off (condition)"}; Tide Effect ×${round(tideEffectFactor)}${tideEffect.increased.length || tideEffect.additional.length ? ` = ${[...tideEffect.increased.map((line) => `(1 + ${line.value}% ${line.source})`), ...tideEffect.additional.map((line) => `(1 + ${line.value}% ${line.source})`)].join(" × ")}` : ""}.` },
+    !noTide && undersea.selected && { id: "selena:underseaBallad", value: undersea.tideEffectPercent, text: `Undersea Ballad: character Skill Area ${undersea.skillAreaPercent}% → +${undersea.tideEffectPercent}% Tide Effect (cap +${undersea.capPercent}%; your own "+X% Skill Area" lines as increased Tide Effect: user-confirmed 2026-10-13).` },
+    !noTide && chantey.selected && { id: "selena:chantey", value: chantey.stacks, text: chantey.loudSong ? `Chantey of Sinking: ${chantey.stacks} stacks (Loud Song through Ceaseless Tide; pre-built) → +${chantey.tideEffectPercent}% increased Tide Effect, added to Undersea Ballad's before the additional sources multiply (user-confirmed 2026-10-13).` : "Chantey of Sinking: inactive (needs the Loud Song state; the planner keeps Bard without Ceaseless Tide)." },
+    !noTide && seaFoamNocturne.selected && { id: "selena:seaFoam", value: seaFoamNocturne.stacks, text: `Sea Foam Nocturne: ${seaFoamNocturne.stacks} stack(s) (${seaFoamNocturne.buildStacks} from the build's Max / Min Channeled Stacks, supports included (user-confirmed 2026-10-13), + the manual extra fields; cap 5) → +${seaFoamNocturne.tideEffectPercent}% additional Tide Effect.` },
+    !noTide && artificialMoon.active && { id: "selena:artificialMoon", value: tideUp, text: `Artificial Moon (Sing with the Tide): ${tideUp ? "+10% Skill Area and +15% Skill Effect Duration (on the Tide)" : "inactive (Tide Contact off)"}.` }
   ].filter(Boolean);
   return {
-    selected, levels, ceaselessTide, tideUp, channeledLine, enemyOnTideDamageTakenPercent, waveAriaPercent, idyllPerStackPercent, murmursTideEffectPercent,
+    selected, levels, ceaselessTide, tideUp, ...(selected && tideSource ? { tideSource } : {}), channeledLine, enemyOnTideDamageTakenPercent, waveAriaPercent, idyllPerStackPercent, murmursTideEffectPercent,
     seaFoamNocturne, undersea, chantey, artificialMoon, tideEffect, tideEffectFactor, hitLines, takenLines, assumptions,
     bardSong: { ...bardSong, skills: bardSongSkills, modeled: bardSong.applied }
   };

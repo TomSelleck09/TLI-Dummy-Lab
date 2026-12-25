@@ -63,7 +63,7 @@ import { approachingNightfall, nightfallSteadyCycle } from "./approaching-nightf
 import { addLateDamageTakenLine, addLateMechanicsLine, collectBuildMechanics, collectFocusBuffs } from "./build-mechanics.js";
 // A separate import: scripts/plumbing-hook.mjs anchors on the line above exactly.
 import { addIgnitedBeamHitPenetration, addLateInfiltrationShare, addLateTypedTakenLine, ignitedFirePenetrationOtherLines } from "./build-mechanics.js";
-import { resolveSingWithTheTide } from "./selena-tide.js";
+import { resolveSingWithTheTide, SING_WITH_THE_TIDE, tideSourceState } from "./selena-tide.js";
 import { auraGainedEffects, auraCastSpeedLines, auraGainedEffectLines, auraAttackSpeedLines } from "./aura-gained-effects.js";
 import { windStalkerState, resolveWindStalker, windStalkerMoonMark } from "./erika-wind-stalker.js";
 import { terraSupportEffects, TERRA_LIFE_SECONDS } from "./terra-supports.js";
@@ -139,7 +139,7 @@ import { COLD_PULSE, COLD_PULSE_SETUP_KEY, coldPulseProfile, fusionEnergyPerUseI
 import { rosaState, mercuryBaptismSource, mercuryAttack, mercuryUsesOf, ROSA_PATTERNS, cleanRosa, CHARIOT, chariotDesperation, chariotDomainRecastSeconds } from "./rosa-traits.js";
 import { HERO_TRAIT_SUPPORT_SLOTS, heroTraitSlotSkill, settleTraitSlotEntries, traitSlotSupportRead } from "./hero-trait-slot-supports.js";
 import { bingState, bombsReplaceMain, heldDefensiveBuffs, BLAST_NOVA as BING_BLAST_NOVA } from "./bing-traits.js";
-import { crimsonShadeState, redShoesState, BARD_SONG_SWITCH } from "./selena-leftover-traits.js";
+import { bardSongCasters, crimsonShadeState, redShoesState, singsBardSong, BARD_SONG_SWITCH } from "./selena-leftover-traits.js";
 const B6_MODULE_KEYS = new Set(["overload", "chargeCalling", "irisGrowing", "irisVigilant"]);
 import { selenaScorchingBeamObservedSnapshots as snapshots } from "./data/stats/selena-scorching-beam-observed-snapshots.js";
 import { selenaScorchingBeamCombatValidation as combat } from "./data/stats/selena-scorching-beam-combat-validation.js";
@@ -3029,6 +3029,10 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   if (state.hero.selectedHeroId !== "selena-sing-with-the-tide") {
     for (const condition of ["tideContact", "onTheTide", "waveAria", "idyll"]) conditions[condition] = false;
   }
+  // Selena (Sing with the Tide): a Tide needs Wave Aria or a skill you cast that Bard Song sings (src/selena-tide.js tideSourceState, 2026-12-24).
+  // A game rule, not a preference: without a source every Tide condition is off in manual mode too.
+  const tideSource = state.hero.selectedHeroId === SING_WITH_THE_TIDE ? tideSourceState({ hero: state.hero, traitLevelBonus, casters: bardSongCasters({ setups, activeNames, skillUse, notCastByYou, tangleKeys: new Set((tangles.setups || []).map((item) => item.setupKey)), mainKey: resolvedMain?.setupKey ?? null }) }) : null;
+  if (tideSource && !tideSource.held) for (const condition of ["tideContact", "onTheTide", "waveAria", "idyll"]) conditions[condition] = false;
   for (const [condition, name] of Object.entries({ aim: "Aim", entangledPain: "Entangled Pain", scorch: "Scorch" })) if (!activeNames.has(name)) conditions[condition] = false;
   // Curse slots go in skill bar order (user-confirmed 2026-10-19): the board rows as displayed, then any other setup.
   const curseLimit = calculateCurseLimit({ equipment, talents: levelSources.talents, slates: levelSources.slates, talentState: state.talents, pactState: state.pacts, setups: curseBarOrder(setups, skillBoardRows(setups, state.skills.boardSlots, "skills", { traitGrants: true })).filter(setup => activeNames.has(setup.name)), conditions });
@@ -4023,10 +4027,10 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // lines the generic skill hits read and the Artificial Moon lines (base trait Lv5 with an Artificial Moon memory).
   // Bard Song (user-stated 2026-10-13, uncertain: in Bard it turns non-channeled skills into channeled ones; hero trait audit B13 models
   // it from the reference data keyword: 0.8 s channel interval, 4 stacks, one use per bubble; src/selena-leftover-traits.js bardSongState, switch
-  // bardSongChannel). The record lists the build's modeled damage skills without a Channeled or Mobility tag; the hit model applies
-  // the bubble cadence to those it casts manually (instant skills cannot be told apart in the data).
-  const bardSongSkills = damageSources.filter((source) => source.status === "modeled").map((source) => setups.find((setup) => setup.setupKey === source.setupKey)).filter((setup) => setup && !(setup.tags || []).some((tag) => tag === "Channeled" || tag === "Mobility")).map((setup) => setup.name);
-  const singWithTheTide = resolveSingWithTheTide({ state, conditions, heroMemories, traitLevelBonus, modifierTexts, channel: mechanics.channel, idyllStacks: state.combat.idyllStacks, bardSongSkills: [...new Set(bardSongSkills)], requestedConditions });
+  // bardSongChannel). The record lists the build's modeled damage skills Bard Song sings (not Channeled, Mobility or instant:
+  // singsBardSong); the hit model applies the bubble cadence to those it casts manually.
+  const bardSongSkills = damageSources.filter((source) => source.status === "modeled").map((source) => setups.find((setup) => setup.setupKey === source.setupKey)).filter(singsBardSong).map((setup) => setup.name);
+  const singWithTheTide = resolveSingWithTheTide({ state, conditions, heroMemories, traitLevelBonus, modifierTexts, channel: mechanics.channel, idyllStacks: state.combat.idyllStacks, bardSongSkills: [...new Set(bardSongSkills)], tideSource, requestedConditions });
   const { enemyOnTideDamageTakenPercent, waveAriaPercent, idyllPerStackPercent, murmursTideEffectPercent, seaFoamNocturne, tideEffectFactor } = singWithTheTide;
   if (singWithTheTide.artificialMoon.lines.length) modifierTexts.push(...singWithTheTide.artificialMoon.lines);
   const coreTalents = calculateCoreTalents(coreNames, { remainingEnergy: allocation.remaining, blur: false });
@@ -5627,9 +5631,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // Inspiration Machines, on the Main Skill only.
     const bingEffects = lineConditionState.bing?.heroEffects && setup.setupKey && setup.setupKey === lineConditionState.bing.mainSetupKey ? lineConditionState.bing.heroEffects : null;
     if (bingEffects) common.heroEffects = { ...(common.heroEffects || {}), ...bingEffects };
-    // Selena (hero trait audit B13; src/selena-leftover-traits.js): Bard Song on the player's non-channeled, non-Mobility skills (the hit
+    // Selena (hero trait audit B13; src/selena-leftover-traits.js): Bard Song on the skills it sings (singsBardSong; the hit
     // model keeps triggered, rate-driven and Sentry skills on their own use model); Lonely Ensemble's Crimson Shades on the Main Terra.
-    const bardEffects = singWithTheTide.bardSong?.heroEffects && setup.role !== "item-trigger" && !setup.rehanBurst && !(setup.tags || []).some((tag) => tag === "Channeled" || tag === "Mobility") ? singWithTheTide.bardSong.heroEffects : null;
+    const bardEffects = singWithTheTide.bardSong?.heroEffects && setup.role !== "item-trigger" && !setup.rehanBurst && singsBardSong(setup) ? singWithTheTide.bardSong.heroEffects : null;
     if (bardEffects) common.heroEffects = { ...(common.heroEffects || {}), bardSong: bardEffects };
     const shadeEffects = lineConditionState.crimsonShade?.heroEffects && setup.setupKey && setup.setupKey === resolvedMain?.setupKey ? lineConditionState.crimsonShade.heroEffects : null;
     if (shadeEffects) common.heroEffects = { ...(common.heroEffects || {}), crimsonShade: shadeEffects };

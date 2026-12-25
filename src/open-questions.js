@@ -1286,9 +1286,9 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "bard-song-non-channeled",
     title: "Bard Song on non-channeled skills",
-    question: "In Bard, non-channeled skills channel Bard Song into a bubble that uses the skill once. Does the bubble come every (4 − Min Channeled Stacks) × 0.8 s ÷ Cast Speed (Attack Speed for Attacks), with \"+N Max Channeled Stacks\" lines raising the 4? Is the bubble's use free of the Bard −20% Channeled Skill Damage?",
+    question: "In Bard, skills that are not channeled, instant or Mobility channel Bard Song into a bubble that uses the skill once. Does the bubble come every (4 − Min Channeled Stacks) × 0.8 s ÷ Cast Speed (Attack Speed for Attacks), with \"+N Max Channeled Stacks\" lines raising the 4? Is the bubble's use free of the Bard −20% Channeled Skill Damage?",
     evidence: "provisional",
-    current: "Provisional (hero trait audit B13; Bard Song keyword: 0.8 s base channeling interval with Cast / Attack Speed, max 4 channeled stacks, the bubble uses the skill once; user-stated 2026-10-13 that it replaces their casts): a bubble every max(1, Max − Min) stacks × 0.8 s ÷ the skill's speed factor, Max = 4 + the build's Max Channeled Stacks lines, Min = its Min Channeled Stacks lines; one full use per bubble, not a Channeled use (no −20%); never faster than the skill's cooldown or Terra duration. Triggered, rate-driven, channel, Combo and Sentry skills keep their own use model. Switch: Best-case assumptions → Bard Song cadence.",
+    current: "Provisional (hero trait audit B13; Bard Song keyword: 0.8 s base channeling interval with Cast / Attack Speed, max 4 channeled stacks, the bubble uses the skill once; user-stated 2026-10-13 that it replaces their casts; the game code leaves out Channeled, instant (no attacking or casting action) and Mobility skills and triggered casts, 2026-12-24): a bubble every max(1, Max − Min) stacks × 0.8 s ÷ the skill's speed factor, Max = 4 + the build's Max Channeled Stacks lines, Min = its Min Channeled Stacks lines; one full use per bubble, not a Channeled use (no −20%); never faster than the skill's cooldown or Terra duration. Triggered, rate-driven, channel, Combo and Sentry skills keep their own use model. Switch: Best-case assumptions → Bard Song cadence.",
     alternatives: [
       { reading: "Max Channeled Stacks lines do not raise Bard Song's 4", effect: "faster bubbles for builds with such lines" },
       { reading: "The bubble's use takes the −20% Channeled Skill Damage", effect: "×0.8 on these skills" },
@@ -1297,6 +1297,19 @@ export const OPEN_QUESTIONS = Object.freeze([
     test: "In Bard with Ice Lances only, count the bubbles (or hits) over 20 s on the dummy, then again with a Min Channeled Stacks line.",
     source: `research/selena-traits-2026-10-13.md (T5, Q3); ${HERO_TRAIT_AUDIT} (§5 B13)`,
     appliesWhen: (ctx) => ctx.heroId === "selena-sing-with-the-tide" && (ctx.planner.singWithTheTide?.bardSong?.skills || []).length > 0
+  },
+  {
+    id: "selena-tide-source",
+    title: "Sing with the Tide: what leaves a Tide",
+    question: "Without Wave Aria, does a build that casts only channeled, instant or Mobility skills (or only triggered ones) ever stand on a Tide?",
+    evidence: "game code (not tested)",
+    current: "No. A Tide comes from Wave Aria, or from the bubble of a skill you cast yourself that Bard Song takes: not channeled, not instant (no attacking or casting action: Flame Jet, Nether Grasp, every Curse and most Empower Skills), not Mobility. A triggered cast makes no bubble. With neither, the Tide Effect, Idyll, the enemy-on-the-Tide damage and the Artificial Moon lines are off; with one, the Tide counts as always up.",
+    alternatives: [
+      { reading: "There is a further source of a Tide (one more game skill file makes one, and what uses it was not found)", effect: "the Tide then holds on these builds too, as it did before: about ×3 on a Howling Gale build with Idyll and Ceaseless Tide" }
+    ],
+    test: "Without Wave Aria and with only channeled and instant skills on the bar, attack the dummy and look for the Tide icon among your buffs.",
+    source: "research/howling-gale-rate-2026-12-24.md (§6)",
+    appliesWhen: (ctx) => ctx.heroId === "selena-sing-with-the-tide" && ctx.planner.singWithTheTide?.tideSource?.held === false
   },
   {
     id: "scorching-beam-bard-residual",

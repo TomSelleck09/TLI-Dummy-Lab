@@ -498,6 +498,8 @@ export function heroTraitLineCoverageReason(heroId, traitName, line, selected) {
   }
   // Sing with the Tide's Bard Song lines (hero trait audit B13): the cadence's reason (switched off, no skill, no Min line).
   if (selected && heroId === "selena-sing-with-the-tide" && /Bard Song/i.test(squash(line))) return selenaBardSongLine(line).reason;
+  // Its Tide lines on a build that makes no Tide (src/selena-tide.js tideSourceState).
+  if (selected && heroId === "selena-sing-with-the-tide" && isTideLine(line)) return noTideReason();
   // Dance of the Deep base trait (user-confirmed 2026-10-13): "+X% additional Terra Skill Damage" reaches Terra skills' hits
   // only, not a Terra skill's own damage over time (Frost Terra, Thornfield).
   return "";
@@ -534,7 +536,7 @@ export function selenaBardSongLine(line, planner = coverageContext()) {
   const channeling = (planner.skillHits || []).filter((hit) => hit.rate?.bardSong);
   const hits = channeling.filter((hit) => hit.rate.bardSong.bound === "bubble");
   const main = !bard.enabled ? { status: "Inactive", reason: "switched off (Best-case assumptions: Bard Song cadence): these skills keep their normal casts" }
-    : !channeling.length ? { status: "Inactive", reason: "no skill in this build channels Bard Song (channeled, Mobility, triggered, rate-driven, Combo and Sentry skills keep their own use model)" }
+    : !channeling.length ? { status: "Inactive", reason: "no skill in this build channels Bard Song (channeled, instant, Mobility, triggered, rate-driven, Combo and Sentry skills keep their own use model)" }
     : !hits.length ? { status: "Inactive", reason: `${channeling.map((hit) => `${hit.name}: its ${hit.rate.bardSong.bound === "cooldown" ? "cooldown" : "Terra duration"} sets the use rate (a bubble every ${hit.rate.bardSong.bubbleSeconds} s is faster)`).join("; ")}` }
     : { status: "In calc", reason: `${hits.map((hit) => `${hit.name}: a bubble every ${hit.rate.bardSong.bubbleSeconds} s`).join("; ")} (provisional)` };
   if (!/^Min Channeled Stacks takes effect twice on Bard Song$/i.test(text)) return main;
@@ -544,8 +546,23 @@ export function selenaBardSongLine(line, planner = coverageContext()) {
   return { status: "In calc", reason: `Min Channeled Stacks ${bard.lineMin} × 2 = ${bard.minStacks}: ${bard.stacksPerBubble} stack(s) per bubble (provisional)` };
 }
 
+// The reason a Sing with the Tide build has no Tide (planner.singWithTheTide.tideSource), or "" when it has one or is not judged.
+function noTideReason(planner = coverageContext()) {
+  const source = planner?.singWithTheTide?.tideSource;
+  return source?.held === false ? source.reason : "";
+}
+// The clauses that only work through the Tide, and the 45 / 60 / 75 traits that are nothing else.
+const TIDE_LINES = [/^The bubble leaves a Tide/i, /^When contacting a Tide ?, gains/i, /additional damage taken by enemies on the Tide$/i, /^Tide grants /i, /is also applied to Tide Effect/i, /when on the Tide$/i,
+  /^For every 1 s in the Loud Song state/i, /^In the Bard state, .*Tide Duration and .*additional Tide Effect$/i, /^For every \+1 max or min Channeled Stacks/i];
+const TIDE_TRAITS = new Set(["Wave Aria", "Undersea Ballad", "Idyll of the Tide", "Sea Foam Nocturne", "Murmurs of the Distant Tide", "Chantey of Sinking"]);
+function isTideLine(line) {
+  const text = normalizePercentageText(String(line || "")).replace(/\s+/g, " ").trim();
+  return TIDE_LINES.some((pattern) => pattern.test(text));
+}
+
 function selenaTideLineStatus(line, planner) {
   const text = normalizePercentageText(String(line || "")).replace(/\s+/g, " ").trim();
+  if (noTideReason(planner) && isTideLine(text)) return "Inactive";
   const conditions = planner?.conditions || null;
   // The Tide entries apply only with Selena (Sing with the Tide) selected (src/theoretical-sources.js checks the hero id).
   const selena = !planner?.state?.hero || planner.state.hero.selectedHeroId === "selena-sing-with-the-tide";
@@ -593,6 +610,8 @@ export function heroTraitCoverage(heroId, traitName, lines, selected) {
   // Sea Foam's "Min Channeled Stacks takes effect twice on Bard Song" is read by the Bard Song cadence (hero trait audit B13); before
   // 2026-10-19 the trait read Partly modeled. It now follows its lines (Inactive lines neutral, the rule below).
   // Undersea Ballad and Chantey of Sinking: user-confirmed readings 2026-10-13 (increased Tide Effect).
+  // With no Tide on the build every one of them but the base trait (its Bard line) does nothing.
+  if (heroId === "selena-sing-with-the-tide" && TIDE_TRAITS.has(traitName) && noTideReason()) return "Inactive";
   if (heroId === "selena-sing-with-the-tide" && ["Sing with the Tide", "Wave Aria", "Murmurs of the Distant Tide", "Undersea Ballad", "Chantey of Sinking"].includes(traitName)) return "In calc";
   // Artificial Moon lines that are gated off are Inactive (heroTraitCoverageReason names what is missing); they do not
   // lower the trait's coverage, and the bare header has no badge of its own.
@@ -613,6 +632,7 @@ export function heroTraitCoverage(heroId, traitName, lines, selected) {
 export function heroTraitCoverageReason(heroId, traitName, lines, selected) {
   if (!selected) return "";
   if (noMemoryInSlot(heroId, traitName)) return `Inactive: ${NO_MEMORY_REASON} (the trait starts at level 0 until a memory is in its slot).`;
+  if (heroId === "selena-sing-with-the-tide" && noTideReason() && (TIDE_TRAITS.has(traitName) || (lines || []).some(isTideLine))) return `${TIDE_TRAITS.has(traitName) ? "Inactive" : "Tide lines: Inactive"}. ${noTideReason()}.`;
   const gated = (lines || []).find((line) => moonGatedOff(heroId, traitName, line));
   if (gated) return `Artificial Moon lines: Inactive. ${artificialMoonState().reason}.`;
   // Lines waiting for a hero engine (HERO_ENGINE_PENDING) name it after the Inactive list (hero trait audit B1).

@@ -220,7 +220,9 @@ export function statSheetModel(planner, selectedKey, resources = {}) {
       suffix: stat.endsWith("Percent") ? "%" : null
     }))));
   if (planner.conditions?.idyll) card("Damage assumptions", [{ label: "Idyll of the Tide", value: "15 stacks · best case" }], "target");
-  if (planner.murmursTideEffectPercent) card("Murmurs of the Distant Tide", [{ label: "Additional Tide Effect", value: planner.murmursTideEffectPercent, suffix: "%" }, { label: "Duration reduction", value: "Ignored · Bard state assumed" }]);
+  // Without a Tide (src/selena-tide.js tideSourceState) no Tide Effect applies: Ceaseless Tide keeps only its cast speed.
+  const noTide = planner.singWithTheTide?.tideSource?.held === false;
+  if (planner.murmursTideEffectPercent && !noTide) card("Murmurs of the Distant Tide", [{ label: "Additional Tide Effect", value: planner.murmursTideEffectPercent, suffix: "%" }, { label: "Duration reduction", value: "Ignored · Bard state assumed" }]);
   if (planner.seaFoamNocturne?.selected) card("Sea Foam Nocturne", [
     { label: "Extra max Channeled Stacks", value: planner.state.combat.extraMaxChanneledStacks },
     { label: "Extra min/initial Channeled Stacks", value: planner.state.combat.extraInitialChanneledStacks },
@@ -229,7 +231,7 @@ export function statSheetModel(planner, selectedKey, resources = {}) {
     { label: "Additional Tide Effect", value: planner.seaFoamNocturne.tideEffectPercent, suffix: "%" },
     { label: "Applied to Tide damage", value: planner.seaFoamNocturne.applied ? "Yes · Tide Contact" : "No · Tide Contact inactive or zero extra stacks" }
   ]);
-  if (planner.heroMemories?.ceaselessTide) card("Ceaseless Tide", [{ label: "Additional Tide Effect", value: 80, suffix: "%" }, { label: "Loud Song cast speed", value: "×0.8" }, { label: "Assumed state", value: "Bard and Loud Song" }]);
+  if (planner.heroMemories?.ceaselessTide) card("Ceaseless Tide", [...(noTide ? [] : [{ label: "Additional Tide Effect", value: 80, suffix: "%" }]), { label: "Loud Song cast speed", value: "×0.8" }, { label: "Assumed state", value: "Bard and Loud Song" }]);
   card("Blur", [
     { label: "Source in build", value: Boolean(planner.blurSources?.some(source => source.available)), indicator: true },
     { label: "Applied to calculation", value: planner.conditions?.blur ? "Yes · conditional uptime assumed" : "No" },

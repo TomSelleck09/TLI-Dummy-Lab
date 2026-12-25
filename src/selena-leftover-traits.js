@@ -3,7 +3,8 @@
 // MODULE_LINES) and the planner's channel / Max Spell Burst / Movement Speed figures, and returns the states the planner and the hit
 // model apply:
 //   - bardSongState (Sing with the Tide): in the Bard state every non-channeled, non-instant, non-Mobility skill channels Bard Song;
-//     at max stacks the bubble uses the skill once (src/skill-hit-model.js heroEffects.bardSong sets the cast interval);
+//     at max stacks the bubble uses the skill once (src/skill-hit-model.js heroEffects.bardSong sets the cast interval). singsBardSong tells
+//     them apart (client, 2026-12-24); bardSongCasters lists the ones you cast yourself, whose bubbles leave the Tide (src/selena-tide.js);
 //     Sea Foam Nocturne's "Min Channeled Stacks takes effect twice on Bard Song" halves the stacks still to channel;
 //   - crimsonShadeState (Dance of the Deep, Lonely Ensemble): each Main Terra cast (at most once per 1 s) summons Crimson Shades that
 //     cast the Main Terra once each at the trait's −X% additional damage (src/skill-hit-model.js heroEffects.crimsonShade);
@@ -44,6 +45,9 @@
 //   missing Life, user-confirmed 2026-10-15).
 
 import { normalizePercentageText } from "./percentage-text.js";
+import { setupTrigger } from "./press-schedule.js";
+import { setupBoardTab } from "./magus-active-slot.js";
+import { instantSkillsSs14, instantSkillVariantsSs14 } from "./data/skills/instant-skills-ss14.generated.js";
 
 export const SING_WITH_THE_TIDE_ID = "selena-sing-with-the-tide";
 export const DANCE_OF_THE_DEEP_ID = "selena-dance-of-the-deep";
@@ -61,6 +65,31 @@ export const SELENA_B13_PATTERNS = Object.freeze({
   redShoesSelf: /^While Main Terra Skill is active, takes True Damage equal to a percentage of Max Life and Energy Shield/i
 });
 export const cleanSelenaB13 = clean;
+
+/** Whether the setup's skill is instant (no attacking or casting action; scripts/build-instant-skills.mjs), an enabled support's own Split first. */
+export function isInstantSetup(setup) {
+  const variants = instantSkillVariantsSs14[setup?.name];
+  const picked = variants && (setup.supports || []).find((support) => support?.enabled !== false && Object.hasOwn(variants, support.name));
+  return picked ? variants[picked.name].instant : Object.hasOwn(instantSkillsSs14, setup?.name ?? "");
+}
+/**
+ * Whether Bard Song sings this skill when you cast it yourself (SS14 client 0x141dc8080 / 0x142079a00, static): not Channeled, not Mobility
+ * (after its supports' tag changes, which setup.tags holds) and not instant. A triggered cast is never sung: the callers check that.
+ */
+export function singsBardSong(setup) {
+  return Boolean(setup) && !(setup.tags || []).some((tag) => tag === "Channeled" || tag === "Mobility") && !isInstantSetup(setup);
+}
+/**
+ * The board skills whose bubbles you make: enabled active-slot skills that sing and that you cast (no trigger, not "not used by you", not off
+ * under a Hold). `skillUse`: src/press-schedule.js resolveSkillUse; `notCastByYou`: notCastByYouKeys; an item's Main Skill is only triggered.
+ */
+export function bardSongCasters({ setups = [], activeNames = null, skillUse = null, notCastByYou = new Map(), tangleKeys = new Set(), mainKey = null } = {}) {
+  const mainOff = Boolean(skillUse?.mainNever || (skillUse?.hold && skillUse.hold.key !== mainKey));
+  return setups.filter((setup) => setup && setup.enabled !== false && setup.role !== "support" && setup.role !== "aura" && setupBoardTab(setup) === "skills"
+    && !setup.itemGranted && !String(setup.setupKey || "").startsWith("item-trigger") && (!activeNames || activeNames.has(setup.name))
+    && singsBardSong(setup) && !setupTrigger(setup, tangleKeys)
+    && !notCastByYou.has(setup.setupKey) && !skillUse?.never?.has(setup.setupKey) && !(mainOff && setup.setupKey === mainKey));
+}
 
 /**
  * Bard Song (Sing with the Tide). `channel`: src/build-mechanics.js channel (lineMaxStacks, lineMinStacks); `extra`: the Config

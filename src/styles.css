@@ -5991,12 +5991,14 @@ main.calc-chip-on>.calc-chip-content{display:inline-flex}
 #slate-crafter-body .slate-tier-newgod{--slate-tier:#74e3b8}
 #slate-crafter-body .slate-affix-meta .slate-affix-tree-name.talent-family-nether-king{color:#ff6f86}
 #slate-crafter-body .slate-affix-meta .slate-affix-type{color:var(--slate-tier,inherit)}
-#slate-crafter-body .slate-affix-filters{display:flex;flex:none;flex-wrap:wrap;gap:6px;margin:9px 0 0}
-#slate-crafter-body .slate-affix-filter{flex:1 1 auto;min-height:28px;padding:4px 9px;border:1px solid #3a4452;border-radius:4px;background:#0d131b;color:var(--slate-tier);font:inherit;font-size:.68rem;font-weight:700;line-height:1.2;cursor:pointer}
-#slate-crafter-body .slate-affix-filter:hover{border-color:var(--slate-tier)}
-#slate-crafter-body .slate-affix-filter[aria-pressed="true"]{border-color:var(--slate-tier);background:color-mix(in srgb,var(--slate-tier) 28%,#0d131b);box-shadow:0 0 0 1px var(--slate-tier)}
-#slate-crafter-body .slate-affix-filter:focus-visible{outline:2px solid #f9ca65;outline-offset:1px}
-@media (max-width:760px){#slate-crafter-body .slate-affix-filter{min-height:38px}}
+/* The gear crafter's panel tabs (.craft-affix-panel-tab), each in its kind's colour (user-approved mockup 2026-12-25). */
+#slate-crafter-body .slate-affix-filters{display:flex;flex:none;border-bottom:1px solid rgba(120,96,68,.65)}
+#slate-crafter-body .slate-affix-filter{flex:1 1 0;min-width:0;padding:7px 6px 8px;border:0;border-left:1px solid rgba(120,96,68,.45);border-radius:0;background:transparent;color:var(--slate-tier);font:inherit;font-size:.74rem;font-weight:700;letter-spacing:.03em;line-height:1.15;overflow-wrap:anywhere;cursor:pointer;box-shadow:inset 0 -2px transparent;opacity:.72;transition:opacity .12s,background .12s}
+#slate-crafter-body .slate-affix-filter:first-child{border-left:0}
+#slate-crafter-body .slate-affix-filter:hover{opacity:1}
+#slate-crafter-body .slate-affix-filter[aria-pressed="true"]{background:color-mix(in srgb,var(--slate-tier) 14%,transparent);box-shadow:inset 0 -2px var(--slate-tier);opacity:1}
+#slate-crafter-body .slate-affix-filter:focus-visible{outline:2px solid #f9ca65;outline-offset:-2px;opacity:1}
+@media (max-width:760px){#slate-crafter-body .slate-affix-filter{min-height:40px}}
 #slate-crafter-body .slate-affix-line{display:block;color:#aeb8c5;font-size:.68rem;font-style:normal}
 #slate-crafter-body .craft-card-empty small{color:#8e9aa8;font-size:.64rem}
 #slate-crafter-body .slate-craft-item .core-slate-badge,#slate-crafter-body .slate-affix-panel .core-slate-badge{display:inline-block;padding:1px 6px;border:1px solid #ad7734;border-radius:3px;color:#ffce7a;background:#3b2818;font:700 .56rem/1.2 Arial,sans-serif;letter-spacing:.07em;text-transform:uppercase}

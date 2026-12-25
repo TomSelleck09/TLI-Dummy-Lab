@@ -4590,8 +4590,8 @@ function renderSlateInventory(){
 // did (the same option, input and change events), so Add to Inventory and Save build the slate the old form built. The selected row
 // and the panel's search are UI state, reset on each render.
 let slateCraftRow=null, slateCraftQuery="", slateCraftPanelRow=undefined, slateCraftPanelSource=undefined, slatePedigreeNotice="", slatePanelEntries=[];
-// The kinds of affix switched off by the panel's filter buttons (src/slate-craft-panel.js SLATE_AFFIX_FILTERS); all on when the crafter opens.
-let slateFiltersOff=new Set(), slateNetherOnly=false;
+// The kind of affix picked by the panel's filter buttons (src/slate-craft-panel.js SLATE_AFFIX_FILTERS); null shows all, as when the crafter opens.
+let slateFilterPick=null;
 const SLATE_CRAFT_GODS=["Goddess of Deception","Goddess of Hunting","Goddess of Knowledge","God of Machines","God of Might","God of War"];
 const LEGENDARY_SLATE_TEMPLATES=[["game-captures/sparks-of-moth-fire.webp","Sparks of Moth Fire"],["game-captures/fallen-starlight.webp","Fallen Starlight"],["game-captures/corner-of-divinity.webp","A Corner of Divinity"],["game-captures/space-rift.svg","Space Rift"],["game-captures/pedigree-of-gods.webp","Pedigree of Gods"],["game-captures/residence-of-stars.svg","Residence of Stars"],["game-captures/prairie-ablaze.webp","When Sparks Set the Prairie Ablaze"]];
 const NETHER_SLATE_TYPES=["Judgment","Contamination","Offspring"];
@@ -4602,7 +4602,7 @@ const slateTransformButtons=(rules={rotate:true,flip:true})=>`${rules.rotate?`<b
 function renderSlateCrafter(){
   const body=$("#slate-crafter-body"), affixPool=divinitySlateAffixesSs13[selectedSlateGod]||[];
   $("#slate-inventory").classList.add("slate-crafting");
-  slateCraftRow=null; slateCraftQuery=""; slateCraftPanelRow=undefined; slateCraftPanelSource=undefined; slatePedigreeNotice=""; slatePanelEntries=[]; slateFiltersOff=new Set();
+  slateCraftRow=null; slateCraftQuery=""; slateCraftPanelRow=undefined; slateCraftPanelSource=undefined; slatePedigreeNotice=""; slatePanelEntries=[]; slateFilterPick=null;
   $("#slate-inventory-header").innerHTML=`<button type="button" class="${activeSlateCrafterTab==="craft"?"active":""}" data-slate-inventory-tab="craft">${t("Craft Slate")}</button><button type="button" class="${activeSlateCrafterTab==="legendary"?"active":""}" data-slate-inventory-tab="legendary">${t("Craft Legendary Slate")}</button><button type="button" class="${activeSlateCrafterTab==="judgment"?"active":""}" data-slate-inventory-tab="judgment">${t("Nether King")}</button>${qolHelpButton("slateCraft")}<button type="button" class="picker-close" data-close-slate-inventory aria-label="${t("Close slate inventory")}">×</button>`;
   const legendary=activeSlateCrafterTab==="legendary", nether=activeSlateCrafterTab==="judgment";
   const noTemplate=legendary&&!LEGENDARY_SLATE_TEMPLATES.some(([,name])=>name===selectedLegendarySlateName);
@@ -4675,7 +4675,7 @@ function slateAffixValueHtml(parts){
   const meta=`${parts.tree?`<b class="slate-affix-tree-name ${family}">${escapeHtml(displayGameText("talent",parts.tree))}</b>`:""}${parts.tree&&parts.type?" · ":""}${parts.type?`<span class="slate-affix-type">${escapeHtml(displayGameText("talent",parts.type))}</span>`:""}`;
   const effect=parts.coreName?`<span class="keyword-roll-name">${gameName("core",parts.coreName)}</span>${escapeHtml(parts.effect.slice(parts.coreName.length))}`:modifierTextMarkup(parts.effect);
   const tier=slateAffixKind(parts.tree,parts.type)?.tier, tone=tier?` slate-tier-${tier}`:"";
-  return `${parts.core?('<strong class="core-slate-badge">' + t("Core Talent") + '</strong>'):""}<small class="slate-affix-meta${tone}">${meta}</small><span class="slate-affix-effect${tone}">${effect}</span>`;
+  return `${parts.core?('<strong class="core-slate-badge">' + t("Core Talent") + '</strong>'):""}<small class="slate-affix-meta${tone}">${meta}</small><span class="slate-affix-effect">${effect}</span>`;
 }
 const slateMaxBadge=()=>`<strong class="max-divinity-badge" title="${escapeHtml("Only one copy of this effect is active across equipped slates")}">${t("MAX ACTIVE: 1")}</strong>`;
 const sparksDirectionOf=(rule)=>sparksOfMothFireDirections[Math.max(0,sparksOfMothFireCopyRules.indexOf(rule))];
@@ -4700,22 +4700,22 @@ function slatePanelOptions(row){
   const pool=slateAffixSelectPools.get(row.select);
   // A list of Nether King nodes alone (the fixed slots) is filtered by their size instead.
   const kinds=pool?.map((choice)=>slateAffixKind(choice.dataset.affixTree,choice.dataset.affixDetails.split(": ")[0])), by=kinds?.every((kind)=>kind?.filter==="nether")?"tier":"filter";
-  slateNetherOnly=by==="tier";
   if(pool)return pool.map((choice,index)=>({value:choice.value,filter:kinds[index]?.[by]||"",html:slateRowChoiceHtml(row,choice.value),search:`${choice.textContent} ${choice.value}`}));
   return [...row.select.options].filter((option)=>option.value).map((option)=>({value:option.value,html:slateRowChoiceHtml(row,option.value),search:`${option.textContent} ${row.kind==="bonus"?(BANISHMENT_EFFECTS[option.value]?.lines||[]).join(" "):""}`}));
 }
-// The filter buttons over the list (user request 2026-12-25): one per kind the list holds, all on at first; a click hides or shows that kind.
-const slateFilterLabel=(filter)=>filter==="newgod"?gameName("talent","New God"):t({micro:"Micro",medium:"Medium",legendary:"Legendary",nether:slateNetherOnly?"Ultimate":"Nether King",core:"Core Talent"}[filter]);
+// The filter buttons over the list (user request 2026-12-25): one per kind the list holds, none pressed at first; a click shows
+// that kind alone, another switches, the same one again shows all.
+const slateFilterLabel=(filter)=>filter==="newgod"?gameName("talent","New God"):t({micro:"Micro",medium:"Medium",legendary:"Legendary",ultimate:"Ultimate",nether:"Nether King",core:"Core Talent"}[filter]);
 const slateListFilters=()=>SLATE_AFFIX_FILTERS.filter((filter)=>slatePanelEntries.some((entry)=>entry.filter===filter));
 function slateFilterMarkup(){
   const filters=slateListFilters(); if(filters.length<2)return "";
-  return `<div class="slate-affix-filters" role="group" aria-label="${escapeHtml(t("Possible Affixes"))}">${filters.map((filter)=>`<button type="button" class="slate-affix-filter slate-tier-${filter}" data-slate-filter="${filter}" aria-pressed="${!slateFiltersOff.has(filter)}">${slateFilterLabel(filter)}</button>`).join("")}</div>`;
+  return `<div class="slate-affix-filters" role="group" aria-label="${escapeHtml(t("Possible Affixes"))}">${filters.map((filter)=>`<button type="button" class="slate-affix-filter slate-tier-${filter}" data-slate-filter="${filter}" aria-pressed="false">${slateFilterLabel(filter)}</button>`).join("")}</div>`;
 }
-// The list through the filter buttons and the search box. A list of one kind has no buttons and is never filtered.
+// The list through the filter buttons, or the search box: a search covers every kind and sets the pick aside until it is cleared.
 function applySlatePanelFilter(panel){
-  const filters=slateListFilters(), options=[...panel.querySelectorAll("[data-slate-panel-option]")];
-  for(const option of options)option.dataset.filteredOut=String(filters.length>1&&slateFiltersOff.has(option.dataset.affixFilter));
-  panel.querySelectorAll("[data-slate-filter]").forEach((button)=>button.setAttribute("aria-pressed",String(!slateFiltersOff.has(button.dataset.slateFilter))));
+  const searching=Boolean(panel.querySelector("[data-affix-panel-search]")?.value.trim()), filters=slateListFilters(), pick=!searching&&filters.length>1&&filters.includes(slateFilterPick)?slateFilterPick:null, options=[...panel.querySelectorAll("[data-slate-panel-option]")];
+  for(const option of options)option.dataset.filteredOut=String(Boolean(pick)&&option.dataset.affixFilter!==pick);
+  panel.querySelectorAll("[data-slate-filter]").forEach((button)=>button.setAttribute("aria-pressed",String(button.dataset.slateFilter===pick)));
   applyPanelSearch(panel);
   const count=panel.querySelector("[data-slate-panel-count]"), shown=options.filter((option)=>!option.hidden).length; if(count)count.textContent=options.length?(shown===options.length?`${shown}`:`${shown} / ${options.length}`):"";
 }
@@ -7215,7 +7215,7 @@ document.addEventListener("click", (event) => {
   const slateRowButton=event.target.closest("#slate-crafter-body [data-slate-row]");
   if(slateRowButton){ if(slateCraftRow!==slateRowButton.dataset.slateRow){ slateCraftRow=slateRowButton.dataset.slateRow; slateCraftQuery=""; updateSlateCraftPreview(); } focusPanelSearch($("#slate-crafter-body"))||$(`#slate-crafter-body [data-slate-row="${slateCraftRow}"]`)?.focus({preventScroll:true}); return; }
   const slateFilter=event.target.closest("#slate-crafter-body [data-slate-filter]");
-  if(slateFilter){ const key=slateFilter.dataset.slateFilter; if(!slateFiltersOff.delete(key))slateFiltersOff.add(key); const panel=slateFilter.closest("[data-slate-panel]"); applySlatePanelFilter(panel); panel.querySelector("[data-affix-panel-list]").scrollTop=0; return; }
+  if(slateFilter){ const panel=slateFilter.closest("[data-slate-panel]"), search=panel.querySelector("[data-affix-panel-search]"); slateFilterPick=slateFilter.getAttribute("aria-pressed")==="true"?null:slateFilter.dataset.slateFilter; slateCraftQuery=""; if(search)search.value=""; applySlatePanelFilter(panel); panel.querySelector("[data-affix-panel-list]").scrollTop=0; return; }
   const slateOption=event.target.closest("#slate-crafter-body [data-slate-panel-option]");
   if(slateOption){ toggleSlatePanelOption(slateOption.dataset.slatePanelOption); return; }
   const slateRowClear=event.target.closest("#slate-crafter-body [data-slate-row-clear]");

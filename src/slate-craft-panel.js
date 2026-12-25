@@ -74,7 +74,7 @@ export function slatePanelToggle({ rows = [], selectedKey = null, value } = {}) 
 }
 
 /** The panel's filter buttons, in order (user request 2026-12-25): one per kind of affix; the panel shows those its list holds. */
-export const SLATE_AFFIX_FILTERS = Object.freeze(["micro", "medium", "legendary", "nether", "core", "newgod"]);
+export const SLATE_AFFIX_FILTERS = Object.freeze(["micro", "medium", "legendary", "ultimate", "nether", "core", "newgod"]);
 
 /**
  * An affix's kind from its tree and talent type ("Micro Talent", "Legendary Medium Nether King Talent Node", "Lv.1 Core Talent"):
@@ -82,7 +82,7 @@ export const SLATE_AFFIX_FILTERS = Object.freeze(["micro", "medium", "legendary"
  * for a row that is no talent (a copy direction, a Bonus Effect).
  */
 export function slateAffixKind(tree = "", type = "") {
-  const tier = /\bCore Talent\b/i.test(type) ? "core" : /\bUltimate\b/i.test(type) ? "nether" : /\bLegendary\b/i.test(type) ? "legendary" : /\bMedium\b/i.test(type) ? "medium" : /\bMicro\b/i.test(type) ? "micro" : null;
+  const tier = /\bCore Talent\b/i.test(type) ? "core" : /\bUltimate\b/i.test(type) ? "ultimate" : /\bLegendary\b/i.test(type) ? "legendary" : /\bMedium\b/i.test(type) ? "medium" : /\bMicro\b/i.test(type) ? "micro" : null;
   if (!tier) return null;
   if (tree === "Nether King" || /Nether King/i.test(type)) return { filter: "nether", tier };
   if (tree === "New God") return { filter: "newgod", tier: "newgod" };

@@ -5981,22 +5981,20 @@ main.calc-chip-on>.calc-chip-content{display:inline-flex}
 #slate-crafter-body .slate-affix-option .craft-affix-option-text small.slate-affix-meta{color:#9aa6b4;font-style:normal}
 #slate-crafter-body .slate-affix-meta .slate-affix-tree-name{color:var(--talent-emblem,#c9d2dc);font-weight:800}
 #slate-crafter-body .slate-affix-effect{display:block;white-space:normal}
-/* Affix kinds (user request 2026-12-25): one colour for the filter button, the talent type, the affix text and the option's edge. Micro and
+/* Affix kinds (user request 2026-12-25): one colour for the filter button and the talent type; the affix text stays plain (user, 2026-12-25). Micro and
    Medium are the kismets' blue and purple, Legendary the planner's legendary orange. */
-#slate-crafter-body .slate-tier-micro{--slate-tier:#50d0f4;--slate-tier-text:#b5e6f6}
-#slate-crafter-body .slate-tier-medium{--slate-tier:#d98cf0;--slate-tier-text:#ebc8f5}
-#slate-crafter-body .slate-tier-legendary{--slate-tier:#ff9a3d;--slate-tier-text:#ffcd9b}
-#slate-crafter-body .slate-tier-nether{--slate-tier:#ff6f86;--slate-tier-text:#ffc1ca}
-#slate-crafter-body .slate-tier-core{--slate-tier:#f9ca65;--slate-tier-text:#fbe3ae}
-#slate-crafter-body .slate-tier-newgod{--slate-tier:#74e3b8;--slate-tier-text:#c3f3df}
+#slate-crafter-body .slate-tier-micro{--slate-tier:#50d0f4}
+#slate-crafter-body .slate-tier-medium{--slate-tier:#d98cf0}
+#slate-crafter-body .slate-tier-legendary{--slate-tier:#ff9a3d}
+#slate-crafter-body .slate-tier-nether,#slate-crafter-body .slate-tier-ultimate{--slate-tier:#ff6f86}
+#slate-crafter-body .slate-tier-core{--slate-tier:#f9ca65}
+#slate-crafter-body .slate-tier-newgod{--slate-tier:#74e3b8}
 #slate-crafter-body .slate-affix-meta .slate-affix-tree-name.talent-family-nether-king{color:#ff6f86}
 #slate-crafter-body .slate-affix-meta .slate-affix-type{color:var(--slate-tier,inherit)}
-#slate-crafter-body .slate-affix-effect{color:var(--slate-tier-text,inherit)}
 #slate-crafter-body .slate-affix-filters{display:flex;flex:none;flex-wrap:wrap;gap:6px;margin:9px 0 0}
-#slate-crafter-body .slate-affix-filter{flex:1 1 auto;min-height:28px;padding:4px 9px;border:1px solid #3a4452;border-radius:4px;background:#0d131b;color:#7d8896;font:inherit;font-size:.68rem;font-weight:700;line-height:1.2;cursor:pointer}
+#slate-crafter-body .slate-affix-filter{flex:1 1 auto;min-height:28px;padding:4px 9px;border:1px solid #3a4452;border-radius:4px;background:#0d131b;color:var(--slate-tier);font:inherit;font-size:.68rem;font-weight:700;line-height:1.2;cursor:pointer}
 #slate-crafter-body .slate-affix-filter:hover{border-color:var(--slate-tier)}
-#slate-crafter-body .slate-affix-filter[aria-pressed="true"]{border-color:var(--slate-tier);background:color-mix(in srgb,var(--slate-tier) 16%,#0d131b);color:var(--slate-tier)}
-#slate-crafter-body .slate-affix-filter[aria-pressed="false"]{text-decoration:line-through}
+#slate-crafter-body .slate-affix-filter[aria-pressed="true"]{border-color:var(--slate-tier);background:color-mix(in srgb,var(--slate-tier) 28%,#0d131b);box-shadow:0 0 0 1px var(--slate-tier)}
 #slate-crafter-body .slate-affix-filter:focus-visible{outline:2px solid #f9ca65;outline-offset:1px}
 @media (max-width:760px){#slate-crafter-body .slate-affix-filter{min-height:38px}}
 #slate-crafter-body .slate-affix-line{display:block;color:#aeb8c5;font-size:.68rem;font-style:normal}

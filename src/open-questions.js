@@ -6908,6 +6908,20 @@ export const OPEN_QUESTIONS = Object.freeze([
     appliesWhen: (ctx) => (ctx.planner.activation?.setups || []).some((setup) => (setup.supports || []).some((support) => support.enabled !== false && /Furious Sweep/.test(support.name)))
   },
   {
+    // 2026-12-26 (src/skill-hit-profiles.js thundercloudInterval, src/support-hit-count-batch5.js extraClouds; research/heavy-cloud-strikes-2026-12-26.md).
+    id: "thundercloud-strike-rate",
+    title: "Thundercloud: how often it strikes at your stacks, alone and with Heavy Cloud",
+    question: "Does Thundercloud strike the dummy 4.57 times a second at 5 channeled stacks, 6.4 at 7 and 8 at 8 or more, and exactly 3 times as often with Thundercloud: Heavy Cloud?",
+    evidence: "game code (not tested)",
+    current: "The skill file holds nine times between strikes, from 1 s down to 0.125 s. The client takes the stack count as the position in the list, counted from 0, and the planner follows it: 5 stacks read the 6th value and the last is reached at 8, though the skill text says \"max at 9 channeled stacks\". Heavy Cloud: the client runs one timer for all three clouds and lets them strike in turn, 3 times as often in all; every strike lands on a lone enemy. Cast Speed changes neither, and no time is lost to whole server frames. Heavy Cloud's shorter duration costs no stacks while you channel: every new stack starts all of them again.",
+    alternatives: [
+      { reading: "As the skill text says: the 1st value at 1 stack, the 9th at 9", effect: "4 strikes a second at 5 stacks (×0.875), 5.33 at 7 (×0.833), 8 at 9 (the same); Heavy Cloud stays ×3" }
+    ],
+    test: "Channel Thundercloud alone on the dummy at 5 stacks, film it, and count the damage numbers over 10 seconds of full stacks: about 46 or 40. Then the same with Heavy Cloud: about 137 or 120.",
+    source: "Split 590939 (the nine values; three clouds), record 325235744, the SS14 client's strike timer (static read, 2026-12-26)",
+    appliesWhen: (ctx) => ctx.skillHits.some((hit) => hit.name === "Thundercloud")
+  },
+  {
     id: "eye-of-the-gale-held",
     title: "Is Eye of the Gale's buff held while Howling Gale channels?",
     question: "Howling Gale: Eye of the Gale (Noble) makes the Gale follow you and gives \"+X% additional Attack and Cast Speed and +20% Projectile Speed when your character is within this skill's Gale\" (record 239448224 on buff 10851). Is it on all the time while you channel, and does it reach every skill you use?",

@@ -233,6 +233,9 @@ export const BATCH5_RULES = [
   rule(/^The supported skill's Eruption Interval is no longer affected by Cast Speed$/i, () => ({ kind: "eruptionFixed" })),
   // Howling Gale: Furious Sweep (498367264: field 2600271, client-read 2026-12-24): one linear factor per channeled stack beside Cast Speed.
   rule(new RegExp(`^${N}% additional Attack Frequency for this skill's Gale for each channeled stack instead of increasing the Skill Area of this skill's Gale$`, "i"), (m) => ({ kind: "frequencyPerStack", value: num(m[1]), recipe: 498367264 })),
+  // Thundercloud: Heavy Cloud (325235744: label 3100391, the Split's many-cloud branch; client-read 2026-12-26, research/heavy-cloud-strikes-2026-12-26.md):
+  // one timer for all the clouds, one strike by the next cloud in turn every interval ÷ clouds. The shorter duration costs nothing while you channel.
+  rule(new RegExp(`^The supported skill generates (\\d+) additional Thunderclouds?, but ${N}% additional duration$`, "i"), (m) => ({ kind: "extraClouds", value: num(m[1]), recipe: 325235744 })),
   // Lightning Storm: Surging Thunder (234412672: fields 2600151–2600153) and Whirlwind Blade: Sharpen (362224192: fields 2600122 / 2600123).
   rule(new RegExp(`^For every ${N}\\s*s duration of the supported skill, ${N}% additional damage and ${N}% base radius\\. Stacks up to (\\d+) time\\(s\\)$`, "i"), (m) => ({ kind: "durationStacks", every: num(m[1]), value: num(m[2]), cap: num(m[4]), recipe: 234412672 })),
   rule(new RegExp(`^For every ${N}\\s*s duration of the supported skill's Projectiles, ${N}% additional Hit Damage, stacking up to (\\d+) time\\(s\\)$`, "i"), (m) => ({ kind: "projectileDurationStacks", every: num(m[1]), value: num(m[2]), cap: num(m[3]), recipe: 362224192 })),
@@ -281,7 +284,7 @@ const NEEDS = {
   attackOnce: { Bombard: "explosions" }, triggerable: { Bombard: "explosions" }, setCooldown: { "Burning Shot": "shot" }, addCooldown: { "Shadow Shot": "hit" },
   smash: { "Acuteness Focus": "strike", "Precise: Acuteness Focus": "strike" },
   focusRequired: { "Thunder Focus": "thunderstrike", "Precise: Thunder Focus": "thunderstrike", "Acuteness Focus": "strike", "Precise: Acuteness Focus": "strike" },
-  damageInterval: { Sparkle: "hit", "Whirlwind Blade": "hit" }, intervalCastSpeed: { "Whirlwind Blade": "hit" }, eruptionFixed: { "Flame Jet": "bombs" }, frequencyPerStack: { "Howling Gale": "gale" },
+  damageInterval: { Sparkle: "hit", "Whirlwind Blade": "hit" }, intervalCastSpeed: { "Whirlwind Blade": "hit" }, eruptionFixed: { "Flame Jet": "bombs" }, frequencyPerStack: { "Howling Gale": "gale" }, extraClouds: { Thundercloud: "strikes" },
   durationStacks: { "Lightning Storm": "hit" }, projectileDurationStacks: { "Whirlwind Blade": "hit" }, maxProjectiles: { "Ring of Blades": "blades" },
   steepForced: { "Focused Slash": "steep", Whirlwind: "steep", "Icy Blade": "steep" }, steepPerChance: { "Icy Blade": "steep" }
 };
@@ -338,6 +341,7 @@ const READINGS = {
   damageInterval: "added to the projectile's damage interval: hits per projectile = duration ÷ interval",
   intervalCastSpeed: "the projectile's damage interval ÷ the Cast Speed factor",
   frequencyPerStack: "the Gale's hits a second × (1 + X% × the channeled stacks held), beside its Cast Speed (client: the Gale's own timer, linear in the stacks)",
+  extraClouds: "the clouds strike in turn, so there are (1 + N) times as many strikes, each a full hit on the dummy (client: one timer for all the clouds); the shorter duration changes nothing while you channel",
   eruptionFixed: "the Fire Bomb eruptions keep the base 0.7 s interval (penalty)",
   durationStacks: "stacks = min(cap, the storm's duration ÷ every) (static reading of \"for every X s duration\"), one additional term on its strikes",
   projectileDurationStacks: "stacks = min(cap, the blade's 5 s duration ÷ every) (static reading), one additional term on its hits",
@@ -347,7 +351,7 @@ const READINGS = {
 };
 // The Enemy Count rule (src/dummy-target.js BOSS_ENEMY_COUNT: each Boss counts as 5), read by Legion's calcCountByRarity (record 506057920).
 export const LEGION_BOSS_ENEMY_COUNT = BOSS_ENEMY_COUNT;
-const PROVISIONAL = new Set(["frequencyPerStack", "smash", "shotgunGained", "volley", "coefficientAdd", "splashProjectiles", "coefficientSet", "chainMerge", "glaciate", "impale", "fangVolley", "allLastWave", "waveBonus", "replenishWave", "waveProjectiles", "waveInterval", "starfall", "pulse", "dispersed", "convergence", "secondaryExplosion", "ashCount", "largeBlades", "critRetrigger", "converge", "stationary", "fissureLinger", "fissurePulse", "fissureCollapse", "finisherRepeat", "intervalCastSpeed", "durationStacks", "projectileDurationStacks", "maxProjectiles"]);
+const PROVISIONAL = new Set(["frequencyPerStack", "extraClouds", "smash", "shotgunGained", "volley", "coefficientAdd", "splashProjectiles", "coefficientSet", "chainMerge", "glaciate", "impale", "fangVolley", "allLastWave", "waveBonus", "replenishWave", "waveProjectiles", "waveInterval", "starfall", "pulse", "dispersed", "convergence", "secondaryExplosion", "ashCount", "largeBlades", "critRetrigger", "converge", "stationary", "fissureLinger", "fissurePulse", "fissureCollapse", "finisherRepeat", "intervalCastSpeed", "durationStacks", "projectileDurationStacks", "maxProjectiles"]);
 
 /** Settle the clauses that read the planner's state (src/support-effects.js resolveSupportEffects). */
 export function resolveBatch5Clause(clause, full, setupKey = null) {
@@ -756,6 +760,13 @@ export function applyBatch5ProfileEdits(profile, effects, { weapon = null, chain
     if (!(base > 0)) continue;
     spec.intervalAtStacks = (stacks) => base / (1 + (clause.value / 100) * stacks);
     note(clause, `the Gale hits ${clause.value}% more often per channeled stack held`);
+  }
+  for (const clause of kinds.get("extraClouds") || []) {
+    const spec = find("strikes")?.perUse, base = spec?.intervalAtStacks;
+    if (typeof base !== "function" || !(clause.value > 0)) continue;
+    const clouds = 1 + clause.value;
+    spec.intervalAtStacks = (stacks) => base(stacks) / clouds;
+    note(clause, `${clouds} clouds strike in turn: ${clouds} times as many strikes, each a full hit`);
   }
   if (first("eruptionFixed")) { const bombs = find("bombs"); if (bombs?.perUse) bombs.perUse.castSpeedScaled = false; note(first("eruptionFixed"), "the Fire Bomb eruptions keep the base 0.7 s interval (Cast Speed no longer shortens it)"); }
   if ((durations.length || first("durationStacks")) && BATCH5_DURATION_SKILLS.has(profile.name) && find("hit")) {

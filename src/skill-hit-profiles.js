@@ -36,6 +36,11 @@ const TERRA_CHARGE = { value: 26, text: "+26% additional damage for the skill fo
 const SHOTGUN_NOTE = (count, factor, reach = "all", field = null) => shotgunProfileNote(count, factor, reach, field);
 const terra = (durationSeconds = 6, note = "Reference data: the ground effect lasts 6 s; one at a time (max base Terra quantity 1), recast when it expires (best case: continuous uptime)") => ({ kind: "terra", durationSeconds, note });
 
+// Thundercloud's seconds between strikes at 1, 2, … 9 channeled stacks: the nine values of the cloud's component in Split 590939 (both of its branches hold
+// the same nine; research/hits-per-cast-audit-spells-2026-12-23.md row 2). More stacks keep the last. A straight line to 0.25 s at 9 stacks until 2026-12-26.
+const THUNDERCLOUD_INTERVALS = Object.freeze([1, 0.8125, 0.625, 0.4375, 0.25, 0.21875, 0.1875, 0.15625, 0.125]);
+const thundercloudInterval = (stacks) => THUNDERCLOUD_INTERVALS[Math.min(THUNDERCLOUD_INTERVALS.length, Math.max(1, Math.floor(stacks))) - 1];
+
 const DEFINITIONS = [
   // --- batch 2a, part 1 (2026-10-11) ---
   { name: "Chain Lightning", delivery: "spell-chain", components: [{ key: "hit", label: "Chain Lightning", groupId: 211, perUse: 1, ...text("+2 Jumps need other enemies: one hit per cast on a single dummy") }] },
@@ -151,7 +156,7 @@ const DEFINITIONS = [
     components: [{ key: "blades", label: "Blades", groupId: 790, perUse: { perSecondPerStack: 1, castSpeedScaled: false, maxCount: 5 }, basis: "observed", note: "one hit per blade per second on a single target (in-game runs 2026-10-11: ≈5 hits/s at 5 stacks, unchanged by +24.5% cast speed); blades = the Max Projectiles, 5 (reference data: one Projectile for each channeling, up to 5 Projectiles; Blade Formation raises the max); the reference data's 0.25 s per-target cap is not reached" }],
     notes: ["Ring of Blades: the blades' orbit is not Cast Speed scaled (observed 2026-10-11); the 5 s persistence after channeling is not needed under continuous channeling.", "Ring of Blades: generates 1 Projectile for each channeling, up to 5 Projectiles: blades = min(channeled stacks, 5 + Blade Formation's bonus) (read).", "Ring of Blades: for the same enemy, Projectiles can deal damage once every 0.25 s at the fastest: the observed one hit per blade per second stays under that cap, so the cap is read and does not bind (read)."] },
   { name: "Thundercloud", delivery: "channel-other", useModel: channel(),
-    components: [{ key: "strikes", label: "Thundercloud strikes", groupId: 71, perUse: { perTick: 1, castSpeedScaled: false, intervalAtStacks: (stacks) => 1 - 0.75 * Math.min(1, Math.max(0, stacks - 1) / 8) }, ...provisional("game description (group 71): strike interval from 1 s down to 0.25 s as channeled stacks rise (reference data: frequency reaches max at 9 stacks); read as linear in the interval from 1 stack (1 s) to 9 stacks (0.25 s), so 0.625 s at the 5-stack full channel; the strike is assumed not Cast Speed scaled, and one strike reaches the single dummy (3 targets / +1 Jump need other enemies)") }],
+    components: [{ key: "strikes", label: "Thundercloud strikes", groupId: 71, perUse: { perTick: 1, castSpeedScaled: false, intervalAtStacks: thundercloudInterval }, ...provisional("game data (Split 590939): one strike interval for each channeled stack, 1 s at 1 stack, 0.25 s at 5, 0.125 s at 9 and more (a player's table agrees); the strike is assumed not Cast Speed scaled, and one strike reaches the single dummy (3 targets / +1 Jump need other enemies)") }],
     notes: ["Thundercloud: the reference data publishes only the Lv.20 text; levels 1–19 come from game group 71. The game description reads a 0.25 s base channel time; the Split file's 0.333 s is used."] },
   // --- batch 3 (2026-10-11): secondary skills with flat-base hits of their own ---
   { name: "Ice Bond", delivery: "sentry-beam", useModel: { kind: "terra", label: "sentry", durationSeconds: 8, note: "Reference data: the Ice Sentry lasts 8 s and the skill's max base Sentry quantity is 1; recast when it expires (best case: continuous uptime; the 1 s cooldown and 0.8 s cast fit inside)" },

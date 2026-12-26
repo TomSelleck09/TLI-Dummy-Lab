@@ -2119,6 +2119,8 @@ export const ID = Object.freeze({
   "{duration} Warcry buff, recast every {time}": "buff Teriakan Perang {duration}, dilepaskan ulang tiap {time}",
   "{duration} Warcry buff, recast every {time} on average": "buff Teriakan Perang {duration}, dilepaskan ulang rata-rata tiap {time}",
   "{duration} buff, cast every {time}": "buff {duration}, dilepaskan tiap {time}",
+  "{duration} buff, {count} stored charge": "buff {duration}, {count} aktivasi tersimpan",
+  "{duration} buff, {count} stored charges": "buff {duration}, {count} aktivasi tersimpan",
   "{duration} buff, triggered every {time}": "buff {duration}, terpicu tiap {time}",
   "a {duration} area every {time}": "area {duration} tiap {time}",
   "{count} Minion out": "{count} Minion di arena",

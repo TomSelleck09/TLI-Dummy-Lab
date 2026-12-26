@@ -2119,6 +2119,8 @@ export const VI = Object.freeze({
   "{duration} Warcry buff, recast every {time}": "buff Gào Thét {duration}, thi triển lại mỗi {time}",
   "{duration} Warcry buff, recast every {time} on average": "buff Gào Thét {duration}, trung bình thi triển lại mỗi {time}",
   "{duration} buff, cast every {time}": "buff {duration}, thi triển mỗi {time}",
+  "{duration} buff, {count} stored charge": "buff {duration}, {count} điểm nạp có sẵn",
+  "{duration} buff, {count} stored charges": "buff {duration}, {count} điểm nạp có sẵn",
   "{duration} buff, triggered every {time}": "buff {duration}, kích hoạt mỗi {time}",
   "a {duration} area every {time}": "một vùng {duration} mỗi {time}",
   "{count} Minion out": "{count} Minion có mặt",

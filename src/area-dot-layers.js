@@ -22,6 +22,13 @@
 // Frame order read here: a recast in the Skill stage replaces the area before that frame's checks; the checks run after the DoT pass and its
 // expiries (a layer added at frame a settles frames a + 1 … a + layerFrames and is dead from frame a + layerFrames on). A replaced area's live
 // layer settles the recast frame and RECAST_REMOVAL_TICKS more, then is gone.
+//
+// One layer at a time (`oneLayer`: Nether Grasp's Corrosion Terra, Split 606837, buff 11780; user-approved 2026-12-25,
+// research/build-wilting-beam-day1-2026-12-25/dot-trace.md). Same area bytes as Thornfield's: the area lays a 2 s layer, lays it again at its first check
+// after it ends, for its whole life. The buff has no cap (subtype 3, cap -1, key per caster), so its stack mode (2) is never asked; what keeps it to one
+// layer is the area's limit of 1 and the recast, which takes the old area's layer with it. Read so that two never overlap: whatever is still held when a
+// new area starts (the replaced area's layer, or the last layer of an area that ended on its own) settles that frame and is gone, and the new area's
+// layer settles from the next one (d = 0 of the client's 0 to 2). Open question nether-grasp-area-layers.
 
 export const FRAMES_PER_SECOND = 30;
 const FRAME = 1 / FRAMES_PER_SECOND;
@@ -64,7 +71,7 @@ export function areaLayerAdds(checks, aliveFrames, layerFrames) {
 
 /**
  * The area's layer schedule: what the recount and the engine carry.
- * @param {{ checkIntervalSeconds: number, layerSeconds: number, areaSeconds: number, step?: string }} area
+ * @param {{ checkIntervalSeconds: number, layerSeconds: number, areaSeconds: number, step?: string, oneLayer?: boolean }} area
  */
 export function areaLayerSchedule({ checkIntervalSeconds, layerSeconds, areaSeconds, step = "double" }) {
   const lifeFrames = Number.isFinite(areaSeconds) && areaSeconds > 0 ? framesAtOrAfter(areaSeconds) : Infinity;
@@ -153,15 +160,17 @@ export function nextAreaCheckFrame(schedule, startFrame, afterFrame) {
  * Long-run layers held for recasts every 1 / usesPerSecond s, each replacing the previous area. The recasts land on whole frames, so the gaps
  * are the two whole numbers around 30 ÷ usesPerSecond in their long-run shares (floor(k × R) placing). Each layer settles up to layerFrames
  * ticks (a 2 s layer: 60); a replaced area's live layer stops after the recast frame + removalTicks (2026-12-07), a layer of an area that ends
- * on its own life settles all of them.
+ * on its own life settles all of them. `area.oneLayer`: any layer still held ends on the next recast's frame.
  * @param {number} [removalTicks] the replaced layer's ticks after the recast frame (RECAST_REMOVAL_TICKS; Infinity: the 2026-11-13 reading)
- * @returns {{ meanLayers, coverage, addsPerUse, settledPerUse, removalTicks, gapFrames, schedule }} meanLayers = the time-averaged layer count
+ * @returns {{ meanLayers, coverage, addsPerUse, settledPerUse, removalTicks, gapFrames, schedule, oneLayer?, heldSeconds? }} meanLayers = the time-averaged layer count
  *   (the DoT's factor over one layer), coverage = the share of frames with at least one layer settling, addsPerUse = layers added per recast,
- *   settledPerUse = the layer ticks settled per recast ÷ layerFrames (whole layers' worth: what the recount places at each recast)
+ *   settledPerUse = the layer ticks settled per recast ÷ layerFrames (whole layers' worth: what the recount places at each recast);
+ *   heldSeconds (oneLayer) = how long one cast keeps the DoT on without a recast: to the end of the last layer its area lays
  */
-export function meanAreaLayers(area, usesPerSecond, removalTicks = RECAST_REMOVAL_TICKS) {
+export function meanAreaLayers(area, usesPerSecond, removalTicks = area.oneLayer ? 0 : RECAST_REMOVAL_TICKS) {
   const schedule = areaLayerSchedule(area);
-  if (!(usesPerSecond > 0)) return { meanLayers: 0, coverage: 0, addsPerUse: 0, settledPerUse: 0, removalTicks, gapFrames: Infinity, schedule };
+  const one = area.oneLayer ? { oneLayer: true, heldSeconds: ((areaLayerAdds(schedule.checks, schedule.lifeFrames, schedule.layerFrames).at(-1) ?? 0) + schedule.layerFrames) / FRAMES_PER_SECOND } : {};
+  if (!(usesPerSecond > 0)) return { meanLayers: 0, coverage: 0, addsPerUse: 0, settledPerUse: 0, removalTicks, gapFrames: Infinity, schedule, ...one };
   const gap = FRAMES_PER_SECOND / usesPerSecond;
   const cycles = 600;
   const recast = (k) => Math.floor(k * gap + EPS);
@@ -172,7 +181,7 @@ export function meanAreaLayers(area, usesPerSecond, removalTicks = RECAST_REMOVA
     const start = recast(k), next = recast(k + 1), alive = Math.min(next - start, schedule.lifeFrames);
     // Replaced by the next recast (not ended on its own life; a recast on its last frame still finds it, as on the loop): its live layer
     // settles through the recast frame + removalTicks.
-    const cut = next - start <= schedule.lifeFrames ? next + removalTicks : Infinity;
+    const cut = area.oneLayer || next - start <= schedule.lifeFrames ? next + removalTicks : Infinity;
     for (const offset of areaLayerAdds(schedule.checks, alive, schedule.layerFrames)) {
       adds += 1;
       const last = Math.min(start + offset + schedule.layerFrames, cut);
@@ -185,5 +194,5 @@ export function meanAreaLayers(area, usesPerSecond, removalTicks = RECAST_REMOVA
   for (let frame = from; frame <= to; frame += 1) { layers += settled[frame]; if (settled[frame] > 0) covered += 1; }
   const frames = to - from + 1;
   const meanLayers = layers / frames;
-  return { meanLayers, coverage: covered / frames, addsPerUse: adds / cycles, settledPerUse: meanLayers * gap / schedule.layerFrames, removalTicks, gapFrames: gap, schedule };
+  return { meanLayers, coverage: covered / frames, addsPerUse: adds / cycles, settledPerUse: meanLayers * gap / schedule.layerFrames, removalTicks, gapFrames: gap, schedule, ...one };
 }

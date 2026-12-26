@@ -2119,6 +2119,8 @@ export const ES = Object.freeze({
   "{duration} Warcry buff, recast every {time}": "potenciador de Grito de Guerra de {duration}, se relanza cada {time}",
   "{duration} Warcry buff, recast every {time} on average": "potenciador de Grito de Guerra de {duration}, se relanza cada {time} de media",
   "{duration} buff, cast every {time}": "potenciador de {duration}, se lanza cada {time}",
+  "{duration} buff, {count} stored charge": "potenciador de {duration}, {count} carga almacenada",
+  "{duration} buff, {count} stored charges": "potenciador de {duration}, {count} cargas almacenadas",
   "{duration} buff, triggered every {time}": "potenciador de {duration}, se activa cada {time}",
   "a {duration} area every {time}": "un área de {duration} cada {time}",
   "{count} Minion out": "{count} esbirro en juego",

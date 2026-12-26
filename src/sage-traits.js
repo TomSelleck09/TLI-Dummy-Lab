@@ -73,7 +73,7 @@
 
 import { normalizePercentageText } from "./percentage-text.js";
 import { refreshLayerStats } from "./blessing-layers.js";
-import { elixirCastStreams, resolveElixirs, BOTTLE_ADDITIONAL_EFFECT_LINE } from "./elixir-model.js";
+import { elixirCastRate, elixirCastStreams, resolveElixirs, BOTTLE_ADDITIONAL_EFFECT_LINE } from "./elixir-model.js";
 import { castCountSteps } from "./random-blessings.js";
 import { BASE_PLAYER_MOVE_SPEED } from "./dummy-target.js";
 import { saltPlan } from "./salt-casts.js";
@@ -254,7 +254,7 @@ export function sageState({ heroId = "", hero = {}, modifierTexts = [], boardEli
   const baseLines = elixirLines(modifierTexts);
   // Casts per second do not depend on Elixir Skill Effect: resolve once for the cadence, then with the lines the cadence sets.
   const cadence = setups.length ? resolveElixirs({ elixirs: setups, lines: baseLines }) : null;
-  const totalCasts = (cadence?.setups || []).reduce((sum, setup) => sum + (setup.castsPerSecond || 0), 0);
+  const totalCasts = (cadence?.setups || []).reduce((sum, setup) => sum + elixirCastRate(setup), 0);
   const extraLines = [];
   const ambitionLine = first(lines, "ambition");
   let ambition = null;
@@ -293,7 +293,7 @@ export function sageState({ heroId = "", hero = {}, modifierTexts = [], boardEli
       // Buff 82415 lists attrs 3630–3633 like an Elixir's own buff and carries tag 5100310: its 8 s takes Inflicted Elixir Duration and Skill
       // Effect Duration (the product is inferred).
       const duration = seconds * (elixirs?.durationFactor ?? 1) * skillDurationFactor;
-      const stacks = basic?.castsPerSecond > 0 ? refreshLayerStats([{ intervalSeconds: 1 / basic.castsPerSecond }], duration, maxStacks).mean : 0;
+      const casts = basic ? elixirCastRate(basic) : 0, stacks = casts > 0 ? refreshLayerStats([{ intervalSeconds: 1 / casts }], duration, maxStacks).mean : 0;
       const total = round(base * ingredientScale * stacks);
       // The stacks sit on the dummy (record 14942765: node 374 adds buff 82415 to the enemies within 15 m), which starts clean: one a cast from engagement, also
       // where the Elixir is cast out of combat (no enemy is near then).

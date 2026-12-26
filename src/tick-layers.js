@@ -442,20 +442,22 @@ const blessingGains = (entries, entry) => [...(entry?.gainSources || []), ...ent
 const blessingStartsFull = (entries, entry) => Boolean(entry) && ((entry.ownStacks || 0) > 0 || anyGainStartsFull(blessingGains(entries, entry)));
 // (True Flame Immolation's casts refill Focus and Tenacity on the loop: src/tick-layers.js trueFlameLayer.)
 const trueFlameRefills = (ctx, entry) => entry?.consumptionCycle?.source === "True Flame Immolation" && ctx.targets.some((target) => target.hit.name === "True Flame Immolation" && target.hit.rate?.usesPerSecond > 0);
-const loopBuildsBlessing = (ctx, entry, name) => busRenews(ctx, name) || (entry?.layers?.streams || []).length > 0 || trueFlameRefills(ctx, entry);
+const loopBuildsBlessing = (ctx, entry, name) => busRenews(ctx, name) || (entry?.layers?.streams || []).length > 0 || (entry?.layers?.storedStreams || []).length > 0 || trueFlameRefills(ctx, entry);
 
 // A Blessing's timed gains on the loop, each stream of the model ("every N s", Thea's cycle with its phases, one per Spell Burst activation, and the
 // gains of a Blessing converted into this one: src/blessing-model.js layers.streams) from its own phase. They need no target, so the Blessing is
 // pre-built at engagement. A gain tied to the Clockwork Core's Tangles waits for the Core.
+const RUN_LIMIT_FRAMES = 120 * TICKS_PER_SECOND;
 function placeTimedGains(ctx, entry, buff, seconds) {
   // (A random pick's gain of a Blessing something else builds or spends too, src/tick-random-blessings.js randomBlessingEntries: every cast, at the
   // chance that it picks this one.)
-  const picked = (stream) => stream.random.casts.map((cast) => ({ ...stream, cast, intervalSeconds: 1 / cast.perSecond, share: 1 / stream.random.outcomes }));
+  const picked = (stream) => stream.random.casts.map((cast) => ({ ...stream, cast, intervalSeconds: cast.perSecond > 0 ? 1 / cast.perSecond : Infinity, share: 1 / stream.random.outcomes }));
   // (An Elixir's casts gain it one by one: each Elixir its own stream, src/elixir-model.js elixirCastStreams.)
-  const each = (stream) => stream.casts.map((cast) => ({ ...stream, cast, intervalSeconds: 1 / cast.perSecond }));
+  const each = (stream) => stream.casts.map((cast) => ({ ...stream, cast, intervalSeconds: cast.perSecond > 0 ? 1 / cast.perSecond : Infinity }));
   // The charges it opens with add their casts beside the even ones (castFramesOf): each once.
-  const banked = ({ cast, ...stream }) => { if (!(cast?.charges > 1)) return [stream]; const span = Math.ceil(cast.charges * (cast.spacingSeconds + 1 / cast.perSecond) * TICKS_PER_SECOND), even = castFramesOf([{ perSecond: cast.perSecond }], span); return [stream, ...castFramesOf([cast], span).filter((frame) => { const at = even.indexOf(frame); if (at < 0) return true; even.splice(at, 1); return false; }).map((frame) => ({ ...stream, intervalSeconds: Infinity, phaseSeconds: frame / TICKS_PER_SECOND }))]; };
-  (entry.layers?.streams || []).flatMap((stream) => stream.random ? picked(stream) : stream.casts ? each(stream) : [stream]).flatMap(banked).forEach((stream, index) => {
+  // An Elixir with no recharge gains it on its stored casts alone (src/stored-elixirs.js).
+  const banked = ({ cast, ...stream }) => { if (cast?.storedOnly) return castFramesOf([cast], RUN_LIMIT_FRAMES).map((frame) => ({ ...stream, intervalSeconds: Infinity, phaseSeconds: frame / TICKS_PER_SECOND })); if (!(cast?.charges > 1)) return [stream]; const span = Math.ceil(cast.charges * (cast.spacingSeconds + 1 / cast.perSecond) * TICKS_PER_SECOND), even = castFramesOf([{ perSecond: cast.perSecond }], span); return [stream, ...castFramesOf([cast], span).filter((frame) => { const at = even.indexOf(frame); if (at < 0) return true; even.splice(at, 1); return false; }).map((frame) => ({ ...stream, intervalSeconds: Infinity, phaseSeconds: frame / TICKS_PER_SECOND }))]; };
+  [...(entry.layers?.streams || []), ...(entry.layers?.storedStreams || [])].flatMap((stream) => stream.random ? picked(stream) : stream.casts ? each(stream) : [stream]).flatMap(banked).forEach((stream, index) => {
     // Game recipe 5583405 (Night Feather): while buff 12090 is up, 1 stack every P1 s (node 206, buff 380, its record's duration).
     const needsCore = ctx.targets.some((target) => target.core) && /Night Feather|Tangle|Clockwork/.test(`${stream.source} ${stream.text}`);
     ctx.periodics.push({ key: `${buff}${stream.measured && /Spell Burst/i.test(stream.text) ? "SpellBurst" : ""}Gain${index ? `:${index + 1}` : ""}`, actor: "player", label: stream.source, intervalSeconds: stream.intervalSeconds, ...(stream.phaseSeconds > 0 ? { startFrame: Math.max(1, Math.round(stream.phaseSeconds * TICKS_PER_SECOND)) } : {}),
@@ -483,7 +485,7 @@ export function blessingLayer(ctx) {
     const seconds = blessingSeconds(planner, "Focus");
     // (A gain on each Spell Burst activation, record 816003904, trigger 1000303, is a timed one at the activations' rate: one gain per activation,
     // Overload's included; user-confirmed 2026-11-10.)
-    const focusKept = focus.layers?.streams?.length > 0 || Boolean(onTargetBlessing(focus)) || busRenews(ctx, "Focus");
+    const focusKept = focus.layers?.streams?.length > 0 || focus.layers?.storedStreams?.length > 0 || Boolean(onTargetBlessing(focus)) || busRenews(ctx, "Focus");
     for (const target of ctx.targets) {
       // The loop's own Focus carries the dips God's Boon leaves (theaGodsBoonLayer), so the timed steps of the same dips are not read here too.
       for (const line of target.claimPattern("blessings", ownBlessingLine("Focus", focusKept))) { target.addModifier(line, { buff: "focus", perStack: true, percent: line.value / focus.stacks, steadyAmount: line.value }); target.timedIds.add("theaFocus"); any = true; }
@@ -526,7 +528,7 @@ export function blessingLayer(ctx) {
     const gains = onTargetBlessing(agility);
     const gain = (agility.gainSources || []).find((item) => /(\d+(?:\.\d+)?)% chance to gain Agility Blessing on Critical Strike/i.test(item.text));
     const chance = Number((String(gain?.text).match(/(\d+(?:\.\d+)?)% chance/) || [])[1]) / 100;
-    const agilityKept = agility.layers?.streams?.length > 0 || Boolean(gains) || chance > 0 || busRenews(ctx, "Agility");
+    const agilityKept = agility.layers?.streams?.length > 0 || agility.layers?.storedStreams?.length > 0 || Boolean(gains) || chance > 0 || busRenews(ctx, "Agility");
     for (const target of ctx.targets) {
       // (A Regain spend can leave the planner's average at 0: no per-stack value to read then, and the lines hold 0.)
       if (agility.stacks > 0) for (const line of target.claimPattern("blessings", ownBlessingLine("Agility", agilityKept))) { target.addModifier(line, { buff: "agility", perStack: true, percent: line.value / agility.stacks, steadyAmount: line.value }); any = true; }

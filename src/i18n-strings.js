@@ -2231,6 +2231,8 @@ export const ZH_CN = Object.freeze({
   "{duration} Warcry buff, recast every {time}": "战吼增益 {duration}，每 {time}重新施放",
   "{duration} Warcry buff, recast every {time} on average": "战吼增益 {duration}，平均每 {time}重新施放",
   "{duration} buff, cast every {time}": "增益 {duration}，每 {time}施放一次",
+  "{duration} buff, {count} stored charge": "增益 {duration}，已储存充能 {count} 次",
+  "{duration} buff, {count} stored charges": "增益 {duration}，已储存充能 {count} 次",
   "{duration} buff, triggered every {time}": "增益 {duration}，每 {time}触发一次",
   "a {duration} area every {time}": "每 {time}一个持续 {duration}的区域",
   "{count} Minion out": "{count} 个召唤物在场",

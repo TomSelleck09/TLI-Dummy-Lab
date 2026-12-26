@@ -95,6 +95,7 @@ export const nightfallIntakeText = (text) => String(text || "").replace(/\.\s+(?
  *   re-add still waiting); firstApplicationSeconds: the first use (the
  *   phase of the uses against the Reaps' timers, as the engine places it), else the first frame
  *   unitDps: the DoT per second of one held application (shared) or one stack (independent); reapDps: the steady held DoT a Reap's damage was built on
+ *   areaHeld: the area also lays its layer again each time it ends (Nether Grasp, one layer at a time)
  *   blurRecords: { values, base } (Stab In The Back's Blur cycle, src/stab-blur-cycle.js, src/planner.js stabBlurRecordDot; a shared-timer DoT):
  *   each application's record reads Blur as it stands o frames after the DoT's last cast, so it deals values[o] ÷ base of unitDps (the ledger holds
  *   base), the attacker's own value fixed for the record (R4)
@@ -236,7 +237,11 @@ export function nightfallSteadyCycle({ dots = [], sources = [], percent = 0, aff
       const now = settling(item, frame);
       if (now > 0) { dealt = true; if (frame > from) { item.dealt += settlingWeighted(item, frame) * item.dot.unitDps / FPS; item.heldTicks += item.independent ? Math.min(1, now) : now; } }
       if (item.independent) item.stacks = item.stacks.filter((stack) => frame < stack.expiry);
-      else if (frame >= item.expiry && item.fresh <= 0) { item.mass = 0; item.weighted = 0; }
+      else if (frame >= item.expiry && item.fresh <= 0) {
+        // (Its area lays the next one at its first check from this frame on, after the expiry.)
+        if (item.dot.areaHeld && item.mass > EPS) item.readdAt = Math.min(item.readdAt, nextAreaCheckFrame(item.dot.areaReadd, item.areaStart, frame - 1) ?? Infinity);
+        item.mass = 0; item.weighted = 0;
+      }
     }
     // A persistent buff area's check after this pass and its expiries: the share of its layer that is gone comes back, a fresh application (it
     // settles from the next frame) on the DoT's duration.

@@ -1087,6 +1087,8 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // Under Provision the Elixir Effect lines' bodies are what your Minions take (the player's own lines are not derived).
   const elixirBodies = provision ? provisionMoved.map((item) => item.minionText).filter(Boolean) : (elixirs?.derived || []).map((item) => item.text);
   const elixirUp = (elixirs?.setups || []).some((setup) => setup.uptime > 0);
+  // Elixirs with no recharge on the dummy: only their stored charges, from engagement (src/stored-elixirs.js).
+  const storedElixirs = (elixirs?.setups || []).filter((setup) => setup.stored);
   const elixirStateText = elixirs?.setups?.length ? elixirs.setups.map((setup) => elixirSetupText(setup, elixirs)).join(" | ") : "no Elixir Skill on the skill board";
   // A line that acts only through the Elixir Effects: In calc where an Elixir Effect with a value line is up (its bodies are the
   // time-averaged Elixir lines, judged by their readers), Not on dummy where no Elixir recharges on the dummy, No DPS effect where
@@ -1095,7 +1097,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     if (!hasElixir || !elixirs.setups.length) return entry(line, false, "no Elixir Skill on the skill board", { status: "Inactive" });
     if (blocked) return entry(line, false, blocked, { status: "Inactive", provisional: true });
     if (!elixirs.setups.some((setup) => setup.kind === "effect")) return entry(line, false, elixirStateText, { status: "No DPS effect" });
-    if (!elixirUp) return entry(line, false, elixirStateText, { status: "Not on dummy" });
+    if (!elixirUp) return entry(line, false, elixirStateText, storedElixirs.some((setup) => setup.values.some((value) => value.damage)) ? { status: "Provisional", provisional: true } : { status: "Not on dummy" });
     if (provision && !elixirBodies.length) return entry(line, false, `${elixirStateText}; Banishment: Provision moves the Elixir Effects to your Minions, and ${state.minionsCrit ? "none of their value lines has a Minion reader" : "no Minion is modeled"} (provisional)`, { status: "No DPS effect", provisional: true });
     if (!elixirBodies.length) return entry(line, false, `${elixirStateText}: the Elixir Effects carry no value line the planner can average`, { status: "Not modeled" });
     return entry(line, true, elixirStateText, { provisional: true, bodies: elixirBodies });
@@ -1144,11 +1146,18 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   const recentCasts = (cap) => { const { points, settledSeconds } = castCountSteps(elixirCastStreams(elixirs), { seconds: RECENT_SECONDS, cap }); return (held) => ({ kind: "steps", points: [...points.filter(([at]) => at < settledSeconds).map(([at, count]) => [at, count / cap]), [settledSeconds, held / cap]], sustained: held / cap }); };
   const elixirOpening = (line, bodies, cap, held) => {
     const value = Number(bodies.map((text) => text.match(/^\+([\d.]+)% additional (?!.*\b(?:Minion|Speed|Critical|Resistance|Duration|Area)\b)[\w -]*[dD]amage$/)?.[1]).find(Boolean));
+    // (`held` 0: Elixirs with no recharge, their stored casts alone, src/stored-elixirs.js; the bodies are one cast's.)
     // (Every Elixir cast out of combat too, src/gain-start.js castOutOfCombat: the average holds from engagement.)
-    if (value > 0 && held > 0 && !elixirCastStreams(elixirs).every((cast) => cast.outOfCombat)) timedEffects.push({ id: `elixirCasts:${line.source}:${line.clean}`, label: line.source, source: line.source, text: line.clean, target: "self", toggle: false, enabled: true, active: true, provisional: true, parts: [{ type: null, reach: "all", percent: value * cap / held, schedule: recentCasts(cap)(held), scopeSource: line.source, scopeText: bodies[0] }] });
+    if (value > 0 && (held > 0 || storedElixirs.length) && !elixirCastStreams(elixirs).every((cast) => cast.outOfCombat)) timedEffects.push({ id: `elixirCasts:${line.source}:${line.clean}`, label: line.source, source: line.source, text: line.clean, target: "self", toggle: false, enabled: true, active: true, provisional: true, parts: [{ type: null, reach: "all", percent: value * cap / (held || 1), schedule: recentCasts(cap)(held), scopeSource: line.source, scopeText: bodies[0] }] });
+    return value > 0;
   };
   const elixirTimed = (line, body, factor, how, opening = 0) => {
     if (!hasElixir || !elixirs?.setups?.length) return entry(line, false, "no Elixir Skill on the skill board", { status: "Inactive" });
+    if (!(factor > 0) && storedElixirs.length) {
+      // Their stored casts alone: a "cast recently" line from here on the windows and the recount, a "while active" line in the pass with them up.
+      const read = opening ? elixirOpening(line, elixirBodies2(body).map((item) => scaleLeadingNumber(item, line.multiplier ?? 1)).filter(Boolean), opening, 0) : /damage|Critical|Speed|Penetration|Affliction|Reaping/i.test(body) && !/damage taken/i.test(body);
+      return entry(line, false, `${elixirStateText}${read ? "" : opening ? ": read on an additional damage line only" : ": this body changes no dummy damage"}`, { status: read ? "Provisional" : opening ? "Not modeled" : "No DPS effect", provisional: true });
+    }
     if (!(factor > 0)) return entry(line, false, `${elixirStateText}: no Elixir Skill is cast on the dummy (the dummy is never defeated, so only Charging Progress per second recharges one)`, { status: "Not on dummy" });
     if (/Elixir Skill Effect|guaranteed to inflict/i.test(body)) return entry(line, false, `${elixirStateText}: this body has no time-averaged reader (provisional)`, { status: "Not modeled" });
     const bodies = elixirBodies2(body).map((item) => scaleLeadingNumber(item, factor * (line.multiplier ?? 1))).filter(Boolean);

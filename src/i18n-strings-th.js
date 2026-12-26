@@ -2119,6 +2119,8 @@ export const TH = Object.freeze({
   "{duration} Warcry buff, recast every {time}": "บัฟวอร์คราย {duration} ร่ายซ้ำทุก {time}",
   "{duration} Warcry buff, recast every {time} on average": "บัฟวอร์คราย {duration} ร่ายซ้ำเฉลี่ยทุก {time}",
   "{duration} buff, cast every {time}": "บัฟ {duration} ร่ายทุก {time}",
+  "{duration} buff, {count} stored charge": "บัฟ {duration} ชาร์จที่สะสมไว้ {count} ครั้ง",
+  "{duration} buff, {count} stored charges": "บัฟ {duration} ชาร์จที่สะสมไว้ {count} ครั้ง",
   "{duration} buff, triggered every {time}": "บัฟ {duration} ถูกกระตุ้นทุก {time}",
   "a {duration} area every {time}": "อาณาเขต {duration} ทุก {time}",
   "{count} Minion out": "ซัมมอนเนอร์ในสนาม {count}",

@@ -160,6 +160,7 @@ import { markCastSpeedSource } from "./cast-speed-producers.js";
 import { activationMediumDotTrigger } from "./trigger-interval.js";
 import { skillTimingSs13 } from "./data/skills/skill-timing-ss13.generated.js";
 import { standStillBreak, breakingPresses, breakWindowSeconds, breakShares, breakMix } from "./standing-still-break.js";
+import { storedElixirFactor, storedElixirParts, storedElixirTimeline } from "./stored-elixirs.js";
 import { meanSustained, rememberTurnPlanners, supportRotation, turnFactor, turnGrants, turnParts, turnText } from "./rotating-supports.js";
 import { configFields, noteFrom } from "./config-chips.js";
 import { mobilityUseSet, shortestMobilityWindow } from "./mobility-use.js";
@@ -1531,7 +1532,7 @@ function withRecountConditionAssumptions(recount, groups, planner) {
     // Empower Skill effects on other damage (src/empower-effects.js; frost-terra audit 2026-10-13).
     ...(planner.empowerEffects?.entries || []).map((entry) => ({ id: `empower:${entry.kind}:${entry.setupKey}`, value: entry.value, text: entry.text })),
     // Elixir Effects up on the dummy (core audit B8, src/elixir-model.js): uptime from Charging Progress per second only.
-    ...(planner.lineEffects?.combat?.elixir?.setups || []).filter((setup) => setup.uptime > 0).map((setup) => ({ id: `elixir:${setup.setupKey}`, value: setup.uptime, text: elixirSetupText(setup, planner.lineEffects.combat.elixir) })),
+    ...(planner.lineEffects?.combat?.elixir?.setups || []).filter((setup) => setup.uptime > 0 || (setup.stored && setup.kind === "effect")).map((setup) => ({ id: `elixir:${setup.setupKey}`, value: setup.uptime, text: elixirSetupText(setup, planner.lineEffects.combat.elixir) })),
     { id: "skillBuiltBuffs", value: "from 0", text: "Own buffs from a skill use build from 0; buffs built over time start full (user rule 2026-12-17); the dummy starts clean." },
     // … but what is cast with no enemy near and no press of yours is up before the fight (user rule 2026-12-23).
     ...(planner.outOfCombatCasts?.length ? [{ id: "outOfCombatCasts", value: "already up", text: `Already up when the fight starts, as they are cast with no enemy near: ${planner.outOfCombatCasts.map((item) => `${item.name} (${item.by})`).join(", ")}. What they put on the enemy still builds from 0.` }] : []),
@@ -3487,7 +3488,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   lineConditionState.thea = theaState({ heroId: lineConditionState.heroId, modifierTexts, requestedConditions, blessings: earlyBlessings,
     facts: { cooldownRecoverySpeedPercent: lineConditionState.cooldownRecoverySpeedPercent, additionalCooldownRecoverySpeedPercent: lineConditionState.additionalCooldownRecoverySpeedPercent, skillEffectDurationPercent: lineConditionState.skillEffectDurationPercent, realmCompared: state.combat?.conditionMode !== "manual" && typeof exclusiveChoicePins(state.combat)[INSIDE_REALM_CONDITION] !== "boolean", anyDamage: Boolean(lineConditionState.anyHit || lineConditionState.dealsDamageOverTime || damageSources.some((source) => source.status === "modeled")), dealsErosion: Boolean(lineConditionState.dealtDamageTypes?.has("Erosion") || lineConditionState.hitTypes?.has("Erosion") || (enemyBuffSet(lineConditionState)?.holds("Wilt") ?? (lineConditionState.enemyAilments || []).includes("Wilt"))), life: lineConditionState.life, enemyCrowdControl: (enemyBuffSet(lineConditionState)?.types() ?? lineConditionState.enemyAilments ?? []).filter((name) => ["Frostbite", "Freeze", "Frozen"].includes(name)) } });
   // An Elixir something casts with no enemy near (src/gain-start.js castOutOfCombat; the final clauses tell an Energy Shield trigger at Max Energy Shield 0).
-  if (lineConditionState.elixirSetups?.length) lineConditionState.elixirSetups = lineConditionState.elixirSetups.map((entry) => { const setup = setups.find((item) => item.setupKey === entry.setupKey), by = castOutOfCombat(setup); return by ? { ...entry, outOfCombat: by } : entry; });
+  if (lineConditionState.elixirSetups?.length) lineConditionState.elixirSetups = lineConditionState.elixirSetups.map((entry) => { const setup = setups.find((item) => item.setupKey === entry.setupKey), by = castOutOfCombat(setup); return by ? { ...entry, outOfCombat: by } : requestedConditions.storedElixirsUp?.includes(entry.name) ? { ...entry, storedUp: true } : entry; });
   // Sage – Licorice Note (hero trait audit B8; src/sage-traits.js): the Basic Scent Bottle's Elixir joins the Elixir setups (its
   // Functional Ingredient reads the crit hits and Reaps the hit pass measured), with the Elixir Skill Effect lines Scent of Ambition
   // and Everlasting Nectar add; the Ingredients, prepared Empower / Curse and Elixir of Immortality settle in the module.
@@ -6705,12 +6706,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // figure is the mean of the turns' results (meanSustained, damagePaths below). `turnPasses` keeps the passes over a settling build's second passes.
   const rotatingSetup = rotation && resolvedMain && activeNames.has(resolvedMain.name) ? resolvedMain : null;
   const rotatingSupportsRead = (rotatingSetup?.supports || []).some((support) => support.rotating ? !support.incompatible : rotation.turns.some((turn) => turn.grants.some((grant) => grant.name === support.name)));
-  const rotatingMix = (() => {
-    if (!rotatingSupportsRead || rotationTurn > 0 || conditions.standStillBroken || probeDebuffHitRates) return null;
-    const passes = rotation.turns.map((_, turn) => {
-      if (turn > 0 && !turnPasses.has(turn)) turnPasses.set(turn, calculatePlannerOnce(input, { ...conditionOverrides, rotatingSupportTurn: turn }, { skipVariation: true, deferDisplayTail: true }));
-      return turn > 0 ? turnPasses.get(turn) : null;
-    }).slice(1);
+  // Each source's steady figure here and in other passes of this build in another state: [this pass's, …].
+  const statePasses = (passes) => {
     const values = (own, read) => [Number(own) || 0, ...passes.map((pass) => Number(read(pass)) || 0)];
     const sources = [
       ...modeledSkillHits.filter((hit) => hit.key).map((hit) => ({ key: hit.key, values: values(hit.combat?.dps, (pass) => (pass.skillHits || []).find((item) => item.modeled && item.key === hit.key)?.combat?.dps) })),
@@ -6721,10 +6718,30 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     ];
     // A source known by its row only (a Main Skill trigger's net row, Mercury Baptism).
     const row = (key, own) => values(own, (pass) => (pass.damagePaths?.sustained?.hits || []).find((item) => item.key === key)?.dps);
+    return { passes, values, sources, row };
+  };
+  const rotatingMix = (() => {
+    if (!rotatingSupportsRead || rotationTurn > 0 || conditions.standStillBroken || probeDebuffHitRates) return null;
+    const passes = rotation.turns.map((_, turn) => {
+      if (turn > 0 && !turnPasses.has(turn)) turnPasses.set(turn, calculatePlannerOnce(input, { ...conditionOverrides, rotatingSupportTurn: turn }, { skipVariation: true, deferDisplayTail: true }));
+      return turn > 0 ? turnPasses.get(turn) : null;
+    }).slice(1);
+    const { values, row, sources } = statePasses(passes);
     return { passes, values, row, parts: turnParts(rotation, sources) };
   })();
   const rotatingRowFactor = (key, own, seconds) => rotatingMix ? turnFactor(rotation, rotatingMix.row(key, own), seconds) : 1;
   if (rotatingMix) for (const line of rotation.lines) provisionalLineReadings.push({ id: `rotatingSupports:${line.source}`, value: line.seconds, text: `${line.source}: the supports it grants the Main Skill change every ${line.seconds} s. The sustained figure is the mean of the turns, each a whole result of its own; the windows and the recount start with the first turn (${line.turns[0].map((grant) => `Lv.${grant.level} ${grant.name}`).join(", ")}) at engagement (provisional, open question rotating-main-skill-supports).` });
+  // Elixirs with no recharge on the dummy (src/stored-elixirs.js): their stored charges from engagement, one more pass for each set of them up together.
+  // The ledgers here have none up, the sustained figure too; the windows and the recount read each source at the value of the set that is up.
+  const storedElixirMix = (() => {
+    const timeline = requestedConditions.storedElixirsUp || rotationTurn > 0 || conditions.standStillBroken || probeDebuffHitRates ? null : storedElixirTimeline(lineEffects.combat?.elixir);
+    // (A Restoration Elixir alone changes damage only through a line that reads Elixirs.)
+    if (!timeline || !(timeline.setups.some((setup) => setup.kind === "effect") || modifierTexts.some((line) => /\bElixir\b/i.test(String(line.text ?? ""))))) return null;
+    const passes = timeline.states.slice(1).map((names) => calculatePlannerOnce(input, { ...conditionOverrides, storedElixirsUp: names }, { skipVariation: true, debuffHitRates, hitRateFacts, deferDisplayTail: true }));
+    const mix = statePasses(passes);
+    return { ...mix, timeline, parts: storedElixirParts(timeline, mix.sources) };
+  })();
+  const storedRowFactor = (key, own, seconds) => storedElixirMix ? storedElixirFactor(storedElixirMix.timeline, storedElixirMix.row(key, own), seconds) : 1;
   // Miraculous Gain from engagement (src/miraculous-gain.js): its Main Skill casts and God of War's Blessing's Projectile Quantity build from the first Elixir
   // casts, where the hits hold them at their long-run share. (Its Movement Speed and Skill Area stay at that share in the windows.)
   const miraculousParts = miraculousGain ? modeledSkillHits.flatMap((hit) => {
@@ -6736,7 +6753,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   }) : [];
   // The other part-time Skill Area a landing skill reads (the follower's buffs): from their first cast, where the landings hold them at their mean.
   const landingParts = modeledSkillHits.flatMap((hit) => (hit.landings ? landingPartTimes(hit.landings.input) : []).map((part) => ({ type: null, reach: "hit", keys: [hit.key], target: "self", percent: part.percent, schedule: part.schedule, source: `${part.source}: ${hit.name}'s landings` })));
-  const timedParts = [...(lineEffects.combat?.timedEffects || []).filter((effect) => effect.active).flatMap((effect) => sided((effect.parts || []).flatMap((part) => followerTimedPart(part, effect.target ?? "enemy")), effect.target ?? "enemy")), ...recentCritParts, ...sided(windStalker?.timedParts || [], "self"), ...sided(yougaTimedParts, "self"), ...sided(empowerTimedParts(empowerEffects.entries, skillHits), "self"), ...standStillParts, ...(rotatingMix?.parts || []), ...miraculousParts, ...landingParts];
+  const timedParts = [...(lineEffects.combat?.timedEffects || []).filter((effect) => effect.active).flatMap((effect) => sided((effect.parts || []).flatMap((part) => followerTimedPart(part, effect.target ?? "enemy")), effect.target ?? "enemy")), ...recentCritParts, ...sided(windStalker?.timedParts || [], "self"), ...sided(yougaTimedParts, "self"), ...sided(empowerTimedParts(empowerEffects.entries, skillHits), "self"), ...standStillParts, ...(rotatingMix?.parts || []), ...(storedElixirMix?.parts || []), ...miraculousParts, ...landingParts];
   const beamShare = { hit: true, types: { Fire: 1 } }, igniteShare = { hit: false, types: { Fire: 1 } };
   // A part keyed to the beam or its Ignite (`keys` "beam" / "ignite") reaches them: their shares carry the key when a part is read against them
   // (2026-12-07; before, only the hits' and DoTs' shares carried one, so a keyed part never reached the beam paths). The recount's shares stay
@@ -6925,12 +6942,14 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   const skillDots = skillDotSources.map((source) => stabBlurRecordDot(source, skillDotArgs(source)));
   // Ground-effect DoTs of generic spell hits (src/skill-hit-profiles.js skillHitDotComponents): a status refreshed
   // while the dummy stands in the area (refresh rate from the profile), with the skill's Terra Charge line.
+  const skillHitDotCast = (source) => modeledSkillHits.find((hit) => hit.setupKey === source.setupKey)?.rate;
   skillDots.push(...skillHitDotSources.filter((source) => modeledSkillHits.some((hit) => hit.setupKey === source.setupKey)).map((source) => calculateSkillDot({
     setup: source.setup, profile: source.profile, modifierTexts: ownTextsFor(source.setupKey),
     shared: skillDotShared(source),
     auraEntries: aura.entries.filter((entry) => activeNames.has(entry.name)),
-    // A DoT laid by every use of a cast skill (Corrosive Shot's Corrosion Terra) is applied at the hit's own use rate.
-    castsPerSecond: source.profile.refreshPerSecond ?? modeledSkillHits.find((hit) => hit.setupKey === source.setupKey)?.rate.usesPerSecond ?? 0, crit: beamCritical, aim, lucky: lineEffects.combat?.lucky || null, dotTicksPerSecond: DOT_TICKS_PER_SECOND, skillEffectDurationPercent: lineConditionState.skillEffectDurationPercent || 0, maxAfflictionShare, extraAdditional: [...grantedSetupLines(source.setupKey).filter((line) => !line.increased), ...stabInTheBackLines(source.setupKey), ...devourCastLines(source.setupKey), ...bardDotLines(source), ...gashDotLines(source, modeledSkillHits.find((hit) => hit.setupKey === source.setupKey)?.profile?.useModel?.durationSeconds || 6), ...(source.profile.extraAdditional || [])]
+    // A DoT laid by every use of a cast skill (Corrosive Shot's Corrosion Terra) is applied at the hit's own use rate; so is a Terra's whose area is
+    // read (Nether Grasp: src/area-dot-layers.js), from the hit's first use.
+    castsPerSecond: source.profile.refreshPerSecond ?? skillHitDotCast(source)?.usesPerSecond ?? 0, ...(source.profile.dot.areaLayers ? { firstApplicationSeconds: skillHitDotCast(source)?.firstUseSeconds ?? null } : {}), crit: beamCritical, aim, lucky: lineEffects.combat?.lucky || null, dotTicksPerSecond: DOT_TICKS_PER_SECOND, skillEffectDurationPercent: lineConditionState.skillEffectDurationPercent || 0, maxAfflictionShare, extraAdditional: [...grantedSetupLines(source.setupKey).filter((line) => !line.increased), ...stabInTheBackLines(source.setupKey), ...devourCastLines(source.setupKey), ...bardDotLines(source), ...gashDotLines(source, modeledSkillHits.find((hit) => hit.setupKey === source.setupKey)?.profile?.useModel?.durationSeconds || 6), ...(source.profile.extraAdditional || [])]
   })));
   // A skill's own debuff that its first hit finds missing (hit.ownMark / hit.ownAreaDebuff `cleanUntil`): that hit without it, on the windows and the loop.
   for (const hit of skillHits) for (const own of [hit.ownMark, hit.ownAreaDebuff]) if (hit.modeled && hit.key && own && Number.isFinite(own.cleanUntil)) timedParts.push({ type: null, reach: "hit", keys: [hit.key], percent: own.percent, target: "enemy", schedule: { kind: "steps", points: [[0, 0], [own.cleanUntil + 1 / 60, 1]], sustained: 1 } });
@@ -6985,6 +7004,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   for (const dot of skillDots) ailments[dot.key] = dot;
   // Supports granted in turns: a skill's own damage over time, modeled after rotatingMix's other sources (fixed at each application: target "self").
   if (rotatingMix) timedParts.push(...turnParts(rotation, skillDots.filter((dot) => dot.modeled && dot.key).map((dot) => ({ key: dot.key, values: rotatingMix.values(dot.combat?.steadyDps, (pass) => pass.ailments?.[dot.key]?.combat?.steadyDps) }))));
+  if (storedElixirMix) timedParts.push(...storedElixirParts(storedElixirMix.timeline, skillDots.filter((dot) => dot.modeled && dot.key).map((dot) => ({ key: dot.key, values: storedElixirMix.values(dot.combat?.steadyDps, (pass) => pass.ailments?.[dot.key]?.combat?.steadyDps) }))));
   // Ill Will on the loop (2026-11-12, user-approved): the windows and the recount start it at the follower's first Shackles of Malice hit,
   // each hit holding the crowd control types on the clean dummy then (the combat pass's schedules), for 4 s (src/follower-model.js
   // illWillTimedParts). Each part's percent comes from the sources' steady resistance factor by type and reach (DPS-weighted; the beam
@@ -7154,7 +7174,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Minion's hit by its skill's type. Ice Cage: one stack per second from t = 0, one factor each (src/ice-cage-ramp.js).
   // The source key lets a timed part reach one skill's DoT only (`keys`: Thornfield: Sacrifice's stacks); parts without keys ignore it.
   const dotShare = (key) => ({ hit: false, types: ailments[key]?.damageType ? { [ailments[key].damageType]: 1 } : key === "ignite" ? { Fire: 1 } : {}, key });
-  const minionEventShare = (minion) => { const types = new Map((minion.skills || []).map((item) => [item.name, item.type])); return (event) => ({ hit: true, types: types.get(event.skill) ? { [types.get(event.skill)]: 1 } : {}, ...(rotatingMix?.parts.some((part) => part.keys.includes(minion.key)) ? { key: minion.key } : {}) }); };
+  const minionEventShare = (minion) => { const types = new Map((minion.skills || []).map((item) => [item.name, item.type])); return (event) => ({ hit: true, types: types.get(event.skill) ? { [types.get(event.skill)]: 1 } : {}, ...([...(rotatingMix?.parts || []), ...(storedElixirMix?.parts || [])].some((part) => part.keys.includes(minion.key)) ? { key: minion.key } : {}) }); };
   const minionWindowDps = (minion, seconds) => {
     if (!timedParts.length) return seconds === 5 ? minion.combat.fiveSecondAverageDps : minion.combat.twentySecondAverageDps;
     const share = minionEventShare(minion);
@@ -7167,6 +7187,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     components: hit.components, setupTags: setups.find((setup) => setup.setupKey === hit.setupKey)?.tags || hit.profile?.tags || [], kind: hit.profile?.useModel?.kind }))) : null;
   // Supports granted in turns: Mercury Baptism's record follows the hits of the turn that is on (the loop carries it as an averaged source).
   if (rotatingMix) { const baptism = rosaBaptism(0); if (baptism) timedParts.push(...turnParts(rotation, [{ key: baptism.key, values: rotatingMix.row(baptism.key, baptism.dps) }])); }
+  if (storedElixirMix) { const baptism = rosaBaptism(0); if (baptism) timedParts.push(...storedElixirParts(storedElixirMix.timeline, [{ key: baptism.key, values: storedElixirMix.row(baptism.key, baptism.dps) }])); }
   // Approaching Nightfall (src/approaching-nightfall.js) is run on the damage paths: an Ignite-only beam build carrying it takes them too, so its
   // Ignite and Reaps answer the affix as every other DoT does.
   const nightfallLine = approachingNightfall(modifierTexts);
@@ -7245,7 +7266,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       // A linked skill DoT comes back the next frame (Mind Control), a persistent buff area's at the area's next check (src/area-dot-layers.js; F1 of
       // research/build-frost-terra-ss20-audit-2026-12-19.md, user decision 2026-12-19).
       // Stab In The Back's cycle (stabBlurRecordDot): each re-added layer's record reads Blur at its own check.
-      if (ailment.skillDot) return { ...timing, unitDps: steadyHeld, skillDot: true, ...(ailment.profile?.linked ? { relink: true } : ailment.areaReadd ? { areaReadd: { checks: ailment.areaReadd.checks, lifeFrames: ailment.areaReadd.lifeFrames } } : {}), ...(Number.isFinite(ailment.firstApplicationSeconds) ? { firstApplicationSeconds: ailment.firstApplicationSeconds } : {}), ...(ailment.stabBlurRecords?.varies ? { blurRecords: { values: ailment.stabBlurRecords.values, base: ailment.stabBlurRecords.base } } : {}) };
+      // A Terra that lays its layer again whenever it ends (Nether Grasp, one at a time: `areaHeld`): one held layer deals its steady figure ÷ its held share.
+      if (ailment.skillDot) return { ...timing, unitDps: ailment.areaLayers?.oneLayer && ailment.areaLayers.coverage > 0 ? steadyHeld / ailment.areaLayers.coverage : steadyHeld, skillDot: true, ...(ailment.profile?.linked ? { relink: true } : ailment.areaReadd ? { areaReadd: { checks: ailment.areaReadd.checks, lifeFrames: ailment.areaReadd.lifeFrames }, ...(ailment.areaLayers?.oneLayer ? { areaHeld: true } : {}) } : {}), ...(Number.isFinite(ailment.firstApplicationSeconds) ? { firstApplicationSeconds: ailment.firstApplicationSeconds } : {}), ...(ailment.stabBlurRecords?.varies ? { blurRecords: { values: ailment.stabBlurRecords.values, base: ailment.stabBlurRecords.base } } : {}) };
       const steadyBase = ailment.combat?.reapBasisDps?.[0] ?? ailment.combat?.steadyDps ?? 0, factor = ailment.combat?.factor ?? 0, average = ailment.combat?.averageApplication ?? 0;
       const limit = Math.max(1, Number(ailment.stackLimit) || 1), perApplication = Math.max(1, Number(ailment.stacksPerApplication) || 1);
       const independent = ailment.combat?.stacking === "independent";
@@ -7318,11 +7340,11 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
         // Minions (src/minion-damage-model.js): their cycle's hits from the summon cast on; windows follow the scheduled events.
         ...modeledMinions.map((minion) => ({ key: minion.key, name: `${minion.name} (Minion)`, minion: true, dps: seconds === 5 || seconds === 20 ? minionWindowDps(minion, seconds) : minion.combat.dps })),
         // Main Skill triggers (src/vendetta-model.js): the net gain of the triggered uses over the attacks their casts replace.
-        ...modeledTriggers.map((trigger) => ({ key: trigger.key, name: `${trigger.name} (triggers ${trigger.main.name}; net)`, trigger: true, dps: (seconds === 5 ? trigger.combat.fiveSecondAverageDps : seconds === 20 ? trigger.combat.twentySecondAverageDps : trigger.combat.dps) * (seconds ? rotatingRowFactor(trigger.key, trigger.combat.dps, seconds) : 1) })),
+        ...modeledTriggers.map((trigger) => ({ key: trigger.key, name: `${trigger.name} (triggers ${trigger.main.name}; net)`, trigger: true, dps: (seconds === 5 ? trigger.combat.fiveSecondAverageDps : seconds === 20 ? trigger.combat.twentySecondAverageDps : trigger.combat.dps) * (seconds ? rotatingRowFactor(trigger.key, trigger.combat.dps, seconds) * storedRowFactor(trigger.key, trigger.combat.dps, seconds) : 1) })),
         // The follower's own damage (src/follower-model.js followerDamageSources): from its first cast on.
         ...followerDamage.map((source) => ({ key: source.key, name: source.name, follower: true, dps: followerWindowDps(source, seconds) })),
         // Mercury Baptism (Rosa – Unsullied Blade, hero trait audit B11): True Damage from the recorded hits.
-        ...(() => { const baptism = rosaBaptism(seconds); return baptism ? [{ key: baptism.key, name: baptism.name, trueDamage: true, dps: baptism.dps * (seconds ? rotatingRowFactor(baptism.key, rosaBaptism(0)?.dps, seconds) : 1) }] : []; })()
+        ...(() => { const baptism = rosaBaptism(seconds); return baptism ? [{ key: baptism.key, name: baptism.name, trueDamage: true, dps: baptism.dps * (seconds ? rotatingRowFactor(baptism.key, rosaBaptism(0)?.dps, seconds) * storedRowFactor(baptism.key, rosaBaptism(0)?.dps, seconds) : 1) }] : []; })()
       ];
       // Ill Omen True Damage from the damage that builds stacks (DoT and Reaping; hits do not).
       const stackBuildingDps = dots.reduce((sum, dot) => sum + dot.dps, 0) + reaping.reapingDps;

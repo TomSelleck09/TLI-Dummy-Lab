@@ -38,6 +38,7 @@ import { classifyHitLine } from "./skill-hit-lines.js";
 import { skillTagsWithSupportChanges } from "./support-compatibility.js";
 import { TICKS_PER_SECOND, wholeFramesAtOrAfter } from "./tick-frames.js";
 import { shortJumpAction } from "./jump-distance.js";
+import { storedElixirText } from "./stored-elixirs.js";
 import { heldActionRowsSs14 } from "./data/skills/held-action-rows-ss14.generated.js";
 
 export const PRESS_SWITCH = "castOtherSkills";
@@ -566,6 +567,7 @@ export function collectPressInputs(inputs = {}) {
     }
     if (hasTag(setup, "Elixir")) {
       const elixir = elixirSetups.find((item) => item.setupKey === key) || elixirSetups.find((item) => item.name === name);
+      if (elixir?.stored && elixir.kind === "effect") { other("notNeeded", `${storedElixirText(elixir)}; an instant skill, so it takes none of your time`); continue; }
       if (!elixir || elixir.kind !== "effect" || !(elixir.castsPerSecond > 0)) { other("notNeeded", elixir ? "a restoring Elixir: nothing on the dummy needs it" : "no Elixir charge on the dummy"); continue; }
       pressed(Math.max(1 / elixir.castsPerSecond, elixir.durationSeconds || 0), `when a charge is ready and the buff lapses (${round(elixir.durationSeconds || 0)} s)`);
       continue;

@@ -445,7 +445,7 @@ export function compilePlainProgram(planner, hits, staticPaths, readings = {}, a
     }
     actions.push({ key: `${dot.key}:use`, label: `${dot.name} casts`, actor: "player", useSeconds: every * batch, ...first, ...timerField(readings), effects: repeatEffects(use ? [use, effect] : [effect], batch) });
   }
-  for (const dot of placedDots) assumptions.push({ id: `tick:plain:${dot.key}`, value: dot.durationSeconds, text: `${dot.name}: ${Math.round(dot.combat.steadyDps / dot.combat.uptime * 100) / 100} DPS while active, ${dot.durationSeconds} s from each application, first settling on the next tick.` });
+  for (const dot of placedDots) assumptions.push({ id: `tick:plain:${dot.key}`, value: dot.durationSeconds, text: `${dot.name}: ${Math.round(dot.combat.steadyDps / dot.combat.uptime * 100) / 100} DPS while active, ${dot.areaLayers?.oneLayer ? `one ${dot.durationSeconds} s layer at a time, laid again by its Terra as soon as it ends for the ${Math.round(dot.areaLayers.areaSeconds * 100) / 100} s it stands (open question nether-grasp-area-layers)` : `${dot.durationSeconds} s from each application`}, first settling on the next tick.` });
   return { paths, actions, periodics, gauges, eventCasts, dots, layers, assumptions, handsSplit, demolisherLayers };
 }
 

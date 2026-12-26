@@ -18,6 +18,8 @@
 // This module is pure: it never mutates the planner.
 
 import { scheduleWindowAverage } from "./timed-effects.js";
+import { bankedBuffPoints } from "./max-charges.js";
+import { storedCastSeconds, storedElixirText } from "./stored-elixirs.js";
 import { displayGameText, t } from "./i18n.js";
 import { tForm, textForms } from "./i18n-forms.js";
 import { aegisOfFireState, AEGIS_OF_FIRE } from "./aegis-of-fire.js";
@@ -262,6 +264,12 @@ export function skillUptime(planner) {
     const elixir = ownElixir || bottled;
     if (elixir) {
       const share = clamp01(Number(elixir.activeShare ?? elixir.uptime) || 0), casts = Number(elixir.castsPerSecond) || 0, duration = Number(elixir.durationSeconds) || 0;
+      if (elixir.stored) {
+        const { charges, spacingSeconds, activeSeconds } = elixir.stored, casts = storedCastSeconds(elixir.stored);
+        out[key] = { sustained: 0, kind: "buff", cadence: `${seconds(activeSeconds)} buff, ${Math.floor(charges)} stored charge${Math.floor(charges) === 1 ? "" : "s"}`, reason: storedElixirText(elixir),
+          ...scheduleWindows({ kind: "steps", points: bankedBuffPoints(casts, activeSeconds), sustained: 0 }), windowsFrom: "schedule" };
+        return;
+      }
       const bottle = bottled ? `in the ${/special/i.test(bottled.setupKey) ? "Special" : "Basic"} Scent Bottle; ` : "";
       out[key] = { sustained: round(share), kind: "buff", cadence: casts > 0 && duration > 0 ? `${seconds(duration)} buff, cast every ${seconds(1 / casts)}` : share >= 1 - 1e-9 ? "held" : "buff",
         reason: `${bottle}${casts > 0 ? `${round(casts, 3)} casts/s from its charges (${round(Number(elixir.progressPerSecond) || 0, 3)} Charging Progress/s); Elixir model` : "Elixir model"}` };
@@ -373,7 +381,7 @@ export function skillUptime(planner) {
 // the planner result). The longer form comes first where one ends another.
 const CADENCES = textForms(
   "{duration} Warcry buff, recast every {time} on average", "{duration} Warcry buff, recast every {time}", "{duration} debuff on the dummy, recast every {time}",
-  "{duration} buff, recast every {time} on average", "{duration} buff, recast every {time}", "{duration} buff, cast every {time}", "{duration} buff, triggered every {time}", "a {duration} area every {time}",
+  "{duration} buff, recast every {time} on average", "{duration} buff, recast every {time}", "{duration} buff, cast every {time}", "{duration} buff, {count} stored charges", "{duration} buff, {count} stored charge", "{duration} buff, triggered every {time}", "a {duration} area every {time}",
   "{count} Sentry deployed, recast every {time}", "{count} Sentries deployed, recast every {time}", "{count} Sentry deployed, cast every {time}", "{count} Sentries deployed, cast every {time}",
   "{count} Sentry deployed", "{count} Sentries deployed", "{count} Minion out (max {max})", "{count} Minions out (max {max})", "{count} Minion out", "{count} Minions out",
   "pressed every {time}", "cast every {time}", "triggered every {time}", "channeled {share} of your time", "{share} of your time",

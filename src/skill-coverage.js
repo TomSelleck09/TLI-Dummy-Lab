@@ -13,6 +13,7 @@ import { defensiveAuraRead, engineLineStatus, plannerEngines, refineCoverage } f
 import { CURSE_SECONDS } from "./press-schedule.js";
 import { TERRAIN_COOLDOWN_SECONDS, terrainDurationFactor } from "./terrain-curse.js";
 import { aimAverageAt } from "./aim-model.js";
+import { storedElixirText } from "./stored-elixirs.js";
 import { chainsText } from "./youga-ultimate-one.js";
 
 // Coverage badges for skills, auras, curses and supports, derived from the
@@ -418,6 +419,7 @@ function classifySkill(planner, skillName, setup) {
   const elixir = (setup?.tags || []).includes("Elixir") ? (planner?.lineEffects?.combat?.elixir?.setups || []).find((item) => item.name === skillName) : null;
   if (elixir) {
     if (elixir.kind === "restoration") return result("No DPS effect", "Restoration Elixir: restores Life / Mana");
+    if (elixir.stored) return elixir.values.some((value) => value.damage) ? result("In calc", `${storedElixirText(elixir)} (${elixir.values.filter((value) => value.damage).map((value) => value.text).join("; ")} × ${round(elixir.effectFactor)} Elixir Skill Effect): it counts in the 5 s and 20 s windows and the 60 s recount, not in the sustained figure (provisional)`) : result("No DPS effect", `${storedElixirText(elixir)}; its Elixir Effect changes no dummy damage`);
     if (!(elixir.uptime > 0)) return result("Not on dummy", `charged by defeating enemies (${elixir.progressPerCharge} Charging Progress per charge); the dummy is never defeated and no "Elixir Skills gain N Charging Progress every second" line recharges it`);
     const fed = elixir.effectLines.filter((line) => line.derivedText && line.damage);
     const unread = elixir.states.filter((line) => line.damage);
@@ -952,7 +954,7 @@ function refineSupportClause(planner, setup, supportName, clause, base) {
   }
   // An Elixir's own Duration clause (Extended Duration, an Activation Medium's "+X% additional Duration"): src/elixir-model.js reads it into the
   // Effect's duration and so its uptime (mas0ny1 Agony Dew, 2026-12-19: it read Not modeled while applied); In calc while dropping it alone (as one factor) would lower an uptime that feeds damage.
-  { const elixir = clause.family === "duration" && Number.isFinite(clause.value) && (setup?.tags || []).includes("Elixir") ? (planner?.lineEffects?.combat?.elixir?.setups || []).find((item) => item.name === skillName) : null; if (elixir && elixir.uptime > 0 && (elixir.effectLines || []).some((line) => line.derivedText && line.damage)) return elixir.castsPerSecond * elixir.durationSeconds / (1 + clause.value / 100) < 1 ? result("In calc", `${signed(clause.value)}% ${clause.additional ? "additional " : ""}Duration of ${skillName}'s Elixir Effect: ${elixir.durationSeconds} s × ${elixir.castsPerSecond} casts/s, uptime ${round(elixir.uptime * 100)}% (src/elixir-model.js; provisional)`) : result("No DPS effect", `${skillName}'s Elixir Effect is up all the time without it (${elixir.castsPerSecond} casts/s × ${elixir.durationSeconds} s)`); }
+  { const elixir = clause.family === "duration" && Number.isFinite(clause.value) && (setup?.tags || []).includes("Elixir") ? (planner?.lineEffects?.combat?.elixir?.setups || []).find((item) => item.name === skillName) : null; if (elixir?.stored && elixir.values.some((value) => value.damage)) return result("In calc", `${signed(clause.value)}% ${clause.additional ? "additional " : ""}Duration of ${skillName}'s Elixir Effect: ${storedElixirText(elixir)} (src/stored-elixirs.js; provisional)`); if (elixir && elixir.uptime > 0 && (elixir.effectLines || []).some((line) => line.derivedText && line.damage)) return elixir.castsPerSecond * elixir.durationSeconds / (1 + clause.value / 100) < 1 ? result("In calc", `${signed(clause.value)}% ${clause.additional ? "additional " : ""}Duration of ${skillName}'s Elixir Effect: ${elixir.durationSeconds} s × ${elixir.castsPerSecond} casts/s, uptime ${round(elixir.uptime * 100)}% (src/elixir-model.js; provisional)`) : result("No DPS effect", `${skillName}'s Elixir Effect is up all the time without it (${elixir.castsPerSecond} casts/s × ${elixir.durationSeconds} s)`); }
   const hit = (planner?.skillHits || []).find((item) => item.name === skillName && item.modeled);
   if (hit && /no Sentries are within/i.test(clause.text)) return result("No DPS effect", `the model keeps ${skillName}'s Sentry deployed for the whole window anyway (recast on expiry; best case), so the automatic re-deploy changes no figure`);
   // "+N Max Sentries that can be deployed at the same time by the supported skill" (Multifaceted Guard, record 501846: attr 6322 on this skill):

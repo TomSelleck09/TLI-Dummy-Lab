@@ -2119,6 +2119,8 @@ export const KO = Object.freeze({
   "{duration} Warcry buff, recast every {time}": "{duration} 함성 버프, {time}마다 재시전",
   "{duration} Warcry buff, recast every {time} on average": "{duration} 함성 버프, 평균 {time}마다 재시전",
   "{duration} buff, cast every {time}": "{duration} 버프, {time}마다 시전",
+  "{duration} buff, {count} stored charge": "{duration} 버프, 저장된 충전 횟수 {count}회",
+  "{duration} buff, {count} stored charges": "{duration} 버프, 저장된 충전 횟수 {count}회",
   "{duration} buff, triggered every {time}": "{duration} 버프, {time}마다 발동",
   "a {duration} area every {time}": "{time}마다 {duration} 지속 영역",
   "{count} Minion out": "소환체 {count}기 소환 중",

@@ -274,10 +274,12 @@ export function calculateBlessings({ regain = null, ownUseOf = null, spellBurstC
       const ratePerSecond = !available ? null : /when consuming Spell Burst/i.test(parsed.text) && spellBurstConsumptionsPerSecond > 0 ? spellBurstConsumptionsPerSecond : elixirRate ? elixirRate : ownUse?.everySeconds > 0 ? 1 / ownUse.everySeconds : null;
       // One Blessing out of several at random on each cast: the casts themselves, each Elixir's own stream (the tick loop builds the three from them
       // together, src/random-blessings.js; the steady stacks here read each Blessing's share as an even stream).
-      const random = parsed.share && elixirRate && elixirStreams.length ? { outcomes: Math.round(1 / parsed.share), casts: elixirStreams.filter((stream) => stream.perSecond > 0) } : null;
+      const random = parsed.share && elixirRate && elixirStreams.length ? { outcomes: Math.round(1 / parsed.share), casts: elixirStreams.filter((stream) => stream.perSecond > 0 || stream.storedOnly) } : null;
+      // Elixirs with no recharge (src/stored-elixirs.js) gain it on their stored casts alone: no rate, so the steady stacks stay what they are.
+      const storedCasts = !elixirRate && available && /when casting an Elixir Skill/i.test(parsed.text) ? elixirStreams.filter((stream) => stream.storedOnly) : [];
       // Cast before the fight as in it (src/gain-start.js castOutOfCombat): the Blessing is at its steady stacks at engagement.
       const outOfCombat = available && (ownUse?.outOfCombat || (elixirRate && elixirStreams.some((stream) => stream.outOfCombat)));
-      for (const name of parsed.names) result[name].gainSources.push({ source, text: clause, available, ...(outOfCombat ? { outOfCombat: true } : {}), condition, movement: movementGainPattern.test(parsed.text), ...(Number.isFinite(phaseSeconds) ? { phaseSeconds } : {}), ...(ratePerSecond ? { ratePerSecond } : {}), ...(random ? { random } : elixirRate && elixirStreams.length ? { casts: elixirStreams } : {}) });
+      for (const name of parsed.names) result[name].gainSources.push({ source, text: clause, available, ...(outOfCombat ? { outOfCombat: true } : {}), condition, movement: movementGainPattern.test(parsed.text), ...(Number.isFinite(phaseSeconds) ? { phaseSeconds } : {}), ...(ratePerSecond ? { ratePerSecond } : {}), ...(random ? { random } : elixirRate && elixirStreams.length ? { casts: elixirStreams } : {}), ...(storedCasts.length ? { stored: parsed.share ? { random: { outcomes: Math.round(1 / parsed.share), casts: storedCasts } } : { casts: storedCasts } } : {}) });
     }
   };
   for (const item of equipment?.candidateItems || []) for (const text of effectiveGearModifierTexts(item)) add(text, item.name);
@@ -342,12 +344,14 @@ export function calculateBlessings({ regain = null, ownUseOf = null, spellBurstC
       const gains = [...blessing.gainSources.filter((source) => source.available), ...(convertedGain ? result[convert.from].gainSources.filter((source) => source.available) : [])];
       const timed = gains.map((source) => { const stream = periodicGainStream(source); return stream && { ...stream, source: source.source, text: source.text, ...(source.ratePerSecond > 0 ? { measured: true } : {}), ...(source.random ? { random: source.random } : source.casts ? { casts: source.casts } : {}) }; });
       const streams = timed.filter(Boolean);
+      // (The loop's own: the gains of an Elixir's stored casts, src/tick-layers.js placeTimedGains.)
+      const storedStreams = gains.filter((source) => source.stored).map((source) => ({ intervalSeconds: Infinity, phaseSeconds: 0, stacks: Number((String(source.text).match(/\b(\d+) stacks?(?:\(s\))?\b/i) || [])[1]) || 1, source: source.source, text: source.text, ...source.stored }));
       const seconds = Number(durationSeconds[blessing.name]) > 0 ? Number(durationSeconds[blessing.name]) : BASE_BLESSING_SECONDS;
       if (timed.length && timed.every(Boolean)) {
         const stats = refreshLayerStats(streams, seconds, blessing.maxStacks);
         blessing.layers = { reading: "periodic", durationSeconds: seconds, maxStacks: blessing.maxStacks, streams, mean: stats.mean, peak: stats.peak, low: stats.low, shares: stats.shares, periodSeconds: stats.periodSeconds, reachesMax: stats.peak >= blessing.maxStacks };
         blessing.stacks = stats.mean;
-      } else blessing.layers = { reading: "event", durationSeconds: seconds, maxStacks: blessing.maxStacks, streams, mean: blessing.maxStacks, peak: blessing.maxStacks, low: blessing.maxStacks, shares: { [blessing.maxStacks]: 1 }, reachesMax: true, note: "a gain with no modeled rate: held at max (a gain assumed more often than the duration, each renewing every stack)" };
+      } else blessing.layers = { reading: "event", durationSeconds: seconds, maxStacks: blessing.maxStacks, streams, mean: blessing.maxStacks, peak: blessing.maxStacks, low: blessing.maxStacks, shares: { [blessing.maxStacks]: 1 }, reachesMax: true, note: "a gain with no modeled rate: held at max (a gain assumed more often than the duration, each renewing every stack)", ...(storedStreams.length ? { storedStreams } : {}) };
     }
     // "Own N additional stacks of <Blessing>" (Arminius Guillotine; game affix 107853: node 621 adds N stacks of the Blessing's buff
     // 340 for as long as the item is worn): held whether or not a gain source exists, on top of the gained stacks and the max

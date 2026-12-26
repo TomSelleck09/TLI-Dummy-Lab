@@ -1333,6 +1333,8 @@ function fireEffects(world, effects = [], origin) {
         // stage.
         const old = world.areas.get(effect.area);
         if (old) cutAreaLayers(old, world.frame + (effect.removalTicks ?? Infinity));
+        // One layer at a time (Nether Grasp): the last layer of an area that ended on its own goes too when a new area starts.
+        if (effect.oneLayer) for (const key of new Set(effect.effects.filter((item) => item.kind === "ailment").map((item) => item.ailment))) cutAreaLayers({ live: world.dots.get(key)?.stacks }, world.frame);
         const area = { effect, origin, startFrame: world.frame, lastAddFrame: world.frame, checks: new Set(effect.checks), live: [] };
         world.areas.set(effect.area, area);
         fireAreaEffects(world, area, effect.effects, origin);

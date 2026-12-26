@@ -2119,6 +2119,8 @@ export const RU = Object.freeze({
   "{duration} Warcry buff, recast every {time}": "бафф боевого клича {duration}, обновляется раз в {time}",
   "{duration} Warcry buff, recast every {time} on average": "бафф боевого клича {duration}, обновляется в среднем раз в {time}",
   "{duration} buff, cast every {time}": "бафф {duration}, применяется раз в {time}",
+  "{duration} buff, {count} stored charge": "бафф {duration}, накопленных зарядов: {count}",
+  "{duration} buff, {count} stored charges": "бафф {duration}, накопленных зарядов: {count}",
   "{duration} buff, triggered every {time}": "бафф {duration}, срабатывает раз в {time}",
   "a {duration} area every {time}": "область на {duration} раз в {time}",
   "{count} Minion out": "миньонов в бою: {count}",

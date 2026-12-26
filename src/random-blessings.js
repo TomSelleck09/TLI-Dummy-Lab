@@ -26,11 +26,17 @@ export const RANDOM_BLESSINGS = Object.freeze(["Tenacity", "Agility", "Focus"]);
  * run is the even stream's.
  * `outOfCombat` (src/gain-start.js castOutOfCombat): the stream has been casting before the fight, so its earlier casts are listed too, on frames up to 0,
  * and nothing is stored.
+ * `storedOnly` (an Elixir with no recharge, src/stored-elixirs.js; `perSecond` 0): its stored casts, and none after them.
  */
 const BEFORE_SECONDS = 60; // longer than anything a cast builds
 export function castFramesOf(casts, frames, ticksPerSecond = 30) {
   const list = [];
-  for (const { perSecond, charges = 1, spacingSeconds = 0, firstSeconds = 0, outOfCombat = false } of casts) {
+  for (const { perSecond, charges = 1, spacingSeconds = 0, firstSeconds = 0, outOfCombat = false, storedOnly = false } of casts) {
+    if (storedOnly) {
+      const first = Math.max(1, Math.round(firstSeconds * ticksPerSecond));
+      for (let index = 0; index < Math.floor(charges); index += 1) { const frame = first + Math.ceil(index * spacingSeconds * ticksPerSecond - 1e-9); if (frame <= frames) list.push(frame); }
+      continue;
+    }
     if (!(perSecond > 0)) continue;
     if (outOfCombat) {
       for (let index = -Math.ceil(BEFORE_SECONDS * perSecond); ; index += 1) { const frame = 1 + Math.round(index * ticksPerSecond / perSecond + 1e-9); if (frame > frames) break; list.push(frame); }
@@ -55,7 +61,7 @@ export function castFramesOf(casts, frames, ticksPerSecond = 30) {
  */
 export function castCountSteps(casts, { seconds, cap, renewed = false, ticksPerSecond = 30 }) {
   const life = Math.ceil(seconds * ticksPerSecond - 1e-9), slowest = Math.min(...casts.filter((cast) => cast.perSecond > 0).map((cast) => cast.perSecond));
-  if (!(slowest < Infinity) || !(life > 0)) return { points: [[0, 0]], settledSeconds: 0 };
+  if (!(slowest < Infinity || casts.some((cast) => cast.storedOnly)) || !(life > 0)) return { points: [[0, 0]], settledSeconds: 0 };
   // Past the stored casts' own window (they go one spacing apart, sooner than a charge comes back).
   const settled = 1 + life + Math.max(...casts.map((cast) => Math.max(0, Math.floor(cast.charges ?? 1) - 1) * Math.ceil((cast.spacingSeconds ?? 0) * ticksPerSecond) + (cast.perSecond > 0 ? Math.ceil(ticksPerSecond / cast.perSecond) : 0)));
   const frames = castFramesOf(casts, settled, ticksPerSecond), points = [[0, 0]];

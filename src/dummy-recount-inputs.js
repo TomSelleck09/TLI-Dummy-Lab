@@ -195,6 +195,13 @@ function otherAilment({ ailment, retention, count: mainCount, critChancePercent,
   // removes a replaced area's live layer `removalTicks` after the recast frame.
   if (ailment.areaLayers) {
     const layer = ailment.combat.averageApplication ?? ailment.base.min;
+    // One layer at a time (Nether Grasp): on the recount a cast holds one status for as long as its area would lay it, the next cast restarting it, at the
+    // closed form's own mean (the frame between two layers in the value). The tick engine places the layers.
+    if (ailment.areaLayers.oneLayer) {
+      const held = ailment.areaLayers.heldSeconds, value = layer * ailment.areaLayers.coverage / Math.max(1e-9, Math.min(1, held * (Number(ailment.applicationsPerSecond) || 0)));
+      return { ...common, duration: held, stacking: "shared-timer", retainedBase: Array.from({ length: count + 1 }, (_, n) => n ? value : 0), retainedLimit: value,
+        areaLayers: { layerValue: layer, layerSeconds: ailment.areaLayers.layerSeconds, lifeFrames: ailment.areaLayers.lifeFrames, layerFrames: ailment.areaLayers.layerFrames, checks: ailment.areaLayers.checks, addsPerUse: ailment.areaLayers.addsPerUse, settledPerUse: ailment.areaLayers.settledPerUse, removalTicks: 0, oneLayer: true } };
+    }
     return { ...common, stacking: "independent", limit: Infinity, averageApplication: layer * (ailment.areaLayers.settledPerUse ?? ailment.areaLayers.addsPerUse),
       areaLayers: { layerValue: layer, layerSeconds: ailment.areaLayers.layerSeconds, lifeFrames: ailment.areaLayers.lifeFrames, layerFrames: ailment.areaLayers.layerFrames, checks: ailment.areaLayers.checks, addsPerUse: ailment.areaLayers.addsPerUse, settledPerUse: ailment.areaLayers.settledPerUse, removalTicks: ailment.areaLayers.removalTicks ?? Infinity } };
   }

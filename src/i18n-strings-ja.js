@@ -2119,6 +2119,8 @@ export const JA = Object.freeze({
   "{duration} Warcry buff, recast every {time}": "{duration}のウォークライバフ、{time}ごとに再発動",
   "{duration} Warcry buff, recast every {time} on average": "{duration}のウォークライバフ、平均{time}ごとに再発動",
   "{duration} buff, cast every {time}": "{duration}のバフ、{time}ごとに発動",
+  "{duration} buff, {count} stored charge": "{duration}のバフ、残りチャージ数{count}",
+  "{duration} buff, {count} stored charges": "{duration}のバフ、残りチャージ数{count}",
   "{duration} buff, triggered every {time}": "{duration}のバフ、{time}ごとに自動発動",
   "a {duration} area every {time}": "{time}ごとに{duration}の領域",
   "{count} Minion out": "召喚物{count}体",

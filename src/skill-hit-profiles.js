@@ -83,7 +83,9 @@ const DEFINITIONS = [
   { name: "Nether Grasp", delivery: "spell-terra", useModel: terra(), terraCharge: TERRA_CHARGE,
     components: [
       { key: "grasp", label: "Nether Grasp hits", groupId: 1252, perUse: { perTick: 1, intervalSeconds: 0.5, castSpeedScaled: false }, ...text("Reference data: a Nether Grasp hits every 0.5 s while the Terra lasts") },
-      { key: "terra-dot", label: "Corrosion Terra", groupId: 1251, kind: "dot", durationSeconds: 2, appliedPerUse: true, buffArea: { split: 606837, buff: 11780, checkIntervalSeconds: 0.1, seconds: 6, source: "Split 606837 buffArea (6 s × Skill Effect Duration, a check every 0.1 s, persistent, not hit-once; buff 11780)" }, ...text("Reference data: 562 Persistent Erosion Damage every second for 2 s; applied once per Terra cast (2 s of each 6 s Terra), the reading the Flame Jet Lv16 run fixed for the same wording") }
+      // Held for the Terra's life, one 2 s layer at a time (src/area-dot-layers.js `oneLayer`; user-approved 2026-12-25: a dummy run read off a video shows
+      // it never stops, research/build-wilting-beam-day1-2026-12-25/dot-trace.md). Until then 2 s of each 6 s Terra, the Flame Jet Lv16 run's reading.
+      { key: "terra-dot", label: "Corrosion Terra", groupId: 1251, kind: "dot", durationSeconds: 2, appliedPerUse: true, area: { seconds: 6, source: "Split 606837 buffArea", layers: { checkIntervalSeconds: 0.1, buff: 11780, oneLayer: true, source: "Split 606837 buffArea (checkInterval 0.1 s, persistent, limit 1); buff 11780 subtype 3, cap −1" } }, buffArea: { split: 606837, buff: 11780, checkIntervalSeconds: 0.1, seconds: 6, source: "Split 606837 buffArea (6 s × Skill Effect Duration, a check every 0.1 s, persistent, not hit-once; buff 11780)" }, ...text("Reference data: 562 Persistent Erosion Damage every second for 2 s; the Terra lays it on the dummy again each time it ends, one layer at a time, for as long as the Terra stands (Split 606837; observed on a dummy video)") }
     ],
     notes: ["Nether Grasp: its Reap only eliminates enemies under 10% Life (no settled duration is published), so no Reaping source is modeled for it."] },
   { name: "Scorching Pulse", delivery: "spell-area", components: [{ key: "hit", label: "Scorching Pulse", groupId: 541, perUse: 1, ...text("one area hit per cast; 5 s cooldown (game)") }],
@@ -446,13 +448,14 @@ export function skillHitDotComponents(profile) {
       name: `${profile.name}: ${component.label}`, parentName: profile.name, componentKey: component.key,
       kind: "dot", engine: "skill-dot", damageType: type, spell: profile.spell, tags: profile.tags,
       delivery: profile.delivery, channeled: false, beam: false,
-      // A persistent buff area holding the DoT (`buffArea`, Split bytes read 2026-12-19): read only for its re-add after a removal (src/area-dot-layers.js
-      // areaReaddSchedule; Approaching Nightfall). The once-per-Terra reading above (the Flame Jet Lv16 run) is kept: the area holding the status past
-      // its 2 s without a removal is not read (open question nightfall-area-readd).
-      dot: { durationSeconds: component.durationSeconds, perSecondAtLevel, stacking: "strongest", referenceLevel: 20, referencePerSecond: perSecondAtLevel(20), ...(component.buffArea ? { buffArea: Object.freeze({ ...component.buffArea }) } : {}) },
+      // A persistent buff area holding the DoT (`buffArea`, Split bytes read 2026-12-19): read for its re-add after a removal (src/area-dot-layers.js
+      // areaReaddSchedule; Approaching Nightfall). `area`: the area also lays the status again each time it ends (Nether Grasp, observed on a video,
+      // 2026-12-25); without it (Flame Jet, Shadow Swamp) the once-per-Terra reading of the Flame Jet Lv16 run is kept (open question nether-grasp-area-layers).
+      dot: { durationSeconds: component.durationSeconds, perSecondAtLevel, stacking: "strongest", referenceLevel: 20, referencePerSecond: perSecondAtLevel(20), ...(component.area ? { areaSeconds: component.area.seconds, areaSource: component.area.source, areaLayers: Object.freeze({ ...component.area.layers }) } : {}), ...(component.buffArea ? { buffArea: Object.freeze({ ...component.buffArea }) } : {}) },
       // Applications per second: once per Terra cast (1 / Terra duration) when appliedPerUse on a Terra skill; null for a
-      // cast skill whose every use lays one (Corrosive Shot: the planner uses the hit's own use rate); a refresh rate otherwise.
-      refreshPerSecond: component.appliedPerUse ? (profile.useModel?.kind === "terra" ? 1 / (profile.useModel?.durationSeconds || 6) : null) : (component.refreshPerSecond || 2),
+      // cast skill whose every use lays one (Corrosive Shot: the planner uses the hit's own use rate), and for a Terra whose area is read (each cast
+      // replaces it, whatever casts it: a press, a Bard Song bubble, a trigger, a Core); a refresh rate otherwise.
+      refreshPerSecond: component.area ? null : component.appliedPerUse ? (profile.useModel?.kind === "terra" ? 1 / (profile.useModel?.durationSeconds || 6) : null) : (component.refreshPerSecond || 2),
       extraAdditional: profile.terraCharge ? [{ source: `${profile.name}: Terra Charge`, text: profile.terraCharge.text, value: profile.terraCharge.value, category: "Additional damage" }] : [],
       basis: component.basis, note: component.note,
       builtInReaping: null, canInflictHitAilments: false,

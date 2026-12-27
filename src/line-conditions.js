@@ -879,6 +879,9 @@ export function coreProjectileTravel(state) {
   return { skill: youga.core.skill, distant: state.requestedConditions?.coreDistant !== false };
 }
 
+/** "; on <Skill>'s hits <total>% with its own supports: <what it gives>" for each skill whose supports add Knockback distance, or "". */
+const ownKnockbackText = (state, given) => (state.skillKnockbackDistance || []).map((item) => { const sum = (state.knockbackDistancePercent ?? 0) + item.value; return `; on ${item.name}'s hits ${round(sum)}% with its own supports: ${given(sum)}`; }).join("");
+
 function resolveKey(condition, state) {
   if (!state) return { active: null, appliedValue: 0, conditionText: "condition not resolved (no planner state)" };
   const { key, params = {} } = condition;
@@ -1443,14 +1446,18 @@ function resolveKey(condition, state) {
       const total = Math.max(0, state.knockbackDistancePercent ?? 0);
       const stacks = Math.min(params.stacks, Math.floor(total / params.every + 1e-9));
       const lines = (state.knockbackDistanceSources || []).map((item) => `${item.text} (${item.source})`).join(", ");
-      return stacks > 0 ? on(`${round(total)}% Knockback distance (${lines}; the build-wide "+X% Knockback distance" lines, provisional) ÷ ${params.every}% = ${stacks} stacks (up to ${params.stacks}); the Projectile Max Deviation Angle part changes nothing on one dummy`, { factor: stacks, provisional: true }) : off(`${round(total)}% Knockback distance: no "+X% Knockback distance" line in the build`);
+      // A skill's own supports' Knockback distance joins on its hits (src/knockback-distance.js).
+      const own = ownKnockbackText(state, (sum) => `${round(Math.min(params.stacks, Math.max(0, sum) / params.every))} stacks`);
+      if (!(stacks > 0) && own) return on(`${round(total)}% Knockback distance from the build${own}`, { factor: 0, provisional: true });
+      return stacks > 0 ? on(`${round(total)}% Knockback distance (${lines}; the build-wide "+X% Knockback distance" lines, provisional) ÷ ${params.every}% = ${stacks} stacks (up to ${params.stacks}); the Projectile Max Deviation Angle part changes nothing on one dummy${own}`, { factor: stacks, provisional: true }) : off(`${round(total)}% Knockback distance: no "+X% Knockback distance" line in the build`);
     }
     case "knockbackShare": {
       const total = state.knockbackDistancePercent ?? 0;
       const lines = (state.knockbackDistanceSources || []).map((item) => `${item.text} (${item.source})`).join(", ");
       // factor × (share ÷ 100)% = the damage bonus; capped at +cap%.
       const factor = Math.min(total, params.cap / (params.share / 100));
-      return total ? on(`${round(total)}% Knockback distance (${lines}; the build-wide "+X% Knockback distance" lines, provisional) × ${params.share}% = ${round(factor * params.share / 100)}% damage (up to +${params.cap}%)`, { factor, provisional: true }) : off(`0% Knockback distance: no "+X% Knockback distance" line in the build`);
+      const own = ownKnockbackText(state, (sum) => `+${round(Math.min(sum * params.share / 100, params.cap))}% damage`);
+      return total || own ? on(`${total ? `${round(total)}% Knockback distance (${lines}; the build-wide "+X% Knockback distance" lines, provisional) × ${params.share}% = ${round(factor * params.share / 100)}% damage (up to +${params.cap}%)` : "0% Knockback distance from the build"}${own}`, { factor, provisional: true }) : off(`0% Knockback distance: no "+X% Knockback distance" line in the build`);
     }
     case "perLegendaryMediumTalent": {
       const count = Math.max(0, state.legendaryMediumTalentsAllocated ?? 0);

@@ -10,6 +10,7 @@ import { critOnlyLinesFor, typedCritOnlyLinesFor, classifyCritOnlyLine } from ".
 import { HitPool, hitPoolMode, PROJECTILE_SPEED, ATTACK_SPEED, CAST_SPEED } from "./attribute-pool-hit.js";
 import { sumValues, productValues, POOL_TAG } from "./attribute-pool.js";
 import { tracedConversionLines, lineKeyOf } from "./attribute-pool-build.js";
+import { KNOCKBACK_DISTANCE, ownKnockbackDistance } from "./knockback-distance.js";
 import { luckyRollFraction } from "./lucky-damage.js";
 import { critChanceOverTime, attackLuckyChance, partTimeCritTerms } from "./crit-time-states.js";
 import { wholePercentRoll } from "./whole-percent-roll.js";
@@ -24,6 +25,7 @@ import { maxSpellBurstTotal } from "./max-spell-burst.js";
 import { penetrationBonus, penetrationBonusText } from "./penetration-quantity.js";
 import { shotgunVolley, shotgunVolleyText } from "./shotgun-effect.js";
 import { level85DummyDefenses, armourMitigationPercent } from "./target-hit-mitigation.js";
+import { IGNORED_ARMOR } from "./ignore-armor.js";
 import { classifyHitLine, splitHitLineText, scopeApplies, scopeLabel, ELEMENTAL_TYPES } from "./skill-hit-lines.js";
 import { skillHitBaseAtLevel, skillHitTiming } from "./skill-hit-profiles.js";
 import { castSpeedScaledTriggerInterval } from "./trigger-interval.js";
@@ -763,7 +765,7 @@ export function movementFocusProfile(profile, moveSpeed) {
   return { ...profile, focus: { ...profile.focus, pointsPerSecond }, useModel: { ...profile.useModel, usesPerSecond, firstUseSeconds: pointsPerSecond > 0 ? perUse / pointsPerSecond : Infinity, note } };
 }
 
-export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = null, luckyDamageRolls = 1, luckyState = null, deterioration = null, setup, profile, modifierTexts = [], castSpeed = { factor: 1, sources: [] }, attackSpeed = null, weapon = null, crit = {}, auraEntries = [], aim = null, intelligenceAdditionalPercent = 0, intelligenceSource = null, mainStatPoints = null, target = {}, targetCursed = false, targetCurseCount = 0, targetCurse = { share: targetCursed ? 1 : 0, counts: [[targetCurseCount, 1]] }, targetFrozenShare = null, enemyAilments = null, extraTaken = [], windows = [5, 20], nearTarget = true, multistrikeEffects = null, extraCritOnly = [], movedRecently = true, multistrikeEventsPerSecond = null, heroEffects = null, triggeredSkillAdditional = [], tangleSkill = false, extraTriggeredUses = null, takenConversion = null, frameSnap = false, damageToLife = null, burstChargeTrigger = null, recipeState = null, boardSkillNames = null, movementSpeedPercent = 0, moveSpeed = null, projectileQuantityFixed = false, tagSpeedLines = [], attributePool = null, measuredDealtTypes = null, spellTagOnAttack = false, rotation = null, projectileHits = null, isMainSkill = null, otherSentryOwnUses = 0, spellBurstUseStreams = null, deteriorationShared = null, attackSpeedToChargePool = null, steepStrikeTrigger = null, steepTriggerOtherCasts = null, comboShared = null, demolisherChargeGains = null, demolisherEvents = null, demolisherWalk = false, standingStill = null, lineIntake = null, statPool = null, statReader = null, speedPool = null, blurHeldShare = null, attackLuck: attackLuckInput = null, saints = null } = {}) {
+export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = null, luckyDamageRolls = 1, luckyState = null, deterioration = null, setup, profile, modifierTexts = [], castSpeed = { factor: 1, sources: [] }, attackSpeed = null, weapon = null, crit = {}, auraEntries = [], aim = null, intelligenceAdditionalPercent = 0, intelligenceSource = null, mainStatPoints = null, target = {}, targetCursed = false, targetCurseCount = 0, targetCurse = { share: targetCursed ? 1 : 0, counts: [[targetCurseCount, 1]] }, targetFrozenShare = null, enemyAilments = null, extraTaken = [], windows = [5, 20], nearTarget = true, multistrikeEffects = null, extraCritOnly = [], movedRecently = true, multistrikeEventsPerSecond = null, heroEffects = null, triggeredSkillAdditional = [], tangleSkill = false, extraTriggeredUses = null, takenConversion = null, frameSnap = false, damageToLife = null, burstChargeTrigger = null, recipeState = null, boardSkillNames = null, movementSpeedPercent = 0, moveSpeed = null, projectileQuantityFixed = false, tagSpeedLines = [], attributePool = null, measuredDealtTypes = null, spellTagOnAttack = false, rotation = null, projectileHits = null, isMainSkill = null, otherSentryOwnUses = 0, spellBurstUseStreams = null, deteriorationShared = null, attackSpeedToChargePool = null, steepStrikeTrigger = null, steepTriggerOtherCasts = null, selfCast = false, comboShared = null, demolisherChargeGains = null, demolisherEvents = null, demolisherWalk = false, standingStill = null, lineIntake = null, statPool = null, statReader = null, speedPool = null, blurHeldShare = null, attackLuck: attackLuckInput = null, saints = null } = {}) {
   // A Focus skill that gains its Focus Pts per metre moved (Thunder Focus) at the player's movement speed (user decision 2026-11-10).
   profile = movementFocusProfile(profile, moveSpeed);
   // The Main Skill is the planner's Main Skill (isMainSkill, from src/planner.js resolvedMain; 2026-11-15): every active-slot skill of a
@@ -871,6 +873,10 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
       const match = normalizePercentageText(String(clause.text || "")).replace(/\s+/g, " ").trim().match(/^([+-]?\d+(?:\.\d+)?)% Projectile Speed for the supported skill$/i);
       if (match) hitPool.addRecord({ attr: PROJECTILE_SPEED, mod: 3, value: Number(match[1]), requirement: [{ mine: [POOL_TAG.thisSkill] }], skillId: hitPool.skillId, source: { kind: "support", line: clause.source || `Support: ${clause.support}` } });
     }
+    // The setup's "+X% Knockback distance for the supported skill" (Melee Knockback, record 160741: attr 3430 mod 3 on this skill) in the same way: the lines
+    // that turn Knockback distance into damage (758842, 914731264, 908166784) are node 114 records from attr 3430 mod 3, read with this hit's query
+    // (user-approved 2026-12-27; the Rosa 2 video build's stat page shows 112% = 45% of the build + 67% of the support).
+    for (const line of ownKnockbackDistance(setup)) hitPool.addRecord({ attr: KNOCKBACK_DISTANCE, mod: 3, value: line.value, requirement: [{ mine: [POOL_TAG.thisSkill] }], skillId: hitPool.skillId, source: { kind: "support", line: line.source } });
     for (const line of heroEffects?.projectileSpeed || []) hitPool.addRecord({ attr: PROJECTILE_SPEED, mod: 3, value: line.value, requirement: null, source: { kind: "trait", line: line.source } });
   }
   // The supports' Critical Strike Rating lines (attack crit): Σ flat, Σ %, Π additional, from the pool or the list.
@@ -1635,7 +1641,7 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
   // the Main Skill: while the Spell Burst Charge Speed (1 + increased) × additional is at least P1%, each full charge casts the Main
   // Skill with the Spell Burst tag and empties Spell Burst, so it activates every full charge without waiting for a player cast: one
   // triggered cast + Max Spell Burst automatic casts, all cast by Spell Burst; the player's own casts then never find Spell Burst full
-  // (provisional; the triggered cast takes no triggered-skill lines here).
+  // (provisional; every cast of such an activation takes the lines for triggered skills: triggeredLineUses below).
   const chargeMultiplier = (1 + spellBurstCharge.increasedPercent / 100) * spellBurstCharge.additionalFactor;
   const chargeTrigger = burstChargeTrigger && !burstActivation && skillTags.has("Spell") ? { source: burstChargeTrigger.source, text: burstChargeTrigger.text, recipe: burstChargeTrigger.recipe ?? 493789504, thresholdPercent: burstChargeTrigger.thresholdPercent, chargeMultiplier: round(chargeMultiplier),
     active: canSpellBurst && chargeMultiplier * 100 + 1e-9 >= burstChargeTrigger.thresholdPercent, reason: !canSpellBurst ? `the Main Skill cannot activate Spell Burst (${spellBurstBlock || (spellBurstStacks < 1 ? "no Max Spell Burst" : "no use rate")})` : chargeMultiplier * 100 + 1e-9 >= burstChargeTrigger.thresholdPercent ? `Spell Burst Charge Speed ${round(chargeMultiplier * 100)}% of base ≥ ${burstChargeTrigger.thresholdPercent}%` : `Spell Burst Charge Speed ${round(chargeMultiplier * 100)}% of base < ${burstChargeTrigger.thresholdPercent}%` } : null;
@@ -2564,6 +2570,42 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     const line = { source: `${profile.name}: Projectile Penetration`, text: `${penetrationBonusText(profile.penetrationAdditional, projectilePenetration)} (game record ${profile.penetrationAdditional.recipe})`, value: projectilePenetration.value };
     for (const component of components) component.extraAdditional = [...(component.extraAdditional || []), line];
   }
+  const otherBombUses = bombs ? usesPerSecond - bombs.throwsPerSecond : 0;
+  const bombsPerUse = !bombs ? 1 : otherBombUses > 1e-12 * usesPerSecond ? (bombs.throwsPerSecond * bombs.bombsPerThrow + otherBombUses) / usesPerSecond : bombs.bombsPerThrow;
+  // The character's triggered-skill lines on the uses a trigger makes of a skill whose own uses are not triggered (user-approved 2026-12-27; research/
+  // the Rosa 2 video build note of 2026-12-26, "Planner errors found" 2). Hair-trigger (record 281) runs on 1000060 and writes on that cast instance (node 624);
+  // "+X% damage for Triggered Skills" (101010633) needs the Trigger tag 6000080. Every node 2320 cast raises 1000060 and carries 6000080 (SS14 client,
+  // proven: research/use-events-rea-2026-11-04.md §1, research/node-2320-main-tag-trace-2026-12-21.md rows 10 and 12). Such uses here: the outside triggers
+  // (Miraculous Gain and src/main-skill-retriggers.js: the interval items, God of Machines's Dirge, Hunter's Hand, Banishment's Shadow Strike), the Main
+  // Spell repeat (222907), Solid River's / Banishment's Spell Burst trigger (493789504 / 378286592) and Ingenuity Overload (140751360), each with the
+  // automatic casts of its activation (they inherit the activating cast's triggered flag: same note, proven), and every use of a Main Skill an item
+  // grants (its uses come from those triggers alone). Banishment's Steep Strike casts take the lines in their own relative below. Not here: a
+  // skill an Activation Medium or an item triggers and a Tangle Skill (pushTriggered above, on every use), Crimson Shades and Contingency Inspiration
+  // Machines (another caster's casts, not read), the Seething Spirit's own casts (`selfCast`), Focus strikes (open question talent-triggered-focus).
+  // `share`: these uses' part of the damage of all the uses but the Steep Strike trigger's, before the lines. Each part then takes 1 + share × (f − 1), f
+  // one triggered cast's factor from the lines (its "Triggered Skills" part reads the part's own increased pool, below).
+  const triggeredLineUses = triggered || setup?.role === "item-trigger" || tangleSkill || selfCast || !triggeredSkillAdditional.length || !(usesPerSecond > 0) ? null : (() => {
+    const additionalFactor = triggeredSkillAdditional.filter((line) => !line.increased).reduce((factor, line) => factor * Math.max(0, 1 + line.value / 100), 1);
+    const increasedPercent = triggeredSkillAdditional.filter((line) => line.increased).reduce((total, line) => total + line.value, 0);
+    const burstMean = spellBurst?.averageDamageFactor ?? 1, shadeUses = crimsonShade?.usesPerSecond || 0, steepUses = steepRetrigger?.usesPerSecond || 0;
+    // One triggered cast of a bomb skill is one cast's hits, not a throw's.
+    const items = profile.itemMainSkill ? [{ source: setup?.grantedBy || profile.name, usesPerSecond }] : [
+      ...(outsideTriggerUsesPerSecond > 0 ? [{ source: extraTriggeredUses.label, usesPerSecond: outsideTriggerUsesPerSecond, weight: burstMean / bombsPerUse }] : []),
+      ...(mainSpellRepeat?.usesPerSecond > 0 ? [{ source: "Main Spell Skill repeat", usesPerSecond: mainSpellRepeat.usesPerSecond, weight: burstMean }] : []),
+      ...(spellBurst?.chargeTrigger ? [{ source: spellBurst.chargeTrigger.source, usesPerSecond: spellBurst.burstCastsPerSecond, weight: spellBurst.bonusFactor }] : []),
+      ...(overload ? [{ source: "Ingenuity Overload", usesPerSecond: overload.usesPerSecond, weight: overload.factor }] : [])
+    ];
+    const own = ownUsesPerSecond - steepUses, total = (own - bingUsesPerSecond) * burstMean + (overload ? overload.usesPerSecond * overload.factor : 0) + (machines?.usesPerSecond || 0);
+    const all = own > 0 ? total * (1 + (crimsonShade ? shadeUses * crimsonShade.relative / own : 0)) : 0;
+    const share = profile.itemMainSkill ? 1 : all > 0 ? Math.min(1, items.reduce((sum, item) => sum + item.usesPerSecond * item.weight, 0) / all) : 0;
+    return { additionalFactor, increasedPercent, share, usesPerSecond: items.reduce((sum, item) => sum + item.usesPerSecond, 0), sources: items.map((item) => item.source), lines: triggeredSkillAdditional.map((line) => line.source) };
+  })();
+  const triggeredLineSource = "Casts a trigger makes";
+  if (triggeredLineUses?.share > 0) {
+    const { additionalFactor, share } = triggeredLineUses;
+    for (const component of components) component.extraAdditional = [...(component.extraAdditional || []), { source: triggeredLineSource, text: `${round(share * 100)}% of the damage is dealt by casts a trigger makes (${triggeredLineUses.sources.join("; ")}), each at ×${round(additionalFactor)} from the lines for triggered skills (${triggeredLineUses.lines.join(", ")})`, value: share * (additionalFactor - 1) * 100, townValue: 0 }];
+    notes.push(`${profile.name}: ${round(triggeredLineUses.usesPerSecond)} of ${round(usesPerSecond)} uses/s are casts a trigger makes (${triggeredLineUses.sources.join("; ")}): they take the lines for triggered skills (${triggeredLineUses.lines.join(", ")}).`);
+  }
   // Banishment's Steep Strike trigger (steepRetrigger above): the triggered casts are `share` of the uses. Each deals a use's damage × (1 + P3%)
   // (node 624 on that cast, aFL 57191, read as mod 4), with +P3% additional Skill Area (aFL 62011, read as mod 4, the text's word: 3 T Berserking
   // audit K3, user decision 2026-11-24; the mods are not in the row: inferred, open question banishment-steep-strike-trigger) in the readers of
@@ -2585,7 +2627,8 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     // (steepRetriggerTriggered). A skill whose own uses are triggered took them on every use already (pushTriggered above).
     const ownUsesTriggered = triggered || setup?.role === "item-trigger";
     const triggeredLines = ownUsesTriggered ? [] : triggeredSkillAdditional;
-    const triggeredAdditional = triggeredLines.filter((line) => !line.increased).reduce((factor, line) => factor * Math.max(0, 1 + line.value / 100), 1);
+    // Relative to the other uses, whose mean already holds the lines on the share a trigger makes (triggeredLineUses above).
+    const triggeredAdditional = triggeredLines.filter((line) => !line.increased).reduce((factor, line) => factor * Math.max(0, 1 + line.value / 100), 1) / (triggeredLineUses?.share > 0 ? 1 + triggeredLineUses.share * (triggeredLineUses.additionalFactor - 1) : 1);
     const triggeredIncreased = triggeredLines.filter((line) => line.increased).reduce((total, line) => total + line.value, 0);
     for (const component of components) {
       const key = String(component.componentKey ?? component.key).split(/[+>:]/)[0];
@@ -2643,8 +2686,7 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
   // A use is a throw: every bomb of it lands these hits, each a cast instance of its own (its own Shotgun group and crit determinations).
   // A cast another effect triggers keeps its own rule, one cast's hits and no throw (the client's replacement sits in the cast routine such a cast
   // takes too, so a whole throw is as likely: open question same-cast-burst-effects). The parts hold the mean of a use.
-  const otherBombUses = bombs ? usesPerSecond - bombs.throwsPerSecond : 0;
-  const bombsPerUse = !bombs ? 1 : otherBombUses > 1e-12 * usesPerSecond ? (bombs.throwsPerSecond * bombs.bombsPerThrow + otherBombUses) / usesPerSecond : bombs.bombsPerThrow;
+  // (`bombsPerUse` above.)
   if (bombs) for (const component of components) {
     component.hitsPerUse *= bombsPerUse;
     if (Number.isFinite(component.landingsPerUse)) component.landingsPerUse *= bombsPerUse;
@@ -3090,21 +3132,26 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     return { hand: hand.hand, share: hand.share, chancePercent: chance * 100, factor: (1 - chance) + chance * critDamage * critOnlyFactor, townFactor: (1 - chance) + chance * townCritDamage * critOnlyFactor };
   }) : null;
   if (handCrits) critChance = handCrits.reduce((total, hand) => total + hand.share * hand.chancePercent / 100, 0);
-  // Main-hand-only additional lines (src/weapon-damage-model.js `hand: "main"`): per-hand in alternate dual wielding (2026-10-14).
-  const mainHandOnlyLines = handCrits ? weaponAdditional.filter((line) => line.hand === "main") : [];
-  const mainHandOnlyFactor = product(mainHandOnlyLines);
-  // Joined Force (G3): every attack is a main-hand attack, but the off-hand's share in it skips the main-hand weapon's own lines.
-  const joinedMainHandLines = !handCrits && weapon?.dualWieldMode === "main-hand-only" && weapon?.joinedShareByType ? weaponAdditional.filter((line) => line.hand === "main") : [];
-  const joinedMainHandFactor = product(joinedMainHandLines);
-  const joinedMainHand = (component) => joinedMainHandLines.length > 0 && Boolean(component.joinedShare);
-  if (joinedMainHandLines.length) notes.push(`${profile.name}: Joined Force: ${joinedMainHandLines.map((line) => `"${line.text}" (${line.source})`).join(", ")} ×${round(joinedMainHandFactor)} on the main-hand weapon's own damage and the added flat only; the off-hand's ${weapon.joinedForce?.offHandSharePercent ?? ""}% share does not take it (the Hero Ranking panel's hand rows, 9 T Double Thrusts audit G3).`);
-  if (mainHandOnlyLines.length) notes.push(`${profile.name}: ${mainHandOnlyLines.map((line) => `"${line.text}" (${line.source})`).join(", ")} applies to the main-hand swings only (alternate dual wielding: half the swings), ×${round(mainHandOnlyFactor)} on those.`);
+  // The main-hand weapon's own lines (src/weapon-damage-model.js `hand: "main"`; records 103210002 "+X% additional damage for Main-Hand Weapons" and
+  // 740256960, Mystic Mercury's: node 321 on the slot-2 item, attr 5719 mod 4). They multiply the damage of that weapon alone: not "Adds X - Y Damage
+  // to Attacks", which is on you and not on the weapon (user-approved 2026-12-27: the Rosa 2 video build's stat page, max ÷ min and Attack DPS), not
+  // Joined Force's off-hand share (9 T Double Thrusts audit G3) and not the off-hand's swings in alternate dual wielding. "Adds X - Y Damage to the gear"
+  // is part of the weapon. So they stay out of the hit's additional lines and scale the weapon's part of each roll below.
+  const mainHandLines = weaponAdditional.filter((line) => line.hand === "main");
+  const mainHandFactor = product(mainHandLines);
+  const mainHandSwings = weapon?.dualWieldMode !== "off-hand";
+  if (mainHandLines.length) notes.push(`${profile.name}: ${mainHandLines.map((line) => `"${line.text}" (${line.source})`).join(", ")}: ×${round(mainHandFactor)} on the main-hand weapon's own damage${handCrits ? ", so on the main-hand swings only (alternate dual wielding: half the swings)" : ""}; not on added damage to Attacks${weapon?.joinedShareByType ? `, and not on the off-hand's ${weapon.joinedForce?.offHandSharePercent ?? ""}% share (Joined Force)` : ""}.`);
   const critFactor = handCrits ? handCrits.reduce((total, hand) => total + hand.share * hand.factor, 0) : (1 - critChance) + critChance * critDamage * critOnlyFactor;
   const townCritFactor = handCrits ? handCrits.reduce((total, hand) => total + hand.share * hand.townFactor, 0) : (1 - critChance) + critChance * townCritDamage * critOnlyFactor;
 
   // Target (src/target-hit-mitigation.js: user-confirmed Lv.85 dummy): 50% armour vs Physical hits, 30% vs other hits.
-  const armourPercent = target.armourPercent ?? level85DummyDefenses.armourPercent;
-  const nonPhysicalArmourPercent = target.nonPhysicalArmourPercent ?? level85DummyDefenses.nonPhysicalArmourPercent;
+  // `target.ignoresArmor`: the held lines that make this skill's hits ignore Armor (src/ignore-armor.js): Armor 0 in combat; the town panel keeps the dummy's.
+  const ignoresArmor = target.ignoresArmor?.length ? target.ignoresArmor : null;
+  const townArmourPercent = target.armourPercent ?? level85DummyDefenses.armourPercent;
+  const townNonPhysicalArmourPercent = target.nonPhysicalArmourPercent ?? level85DummyDefenses.nonPhysicalArmourPercent;
+  const armourPercent = ignoresArmor ? IGNORED_ARMOR.armourPercent : townArmourPercent;
+  const nonPhysicalArmourPercent = ignoresArmor ? IGNORED_ARMOR.nonPhysicalArmourPercent : townNonPhysicalArmourPercent;
+  if (ignoresArmor) notes.push(`${profile.name}: ${ignoresArmor.map((item) => `"${item.text}" (${item.source}; ${item.reason})`).join(", ")}: the dummy's Armor does not reduce its hits; Armor DMG Mitigation Penetration still counts (game code). Not on the character panel.`);
   const resistanceOf = (type) => type === "Physical" ? 0 : (target.resistancePercent?.[type] ?? level85DummyDefenses[`${type.toLowerCase()}ResistancePercent`] ?? 30);
 
   // "When the supported skill deals damage, there is a X% chance to inflict a debuff: +Y% damage taken by the enemy from the
@@ -3201,7 +3248,7 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     const componentLines = (component.extraAdditional || []).map((line) => ({ ...line, category: "Additional damage", origin: "skill" }));
     // The Three Saints' per-level line (record row 1: tags Spell and Hit, not Attack), on the elements this part counts as.
     if (saints && scopeTags.has("Spell") && !scopeTags.has("Attack")) componentLines.push(...saintsLines(saints, additionalTypes));
-    const additional = [...(additionalRead ? additionalRead.entries : [...damageLines.filter((line) => line.layer === "additional" && appliesAdditional(line)), ...supports.additional.filter((line) => !line.scopeTypes || line.scopeTypes.some((type) => additionalTypes.includes(type)))]), ...levelLine, ...sentryNearbyLines, ...terraLine, ...grantedLines, ...speedBonusLine.filter((line) => line.value > 0), ...galeLines.filter((line) => line.layer === "additional"), ...(channelState?.additional || stackLineState?.additional || []), ...componentLines, ...auraLines.filter((line) => !line.types || line.types.some((type) => additionalTypes.includes(type))), ...mainStatLines, ...doubleDamageLines, ...weaponAdditional.filter((line) => !((handCrits || joinedMainHand(component)) && line.hand === "main")), ...(restrictionLine(typeRestriction, component.type, "hit damage") ? [restrictionLine(typeRestriction, component.type, "hit damage")] : []), ...(trinityLine(trinity, trinityByType, component.type) ? [trinityLine(trinity, trinityByType, component.type)] : [])];
+    const additional = [...(additionalRead ? additionalRead.entries : [...damageLines.filter((line) => line.layer === "additional" && appliesAdditional(line)), ...supports.additional.filter((line) => !line.scopeTypes || line.scopeTypes.some((type) => additionalTypes.includes(type)))]), ...levelLine, ...sentryNearbyLines, ...terraLine, ...grantedLines, ...speedBonusLine.filter((line) => line.value > 0), ...galeLines.filter((line) => line.layer === "additional"), ...(channelState?.additional || stackLineState?.additional || []), ...componentLines, ...auraLines.filter((line) => !line.types || line.types.some((type) => additionalTypes.includes(type))), ...mainStatLines, ...doubleDamageLines, ...weaponAdditional.filter((line) => line.hand !== "main"), ...(restrictionLine(typeRestriction, component.type, "hit damage") ? [restrictionLine(typeRestriction, component.type, "hit damage")] : []), ...(trinityLine(trinity, trinityByType, component.type) ? [trinityLine(trinity, trinityByType, component.type)] : [])];
     // The ledger branch (TLI_POOL_HIT=ledger): a rotating buff set's lines this part reads are one additional term, as the pool reads them
     // (src/rotating-buffs.js).
     if (!additionalRead) additional.splice(0, additional.length, ...mergeRotationTurns(additional));
@@ -3257,9 +3304,20 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     // this part's increased pool I, and the averaged line follows (line sweep 2026-11-24).
     // Per part (an added-only part riding a strike copies the strike's fields, so nothing shared is changed): the part's relative and its
     // triggered-skill factor (steepRetriggerTriggeredFactor, read by src/tick-layers.js ownAreaStacksReaders to rebuild the line).
+    // The casts a trigger makes (triggeredLineUses above): this part's mean with "+X% damage for Triggered Skills" on its own increased pool, and one
+    // triggered cast against a mean use (`triggeredCastRelative`: the uses that need no player time, src/vendetta-model.js's triggered casts).
+    let triggeredMeanRatio = 1;
+    if (triggeredLineUses) {
+      const { additionalFactor: lineFactor, increasedPercent, share } = triggeredLineUses;
+      const pool = increasedPercent && increasedFactor > 0 ? (increasedFactor + increasedPercent / 100) / increasedFactor : 1, factor = lineFactor * pool, mean = 1 + share * (factor - 1);
+      triggeredMeanRatio = mean / (1 + share * (lineFactor - 1));
+      const index = pool === 1 ? -1 : additional.findIndex((item) => item.source === triggeredLineSource);
+      if (index >= 0) additional[index] = { ...additional[index], value: (mean - 1) * 100, text: `${additional[index].text}, ×${round(pool)} on this part's increased damage` };
+      component = { ...component, triggeredCastRelative: factor / mean };
+    }
     if (component.steepRetriggerTriggered && increasedFactor > 0) {
       const { increasedPercent, share, baseRelative, additionalFactor: triggeredAdditional } = component.steepRetriggerTriggered;
-      const ratio = (increasedFactor + increasedPercent / 100) / increasedFactor, relative = baseRelative * ratio;
+      const ratio = (increasedFactor + increasedPercent / 100) / increasedFactor / triggeredMeanRatio, relative = baseRelative * ratio;
       const line = additional.find((item) => String(item.source).endsWith("Banishment: Steep Strike (triggered casts)"));
       if (line) { line.value = share * (relative - 1) * 100; line.text = `${line.text}; +${round(increasedPercent)}% damage for Triggered Skills on the triggered casts: ×${round(ratio)} on this part's increased pool`; }
       component = { ...component, steepRetriggerRelative: relative, steepRetriggerTriggeredFactor: triggeredAdditional * ratio };
@@ -3273,6 +3331,7 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     const armourPenetration = armourPenetrationRead ? armourPenetrationRead.entries : armourPenetrationLines;
     const armour = armourMitigationPercent({ physical: component.type === "Physical", armourPercent, nonPhysicalArmourPercent, penetrationPercent: armourPenetrationRead ? armourPenetrationRead.base : sum(armourPenetration) });
     const armourFactor = armour.factor;
+    const townArmourFactor = ignoresArmor ? armourMitigationPercent({ physical: component.type === "Physical", armourPercent: townArmourPercent, nonPhysicalArmourPercent: townNonPhysicalArmourPercent, penetrationPercent: armour.penetrationPercent }).factor : armourFactor;
     const maxFactor = ownRoll.maxFactor;
     // Additional Min / Max Damage scale this component's own lower / upper roll (per damage type: a Physical-scoped line reaches
     // Physical components only) before the roll is averaged; a negative total floors at 0.
@@ -3298,25 +3357,29 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     // Chain Lightning: Lucky (Noble) makes the supported skill's own rolls Lucky.
     const luckyFraction = hitLuckyState || ownLuckyRolls > 1 ? luckyRollFraction(hitLuckyState || { damageRolls: luckyDamageRolls }, { damageType: component.type, tags: [...scopeTags], hit: true }, { ownRolls: ownLuckyRolls }) : null;
     const rollAverageOf = (range) => luckyFraction != null ? range.min + (range.max - range.min) * luckyFraction : luckyDamageRolls > 1 ? range.min + (range.max - range.min) * luckyDamageRolls / (luckyDamageRolls + 1) : average(range);
-    // Joined Force (G3, 9 T Double Thrusts audit 2026-11-13): the off-hand's share inside this component (component.joinedShare) does
-    // not take the main-hand weapon's own lines; the main weapon's own damage and the added flat do. Same min / max / Lucky rolls.
-    const joined = joinedMainHand(component) ? component.joinedShare : null;
-    const rollAverage = joined
-      ? rollAverageOf(withAdded(component.min - joined.min, component.max - joined.max)) * joinedMainHandFactor + rollAverageOf({ min: joined.min * minFactor, max: joined.max * maxFactor })
+    // The main-hand weapon's own lines (mainHandLines above) on the weapon's part of the roll: the rest is the added flat and Joined Force's off-hand
+    // share (component.joinedShare). Same min / max / Lucky rolls, so the average is the sum of the parts' averages.
+    const fromMainHand = mainHandLines.length > 0 && mainHandSwings && component.weaponPercent != null;
+    const joined = fromMainHand && !handCrits && component.joinedShare ? component.joinedShare : null;
+    const weaponRoll = (min, max) => ({ min: min * minFactor, max: max * maxFactor });
+    const addedOnlyRoll = fromMainHand ? withAdded(0, 0) : null;
+    // The part's weapon range with the lines on it, for the working (the hands' mean in alternate dual wielding).
+    const mainHandBaseOf = (part, share) => Object.fromEntries(["min", "max"].map((side) => [side, handCrits && part.hands ? part.hands.reduce((total, hand, index) => total + handCrits[index].share * hand[side] * (handCrits[index].hand === "main" ? mainHandFactor : 1), 0) : (part[side] - (share?.[side] || 0)) * mainHandFactor + (share?.[side] || 0)]));
+    const rollAverage = fromMainHand
+      ? rollAverageOf(weaponRoll(component.min - (joined?.min || 0), component.max - (joined?.max || 0))) * mainHandFactor + (joined ? rollAverageOf(weaponRoll(joined.min, joined.max)) : 0) + rollAverageOf(addedOnlyRoll)
       : rollAverageOf(roll);
     // Alternate dual wielding: ½ (main-hand roll + shared added flat) × main crit + ½ (off-hand roll + shared added flat) × off
     // crit; a component without per-hand ranges (added flat only) rolls the same in both hands.
-    // "+X% additional damage for Main-Hand Weapons" (2026-10-14): in alternate dual wielding only the main-hand swings take it
-    // (mainHandOnlyLines), as a factor on that hand's roll; the off-hand swings do not.
+    // The main-hand weapon's own lines reach the weapon's part of the main-hand swings only.
     const handRolls = handCrits ? (component.hands || handCrits.map(() => ({ min: component.min, max: component.max }))).map((hand, index) => {
       const range = withAdded(hand.min, hand.max);
-      const handFactor = handCrits[index].hand === "main" ? mainHandOnlyFactor : 1;
-      return { hand: handCrits[index].hand, share: handCrits[index].share, roll: range, average: rollAverageOf(range) * handFactor, handAdditionalFactor: handFactor, critFactor: typedHand(handCrits[index]).factor, townCritFactor: typedHand(handCrits[index]).townFactor };
+      const own = fromMainHand && handCrits[index].hand === "main";
+      return { hand: handCrits[index].hand, share: handCrits[index].share, roll: range, average: own ? rollAverageOf(weaponRoll(hand.min, hand.max)) * mainHandFactor + rollAverageOf(addedOnlyRoll) : rollAverageOf(range), handAdditionalFactor: own ? mainHandFactor : 1, critFactor: typedHand(handCrits[index]).factor, townCritFactor: typedHand(handCrits[index]).townFactor };
     }) : null;
     const critWeighted = handRolls ? handRolls.reduce((total, hand) => total + hand.share * hand.average * hand.critFactor, 0) : null;
     const townCritWeighted = handRolls ? handRolls.reduce((total, hand) => total + hand.share * hand.average * hand.townCritFactor, 0) : null;
-    const townPerHit = handRolls ? townCritWeighted * increasedFactor * townAdditionalFactor * (attackProfile ? armourFactor * resistanceFactor : 1) : rollAverage * increasedFactor * townAdditionalFactor * componentTownCritFactor * (attackProfile ? armourFactor * resistanceFactor : 1);
-    const townPerHitNoCrit = (handRolls ? handRolls.reduce((total, hand) => total + hand.share * hand.average, 0) : rollAverage) * increasedFactor * townAdditionalFactor * (attackProfile ? armourFactor * resistanceFactor : 1);
+    const townPerHit = handRolls ? townCritWeighted * increasedFactor * townAdditionalFactor * (attackProfile ? townArmourFactor * resistanceFactor : 1) : rollAverage * increasedFactor * townAdditionalFactor * componentTownCritFactor * (attackProfile ? townArmourFactor * resistanceFactor : 1);
+    const townPerHitNoCrit = (handRolls ? handRolls.reduce((total, hand) => total + hand.share * hand.average, 0) : rollAverage) * increasedFactor * townAdditionalFactor * (attackProfile ? townArmourFactor * resistanceFactor : 1);
     const perHitBeforeTarget = handRolls ? critWeighted * increasedFactor * additionalFactor : rollAverage * increasedFactor * additionalFactor * componentCritFactor;
     // Taken-side conversion (Gemma – Dress Licker, hero trait audit B3; src/hero-trait-modules.js): a share of this component's
     // damage is taken as another type, after the player's own bonuses: that share takes the new type's resistance, penetration,
@@ -3331,7 +3394,7 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     })() : null;
     const targetFactor = converted ? (1 - converted.share) * takenFactor * armourFactor * resistanceFactor + converted.share * converted.factor : takenFactor * armourFactor * resistanceFactor;
     const perHit = perHitBeforeTarget * targetFactor;
-    return { key: component.componentKey, strikeKey: component.strikeKey ?? component.componentKey, ...(component.ridesStrike ? { ridesStrike: component.ridesStrike } : {}), ...(profileComponentOf(component).lingerReactivation ? { lingerReactivation: profileComponentOf(component).lingerReactivation } : {}), label: component.label, ...(component.steepRetriggerRelative ? { steepRetriggerRelative: component.steepRetriggerRelative } : {}), ...(component.steepRetriggerTriggeredFactor ? { steepRetriggerTriggeredFactor: component.steepRetriggerTriggeredFactor } : {}), ...(component.recalled ? { recalled: true, landingsPerUse: component.landingsPerUse } : {}), ...(component.parabolicSplit ? { parabolicSplit: true } : {}), ...(component.landing ? { landing: component.landing } : {}), ...(component.shadow ? { shadow: true, landingsPerUse: component.landingsPerUse } : {}), ...(component.rebound ? { rebound: true, landingsPerUse: component.landingsPerUse } : {}), ...(component.explosionLandings && Number.isFinite(component.landingsPerUse) ? { landingsPerUse: component.landingsPerUse, ...(profileComponentOf(component).perUse?.consumingExplosions?.perExtraProjectile ? { projectileQuantityCount: true } : {}) } : {}), ...(profileComponentOf(component).demolisher?.gated ? { demolisherGated: true } : {}), ...(stateGateOf(component) ? { stateGate: stateGateOf(component) } : {}), ...(profileComponentOf(component).afterLastLanding ? { afterLastLanding: profileComponentOf(component).afterLastLanding } : {}), type: component.type, originalType: component.originalType, converted: component.converted, ...(component.obliterateShare ? { obliterateShare: component.obliterateShare } : {}), ...(component.scopeTypes ? { scopeTypes: [...component.scopeTypes] } : {}), addedOnly: Boolean(component.addedOnly), splitPart: Boolean(component.splitPart), hitsPerUse: component.hitsPerUse, hitsDetail: component.hitsDetail, shotgun: component.shotgun || null, basis: component.basis, note: component.note, effectiveness: component.effectiveness, base: { min: component.min, max: component.max }, added: component.added, addedSources: component.addedSources, roll, increased, additional, combatAdditional, taken, maxOnly, minOnly, penetration, armourPenetration, armourPercent: armour.before, armourPenetrationPercent: armour.penetrationPercent, armourAfterPenetrationPercent: armour.after, ...(converted ? { takenConversion: converted } : {}), increasedFactor, additionalFactor, townAdditionalFactor, takenFactor, penetrationPercent, resistancePercent, resistanceFactor, armourFactor, ...shownRoll, handRolls, mainHandOnly: mainHandOnlyLines, ...(joined ? { joinedShare: { ...joined }, joinedMainHandFactor } : {}), townPerHit, townPerHitNoCrit, perHitBeforeTarget, perHit, perUse: perHit * component.hitsPerUse, townPerUse: townPerHit * component.hitsPerUse };
+    return { key: component.componentKey, strikeKey: component.strikeKey ?? component.componentKey, ...(component.ridesStrike ? { ridesStrike: component.ridesStrike } : {}), ...(profileComponentOf(component).lingerReactivation ? { lingerReactivation: profileComponentOf(component).lingerReactivation } : {}), label: component.label, ...(component.steepRetriggerRelative ? { steepRetriggerRelative: component.steepRetriggerRelative } : {}), ...(component.triggeredCastRelative !== undefined ? { triggeredCastRelative: component.triggeredCastRelative } : {}), ...(component.steepRetriggerTriggeredFactor ? { steepRetriggerTriggeredFactor: component.steepRetriggerTriggeredFactor } : {}), ...(component.recalled ? { recalled: true, landingsPerUse: component.landingsPerUse } : {}), ...(component.parabolicSplit ? { parabolicSplit: true } : {}), ...(component.landing ? { landing: component.landing } : {}), ...(component.shadow ? { shadow: true, landingsPerUse: component.landingsPerUse } : {}), ...(component.rebound ? { rebound: true, landingsPerUse: component.landingsPerUse } : {}), ...(component.explosionLandings && Number.isFinite(component.landingsPerUse) ? { landingsPerUse: component.landingsPerUse, ...(profileComponentOf(component).perUse?.consumingExplosions?.perExtraProjectile ? { projectileQuantityCount: true } : {}) } : {}), ...(profileComponentOf(component).demolisher?.gated ? { demolisherGated: true } : {}), ...(stateGateOf(component) ? { stateGate: stateGateOf(component) } : {}), ...(profileComponentOf(component).afterLastLanding ? { afterLastLanding: profileComponentOf(component).afterLastLanding } : {}), type: component.type, originalType: component.originalType, converted: component.converted, ...(component.obliterateShare ? { obliterateShare: component.obliterateShare } : {}), ...(component.scopeTypes ? { scopeTypes: [...component.scopeTypes] } : {}), addedOnly: Boolean(component.addedOnly), splitPart: Boolean(component.splitPart), hitsPerUse: component.hitsPerUse, hitsDetail: component.hitsDetail, shotgun: component.shotgun || null, basis: component.basis, note: component.note, effectiveness: component.effectiveness, base: { min: component.min, max: component.max }, added: component.added, addedSources: component.addedSources, roll, increased, additional, combatAdditional, taken, maxOnly, minOnly, penetration, armourPenetration, armourPercent: armour.before, ...(ignoresArmor ? { ignoresArmor: ignoresArmor.map((item) => item.source) } : {}), armourPenetrationPercent: armour.penetrationPercent, armourAfterPenetrationPercent: armour.after, ...(converted ? { takenConversion: converted } : {}), increasedFactor, additionalFactor, townAdditionalFactor, takenFactor, penetrationPercent, resistancePercent, resistanceFactor, armourFactor, ...shownRoll, handRolls, mainHandOnly: mainHandLines, ...(fromMainHand ? { mainHandFactor, mainHandBase: mainHandBaseOf(component, joined) } : {}), ...(joined ? { joinedShare: { ...joined } } : {}), townPerHit, townPerHitNoCrit, perHitBeforeTarget, perHit, perUse: perHit * component.hitsPerUse, townPerUse: townPerHit * component.hitsPerUse };
   });
 
   if (typeRestriction) {
@@ -3534,6 +3597,9 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     steepRetrigger.perUse = triggered + (perUse - hitPerUse);
     steepRetrigger.otherPerUse = other + (perUse - hitPerUse);
   }
+  // One triggered cast's damage where only a part of the uses is triggered (triggeredLineUses above): from each part's mean over the uses but the Steep
+  // Strike trigger's (the per-use damage outside the parts is the same for every use).
+  const triggeredCastPerUse = triggeredLineUses ? perType.reduce((total, part) => total + part.perUse / (steepRetrigger?.share > 0 ? 1 + steepRetrigger.share * ((part.steepRetriggerRelative ?? 1) - 1) : 1) * (part.triggeredCastRelative ?? 1), 0) + (perUse - hitPerUse) : null;
   // The uses that need no player time and ride on none of the player's own presses (2026-11-24; read by the trigger-main loss,
   // src/vendetta-model.js, and the loop's hands queue, src/tick-trigger-main.js): the outside triggers on their own clocks (Miraculous Gain,
   // the legendary interval triggers, Dual Kismet: Hunter's Hand, Banishment's Shadow Strike: node 2320 casts, 1000060, no use time), the
@@ -3555,8 +3621,8 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     const ownSteep = steepRetrigger?.ownSteepCastsPerSecond ?? 0, otherSteep = steepRetrigger?.otherSteepCastsPerSecond ?? 0, steepShareOwn = castsInput > 0 ? ownSteep / castsInput : 0;
     const steepFreeShare = steepRetrigger?.usesPerSecond > 0 && ownSteep + otherSteep > 0 ? Math.min(1, (Math.min(freeCasts, castsInput) * steepShareOwn + otherSteep) / (ownSteep + otherSteep)) : 0;
     const parts = [
-      ...outsideParts.map((item) => ({ key: "outside", source: item.source, usesPerSecond: item.usesPerSecond, firstUseSeconds: item.firstUseSeconds, perUse: regular })),
-      ...(outsideRest > 1e-12 ? [{ key: "outside", source: extraTriggeredUses.label, usesPerSecond: outsideRest, firstUseSeconds: null, perUse: regular }] : []),
+      ...outsideParts.map((item) => ({ key: "outside", source: item.source, usesPerSecond: item.usesPerSecond, firstUseSeconds: item.firstUseSeconds, perUse: triggeredCastPerUse ?? regular })),
+      ...(outsideRest > 1e-12 ? [{ key: "outside", source: extraTriggeredUses.label, usesPerSecond: outsideRest, firstUseSeconds: null, perUse: triggeredCastPerUse ?? regular }] : []),
       ...(heroTriggerUsesPerSecond > 0 ? [{ key: "hero", source: heroTrigger.label || "hero triggers", usesPerSecond: heroTriggerUsesPerSecond, firstUseSeconds: null, perUse: regular }] : []),
       ...(steepFreeShare > 0 ? [{ key: "steepRetrigger", source: steepRetrigger.source, usesPerSecond: steepRetrigger.usesPerSecond * steepFreeShare, firstUseSeconds: null, perUse: steepRetrigger.perUse }] : [])
     ];
@@ -3708,6 +3774,7 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     rate: { useTimeSeconds: baseUseTime, ...(demolisherLinger ? { lingerJoinFrames: demolisherLinger.joinFrames } : {}), ...(demolisherWalk && demolisherWalkSkill ? { demolisherWalk: { ...demolisherWalkSkill, ...(Number.isFinite(firstUseSeconds) && firstUseSeconds >= 0 ? { firstUseSeconds } : {}) } } : {}), ...(exposedCycleSteps ? { cycleSteps: exposedCycleSteps } : {}), speedType, speedFactor, supportSpeedFactor, spellBurstBlock: spellBurstBlock || null, overloadBurstBlock: overloadBurstBlock || null, castFrequency: sentry ? { factor: castFrequencyFactor, sources: castFrequencyLines, weaponAttacksPerSecond: sentry.weaponAttackSpeed ? weaponAttacksPerSecond || 0 : null } : null, furyLucky: furyLucky ? { active: furyActive, share: furyActive ? spellBurst.share : 0, source: furyLucky.line.source, minStacks: Number(furyLucky.match[1]) } : null, sentryTiming: sentry ? { idle: sentryIdleLines.map((line) => ({ source: line.source, text: line.text, value: line.value, share: line.sentryIdle.share })), startTimeFactor: sentryStartFactor, startTime: sentryStartLines } : null, sentryQuantity: sentry ? { count: sentryQuantity, base: sentry.baseQuantity ?? 1, sources: sentryQuantityLines, deployCap: Number.isFinite(sentryDeployCap) ? sentryDeployCap : null } : null, conversions: supports.conversion, addedAs: supports.addedAs, castSpeedSources: speedType === "attack-speed" ? [...(attackSpeed?.sources || []), ...supports.castSpeed, ...multistrikeSpeedLines, ...(ownSpeedLine ? [ownSpeedLine] : [])] : [...(castSpeed.sources || []), ...supports.castSpeed], attackSpeed: speedType === "attack-speed" ? attackSpeed : null, effectiveUseTimeSeconds: useTime, ...(clientSpeed ? { clientUseTime: { splitId: speedShape.splitId, support: speedShape.support, extraSpeed: speedShape.extraSpeed, speedMoreEffect: speedShape.speedMoreEffect, plainSeconds: plainUseTime, ratio: clientRatio } } : {}), ...(useTime !== shapedUseTime ? { useTimeFloored: { seconds: shapedUseTime, floor: USE_TIME_FLOOR_SECONDS } } : {}), cooldownSeconds: timing?.cooldownSeconds || 0, charges: timing?.charges || 0, ...(chargeCount?.total > 1 ? { maxCharges: chargeCount.total } : {}), cooldownFactor, cooldownSources: cooldownRecovery, effectiveCooldownSeconds: effectiveCooldown, useModel: triggered ? `triggered (every ${round(triggerInterval)} s; provisional)` : terra ? `${terra.label || "terra"} (${terra.durationSeconds} s ${terra.label === "sentry" ? "sentry" : "ground effect"}${autoRecast ? `, recast every ${round(autoRecast.intervalSeconds)} s by ${autoUseMedium.name}` : ""})` : release ? `channel and release (${channelState.maxStacks} stacks × ${round(useTime || 0)} s, ${round(intervalSeconds || 0)} s per cycle)` : channel ? `channel (${round(baseUseTime)} s interval, ${channelState.maxStacks} stacks held)` : rateModel ? `trigger rate (${round(usesPerSecond)} per second)` : profile.cycle ? "combo cycle" : "cast", terraDurationSeconds: terra?.durationSeconds ?? null, ...(autoRecast ? { autoRecast } : {}), intervalSeconds, usesPerSecond, playerUsesPerSecond, pressedUsesPerSecond, usesBySource, firstUseSeconds, hitsPerUse, hitsPerUseBasis: provisionalComponents.length ? "provisional" : "text", hitsPerUseNote: perType.filter((component) => !component.addedOnly).map((component) => `${component.label}: ${component.hitsDetail} — ${component.note}`).join(" · "), hitsPerSecond: usesPerSecond * hitsPerUse, critChecksPerUse, critChecksPerSecond: usesPerSecond * critChecksPerUse, critEventsPerUse, critEventsPerSecond: usesPerSecond * critEventsPerUse, critCache: { cached: critCache.cached, reason: critCache.reason }, source: timing?.source || null, refdataCastSeconds: timing?.refdataCastSeconds ?? null, demolisherShare, demolisherEverySeconds: profile.demolisher ? demolisherEvery : null, ...(profile.demolisher ? { demolisherConsumedPerSecond, ...(demolisherReadySeconds ? { demolisherReadySeconds, demolisherRestoration: { baseSeconds: profile.demolisher.everySeconds, staticPercent: demolisherStaticPercent, ...(demolisherTimed.length ? { timed: demolisherTimed } : {}) } } : {}), ...(demolisherCharge && demolisherEventGains.length ? { demolisherRestorationOnlyShare: demolisherChargeStates({ baseSeconds: profile.demolisher.everySeconds, staticPercent: demolisherStaticPercent, timed: demolisherTimed, streams: demolisherStreams }).share } : {}) } : {}), ...(demolisherEventGains.length ? { demolisherChargeGains: demolisherEventGains } : {}), fullManualUsesPerSecond, rotation: rotation || null, multistrike, ...(sentryMultistrike ? { sentryMultistrike } : {}), spellBurst, spellBurstBlock: skillTags.has("Spell") ? spellBurstBlock || (spellBurstStacks < 1 ? "no Max Spell Burst" : null) : "it is not a Spell Skill", bardSong, crimsonShade, bombs: bombs ? { mode: bombs.mode, bonusFactor: bombs.bonusFactor, throwFactor: bombs.throwFactor, additionalFactor: bombs.additionalFactor, throwsPerSecond: bombs.throwsPerSecond, bombsPerThrow: bombs.bombsPerThrow, bombsPerSecond: bombs.bombsPerSecond, firstSeconds: bombs.firstSeconds, onField: bombs.onField, lines: bombs.lines } : null, overload, machines, rateComponents, extraProjectiles: falloffFactor && projectileTargets.length ? { count: extraProjectiles, falloff: falloffFactor } : null, trigger: triggered ? { source: triggerLine.source, text: triggerLine.text, intervalSeconds: triggerInterval, kind: triggerLine.kind, provisional: true, ...(triggeredPerMetre ? { perMetre: triggeredPerMetre } : {}) } : null,
       // Banishment's Steep Strike trigger (only with the Bonus Effect active on the board): its triggered casts, their first one (one Wait after the
       // skill's first use) and one triggered cast's damage against another use's.
+      ...(triggeredLineUses ? { triggeredLines: { share: triggeredLineUses.share, usesPerSecond: triggeredLineUses.usesPerSecond, sources: triggeredLineUses.sources, lines: triggeredLineUses.lines, perUse: triggeredCastPerUse } } : {}),
       ...(steepRetrigger ? { steepRetrigger: { source: steepRetrigger.source, text: steepRetrigger.text, recipe: steepRetrigger.recipe, active: Boolean(steepRetrigger.active), reason: steepRetrigger.reason || null, steepChancePercent: steepStrike?.chancePercent ?? null, chancePercent: steepRetrigger.chancePercent, castsPerSecond: steepRetrigger.castsPerSecond, ...(steepRetrigger.otherCasts ? { ownSteepCastsPerSecond: steepRetrigger.ownSteepCastsPerSecond, otherSteepCastsPerSecond: steepRetrigger.otherSteepCastsPerSecond, otherCasts: steepRetrigger.otherCasts } : {}), usesPerSecond: steepRetrigger.usesPerSecond, waitSeconds: steepRetrigger.waitSeconds, firstUseSeconds: steepRetrigger.usesPerSecond > 0 && Number.isFinite(firstUseSeconds) && firstUseSeconds >= 0 ? firstUseSeconds + steepRetrigger.waitSeconds : null, additionalPercent: steepRetrigger.additionalPercent, skillAreaPercent: steepRetrigger.skillAreaPercent, share: steepRetrigger.share ?? 0, autoUsedFactor: steepRetrigger.autoUsedFactor ?? 1, relatives: steepRetrigger.relatives || [], perUse: steepRetrigger.perUse ?? null, otherPerUse: steepRetrigger.otherPerUse ?? null } } : {}), ...(handsFree ? { handsFree } : {}) },
     weapon: attackProfile ? { damageByType: weapon?.damageByType || {}, mainHand: weapon?.mainHand ? { name: weapon.mainHand.name, type: weapon.mainHand.type, hands: weapon.mainHand.hands } : null, dualWielding: Boolean(weapon?.dualWielding), dualWieldMode: weapon?.dualWieldMode || null, hands: weapon?.hands ? weapon.hands.map((hand) => ({ hand: hand.hand, name: hand.name, type: hand.type, share: hand.share, critRating: hand.critRating, attackSpeed: hand.attackSpeed })) : null, percents: base.weaponPercents } : null,
       crit: { ...crit, ...attackCritSummary(), chancePercent: critChance * 100, townDamagePercent: townCritDamage * 100, combatDamagePercent: critDamage * 100, critOnlyFactor, critOnlySources, supportRating: supportCrit, factor: critFactor, townFactor: townCritFactor, hands: handCrits ?? crit.hands ?? null },
@@ -3749,8 +3816,8 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     ledger: {
       base: perType.filter((component) => !component.addedOnly).map((component) => ({ source: `${profile.name} · ${component.label} Lv.${base.level}`, text: component.weaponPercent != null ? `${component.weaponPercent}% Weapon Attack Damage × ${round(component.weaponDamage.min)}–${round(component.weaponDamage.max)} ${component.converted ? `${component.originalType} → ${component.type}` : component.type} weapon damage = ${round(component.base.min)}–${round(component.base.max)} × ${round(component.hitsPerUse)} hits per use (${profile.sources.gameData}${level > 20 ? "; base frozen past Lv.20" : ""})` : `${component.base.min}–${component.base.max} ${component.converted ? `${component.originalType} → ${component.type}` : component.type} damage × ${round(component.hitsPerUse)} hits per use (${profile.sources.gameData}${level > 20 ? "; base frozen past Lv.20" : ""})`, min: component.base.min, max: component.base.max, value: average(component.base), category: `Base ${profile.name} damage`, origin: "base" })),
       added: perType.flatMap((component) => component.addedSources.map((line) => ({ ...line, text: `${line.text} × ${round(line.effectiveness ?? 100)}% effectiveness`, category: `Added ${component.type} damage` }))),
-      // Joined Force (G3): the main-hand weapon's own lines, on the main weapon's damage and the added flat only (not in `additional`).
-      ...(joinedMainHandLines.length ? { joinedMainHand: joinedMainHandLines.map((line) => ({ ...line, text: `${line.text} (the main-hand weapon's own damage and the added flat; Joined Force's off-hand share skips it)` })) } : {}),
+      // The main-hand weapon's own lines, on that weapon's damage only (not in `additional`).
+      ...(mainHandLines.length ? { mainHandWeapon: mainHandLines.map((line) => ({ ...line, text: `${line.text} (the main-hand weapon's own damage; not the damage added to Attacks)` })) } : {}),
       increased: primary?.increased || [], additional: primary?.additional || [], combatAdditional: primary?.combatAdditional || [], taken: primary?.taken || [], penetration: primary?.penetration || [], armourPenetration: primary?.armourPenetration || [], maxOnly: primary?.maxOnly || [], minOnly: primary?.minOnly || []
     },
     scopeLabel,

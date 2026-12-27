@@ -13,6 +13,7 @@ import { defensiveAuraRead, engineLineStatus, plannerEngines, refineCoverage } f
 import { CURSE_SECONDS } from "./press-schedule.js";
 import { TERRAIN_COOLDOWN_SECONDS, terrainDurationFactor } from "./terrain-curse.js";
 import { aimAverageAt } from "./aim-model.js";
+import { KNOCKBACK_CONVERTERS, OWN_KNOCKBACK_DISTANCE, knockbackDistanceTotals, knockbackGiven } from "./knockback-distance.js";
 import { storedElixirText } from "./stored-elixirs.js";
 import { chainsText } from "./youga-ultimate-one.js";
 
@@ -943,6 +944,16 @@ function refineSupportClause(planner, setup, supportName, clause, base) {
   if (/% Projectile Speed for the supported skill$/i.test(clause.text)) {
     const speedHit = (planner?.skillHits || []).find((item) => item.setupKey === setup?.setupKey && item.modeled && item.projectileSpeed?.lines?.length);
     if (speedHit && speedHit.projectileSpeed.sources.some((line) => line.source === clause.source && line.text === clause.text)) return result("In calc", `joins ${skillName}'s +${round(speedHit.projectileSpeed.increasedPercent)}% increased Projectile Speed, which ${speedHit.projectileSpeed.converters.map((line) => `${line.source} (${line.share}%)`).join(", ")} turns into ${speedHit.projectileSpeed.lines.map((line) => line.text.split(" (")[0]).join(", ")}`);
+  }
+  // "+X% Knockback distance for the supported skill" (Melee Knockback; src/knockback-distance.js): its hits read it where a line in force turns the
+  // distance into damage and that line's cap still needs it; the push itself does no damage.
+  if (OWN_KNOCKBACK_DISTANCE.test(clause.text)) {
+    const total = knockbackDistanceTotals(planner).find((item) => item.setupKey && item.setupKey === setup?.setupKey);
+    const own = Number(clause.text.match(OWN_KNOCKBACK_DISTANCE)[1]);
+    const readers = (planner?.lineEffects?.lines || []).filter((line) => KNOCKBACK_CONVERTERS.includes(line.condition) && ["In calc", "Provisional"].includes(line.status));
+    const moved = total ? readers.filter((line) => Math.abs(knockbackGiven(line, total.total) - knockbackGiven(line, total.total - own)) > 1e-9) : [];
+    if (moved.length) return result("In calc", `${skillName}'s hits read ${round(total.total)}% Knockback distance with it, which ${[...new Set(moved.map((line) => line.source))].join(", ")} turns into damage`);
+    return result("No DPS effect", total && readers.length ? `the push itself does no damage, and the lines that turn Knockback distance into damage are at their cap without it` : "the push itself does no damage, and nothing on the build turns Knockback distance into damage");
   }
   if (setup?.role === "curse" && noEngine) {
     const terrain = terrainCurseCoverage(planner, supportName, setup, clause);

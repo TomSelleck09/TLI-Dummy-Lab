@@ -521,7 +521,7 @@ function mercuryRead(key, match, m, purged) {
     case "cleanseRestore": return inCalc(`the Realm restores ${fmt(m.restorePercent)}% Unsealed Max Mana per use instead of 15%: it lowers the Realm's Mana bonus`);
     case "cleanseElemental": return off(m.bodies.cleanseElemental, `Mystic Mercury ${pct(1 - U)}% of the time${m.retain ? `, ${pct(m.retain)}% of its effect in the Realm` : ""}: ${m.bodies.cleanseElemental[0] || ""} (time-averaged, provisional)`, "Mystic Mercury is never active");
     case "cleanseRetain": return m.retain > 0 && U > 0 ? inCalc(`Mystic Mercury stays in the Realm (${pct(U)}% of the time) at ${pct(m.retain)}% effect: its Elemental bonus, its Mana cost and its Pts (game records 413434240, 658253760)`) : inactive(`the Realm is never reached${pending}`);
-    case "cleanseMainHand": return off(m.bodies.cleanseMainHand, `Mystic Mercury's buff ${m.retain ? "stays in the Realm with Born to Cleanse, and this line takes no 40% (game record 740256960)" : `${pct(m.mainHandShare)}% of the time`}: ${m.bodies.cleanseMainHand[0] || ""} (main-hand swings)`, "Mystic Mercury is never active");
+    case "cleanseMainHand": return off(m.bodies.cleanseMainHand, `Mystic Mercury's buff ${m.retain ? "stays in the Realm with Born to Cleanse, and this line takes no 40% (game record 740256960)" : `${pct(m.mainHandShare)}% of the time`}: ${m.bodies.cleanseMainHand[0] || ""} (the main-hand weapon's own damage)`, "Mystic Mercury is never active");
     case "purged": {
       const name = match[2][0].toUpperCase() + match[2].slice(1).toLowerCase();
       const item = purged.find((entry) => entry.name === name);

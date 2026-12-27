@@ -229,7 +229,13 @@ export function calculateVendettaTriggers({ sources = [], setups = [], resolvedM
     const penaltyPercent = penalty ? Number(penalty[1]) : 0;
     const combo = Boolean(mainHit.profile?.cycle);
     const comboSteps = combo ? (mainHit.rate?.cycleSteps?.length ? mainHit.rate.cycleSteps : mainHit.profile.cycle.steps).reduce((total, step) => total + (step.share ?? 1), 0) : 0;
-    const mainPerUse = combo ? mainHit.combat.perUse / comboSteps : mainHit.combat.perUse;
+    // Its triggered cast goes through the client's trigger routine (0x14207dc10, flag 1: research/build-crescent-slash-2026-12-23/audit.md F1, proven), so it
+    // takes the lines for triggered skills (Hair-trigger 281, "+X% damage for Triggered Skills" 101010633; user-approved 2026-12-27): the hit model's
+    // damage of one such cast (rate.triggeredLines). A Main Skill whose own uses are triggered holds them on every use already.
+    const triggeredLines = mainHit.rate?.triggeredLines?.perUse > 0 ? mainHit.rate.triggeredLines : null;
+    const mainUse = triggeredLines ? triggeredLines.perUse : mainHit.combat.perUse;
+    const mainPerUse = combo ? mainUse / comboSteps : mainUse;
+    if (triggeredLines) notes.push(`${spec.name}: its triggered casts take the lines for triggered skills (${triggeredLines.lines.join(", ")}): ×${round(mainUse / mainHit.combat.perUse)} of ${mainName}'s average use.`);
     // Vendetta's Sting (B5): the triggered-skill factors, Feline Fury, Leisurely Stroll, Vengeful Night Wraith.
     // Feline Fury rolls Vendetta's own crit (G2): its own supports' crit lines on the attack crit base.
     const own = setup && typeof setupSupports === "function" ? setupSupports(setup, spec) : null;

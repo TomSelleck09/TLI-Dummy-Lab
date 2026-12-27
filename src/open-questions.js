@@ -825,8 +825,8 @@ export const OPEN_QUESTIONS = Object.freeze([
     question: "Haze rolls one of ten base rows, \"Adds an additional effect to the Core Talent\". Does the effect need the panel's core active?",
     evidence: "game data (partial)",
     current: "Rows 1204200101-114 (10 live), every row read. The lines count with a core active on the panel (server affix 10004's wording, inferred). Elites row (affix 988982784): its 5719 write has no tag, so the +12% reaches all your damage, and the 3604 writes Attack ailments again (×1.2544 on them); filter 24 is read as Elite enemies (the dummy, a Boss within 10 m); its \"no Elites\" Skill Area is never on the dummy. Per Movement Speed: linear on the combat increased Movement Speed (node 114, fromMod 3). Per Synthetic Troop Minion: the modeled troop and Module Minions at their max. The Harmonious Field trigger reads like Shared Fate's (No DPS effect: every Sentry is held deployed).",
-    alternatives: [{ reading: "The effect works with no core chosen", effect: "up to ×1.12 on a panel with no core" }, { reading: "The Elites row's +12% is Attack Damage only, as its text says", effect: "×1 on Spells, DoTs and non-Attack ailments; Attack ailments ×1.12, not ×1.2544" }],
-    test: "A Haze with a known base affix on a panel below its core's points: read the stat, then reach the core. With the Elites row, hit the dummy with a Spell with and without the prism.",
+    alternatives: [{ reading: "The game does not count the base line. No sign of it: the line is missing on other players' stat pages, but such a page never receives effects added to a core talent, so it could not show it", effect: "about ×0.89 on the damage the line reaches" }, { reading: "The effect works with no core chosen", effect: "up to ×1.12 on a panel with no core" }, { reading: "The Elites row's +12% is Attack Damage only, as its text says", effect: "×1 on Spells, DoTs and non-Attack ailments; Attack ailments ×1.12, not ×1.2544" }],
+    test: "A Haze with a known base affix on a panel below its core's points: read the stat, then reach the core. With the Elites row, hit the dummy with a Spell with and without the prism. On your own stat page, read Additional Damage Bonus with and without the prism.",
     source: "research/prisms-chunk5-2026-11-01.md; src/prism-crafting.js prismHazeBaseAffixes; src/line-conditions.js (Haze base rows)",
     appliesWhen: (ctx) => (ctx.state?.talents?.prismInventory || []).some((prism) => prism.base === "Haze" && prism.baseAffix)
   },
@@ -3333,6 +3333,17 @@ export const OPEN_QUESTIONS = Object.freeze([
     appliesWhen: (ctx) => ctx.hasText(/if a Synthetic Troop Skill has been cast recently/i)
   },
   {
+    id: "triggered-lines-spell-burst-casts",
+    title: "Lines for triggered skills on the Spell Burst casts of a triggered activation",
+    question: "When a full Spell Burst charge (Solid River, Banishment's Spell Burst effect) or Ingenuity Overload casts your Main Skill, do the automatic Spell Burst casts that follow count as triggered too, so that Hair-trigger and \"+X% damage for Triggered Skills\" reach all of them?",
+    evidence: "game code (not tested)",
+    current: "Yes. The game keeps a \"triggered\" flag on the cast that activates Spell Burst and hands it to every automatic cast of that activation (static read of the SS14 client, 0x142067f90 and 0x141f3f2e0), and those lines run on triggered casts (record 281 on event 1000060; the Trigger tag 6000080 for 101010633). The automatic casts of a cast you press yourself are not triggered and take nothing. The planner's use counters still list the automatic casts of such an activation with your own Spell Burst casts.",
+    alternatives: [{ reading: "Only the one cast that activates Spell Burst is triggered (a pasted search answer says Spell Burst casts are not)", effect: "the lines on 1 of 1 + Max Spell Burst casts instead of all" }],
+    test: "With Solid River casting your Main Skill at each full charge, compare the hit numbers of one activation with and without \"+X% damage for Triggered Skills\".",
+    source: "research/use-events-rea-2026-11-04.md §1; records 281, 101010633, 493789504, 378286592, 140751360",
+    appliesWhen: (ctx) => (ctx.planner?.skillHits || []).some((hit) => hit?.modeled && hit.rate?.triggeredLines?.share > 0 && (hit.rate.spellBurst?.chargeTrigger || hit.rate.triggeredLines.sources.includes("Ingenuity Overload")))
+  },
+  {
     id: "talent-triggered-focus",
     title: "\"+X% damage for Triggered Skills\" on a Focus strike",
     question: "Does a Focus Skill's strike carry the Trigger tag (6000080)? Manual 1001012921 calls it a triggered skill effect.",
@@ -3490,15 +3501,15 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "belt-knockback-damage-share",
     title: "Knockback distance → damage bonus: which lines count?",
-    question: "\"120% of the increase/decrease on Knockback distance is also applied to damage bonuses, up to +100% damage\": which Knockback distance lines count (skill and support ones, \"additional\" ones), and does a net decrease lower your damage?",
-    evidence: "provisional",
-    current: "Provisional: the build-wide \"+X% Knockback distance\" lines are summed (as for Endless Frenzy; skill-scoped and \"additional\" lines are not counted), × 120% as \"+X% damage\", up to +100%; a net decrease lowers it the same way.",
+    question: "\"120% of the increase/decrease on Knockback distance is also applied to damage bonuses, up to +100% damage\": do the ailments and damage over time of a skill read its own supports' Knockback distance as its hits do, and does a net decrease lower your damage?",
+    evidence: "game data (partial)",
+    current: "A skill's hits read the build's \"+X% Knockback distance\" lines plus its own supports' (Melee Knockback), × 120% as \"+X% damage\", up to +100% for each copy of the line. Record 758842 converts the increased Knockback distance as the hitting skill sees it, and a player's stat page shows 112% for 45% on the build and 67% on the support. \"Additional\" Knockback distance is not converted. Ailments, damage over time and Scorching Beam read the build's lines alone (a lower bound); a net decrease lowers the damage the same way.",
     alternatives: [
-      { reading: "Skill and support Knockback lines count too", effect: "more damage with Knockback supports" },
+      { reading: "The skill's ailments read its supports' Knockback distance too", effect: "more ailment damage with Melee Knockback, up to the cap" },
       { reading: "A decrease does not lower damage", effect: "no loss with negative Knockback distance" }
     ],
     test: "Equip the blend with and without a +X% Knockback distance affix and compare the panel's damage bonus.",
-    source: "research/belt-blends-pedigree-cores-2026-10-21.md",
+    source: "game records 758842, 160741; the Rosa 2 video build note of 2026-12-26; research/belt-blends-pedigree-cores-2026-10-21.md",
     appliesWhen: (ctx) => ctx.hasText(/of the increase\/decrease on Knockback distance is also applied to damage bonuses/i)
   },
   // Wax and Wane by rarity (2026-10-27): Ultimate ×1.6 is user-confirmed; the other rarities keep the SS13 ×1.3 (src/hero-memory-rules.js waxAndWaneFactor).
@@ -5281,6 +5292,17 @@ export const OPEN_QUESTIONS = Object.freeze([
     test: "Stand still next to the dummy with a \"+X% additional Attack Damage after standing still\" weapon, press a charge or jump skill (Spiral Strike, Groundshaker with Wrathful Vault) once and watch the hit numbers and the Activation Medium: Motionless casts in the next second.",
     source: "user statement 2026-12-05; SS14 client 0x141f3d790 / 0x141f29710 (REA); records 541428864, 834376064 / 543076864, 905178944 / 128208264, 140415664, 7999301 / 6565213",
     appliesWhen: (ctx) => Boolean(ctx.planner?.standStillBreak)
+  },
+  {
+    id: "ignore-armor-penetration",
+    title: "\"Ignores Armor when an Elite is Nearby\": does Armor penetration still count?",
+    question: "While your hits ignore Armor, does \"+X% Armor DMG Mitigation Penetration\" still add damage, or is it wasted?",
+    evidence: "game code (not tested)",
+    current: "It still counts, as on a dummy whose Armor is already at 0. Game code (static read of the SS14 client): the hit routine 0x141fc1950 skips reading the target's Armor when the attacker holds label 3001110, so the reduction is 0; the penetration (field 2006247) is subtracted from it afterwards with no lower limit and without asking for the label (Physical there; Fire, Cold and Lightning in 0x141f85d70). Erosion's own routine 0x141f86920 was not read for this step and is taken as the same. So the factor is 1 + X%. The line itself is record 899166: an Elite within 6 m, and the dummy is a Boss.",
+    alternatives: [{ reading: "Penetration adds nothing while Armor is ignored", effect: "÷ (1 + X%) on every hit: ×0.926 with 8% penetration" }],
+    test: "With The Coward's Counterfire (corroded) next to the dummy, compare the hit numbers with and without a \"+X% Armor DMG Mitigation Penetration\" line.",
+    source: "game records 899166, 128940704; SS14 client 0x141fc1950 / 0x141f85d70 (static)",
+    appliesWhen: (ctx) => (ctx.planner?.ignoreArmor || []).some((item) => item.held) && ctx.hasText(/Armor DMG Mitigation Penetration/i)
   },
   {
     id: "soldier-spectacles-renown-cap",

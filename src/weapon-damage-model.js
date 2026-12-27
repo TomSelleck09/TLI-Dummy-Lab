@@ -438,7 +438,8 @@ export function calculateWeaponAttack({ equipment, disabledSlots = [], modifierT
       // Record 103210007: node 321 on the slot-3 item, attr 5719 mod 4: each copy is its own factor on the off-hand weapon's damage (the
       // GetAttr rule; 5 T Berserking audit G2, the town panel's Main ÷ Off rows fit 1.30 × 1.16, not 1.46). `offHandBasePercent` keeps the sum shown.
       case "offHandBase": offHandBasePercent += value; offHandBaseLines.push(entry); break;
-      // `hand: "main"`: in alternate dual wielding only the main-hand swings take it (src/skill-hit-model.js per-hand rolls).
+      // `hand: "main"`: node 321 on the slot-2 item, so the main-hand weapon's own damage only: no added damage to Attacks, no off-hand swing or
+      // share (src/skill-hit-model.js mainHandLines).
       case "mainHandDamage": lines.additional.push({ ...entry, category: "Additional damage", condition: "Main-Hand Weapon attacks", hand: "main" }); break;
       case "weaponsDamage": lines.additional.push({ ...entry, category: "Additional damage", condition: "Weapon attacks (read as all Weapon Attack Damage; provisional, talent batch Q13)", provisional: true }); break;
       case "heldDamage": if ((parsed.hands === "two") === twoHanded && mainHand?.weapon) (parsed.additional ? lines.additional : lines.increased).push({ ...entry, category: parsed.additional ? "Additional damage" : "Increased damage", condition: `holding a ${parsed.hands === "two" ? "Two" : "One"}-Handed Weapon` }); break;
@@ -509,7 +510,7 @@ export function calculateWeaponAttack({ equipment, disabledSlots = [], modifierT
   // G3 (9 T Double Thrusts audit, 2026-11-13; the Hero Ranking panel's Main- / Off-Hand Attack Damage rows and Attack DPS reproduce to
   // 0.01% only this way): the 60% is of the off-hand's own final damage, so the main-hand weapon's own lines ("+X% additional damage for
   // Main-Hand Weapons", record 103210002: node 321 on the item in slot 2) do not reach it; every other multiplier does, as above.
-  // `joinedShareByType` is that part (inside damageByType); src/skill-hit-model.js keeps it out of the main-hand-only factor.
+  // `joinedShareByType` is that part (inside damageByType); src/skill-hit-model.js keeps it out of the main-hand factor (mainHandLines).
   const joinedForce = dualWielding && noAttack.any && Boolean(mainHand?.weapon);
   // The damage one Weapon Attack Damage hit scales from.
   let damageByType = {}, mode = "main-hand";

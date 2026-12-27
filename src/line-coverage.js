@@ -34,7 +34,9 @@ import { classifyCritOnlyLine, classifyTypedCritOnlyLine } from "./crit-only-lin
 import { parseBlurSource } from "./blur-sources.js";
 import { blockedAilmentsOf } from "./ailment-blocks.js";
 import { isScorchLabelLine } from "./scorch-label.js";
+import { ignoreArmorFor, ignoreArmorGrant, ignoreArmorSources } from "./ignore-armor.js";
 import { classifyTaggedCritLine } from "./scorching-beam-critical.js";
+import { KNOCKBACK_CONVERTERS, knockbackDistanceTotals, knockbackGiven } from "./knockback-distance.js";
 import { classifyMinionLine, nourishmentLineKind } from "./minion-damage-model.js";
 import { classifySkillCoverage, idleBuffReason } from "./skill-coverage.js";
 import { isEmpowerDefensiveDurationLine, isWarcryDurationLine } from "./empower-buffs.js";
@@ -44,7 +46,7 @@ import { refdataSkillCatalogSs13, refdataSupportCatalogSs13 } from "./data/catal
 import { resolveSupportEffects, supportClauseSummary } from "./support-effects.js";
 import { expandScriptedItemLine, grantedPreciseAuras, PASSIVE_GRANT, PASSIVE_ROWS_GRANT, TAG_GRANT } from "./gear-unique-modules.js";
 import { carriedRotation, rotatingGrantLine, turnPlanner } from "./rotating-supports.js";
-import { installedSupportRejected, skillTagsWithSupportChanges, supportRuleText } from "./support-compatibility.js";
+import { installedSupportRejected, setupEventTagIds, skillTagsWithSupportChanges, supportRuleText } from "./support-compatibility.js";
 import { MAIN_SKILL_CAST_LINE, mainSkillDamage } from "./main-skill-lines.js";
 import { NAMED_AURA_SMC_ADDITIONAL } from "./aura-effects.js";
 import { auraGainedLineStatus } from "./aura-gained-effects.js";
@@ -633,6 +635,18 @@ export const armorSourceLineStatus = (text, planner = context) => {
   return (planner?.lineEffects?.state?.combatArmor?.sources || []).some((item) => stacks.test(item.text)) ? "In calc" : "Inactive";
 };
 
+// Label 3001110 lines ("Ignores Armor when an Elite is Nearby"; src/ignore-armor.js): In calc where the line holds and a hit of yours takes it, Inactive
+// while the dummy is away or no hit does. Null for another line, and for one whose condition is not read here (Legendary Soldier Spectacles' Renown).
+export function ignoreArmorLineStatus(text, planner = context) {
+  if (!planner?.activation || !ignoreArmorGrant({ text })) return null;
+  const [line] = ignoreArmorSources([{ text, source: null }], { nearTarget: planner.conditions?.nearTarget !== false });
+  if (line.unread) return null;
+  if (!line.held) return "Inactive";
+  const setups = planner.activation.setups || [], hits = new Set((planner.skillHits || []).filter((hit) => hit.modeled).map((hit) => hit.setupKey));
+  const reached = (setup) => ignoreArmorFor([line], () => setupEventTagIds(setup, setup?.tags || [])).length > 0;
+  return setups.some((setup) => (hits.has(setup.setupKey) || (setup.name === "Scorching Beam" && planner.activation.activeNames?.has("Scorching Beam"))) && reached(setup)) ? "In calc" : "Inactive";
+}
+
 // Label 3001435 lines (src/scorch-label.js): see clauseStatus.
 export function scorchLabelLineStatus(text, planner = context) {
   const clean = normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim();
@@ -713,18 +727,18 @@ export function blurLineStatus(text, planner = context) {
 
 /**
  * A build-wide "+X% Knockback distance" line: In calc where a line in force turns the distance into damage ("X% of the increase/decrease on Knockback
- * distance is also applied to damage bonuses", "+X% … for every +Y% Knockback distance"; src/line-conditions.js knockbackShare / perKnockbackDistance) and
+ * distance is also applied to damage bonuses", "+X% … for every +Y% Knockback distance"; src/knockback-distance.js) and
  * this line moves what it gives, i.e. its cap is not reached without it. null for another line or with no such reader (the push itself does no damage).
  */
 export function knockbackDistanceLineStatus(text, planner = context) {
   const clean = normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim(), own = Number(clean.match(/^([+-]?\d+(?:\.\d+)?)% Knockback distance$/i)?.[1]);
   const state = planner?.lineEffects?.state;
   if (!own || !state) return null;
-  const total = Number(state.knockbackDistancePercent) || 0;
   const carried = (state.knockbackDistanceSources || []).filter((item) => normalizePercentageText(String(item.text ?? "")).replace(/\s+/g, " ").trim() === clean || item.value === own).map((item) => item.value);
-  const other = carried.length ? total - carried.reduce((best, value) => Math.abs(value) > Math.abs(best) ? value : best, 0) : total + own;
-  const given = ({ condition, params }, distance) => condition === "knockbackShare" ? Math.min(distance, params.cap / (params.share / 100)) : Math.min(params.stacks, Math.floor(Math.max(0, distance) / params.every + 1e-9));
-  return (planner.lineEffects.lines || []).some((line) => ["knockbackShare", "perKnockbackDistance"].includes(line.condition) && ["In calc", "Provisional"].includes(line.status) && Math.abs(given(line, total) - given(line, other)) > 1e-9) ? "In calc" : null;
+  // With the line and without it (a line the build does not carry: with it added), at each total a modeled skill reads (its own supports' distance joins).
+  const change = carried.length ? -carried.reduce((best, value) => Math.abs(value) > Math.abs(best) ? value : best, 0) : own;
+  const totals = knockbackDistanceTotals(planner);
+  return (planner.lineEffects.lines || []).some((line) => KNOCKBACK_CONVERTERS.includes(line.condition) && ["In calc", "Provisional"].includes(line.status) && totals.some(({ total }) => Math.abs(knockbackGiven(line, total) - knockbackGiven(line, total + change)) > 1e-9)) ? "In calc" : null;
 }
 
 /** A plain "+X% (additional) Movement Speed" line's badge, on any origin (pact nodes and hero memories too; F2, 2026-12-22). null for another line. */
@@ -1161,6 +1175,8 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
   // the build inflicts no Ignite. A line not on the build (a probe) reads In calc where the build inflicts Ignite.
   const scorchLabel = scorchLabelLineStatus(text, planner);
   if (scorchLabel) return scorchLabel;
+  const ignoresArmor = ignoreArmorLineStatus(text, planner);
+  if (ignoresArmor) return ignoresArmor;
   // Build-wide "Cannot inflict X" (src/ailment-blocks.js; before the mechanics notes, which recognize it whatever it removes): In calc where the build inflicts X (it removes it), No DPS effect
   // where it does not (nothing to remove). A carried line is judged against the planner's state before the block.
   const blocked = blockedAilmentsOf(text);

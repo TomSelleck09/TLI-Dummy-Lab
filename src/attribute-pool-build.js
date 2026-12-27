@@ -13,6 +13,7 @@
 //     model's converter) or a line the planner resolved into derived lines (src/line-effects.js `derivedFrom`), and never a row behind a gate
 //     (`gatedConversion`: the resolver's derived line holds the one row that runs). Other records are held,
 //     not evaluated (`heldBy` names the reader that still owns the line: a hero module, a channel or ailment model …).
+import { KNOCKBACK_DISTANCE } from "./knockback-distance.js";
 import { interpretLine, baseId, MOD_BUCKET } from "./recipe-interpreter.js";
 import { normalizePercentageText } from "./percentage-text.js";
 import { AttributePool } from "./attribute-pool.js";
@@ -108,7 +109,10 @@ export function compileRecordLines(modifierTexts = [], { heldAttrs = new Map(), 
       }
       if ((effect.kind === "convert" || effect.kind === "share") && effect.understood !== false && Number.isFinite(effect.value)) {
         const droppable = GALE_LINE.test(squash(line.text)) ? "galeConverter" : derivedFrom.has(lineKey) ? "derivedLine" : null;
-        const heldBy = line.origin === "trait" ? "the hero trait module" : gatedConversion(effect) ? "the reader that settles its gate" : droppable ? null : "the line's current reader (no derived line, not the hit model's converter)";
+        // A hero trait's conversion stays with its module, but for one the line resolver settles and no module reads: Endless Frenzy's Knockback distance
+        // (914731264), read at the hit so a skill's own supports' distance joins (src/knockback-distance.js).
+        const resolverTrait = encodedKey(effect.from) === KNOCKBACK_DISTANCE && derivedFrom.has(lineKey);
+        const heldBy = line.origin === "trait" && !resolverTrait ? "the hero trait module" : gatedConversion(effect) ? "the reader that settles its gate" : droppable ? null : "the line's current reader (no derived line, not the hit model's converter)";
         const to = encodedKey(effect.attr), from = encodedKey(effect.from);
         const toMod = MOD_NUMBER[effect.bucket] ?? null, fromMod = MOD_NUMBER[effect.fromBucket] ?? 5;
         // Added flat damage (toMod 2, "Adds X - Y Fire Damage per N Strength", record 101140002): the read is an added-damage entry of

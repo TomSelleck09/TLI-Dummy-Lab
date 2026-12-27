@@ -4716,6 +4716,8 @@ function slateFilterMarkup(row){
   return `<div class="slate-affix-filters" role="group" aria-label="${escapeHtml(t("Possible Affixes"))}">${filters.map((filter)=>`<button type="button" class="slate-affix-filter slate-tier-${filter}" data-slate-filter="${filter}" aria-pressed="false"${taken&&!taken.has(filter)?" disabled":""}>${slateFilterLabel(filter)}</button>`).join("")}</div>`;
 }
 // The list through the filter buttons, or the search box: a search covers every kind and sets the pick aside until it is cleared.
+// After a tab click the search box is ready to type in (user request 2026-12-26); by touch the tab keeps the focus, so no keyboard opens.
+function focusSlateSearch(kind){ $(`#slate-crafter-body [data-slate-panel] ${phoneTouch()?`[data-slate-filter="${kind}"]`:"[data-affix-panel-search]"}`)?.focus({preventScroll:true}); }
 function applySlatePanelFilter(panel){
   const searching=Boolean(panel.querySelector("[data-affix-panel-search]")?.value.trim()), filters=slateListFilters(), pick=!searching&&filters.length>1&&filters.includes(slateFilterPick)?slateFilterPick:null, options=[...panel.querySelectorAll("[data-slate-panel-option]")];
   for(const option of options)option.dataset.filteredOut=String(Boolean(pick)&&option.dataset.affixFilter!==pick);
@@ -7221,8 +7223,8 @@ document.addEventListener("click", (event) => {
   const slateFilter=event.target.closest("#slate-crafter-body [data-slate-filter]");
   if(slateFilter){ const kind=slateFilter.dataset.slateFilter;
     // A kind the selected slot does not take: over to a slot that does, showing that kind.
-    if(!slateListFilters().includes(kind)){ const target=slateFilterRow(slateCraftRows(),slateCraftRow,kind,slateSlotKinds()); if(!target)return; slateCraftRow=target; slateCraftQuery=""; slateFilterPick=kind; updateSlateCraftPreview(); $(`#slate-crafter-body [data-slate-filter="${kind}"]`)?.focus({preventScroll:true}); return; }
-    const panel=slateFilter.closest("[data-slate-panel]"), search=panel.querySelector("[data-affix-panel-search]"); slateFilterPick=slateFilter.getAttribute("aria-pressed")==="true"?null:slateFilter.dataset.slateFilter; slateCraftQuery=""; if(search)search.value=""; applySlatePanelFilter(panel); panel.querySelector("[data-affix-panel-list]").scrollTop=0; return; }
+    if(!slateListFilters().includes(kind)){ const target=slateFilterRow(slateCraftRows(),slateCraftRow,kind,slateSlotKinds()); if(!target)return; slateCraftRow=target; slateCraftQuery=""; slateFilterPick=kind; updateSlateCraftPreview(); focusSlateSearch(kind); return; }
+    const panel=slateFilter.closest("[data-slate-panel]"), search=panel.querySelector("[data-affix-panel-search]"); slateFilterPick=slateFilter.getAttribute("aria-pressed")==="true"?null:slateFilter.dataset.slateFilter; slateCraftQuery=""; if(search)search.value=""; applySlatePanelFilter(panel); panel.querySelector("[data-affix-panel-list]").scrollTop=0; focusSlateSearch(kind); return; }
   const slateOption=event.target.closest("#slate-crafter-body [data-slate-panel-option]");
   if(slateOption){ toggleSlatePanelOption(slateOption.dataset.slatePanelOption); return; }
   const slateRowClear=event.target.closest("#slate-crafter-body [data-slate-row-clear]");

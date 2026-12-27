@@ -166,7 +166,7 @@ import { configFields, noteFrom } from "./config-chips.js";
 import { mobilityUseSet, shortestMobilityWindow } from "./mobility-use.js";
 import { turnedOffByOption } from "./choice-effects.js";
 import { shortJumpUseShare } from "./jump-distance.js";
-import { blessingUseWindow, pressRotation, pressedTimeLeft, collectPressInputs, mobilityNeeds, mobilityWindowSplit, mobilityWindowMovesDamage, mobilityPressInterval, setupTrigger, useTrigger, PRESS_SWITCH, resolveSkillUse, notCastByYouKeys, mainSkillTriggerLines, skillUseText, withHeldUseTime, heldPressInterval } from "./press-schedule.js";
+import { blessingUseWindow, castOnDummy, pressRotation, pressedTimeLeft, collectPressInputs, mobilityNeeds, mobilityWindowSplit, mobilityWindowMovesDamage, mobilityPressInterval, setupTrigger, useTrigger, PRESS_SWITCH, resolveSkillUse, notCastByYouKeys, mainSkillTriggerLines, skillUseText, withHeldUseTime, heldPressInterval } from "./press-schedule.js";
 import { idleBuffReason } from "./skill-coverage.js";
 import { scorchingBeamCritical, critLineReading, CRIT_NO_EXTRA_DAMAGE_LINE } from "./scorching-beam-critical.js";
 import { critRecipeAdjuster, scopedAttackSpeedAdjuster, speedRecipeAdjuster } from "./recipe-hit-aggregates.js";
@@ -2114,7 +2114,7 @@ function mercuryFacts(hitRateFacts) {
 const HELD_SETTLE_MAX_PASSES = 3;
 function settleHeldUse(facts, passFacts, settling, run) {
   let current = passFacts, result = run(current, settling), passes = 0;
-  const finalHit = (planner, key) => (planner?.skillHits || []).find((hit) => hit?.modeled && hit.setupKey === key);
+  const finalHit = (planner, key) => (planner?.skillHits || []).find((hit) => castOnDummy(hit) && hit.setupKey === key);
   while (passes < HELD_SETTLE_MAX_PASSES) {
     const held = current.pressInputs?.held, hit = held && finalHit(result, held.key);
     const useSeconds = Number(hit?.rate?.effectiveUseTimeSeconds) || 0;
@@ -5758,10 +5758,11 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // [Mobility, Attack]: your presses at the press rotation's cadence, Spell Burst's automatic casts and triggered casts; not Multistrike repeats,
   // which make no new instance) triggers the Main Shadow Strike skill twice; the Main Skill is computed again with that rate. The Main Skill's own
   // casts are left out (the record has no notMine guard: an Attack Mobility Main Skill would trigger itself; open question
-  // banishment-shadow-strike-trigger). Skills with no modeled hit are not counted.
+  // banishment-shadow-strike-trigger). A skill whose hit deals nothing (a
+  // Physical Groundshaker under Extreme Coldness) is cast all the same.
   if (modifierTexts.some((line) => line.origin !== "derived" && !line.lineEffect && SHADOW_STRIKE_TRIGGER_LINE.test(normalizeLineText(String(line.text ?? "")).replace(/\s+/g, " ").trim()))) {
     const mainIndex = allHitSources.findIndex((source) => source.setup?.setupKey && source.setup.setupKey === resolvedMain?.setupKey);
-    const qualifying = skillHits.map((hit, index) => ({ hit, setup: allHitSources[index]?.setup, index })).filter(({ hit, setup, index }) => setup && index !== mainIndex && setup.role !== "item-trigger" && !setup.rehanBurst && hit?.modeled && isAttackMobility(skillTagsWithSupportChanges(setup.tags || [], setup)));
+    const qualifying = skillHits.map((hit, index) => ({ hit, setup: allHitSources[index]?.setup, index })).filter(({ hit, setup, index }) => setup && index !== mainIndex && setup.role !== "item-trigger" && !setup.rehanBurst && castOnDummy(hit) && isAttackMobility(skillTagsWithSupportChanges(setup.tags || [], setup)));
     const instances = (hit) => Math.max(0, (Number(hit.rate?.usesPerSecond) || 0) - (Number(hit.rate?.usesBySource?.multistrikeRepeat) || 0));
     const live = qualifying.filter(({ hit }) => instances(hit) > 0);
     const firsts = live.map(({ hit }) => hit.rate.firstUseSeconds).filter((value) => Number.isFinite(value) && value >= 0);
@@ -8157,7 +8158,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // Game records 408551264, 581621760: both open on trigger 1000074 alone, a player's use (triggered uses are 1000060; chunk 1 note).
     if (rosaRates) {
       const rosa = { attackUses: 0, elementalByType: { Fire: 0, Cold: 0, Lightning: 0 } };
-      for (const hit of skillHits.filter((item) => item.modeled)) {
+      for (const hit of skillHits.filter(castOnDummy)) {
         const tags = setups.find((setup) => setup.setupKey === hit.setupKey)?.tags || hit.profile?.tags || [];
         if (!mercuryAttack(tags, hit.profile?.useModel?.kind)) continue;
         // A held skill (Config tab, Skill use: Hold) is the only one you press: its uses come from the held interval in the second pass (mercuryFacts).

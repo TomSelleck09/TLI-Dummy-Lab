@@ -76,6 +76,18 @@ export function slatePanelToggle({ rows = [], selectedKey = null, value } = {}) 
 /** The panel's filter buttons, in order (user request 2026-12-25): one per kind of affix; the panel shows those its list holds. */
 export const SLATE_AFFIX_FILTERS = Object.freeze(["micro", "medium", "legendary", "ultimate", "nether", "core", "newgod"]);
 
+/** The kinds a legendary slate's talent slots always show as buttons; one no slot takes is off (user request 2026-12-26). */
+export const SLATE_SLOT_FILTERS = Object.freeze(["micro", "medium", "legendary"]);
+
+/**
+ * The slot a kind's button leads to on a slate whose slots take different kinds: the selected one when it takes the kind, else the first
+ * empty slot that does, else the first that does; null when none does. `kinds`: row key → the Set of kinds its pool holds.
+ */
+export function slateFilterRow(rows = [], selectedKey = null, filter, kinds = new Map()) {
+  const takes = rows.filter((row) => kinds.get(row.key)?.has(filter));
+  return (takes.find((row) => row.key === selectedKey) ?? takes.find((row) => !row.filled) ?? takes[0])?.key ?? null;
+}
+
 /**
  * An affix's kind from its tree and talent type ("Micro Talent", "Legendary Medium Nether King Talent Node", "Lv.1 Core Talent"):
  * `filter` the button it belongs to (a Nether King node and a New God core have their own, whatever their size), `tier` its colour. Null

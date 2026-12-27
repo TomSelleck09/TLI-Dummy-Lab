@@ -465,7 +465,7 @@ export function collectPressInputs(inputs = {}) {
     if (!setup || setup.enabled === false || !activeNames.has(setup.name) || setup.setupKey === mainKey || setup.role === "support" || setupBoardTab(setup) !== "skills") continue;
     if (String(setup.setupKey || "").startsWith("item-trigger")) continue;
     const key = setup.setupKey, name = setup.name;
-    const hit = skillHits.find((item) => item.setupKey === key && item.modeled);
+    const hit = skillHits.find((item) => item.setupKey === key && castOnDummy(item));
     const clauses = setup.supportEffects?.clauses || [];
     const header = headerUseTime(name, castSpeedFactor);
     // The use time is the hit model's whether its hit deals damage or not (2026-11-11 build audit G3: Thunder Spike under Extreme Coldness
@@ -641,8 +641,8 @@ export function collectPressInputs(inputs = {}) {
     for (let index = 0; index < skills.length; index += 1) {
       const entry = skills[index], choice = skillUse.byKey.get(entry.key);
       const setup = choice && setups.find((item) => item?.setupKey === entry.key);
-      const hit = setup && skillHits.find((item) => item.setupKey === entry.key && item.modeled);
-      const hasDamage = Boolean(hit) || skillDots.some((item) => item.setupKey === entry.key);
+      const hit = setup && skillHits.find((item) => item.setupKey === entry.key && castOnDummy(item));
+      const hasDamage = Boolean(hit?.modeled) || skillDots.some((item) => item.setupKey === entry.key);
       if (!choice || !skillUseEntryEligible(setup, entry, { mainKey, hasDamage })) continue;
       if (choice.mode === "never") { skills[index] = { key: entry.key, name: entry.name, kind: "notNeeded", notPressed: true, userSet: "never", ...(choice.heldOff ? { heldOff: choice.heldOff } : {}), reason: skillUseText(entry.name, choice) }; continue; }
       const name = setup.name;
@@ -709,6 +709,12 @@ export function collectPressInputs(inputs = {}) {
  * interval (holding a key takes all your time, so nothing is left for the Main Skill). `useSource`: "final" (the second pass's own hit, the
  * planner's hold settle), "measuring" (the first pass's hit), "header" (no hit: the Split header's time).
  */
+/**
+ * Whether a skill with a hit model is cast on the dummy, its hit dealing damage or not (a Physical Groundshaker under Extreme Coldness leaps all the
+ * same): what a cast itself does (its press cadence, a trigger on the cast, Mercury Pts) reads this, never `modeled`, which needs damage.
+ */
+export const castOnDummy = (hit) => Boolean(hit && (hit.modeled || (!hit.inactiveReason && Number(hit.rate?.usesPerSecond) > 0)));
+
 export function heldEntry({ key, name, cadence = true, useSeconds, cooldownSeconds = 0, useSource = "measuring", hit = null, action = null }) {
   const rule = heldPressInterval(useSeconds, { hit, cooldownSeconds, action });
   const held = { key, name, frames: rule.frames, useSeconds, useSource, heldSeconds: rule.heldSeconds, cooldownSeconds, intervalSeconds: rule.intervalSeconds, bound: rule.bound, rule: rule.rule, action, ...(rule.segments ? { segments: rule.segments } : {}), provisional: true };

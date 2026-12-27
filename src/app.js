@@ -102,7 +102,7 @@ import { legendaryEntryForItem } from "./legendary-catalog.js";
 import { affixPanelRows, affixPanelToggle, affixSlotEntry, graftLineTypeKey, graftListDonors, defaultPanelLibrary, defaultPanelSlot, familyPanelSummary, groupPanelFamilies, itemLevelOptions, keptPanelLibrary, optionPanelRows, optionPanelToggle, panelGroupFamily, panelLibraries, slotSide, voraxItemLevelOptions } from "./craft-affix-panel.js";
 import { panelFamilyGroupsSs14 } from "./data/gear/panel-family-groups-ss14.generated.js";
 import { keptMemoryRow, memoryCardRows, memoryFamilyRow, memoryPanelToggle } from "./memory-craft-panel.js";
-import { keptSlateRow, slateAffixKind, slatePanelToggle, SLATE_AFFIX_FILTERS } from "./slate-craft-panel.js";
+import { keptSlateRow, slateAffixKind, slateFilterRow, slatePanelToggle, SLATE_AFFIX_FILTERS, SLATE_SLOT_FILTERS } from "./slate-craft-panel.js";
 import { lunarPhaseHero, lunarPhaseConflict, mismatchedLunarSlots } from "./hero-exclusive-revivals.js";
 import { changedNumberIndexes, markRolledNumbers, rolledNumberIndexes, rolledPieceMarker, tierNumberIndexes } from "./rolled-numbers.js";
 import { linkedRollLeaders, typedLinkedValues } from "./linked-rolls.js";
@@ -4707,15 +4707,19 @@ function slatePanelOptions(row){
 // that kind alone, another switches, the same one again shows all.
 const slateFilterLabel=(filter)=>filter==="newgod"?gameName("talent","New God"):t({micro:"Micro",medium:"Medium",legendary:"Legendary",ultimate:"Nether King",nether:"Nether King",core:"Core Talent"}[filter]);
 const slateListFilters=()=>SLATE_AFFIX_FILTERS.filter((filter)=>slatePanelEntries.some((entry)=>entry.filter===filter));
-function slateFilterMarkup(){
-  const filters=slateListFilters(); if(filters.length<2)return "";
-  return `<div class="slate-affix-filters" role="group" aria-label="${escapeHtml(t("Possible Affixes"))}">${filters.map((filter)=>`<button type="button" class="slate-affix-filter slate-tier-${filter}" data-slate-filter="${filter}" aria-pressed="false">${slateFilterLabel(filter)}</button>`).join("")}</div>`;
+// A legendary slate's talent slots take different kinds (Fallen Starlight, A Corner of Divinity, Pedigree of Gods): every slot shows the
+// buttons of them all, and one for a kind this slot does not take leads to a slot that does (slateFilterRow).
+const slateSlotKinds=()=>new Map(slateCraftRows().filter((row)=>row.kind==="slot").map((row)=>[row.key,new Set((slateAffixSelectPools.get(row.select)||[]).map((choice)=>slateAffixKind(choice.dataset.affixTree,choice.dataset.affixDetails.split(": ")[0])?.filter))]));
+function slateFilterMarkup(row){
+  const kinds=row?.kind==="slot"?slateSlotKinds():null, taken=kinds?new Set([...kinds.values()].flatMap((set)=>[...set])):null;
+  const filters=kinds?SLATE_AFFIX_FILTERS.filter((filter)=>taken.has(filter)||SLATE_SLOT_FILTERS.includes(filter)):slateListFilters(); if(filters.length<2)return "";
+  return `<div class="slate-affix-filters" role="group" aria-label="${escapeHtml(t("Possible Affixes"))}">${filters.map((filter)=>`<button type="button" class="slate-affix-filter slate-tier-${filter}" data-slate-filter="${filter}" aria-pressed="false"${taken&&!taken.has(filter)?" disabled":""}>${slateFilterLabel(filter)}</button>`).join("")}</div>`;
 }
 // The list through the filter buttons, or the search box: a search covers every kind and sets the pick aside until it is cleared.
 function applySlatePanelFilter(panel){
   const searching=Boolean(panel.querySelector("[data-affix-panel-search]")?.value.trim()), filters=slateListFilters(), pick=!searching&&filters.length>1&&filters.includes(slateFilterPick)?slateFilterPick:null, options=[...panel.querySelectorAll("[data-slate-panel-option]")];
   for(const option of options)option.dataset.filteredOut=String(Boolean(pick)&&option.dataset.affixFilter!==pick);
-  panel.querySelectorAll("[data-slate-filter]").forEach((button)=>button.setAttribute("aria-pressed",String(button.dataset.slateFilter===pick)));
+  panel.querySelectorAll("[data-slate-filter]").forEach((button)=>button.setAttribute("aria-pressed",String(button.dataset.slateFilter===(pick??(!searching&&filters.length===1?filters[0]:null)))));
   applyPanelSearch(panel);
   const count=panel.querySelector("[data-slate-panel-count]"), shown=options.filter((option)=>!option.hidden).length; if(count)count.textContent=options.length?(shown===options.length?`${shown}`:`${shown} / ${options.length}`):"";
 }
@@ -4724,7 +4728,7 @@ function slatePanelMarkup(row){
   const list=slatePanelEntries.map((option,index)=>`<button type="button" class="craft-affix-option slate-affix-option" data-slate-panel-option="${index}" data-affix-filter="${option.filter||""}" data-search-text="${escapeHtml(option.search)}" aria-pressed="false"><span class="craft-affix-option-text">${option.html}</span><i class="craft-card-chip-space" aria-hidden="true"></i><i class="craft-affix-option-check" aria-hidden="true"></i></button>`).join("");
   const head=row?.kind==="copy"?"Copy direction":row?.kind==="bonus"?"Bonus Effect":"Possible Affixes";
   const note=!row?`<p class="craft-affix-panel-none">${escapeHtml(t(activeSlateCrafterTab==="legendary"&&!slateCraftRows().length&&!$("#slate-crafter-body [data-craft-shape]")?"Choose a legendary slate above.":"This slate has no choices to make."))}</p>`:"";
-  return `${slateFilterMarkup()}<label class="craft-affix-panel-search"><span aria-hidden="true">⌕</span><input type="search" data-affix-panel-search tabindex="-1" value="${escapeHtml(slateCraftQuery)}" placeholder="${escapeHtml(t("Search affixes…"))}" aria-label="${escapeHtml(t("Search affixes…"))}" autocomplete="off" spellcheck="false"></label><div class="craft-affix-panel-head"><span>${t(head)}</span><small data-slate-panel-count>${row?`${slatePanelEntries.length}`:""}</small></div><div class="craft-affix-panel-list" data-affix-panel-list>${note}${list}</div><p class="craft-affix-panel-none" data-affix-panel-nomatch hidden>${t("No matching affixes")}</p><section class="craft-affix-panel-slot" data-slate-panel-slot></section>`;
+  return `${slateFilterMarkup(row)}<label class="craft-affix-panel-search"><span aria-hidden="true">⌕</span><input type="search" data-affix-panel-search tabindex="-1" value="${escapeHtml(slateCraftQuery)}" placeholder="${escapeHtml(t("Search affixes…"))}" aria-label="${escapeHtml(t("Search affixes…"))}" autocomplete="off" spellcheck="false"></label><div class="craft-affix-panel-head"><span>${t(head)}</span><small data-slate-panel-count>${row?`${slatePanelEntries.length}`:""}</small></div><div class="craft-affix-panel-list" data-affix-panel-list>${note}${list}</div><p class="craft-affix-panel-none" data-affix-panel-nomatch hidden>${t("No matching affixes")}</p><section class="craft-affix-panel-slot" data-slate-panel-slot></section>`;
 }
 function slatePanelSlotMarkup(row){
   if(!row)return "";
@@ -7215,7 +7219,10 @@ document.addEventListener("click", (event) => {
   const slateRowButton=event.target.closest("#slate-crafter-body [data-slate-row]");
   if(slateRowButton){ if(slateCraftRow!==slateRowButton.dataset.slateRow){ slateCraftRow=slateRowButton.dataset.slateRow; slateCraftQuery=""; updateSlateCraftPreview(); } focusPanelSearch($("#slate-crafter-body"))||$(`#slate-crafter-body [data-slate-row="${slateCraftRow}"]`)?.focus({preventScroll:true}); return; }
   const slateFilter=event.target.closest("#slate-crafter-body [data-slate-filter]");
-  if(slateFilter){ const panel=slateFilter.closest("[data-slate-panel]"), search=panel.querySelector("[data-affix-panel-search]"); slateFilterPick=slateFilter.getAttribute("aria-pressed")==="true"?null:slateFilter.dataset.slateFilter; slateCraftQuery=""; if(search)search.value=""; applySlatePanelFilter(panel); panel.querySelector("[data-affix-panel-list]").scrollTop=0; return; }
+  if(slateFilter){ const kind=slateFilter.dataset.slateFilter;
+    // A kind the selected slot does not take: over to a slot that does, showing that kind.
+    if(!slateListFilters().includes(kind)){ const target=slateFilterRow(slateCraftRows(),slateCraftRow,kind,slateSlotKinds()); if(!target)return; slateCraftRow=target; slateCraftQuery=""; slateFilterPick=kind; updateSlateCraftPreview(); $(`#slate-crafter-body [data-slate-filter="${kind}"]`)?.focus({preventScroll:true}); return; }
+    const panel=slateFilter.closest("[data-slate-panel]"), search=panel.querySelector("[data-affix-panel-search]"); slateFilterPick=slateFilter.getAttribute("aria-pressed")==="true"?null:slateFilter.dataset.slateFilter; slateCraftQuery=""; if(search)search.value=""; applySlatePanelFilter(panel); panel.querySelector("[data-affix-panel-list]").scrollTop=0; return; }
   const slateOption=event.target.closest("#slate-crafter-body [data-slate-panel-option]");
   if(slateOption){ toggleSlatePanelOption(slateOption.dataset.slatePanelOption); return; }
   const slateRowClear=event.target.closest("#slate-crafter-body [data-slate-row-clear]");

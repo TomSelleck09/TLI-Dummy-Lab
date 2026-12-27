@@ -7,6 +7,9 @@
 //   as `level` (reference data's craft table), equal to the game's on 9,730 of 9,731 tiers: T0+ and T0 100, T1 86, T2 82, T3 76, T4 68,
 //   T5 58, T6 40, T7 1; Ultimate Affix families 100 on every tier; three "Affliction Effect" T0+ rows 1000 (Claw, Cudgel, Bow:
 //   never at item level 100 or below); Wand "Adds # - # Physical Damage to Spells" T7 27.
+//   Corrosion goes one tier above that: on normal gear Arrogance raises 1 affix and Desecration 2, each by exactly 1 tier (the game's
+//   corrosion effects 3 and 4, parameter {1: 100}), so an item level 86 item can hold a T0 raised from T1 (raisedByCorrosion; user report
+//   2026-12-26: a corroded Lv.86 INT Boots with +83% gear Energy Shield, T0). craftTierChoices offers that one tier marked `corroded`.
 // - Vorax graft rows have level 1 on every tier. Vorax item level bands (user-stated rule 2026-12-04, "Vorax gear has only three item
 //   level bands, like Rare", corrected the same day: "all ultimates available at 89. so make the 90 89. 89 to 86 and the lowest is 85";
 //   VORAX_ITEM_LEVEL_BANDS): item level 85 grafts T5–T3, 86 only T2, 89 T2–T0, and Ultimate affixes only at 89, every Ultimate tier
@@ -107,17 +110,33 @@ export function craftTierEligibility(family, tier, itemLevel, options = {}) {
   return { allowed, requiredLevel, flag: allowed ? "" : `needs item level ${requiredLevel}` };
 }
 
+const byTierRank = (tier) => (tierIdOf(tier) === "0+" ? -0.5 : Number(tierIdOf(tier)));
+/**
+ * Whether a tier of a normal (rare) item above its item level is one corrosion step up: the family's next lower tier rolls at that level.
+ * Not for Vorax gear (its corroded tiers: isCorrodedTier) nor for a drop-only T8 / T9 or a row no item level reaches (level above 100).
+ */
+export function raisedByCorrosion(family, tier, itemLevel) {
+  const level = editorItemLevel(itemLevel), id = tierIdOf(tier), tiers = [...(family?.tiers || [])].sort((a, b) => byTierRank(a) - byTierRank(b));
+  const place = tiers.findIndex((entry) => tierIdOf(entry) === id), own = tiers[place], lower = tiers[place + 1];
+  if (!own || !lower || isGraftTier(own) || own.dropOnly) return false;
+  const needs = craftTierRequiredLevel(family, own);
+  return needs > level && needs <= MAX_ITEM_LEVEL && craftTierRequiredLevel(family, lower) <= level;
+}
+
 /**
  * The tier choices an editor offers: the family's tiers the item level allows, plus a stored tier (`keepTier`, its tier id) the
  * level does not allow, flagged, so changing the item level or reopening an item never drops or changes a saved affix.
  * Returns [{ tier, allowed, requiredLevel, flag }] in the family's order, a Vorax family's corroded tiers (isCorrodedTier) after the others:
- * an editor that starts a new affix at the first allowed tier never starts it corroded, unless the family has no other tier.
+ * an editor that starts a new affix at the first allowed tier never starts it corroded, unless the family has no other tier. A rare
+ * family's one tier above the item level that corrosion reaches (raisedByCorrosion) is offered too, last and marked `corroded`.
  */
 export function craftTierChoices(family, itemLevel, { mode = "rare", keepTier = "" } = {}) {
   const keep = keepTier === null || keepTier === undefined ? "" : String(keepTier);
   const choices = (family?.tiers || []).map((tier) => ({ tier, ...craftTierEligibility(family, tier, itemLevel, { mode }) }))
     .filter((choice) => choice.allowed || (keep !== "" && String(choice.tier.tier) === keep));
-  return mode === "vorax" ? [...choices.filter((choice) => !isCorrodedTier(choice.tier)), ...choices.filter((choice) => isCorrodedTier(choice.tier))] : choices;
+  if (mode === "vorax") return [...choices.filter((choice) => !isCorrodedTier(choice.tier)), ...choices.filter((choice) => isCorrodedTier(choice.tier))];
+  const raised = (family?.tiers || []).filter((tier) => raisedByCorrosion(family, tier, itemLevel));
+  return [...choices.filter((choice) => !raised.includes(choice.tier)), ...raised.map((tier) => ({ tier, allowed: true, corroded: true, requiredLevel: craftTierRequiredLevel(family, tier), flag: "" }))];
 }
 
 /** The game's memory rarities in quality order: the planner's stored key, the game's name, the quality (game log RareValue). */

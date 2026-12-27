@@ -125,7 +125,7 @@ export function familyRangeText(templates = []) {
  */
 export function familyPanelSummary(family, itemLevel, { mode = "rare" } = {}) {
   // A Vorax family's corroded tiers (a T0+, a graft line's "LC") are not what a tick grafts: the row reads the others, unless it has none.
-  const offered = craftTierChoices(family, itemLevel, { mode }).filter((choice) => choice.allowed), plain = mode === "vorax" ? offered.filter((choice) => !isCorrodedTier(choice.tier)) : offered;
+  const offered = craftTierChoices(family, itemLevel, { mode }).filter((choice) => choice.allowed), plain = mode === "vorax" ? offered.filter((choice) => !isCorrodedTier(choice.tier)) : offered.filter((choice) => !choice.corroded);
   const allowed = plain.length ? plain : offered;
   if (!allowed.length) {
     const levels = (family?.tiers || []).map((tier) => craftTierRequiredLevel(family, tier, { mode })).filter((level) => level != null);

@@ -1,4 +1,5 @@
 import { refreshLayerStats } from "./blessing-layers.js";
+import { critEventsAt, keepItUpStacks } from "./keep-it-up.js";
 import { dummyTarget, dummyTargetWord, explicitRadiusHolds, KEYWORD_RADII_METERS, DISTANT_STANDING_METERS, distantMetersOf } from "./dummy-target.js";
 import { BOSS_ENEMY_COUNT, bossCountedRecordFor } from "./boss-enemy-count.js";
 import { ailmentStateNames } from "./enemy-ailments.js";
@@ -11,6 +12,8 @@ import { consumedStacks, consumedRecently, RESOURCE_RECENT_SECONDS } from "./res
 import { activeSelfDamage, selfDamageText } from "./self-damage.js";
 import { memoText } from "./text-memo.js";
 import { mainSkillLineBlock } from "./main-skill-lines.js";
+import { channelFullSeconds } from "./channel-climb.js";
+import { SENTRY_CAST_SECONDS, castHold } from "./sentry-casts.js";
 // The consume copies behind a "Life consumed recently" reading (src/resource-consumption.js): the Attack copies (record 200000005),
 // Ancestral Hate's Seething Spirit copy (11461973 row 6) and the skill-use copies (539780864); each a share of the same current Life.
 function lifeConsumeSourcesText(model, { detail = false } = {}) {
@@ -93,6 +96,12 @@ export const FULL_MANA_AT_LEAST_PERCENT = 95;
 // A settled Life balance (src/life-balance.js; 2026-11-11 build audit G4) holds Full Life on its share of the uses: the majority for a reader
 // that takes one state, the share for the line readers below.
 export const atFullLife = (state) => state.lifeBalance?.settled ? state.lifeBalance.fullLifeShare >= 0.5 : state.life !== "low" && (state.lifeRemainingPercent ?? 100) >= FULL_LIFE_AT_LEAST_PERCENT;
+/** Full Life for a reader outside the lines (a Blessing gained at Full Life, src/blessing-model.js): the share of the time it holds, by the rule above, and why not. */
+export function fullLifeHold(state, { enabled = true } = {}) {
+  if (!enabled) return { share: 0, reason: "Full Life is switched off" };
+  if (state.lifeBalance?.settled) { const share = lifeBalanceShare(state, "fullLifeShare"); return { share, reason: share > 0 ? `at Full Life ${round(share * 100)}% of the time (your Life costs against its recovery)` : "never at Full Life: your skills keep using up Life" }; }
+  return atFullLife(state) ? { share: 1, reason: "at Full Life" } : { share: 0, reason: state.life === "low" ? "not at Full Life: at Low Life" : `not at Full Life: sealing leaves ${round(state.lifeRemainingPercent ?? 100)}% of your Life, and Full Life needs ${FULL_LIFE_AT_LEAST_PERCENT}%` };
+}
 const lifeBalanceShare = (state, key) => state.lifeBalance?.settled ? Math.max(0, Math.min(1, Number(state.lifeBalance[key]) || 0)) : null;
 export const atFullMana = (state) => state.mana !== "low" && (state.manaRemainingPercent ?? 100) >= FULL_MANA_AT_LEAST_PERCENT;
 const notFullLifeReason = (state) => state.life === "low" ? `not at Full Life (${state.lifeReason})` : `Life sealed to ${state.lifeRemainingPercent}%: not at Full Life (Full Life needs at least ${FULL_LIFE_AT_LEAST_PERCENT}% unsealed, user-confirmed 2026-10-12)`;
@@ -450,7 +459,7 @@ const LINE_RULES = [
   [/^(.+?) if you have dealt a Critical Strike recently$/, (m) => ({ body: m[1], key: "critRecently" })],
   // Keep It Up (Ranger core; chunk 4, 2026-11-01, game record 159886464): on a crit, at most every 0.5 s, a 4 s stack of buff 20350 (cap 9);
   // per stack +7% additional damage on crits only (tag 5001010) and -25% increased Critical Strike Rating (no tag).
-  [new RegExp(`^When triggering a Critical Strike, gains the following buff for the next (\\d+(?:\\.\\d+)?) ?s: \\+${N}% additional damage and -${N}% Critical Strike Rating on Critical Strike\\. Interval: (\\d+(?:\\.\\d+)?) ?s$`), (m) => ({ bodies: [`+${m[2]}% additional damage on Critical Strike`, `-${m[3]}% Critical Strike Rating`], key: "keepItUp", params: { seconds: num(m[1]), every: num(m[4]), cap: 9 } })],
+  [new RegExp(`^When triggering a Critical Strike, gains the following buff for the next (\\d+(?:\\.\\d+)?) ?s: \\+${N}% additional damage and -${N}% Critical Strike Rating on Critical Strike\\. Interval: (\\d+(?:\\.\\d+)?) ?s$`), (m) => ({ bodies: [`+${m[2]}% additional damage on Critical Strike`, `-${m[3]}% Critical Strike Rating`], key: "keepItUp", params: { seconds: num(m[1]), every: num(m[4]), bonus: num(m[2]), penalty: num(m[3]), cap: 9 } })],
   [new RegExp(`^When triggering a Critical Strike, gains the following buff for the next (\\d+(?:\\.\\d+)?) ?s: \\+${N}% additional damage and (.+)$`), (m) => ({ body: `+${m[2]}% additional damage`, key: "critRecently", params: { seconds: num(m[1]), unread: m[3] } })],
   // "… if you have lost Life recently" (Warrior (4,4), record 638752384, the only record with this gate: node 610 on data type 10000000,
   // 4 s, more than 0): data type 10000000 is what node 122 type 1 (consume Life) posts, so the line holds whenever Life was consumed in
@@ -806,6 +815,10 @@ const LINE_RULES = [
 ];
 
 /** The body and condition of a conditional passive line, or null when it carries no condition this resolver knows. */
+/** Keep It Up's line params with the measured hits (or, unmeasured in parts, a plain crit rate the stacks do not lower) as src/keep-it-up.js reads them. */
+export const keepItUpRule = (params, state) => ({ seconds: params.seconds, everySeconds: params.every, cap: params.cap, bonusPercent: params.bonus, penaltyPercent: params.penalty,
+  sources: state.keepItUpSources?.length ? state.keepItUpSources : [{ events: Number(state.critHitsPerSecond) || 0, fixed: true, chancePercent: 100 }] });
+
 export function splitCondition(text) { return memoText(splitConditionUncached, text); }
 // Memoised per text, result frozen (src/text-memo.js).
 function splitConditionUncached(text) {
@@ -856,6 +869,12 @@ export function identicalResistancePairs(totals = {}, { elementalOnly = true } =
  * computed it before chunk 2. Passive lines get `active` and, for scaled conditions, a `factor` (per-stack count,
  * expected share or uptime) the body is multiplied by.
  */
+/**
+ * The first stacks of a buff each use of yours gives one of: `stacks` held in the long run, a use every `everySeconds`, the first at engagement (skills
+ * start ready). [[seconds, stacks], …]; src/line-effects.js turns it into the line's own timed part (skill-built stacks start at 0).
+ */
+export const stackOpening = (stacks, everySeconds) => Array.from({ length: Math.min(1000, Math.ceil(stacks - 1e-9)) }, (_, index) => [index * everySeconds, Math.min(stacks, index + 1)]);
+
 export function resolveLineCondition(condition, state) {
   const key = condition.key;
   const group = CONDITION_GROUPS[key] || null;
@@ -897,13 +916,16 @@ function resolveKey(condition, state) {
   // A group-state reader ("enemies with Elemental Ailments", "affected by Ailments"; target states 4000570 / 4000580) over the ailments
   // on the dummy: held when one of yours is there, else at the share your Minions keep one of them (1 − Π(1 − uptime); wiring audit
   // gap 2e, 2026-11-03; src/minion-ailment-types.js, provisional).
+  // (The follower's Ignite, Trauma or Wilt, where nothing of yours holds it, at the time its casts keep it there: src/ailment-type-shares.js, 2026-12-28.)
+  const uptimeOf = (name) => state.enemyAilmentUptime?.[name] ?? state.followerAilmentUptime?.[name];
+  const keeper = (names) => names.some((name) => state.followerAilmentUptime?.[name] != null) ? "the follower keeps" : "your Minions keep";
   const groupShare = (names) => {
     const held = names.filter((name) => ailments.has(name));
     if (!held.length) return 0;
-    const shares = held.map((name) => state.enemyAilmentUptime?.[name]);
+    const shares = held.map((name) => uptimeOf(name));
     return shares.some((share) => share == null) ? 1 : 1 - shares.reduce((rest, share) => rest * (1 - Math.min(1, Math.max(0, Number(share) || 0))), 1);
   };
-  const groupOn = (share, text) => on(share < 1 ? `${text}: your Minions keep it ${round(share * 100)}% of the time (src/minion-ailment-types.js; provisional)` : text, share < 1 ? { factor: share, timeShare: true, provisional: true } : {});
+  const groupOn = (share, text) => on(share < 1 ? `${text}: ${keeper([...ailments])} it ${round(share * 100)}% of the time (provisional)` : text, share < 1 ? { factor: share, timeShare: true, provisional: true } : {});
   switch (key) {
     // ---- support keys (unchanged readings; src/support-effects.js) ----
     case "cursed": return (buffs ? buffs.holds("Cursed") : state.cursed) ? on("the dummy carries a Curse", { appliedValue: value }) : off("the dummy carries no Curse", { appliedValue: 0 });
@@ -947,10 +969,11 @@ function resolveKey(condition, state) {
     // the share of the time at least N of them are up, each at its own buff's uptime (independent; inferred).
     case "empowerSkills": {
       const shares = ownEmpowerShares(state), min = condition.min ?? 1;
-      const share = atLeastShare(shares.map(([, item]) => item), min);
+      const together = state.flashCasts?.skills || [];
+      const share = atLeastShare(shares.filter(([name]) => !together.includes(name)).map(([, item]) => item), min, shares.filter(([name]) => together.includes(name)).map(([, item]) => item));
       const listed = shares.map(([name, item]) => item >= 1 - 1e-9 ? name : `${name} ${round(item * 100)}%`).join(", ");
       if (!(share > 0)) return off(`${shares.length} Empower buff${shares.length === 1 ? "" : "s"} (${listed || "none"}), fewer than ${min} held at once`, { appliedValue: 0 });
-      return on(share >= 1 - 1e-9 ? `${shares.length} Empower buff${shares.length === 1 ? "" : "s"} held (${listed}; provisional)` : `at least ${min} Empower buff${min === 1 ? "" : "s"} up ${round(share * 100)}% of the time (${listed}; each at its own uptime, independent; provisional)`, { appliedValue: round(value * share), provisional: true });
+      return on(share >= 1 - 1e-9 ? `${shares.length} Empower buff${shares.length === 1 ? "" : "s"} held (${listed}; provisional)` : `at least ${min} Empower buff${min === 1 ? "" : "s"} up ${round(share * 100)}% of the time (${listed}; each at its own uptime, ${together.length ? "the Flash's together, the others " : ""}independent; provisional)`, { appliedValue: round(value * share), provisional: true });
     }
     // Empowered Channeling: the dummy is channeled at continuously (own buffs pre-built), so the stacks sit at their cap.
     case "channelSeconds": return on(`channeled continuously: ${condition.cap} × ${value}% held (own buffs pre-built; provisional)`, { appliedValue: round(value * (condition.cap ?? 1)), provisional: true });
@@ -1055,6 +1078,8 @@ function resolveKey(condition, state) {
       const present = has(name);
       // An ailment only your Minions keep on the dummy (src/minion-ailment-types.js; provisional) holds its uptime share.
       const minionShare = fromSet ? (buffs.heldOnlyBy(name, "minion") ? buffs.share(name) : undefined) : state.enemyAilmentUptime?.[name];
+      const followerShare = state.followerAilmentUptime?.[name];
+      if (present && followerShare < 1) return on(`the dummy is ${params.word}: inflicted by your follower ${round(followerShare * 100)}% of the time`, { factor: followerShare, timeShare: true, provisional: true });
       if (present && minionShare != null) return on(`the dummy is ${params.word}: inflicted by your Minions ${Math.round(minionShare * 10000) / 100}% of the time (src/minion-ailment-types.js; provisional)`, minionShare < 1 ? { factor: minionShare, timeShare: true, provisional: true } : { provisional: true });
       return present ? on(`the dummy is ${params.word} (enemy-ailment model)`) : off(`the build does not make the dummy ${params.word}`);
     }
@@ -1125,15 +1150,14 @@ function resolveKey(condition, state) {
       if (!state.canCrit) return off("no modeled hit can crit");
       return on(`a Critical Strike within the window: the build crits (${params.seconds ? `${params.seconds} s buff` : "\"recently\""} assumed held; the window length is not sourced: provisional, Q6)${params.unread ? `; not read: "${params.unread}"` : ""}`, { provisional: true });
     }
-    // Stacks = min(cap, min(1 ÷ interval, crit determinations/s) × duration), each stack its own timer (the record's cap 9 = 4 s ÷ 0.5 s + 1
-    // fits that; provisional). The stacks lower the crit rate that feeds them: the rate is measured with no stacks on the first pass, so
-    // a build near the gate reads one pass of that loop (open question core-keep-it-up-loop); the tick engine settles it.
+    // Stacks where 4 s ÷ (interval + 1 ÷ crit events a second) holds with the crit chance those stacks leave (src/keep-it-up.js), each stack its own
+    // timer. The hits' crit ratings are measured on the first pass with no stacks (state.keepItUpSources).
     case "keepItUp": {
       if (!state.canCrit) return off("no modeled hit can crit");
       const rate = Number.isFinite(state.critHitsPerSecond) ? state.critHitsPerSecond : null;
       if (rate == null) return on("crit determinations not measured yet: no stacks on this pass", { factor: 0, provisional: true });
-      const gains = Math.min(1 / params.every, rate), stacks = Math.min(params.cap, gains * params.seconds);
-      return stacks > 0 ? on(`${round(rate)} crit determinations/s, gate 1 per ${params.every} s: ${round(gains)} stacks/s × ${params.seconds} s = ${round(stacks)} of ${params.cap} stacks (game record 159886464)`, { factor: stacks, provisional: true }) : off("no crit determinations on the dummy");
+      const rule = keepItUpRule(params, state), stacks = keepItUpStacks(rule), crits = critEventsAt(rule.sources, rule.penaltyPercent * stacks);
+      return stacks > 0 ? on(`${round(crits)} crits a second with the stacks held; a stack every ${params.every} s + ${round(1 / crits)} s, each for ${params.seconds} s: ${round(stacks)} of ${params.cap} stacks (game record 159886464)`, { factor: stacks, provisional: true }) : off("no crit determinations on the dummy");
     }
     case "critOrReapRecently": return state.canCrit || state.hasReaping ? on(`a Critical Strike${state.hasReaping ? " or a Reap" : ""} within the last 8 s (best case; provisional)`, { provisional: true }) : off("no crit or Reap source");
     // Hit / took damage recently: the training dummy never attacks, but the user decided (2026-10-12) that being hit and
@@ -1242,7 +1266,7 @@ function resolveKey(condition, state) {
       const stacks = Math.min(params.stacks, count);
       return stacks > 0 ? on(`${count} Regains in ${params.seconds} s (${regain.ratePerSecond}/s), up to ${params.stacks}: ${stacks} stacks; ${regain.reason} (best-case assumption 'Regain events')`, { factor: stacks, provisional: true }) : off(`no Regain within ${params.seconds} s`);
     }
-    case "channelMax": return state.channeledMain && state.prebuiltSelfBuffs !== false ? on(`at max channeled stacks: the channel is held full (own buffs pre-built), ${params.seconds} s buff refreshed (uptime 1; provisional)`, { provisional: true }) : off(state.channeledMain ? "channel starts cold (own buffs not pre-built)" : "no channeled main skill");
+    case "channelMax": return state.channeledMain && state.prebuiltSelfBuffs !== false ? on(`at max channeled stacks: ${channelFullSeconds(state.channelStart) > 0 ? `the channel is full ${Math.round(channelFullSeconds(state.channelStart) * 100) / 100} s in (${round(state.channelStart.maxStacks)} stacks)` : "the channel is held full"}, ${params.seconds} s buff refreshed`, { provisional: true, ...(channelFullSeconds(state.channelStart) > 0 ? { opening: [[0, 0], [channelFullSeconds(state.channelStart), 1]] } : {}) }) : off(state.channeledMain ? "channel starts cold (own buffs not pre-built)" : "no channeled main skill");
     case "nextMainSkill": {
       // The share is over every Main Skill cast instance that happens (node 624 rows on 1000069 Main: the first instance after each
       // interval; M1 of research/next-loop-action-rows-2026-12-03.md, user decision 2026-12-03): the hit pass's measured count once it
@@ -1270,7 +1294,7 @@ function resolveKey(condition, state) {
       // Stab In The Back (game record 112064: node 624 aFL 57191, bOnlyNextLoopAction / bOnceToSkill; user decision 2026-11-13, 8 T
       // Thornfield audit G7): the bonus belongs to that cast's own skill instance, so the Main Skill's own damage reads it (its hits and
       // its damage over time, src/planner.js stabInTheBackLines), not every skill: no build-wide derived line (`ownSkillOnly`).
-      if (key === "consumeBlurPerCast") return on(`${item.reason}; that Main Skill cast's own damage (its hits, and a Terra's damage over time for that area's life, so the Reaps settling it) deals the bonus, so ×${round(item.share)} of the value (${item.cycle ? "the share of casts that find Blur in the frame-by-frame cycle, src/stab-blur-cycle.js" : "share = min(1, Blur gain rate ÷ Main Skill casts): Q5, user-confirmed 2026-10-18"}; reaching the cast's DoT: user-supplied AI answer 2026-11-13, provisional, open question stab-in-the-back-terra-dot)${pending}`, { factor: item.share, timeShare: true, ownSkillOnly: true, provisional: true });
+      if (key === "consumeBlurPerCast") return on(`${item.reason}; that Main Skill cast's own damage (its hits, and a Terra's damage over time for that area's life, so the Reaps settling it) deals the bonus, so ×${round(item.share)} of the value (${item.channel ? "the share of channel starts that find Blur" : item.cycle ? "the share of casts that find Blur in the frame-by-frame cycle, src/stab-blur-cycle.js" : "share = min(1, Blur gain rate ÷ Main Skill casts): Q5, user-confirmed 2026-10-18"}; reaching the cast's DoT: user-supplied AI answer 2026-11-13, provisional, open question stab-in-the-back-terra-dot)${pending}`, { factor: item.share, timeShare: true, ownSkillOnly: true, provisional: true });
       return on(`${item.reason}; the cast that consumes it deals the bonus, so ×${round(item.share)} of the value (share = min(1, gain rate ÷ cast rate): Q5, user-confirmed 2026-10-18)${pending}`, { factor: item.share, timeShare: true });
     }
     case "consumeAllAgility": {
@@ -1306,7 +1330,14 @@ function resolveKey(condition, state) {
     case "empowerDefensiveCast": {
       const names = [...new Set([...(state.equippedSkillsByTag?.Empower || []), ...(state.equippedSkillsByTag?.Defensive || [])])];
       const count = Math.min(params.cap, names.length);
-      return count > 0 ? on(`${names.length} Empower / Defensive Skill${names.length === 1 ? "" : "s"} equipped (${names.join(", ")}), each read as cast recently (best case; provisional), up to ${params.cap}: one factor per skill`, { factor: null, power: count, provisional: true }) : off("no active Empower or Defensive Skill equipped");
+      let more = "", power = count;
+      // A constellation Flash casts its skills together every T s (trigger 1000069 hears an item's cast; src/constellation-flash.js): in the 4 s after it.
+      const flash = state.flashCasts && state.flashCasts.tag !== "Elixir" ? state.flashCasts : null;
+      if (flash && count < params.cap) {
+        const share = Math.min(1, 4 / flash.everySeconds), then = Math.min(params.cap, new Set([...names, ...flash.skills]).size);
+        if (then > count) { power = [[count, 1 - share], [then, share]]; more = `; ${flash.source} casts ${flash.skills.length} more every ${flash.everySeconds} s: ${then} for ${round(share * 100)}% of the time`; }
+      }
+      return count > 0 || more ? on(`${names.length} Empower / Defensive Skill${names.length === 1 ? "" : "s"} equipped${names.length ? ` (${names.join(", ")}), each read as cast recently (best case; provisional)` : ""}, up to ${params.cap}: one factor per skill${more}`, { factor: null, power, provisional: true }) : off("no active Empower or Defensive Skill equipped");
     }
     case "warcryUsed": {
       const names = state.equippedSkillsByTag?.Warcry || [];
@@ -1336,9 +1367,17 @@ function resolveKey(condition, state) {
       if (state.nearTarget === false) return on(`moving (movement group): ${stacks} stacks held, so ${speedText}; the Distant alternative stands ${distantMetersOf(state)} m away, so the damage part (range 4 m in the game record) is off`, { factor: 0, bodyFactors: [0, stacks], provisional: true });
       return on(`moving (movement group) and within 4 m of the dummy: ${stacks} stacks held (best case; Movement group, user-confirmed 2026-10-18), one additional term; ${speedText}`, { factor: stacks, bodyFactors: [stacks, stacks], provisional: true });
     }
-    // Heat Up's 4 s buff: the Sentry skill recast within every 4 s (best case: the player has the time; the model's own recast on
-    // expiry every 8 s would hold it half the time; "recently" = 4 s, a recast every 4 s: user-supplied 2026-10-19, Google AI Mode answer, not tested in game).
-    case "sentryCastRecently": return (state.sentrySkills || []).length ? on(`a Sentry Skill (${state.sentrySkills.join(", ")}) recast within every 4 s (best case; provisional)`, { provisional: true }) : off("no modeled Sentry Skill on the skill board");
+    // Heat Up's 4 s buff at the share of the time your Sentry skills' casts keep it up (src/sentry-casts.js; user-approved 2026-12-28). Held until the
+    // hit pass has measured the casts.
+    case "sentryCastRecently": {
+      if (!Array.isArray(state.sentryCasts)) return (state.sentrySkills || []).length ? on(`a Sentry Skill (${state.sentrySkills.join(", ")}) cast in the last ${SENTRY_CAST_SECONDS} s`, { provisional: true }) : off("no modeled Sentry Skill on the skill board");
+      if (!state.sentryCasts.length) return off(state.sentrySkills?.length ? `${state.sentrySkills.join(", ")} is never cast on the dummy` : "no modeled Sentry Skill on the skill board");
+      const { share, points } = castHold(state.sentryCasts, SENTRY_CAST_SECONDS);
+      const casts = state.sentryCasts.map((cast) => `${cast.name} every ${round(1 / cast.perSecond)} s`).join(", ");
+      const text = `a Sentry Skill cast in the last ${SENTRY_CAST_SECONDS} s: ${casts}`;
+      const opening = share < 1 || points[0]?.[0] > 0 ? { opening: points } : {};
+      return share < 1 ? on(`${text}, so ${round(share * 100)}% of the time`, { factor: share, timeShare: true, provisional: true, ...opening }) : on(`${text}, so all the time`, { provisional: true, ...opening });
+    }
     case "darkGateRecently": {
       const gate = state.darkGate;
       if (!gate?.active) return off("no Dark Gate on the skill board");
@@ -1623,7 +1662,7 @@ function resolveKey(condition, state) {
       const steps = Math.min(params.cap / Math.max(1e-9, params.per), count);
       return steps > 0 ? on(`${count} non-Exclusive Support Skill${count === 1 ? "" : "s"} equipped on the skill board (the catalog's Exclusive supports left out): ${round(steps)} × ${params.per}%${steps < count ? ` (capped at ${params.cap}%)` : ""}`, { factor: steps }) : off("no non-Exclusive Support Skill equipped");
     }
-    case "barrierActive": if (state.devour?.barrier && (playerBuffSet(state)?.staged("barrier") ? playerBuffSet(state).holds("Barrier") : state.barrier)) return blessingShareResult(state.devour.barrier.held, "Barrier back between two Devours", "no Barrier: the Devour takes it before anything gives it back"); return (playerBuffSet(state)?.staged("barrier") ? playerBuffSet(state).holds("Barrier") : state.barrier) ? on("Barrier held: Guard on a channeled skill keeps it up (user-confirmed 2026-10-10)") : off("no Barrier source (only Guard on a channeled skill is modeled)");
+    case "barrierActive": if (state.devour?.barrier && (playerBuffSet(state)?.staged("barrier") ? playerBuffSet(state).holds("Barrier") : state.barrier)) return blessingShareResult(state.devour.barrier.held, "Barrier back between two Devours", "no Barrier: the Devour takes it before anything gives it back"); if (state.barrierHold && !state.barrierHold.guard) return blessingShareResult(state.barrierHold.share, `Barrier held (${state.barrierHold.reason}; it lasts 10 s, then waits for the next gain)`, "no Barrier"); return (playerBuffSet(state)?.staged("barrier") ? playerBuffSet(state).holds("Barrier") : state.barrier) ? on("Barrier held: Guard on a channeled skill keeps it up (user-confirmed 2026-10-10)") : off("no Barrier source in force");
     case "notWieldingWandOrStaff": return (state.weapon?.types || []).some((type) => /Wand|Tin Staff/i.test(type)) ? off("a Wand or Tin Staff is held (game record 146061584)") : on("no Wand or Tin Staff held (game record 146061584)");
     case "fullLife": { const share = lifeBalanceShare(state, "fullLifeShare"); if (share !== null) return lifeShareResult(share, `at Full Life (${state.lifeReason})`, `not at Full Life (${state.lifeReason})`); return atFullLife(state) ? on("at Full Life: the dummy never attacks (best case)") : off(notFullLifeReason(state)); }
     case "notFullLife": { const share = lifeBalanceShare(state, "fullLifeShare"); if (share !== null) return lifeShareResult(1 - share, `not at Full Life (${state.lifeReason})`, `at Full Life (${state.lifeReason})`); return atFullLife(state) ? off("at Full Life: the dummy never attacks") : on(notFullLifeReason(state)); }
@@ -1650,7 +1689,7 @@ function resolveKey(condition, state) {
       const elementalTypes = buffs ? new Set(buffs.types("ElementalAilment")) : null;
       const held = [...new Set(ELEMENTAL_AILMENTS.filter((name) => elementalTypes ? elementalTypes.has(name) : ailments.has(name)).map((name) => name === "Frozen" ? "Freeze" : name))];
       // Each type yours at 1, one only your Minions keep at its uptime (src/minion-ailment-types.js; provisional).
-      const typeCount = held.reduce((sum, name) => sum + Math.min(1, buffs ? buffs.share(name) : Number(state.enemyAilmentUptime?.[name] ?? 1)), 0);
+      const typeCount = held.reduce((sum, name) => sum + Math.min(1, buffs ? buffs.typeShareOf(name === "Freeze" ? "Frozen" : name) : Number(state.enemyAilmentUptime?.[name] ?? 1)), 0);
       return held.length ? on(`${round(typeCount)} Elemental Ailment type${typeCount === 1 ? "" : "s"} on the dummy (${held.join(", ")}; game keyword 101)`, { factor: typeCount }) : off("no Elemental Ailment on the dummy");
     }
     case "nearbyEnemiesAtLeast": {
@@ -1729,7 +1768,7 @@ function resolveKey(condition, state) {
     case "mobilityCastsRecently": {
       const rate = Math.max(0, Number(state.mobilityUsesPerSecond) || 0);
       const stacks = Math.min(params.stacks, rate * params.seconds);
-      return stacks > 0 ? on(`${round(rate)} Mobility uses/s on the board (${state.mobilityUsesNote || "each at its cooldown"}) × ${params.seconds} s ("recently") = ${round(rate * params.seconds)}${rate * params.seconds > params.stacks ? `, capped at ${params.stacks}` : ""} stacks, one factor per stack`, { power: stacks }) : off("no enabled Mobility skill on the skill board");
+      return stacks > 0 ? on(`${round(rate)} Mobility uses/s on the board (${state.mobilityUsesNote || "each at its cooldown"}) × ${params.seconds} s ("recently") = ${round(rate * params.seconds)}${rate * params.seconds > params.stacks ? `, capped at ${params.stacks}` : ""} stacks, one factor per stack`, { power: stacks, opening: stackOpening(stacks, 1 / rate) }) : off("no enabled Mobility skill on the skill board");
     }
     case "numbedInflictedRecently": {
       if (!has("Numbed")) return off("the build inflicts no Numbed");

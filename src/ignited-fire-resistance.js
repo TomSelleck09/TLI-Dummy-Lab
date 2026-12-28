@@ -79,9 +79,10 @@ export function ignitedFireResistanceLines(modifierTexts = []) {
  * @returns {{ lines, multiplier, reading, applies, unmultipliedPercent, hitPercent, dotPercent, capped, maxPercent, dotFlatChange, elementalRaise, transformsFlat, withoutRaise }}
  *   dotFlatChange(r): the change of the DoT resistance when one more flat 5101 write r (e.g. −8 at max Affliction) holds.
  */
-export function ignitedFireResistance({ modifierTexts = [], ignited = false, basePercent = 30, reductionPercent = 0, fixed = false, reading = activeReading, maxPercent = DUMMY_MAX_FIRE_RESISTANCE_PERCENT, floorPercent = activeFloorPercent, elementalRaise = null, elementalExtra = 0 } = {}) {
+export function ignitedFireResistance({ modifierTexts = [], ignited = false, ignitedShare = 1, basePercent = 30, reductionPercent = 0, fixed = false, reading = activeReading, maxPercent = DUMMY_MAX_FIRE_RESISTANCE_PERCENT, floorPercent = activeFloorPercent, elementalRaise = null, elementalExtra = 0 } = {}) {
   const lines = ignitedFireResistanceLines(modifierTexts);
-  const multiplier = lines.reduce((factor, line) => factor * (1 + line.value / 100), 1);
+  // (`ignitedShare`: Ignited part of the time, by the follower or your Minions alone; the multiplied part at that share, exact below the cap.)
+  const whole = lines.reduce((factor, line) => factor * (1 + line.value / 100), 1), multiplier = ignitedShare < 1 ? 1 + (whole - 1) * Math.max(0, ignitedShare) : whole;
   const fixedValue = fixed === true ? 0 : Number.isFinite(fixed) ? fixed : null;
   const flat = fixedValue != null ? fixedValue : basePercent - reductionPercent;
   const applies = lines.length > 0 && ignited && fixedValue == null && reading !== "off" && multiplier !== 1;

@@ -754,7 +754,22 @@ export const OPEN_QUESTIONS = Object.freeze([
     ],
     test: "On the SS20 Frost Terra build, standing still at the dummy, watch the Blur icon over a Terra cycle: gone for 1 s after each recast, then back for 1 s, its Rating 100. Then compare a Terra DoT number in the first and second half of the cycle (×3.35 with Blur held, the Vorax line and Subtle Impact). On 8 T Thornfield: a Thornfield number right after a recast against one a second later (×1.3 if the cast's record reads no Blur).",
     source: "research/build-frost-terra-ss20-audit-2026-12-19.md (F3, F1b); research/stealth-stab-blur-refresh-2026-12-07.md §1.2 (762138, 481277); game records 112064, 979125312, 361675, 336253; src/stab-blur-cycle.js; src/consumption-procs.js; src/planner.js stabBlurRecordDot; src/area-dot-layers.js; src/approaching-nightfall.js; src/tick-ailments.js; src/tick-engine.js reapPathValue",
-    appliesWhen: (ctx) => Boolean(ctx.planner.lineEffects?.state?.consumption?.blur?.cycle)
+    appliesWhen: (ctx) => Boolean(ctx.planner.lineEffects?.state?.consumption?.blur?.cycle) && !ctx.planner.lineEffects.state.consumption.blur.channel
+  },
+  {
+    id: "stab-in-the-back-channel",
+    title: "Stab In The Back on a channelled skill: what counts as one cast, and how fast does Blur come back?",
+    question: "Stab In The Back takes Blur when you cast a Main Skill and gives that cast +30% damage. On a channelled skill, is one cast the whole channel (so the bonus lasts until you stop)? And does every Weaken, Paralysis and Frostbite you put on the dummy, renewals included, roll the chance to gain Blur?",
+    evidence: "game data (partial)",
+    current: "Game record 112064 fires on trigger 1000069, raised once when the channel starts, and its bonus stays on that whole cast. So the first start takes Blur only if something other than the dummy gives it, and each press that stops the channel (a Mobility skill) starts a new one that takes it if it is back. Record 192205584 rolls on each crowd control you inflict (trigger 1000150): Paralysis, Weaken, Slow, Blind and Frostbite, a renewal of a held one too; Freeze and Taunt are refused while held. The sustained figure takes the share of restarts that find Blur; the 5 s and 20 s figures start with a channel that has none.",
+    alternatives: [
+      { reading: "Only Weaken counts (a renewed Paralysis or Frostbite rolls nothing)", effect: "4 T Howling Gale ×0.869 sustained (43% of the restarts find Blur)" },
+      { reading: "Frostbite does not count", effect: "4 T Howling Gale ×0.998" },
+      { reading: "The channel is held from the start and never stopped", effect: "4 T Howling Gale ×0.769 (and its Mobility stacks go too)" }
+    ],
+    test: "Channel Howling Gale on the dummy and tap Blink once a second. The Blur icon should go at each Blink and come back within the second, and the numbers should be 30% higher than on a channel held from the start.",
+    source: "research/build-howling-gale-audit-2026-12-27.md (F2); game records 112064, 192205584; research/next-loop-action-rows-2026-12-03.md; src/consumption-procs.js channelStab; src/crowd-control-inflictions.js; tests/stab-in-the-back-channel.test.js",
+    appliesWhen: (ctx) => Boolean(ctx.planner.lineEffects?.state?.consumption?.blur?.channel)
   },
   {
     id: "new-god-devour",
@@ -775,15 +790,14 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "core-keep-it-up-loop",
     title: "Keep It Up: how many stacks does the build hold?",
-    question: "Each Keep It Up stack lowers Critical Strike Rating by 25%, and stacks come from crits. Where do the two settle for a build near the 0.5 s gate, and does a new stack refresh the older ones?",
+    question: "Each Keep It Up stack lowers Critical Strike Rating by 25%, and stacks come from Critical Strikes. How many stacks does your buff show while you keep attacking?",
     evidence: "game data (partial)",
-    current: "Game record 159886464: a 4 s stack of buff 20350 (cap 9) on a crit, at most every 0.5 s; per stack +7% additional damage on crits and −25% increased Critical Strike Rating. Read: min(9, min(2/s, crit determinations/s) × 4 s), each stack its own timer, with the rate measured before the penalty.",
+    current: "Game record 159886464: a 4 s stack of buff 20350 (cap 9) on a crit, at most every 0.5 s; per stack +7% additional damage on crits and −25% increased Critical Strike Rating. Applied 2026-12-28 (src/keep-it-up.js): each stack has its own timer; after the 0.5 s the next one still waits for a crit, so a stack comes every 0.5 s + 1 ÷ (crits a second), at the crit chance the stacks held leave: stacks = 4 s ÷ that, where the two agree. In the 5 s / 20 s windows and the 60 s recount they build from 0. A simulation of the rule reads the same within half a stack and 3% of the damage; with hits that nearly all crit at a steady pace it holds up to one stack more. Before: 8 stacks for any build above 2 crits a second.",
     alternatives: [
-      { reading: "The penalty lowers the crit rate below 2/s", effect: "fewer stacks and less penalty than read, near the gate only" },
       { reading: "A new stack refreshes the older ones", effect: "9 stacks at any rate above 0.25 crits/s: ×1.63 on crits, a further −25% rating" }
     ],
     test: "With Keep It Up and about 1 crit/s, read the buff's stack count on the dummy over 10 s.",
-    source: "research/core-talents-chunk4-2026-11-01.md; src/line-conditions.js keepItUp",
+    source: "research/core-talents-chunk4-2026-11-01.md; research/howling-gale-cast-speed-2026-12-28.md §2 C; src/keep-it-up.js",
     appliesWhen: (ctx) => hasCore(ctx, "Keep It Up")
   },
   {
@@ -1275,12 +1289,12 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "skill-dot-skill-type-tags",
     title: "Skill damage over time: other skill-type damage lines",
-    question: "A skill's own damage over time takes Spell and Channeled damage lines when the skill has the tag, and never Area or Terra lines (user-confirmed). Does it take the other skill-type lines it carries (Persistent, Beam, Projectile, Melee …)? The game recipe writes them like the Spell lines, so the recipe does not settle it.",
+    question: "A skill's own damage over time takes Spell, Channeled, Terra and Area damage lines when the skill has the tag. Does it take the other skill-type lines it carries (Persistent, Beam, Projectile, Melee …)? The game recipe writes them like the Spell lines, so the recipe does not settle it.",
     evidence: "provisional",
-    current: "Provisional (recipe step for DoTs, 2026-10-25): only Spell and Channeled lines reach a skill's own DoT; the other skill-type lines reach its hits only. User-confirmed Aim (\"+35% additional damage for Projectile and Beam Skills\") boosts Wilting Beam's DoT, which suggests Beam lines would too.",
-    alternatives: [{ reading: "Every skill-type line the skill carries reaches its own DoT (Area and Terra excepted)", effect: "the listed lines raise the skill's DoT and its Reaps" }],
+    current: "Provisional (recipe step for DoTs, 2026-10-25): only Spell, Channeled, Terra and Area lines reach a skill's own DoT; the other skill-type lines reach its hits only. Area is settled (2026-12-27): the user's Wilting Beam alone on the dummy dealt ×1.26 with Domain Expansion, and the client puts the skill's Area tag on the DoT. User-confirmed Aim (\"+35% additional damage for Projectile and Beam Skills\") boosts Wilting Beam's DoT, which suggests Beam lines would too.",
+    alternatives: [{ reading: "Every skill-type line the skill carries reaches its own DoT", effect: "the listed lines raise the skill's DoT and its Reaps" }],
     test: "A Beam or Persistent DoT skill on the dummy with and without one such line, its DoT ticks compared.",
-    source: "research/recipe-interpreter-step1-2026-10-25.md §14",
+    source: "research/recipe-interpreter-step1-2026-10-25.md §14; research/area-damage-skill-dot-2026-12-27.md",
     appliesWhen: (ctx) => (ctx.planner.skillDots || []).some((dot) => dot?.modeled && dot.recipe?.unread?.unsettledSkillTags?.length)
   },
   {
@@ -1877,7 +1891,7 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Is a Terrain of Malice curse removed when its area ends?",
     question: "Terrain of Malice keeps the supported curse on enemies inside its area (Split slot 2 of the curse's stone, e.g. Vulnerability's 254417: a buff area of 5 s × the curse's duration, 8 s cooldown, holding the curse buff with duration −1, removed on leaving). The client's teardown removes the layers an area recorded when its entity is destroyed. Is the area entity destroyed when its duration ends, and is its component still alive when the buff-area system drains its queue, so the curse leaves the dummy at the area's end and is up D of every max(trigger interval, cooldown)?",
     evidence: "game code (not tested)",
-    current: "Read so (user decision 2026-12-07): the curse is on the dummy while its area lives, uptime min(1, D ÷ max(trigger interval, 8 s ÷ Cooldown Recovery Speed)), from its first cast (src/terrain-curse.js). Proven: the Split, the buff header, the entity flush 0x141d74b70 → 0x141d6a4a0, the buff-area component's queue (0x141d69b60) and its teardown 0x141d4fc20 removing the recorded layers with reason 1 (no linger). Inferred: I-1 the area entity is destroyed when its duration ends; I-2 its component outlives the destroy flush until the buff-area update drains the queue (a removal 1 or 2 frames after the end, not counted). The curse's own value (its damage taken, Scorch, Entangled Pain, Deepened Curse) follows its area; the Cursed state is held while another source keeps one on the dummy. Also inferred: with no trigger the curse is pressed when its area ends as an instant cast taking none of your time (Terrain's text \"becomes an instant-cast skill\"). Left held: the attacker's \"against Cursed\" lines on hits (under 1e-4 of every fixture's figure) and on DoT and ailment records (fixed at application, R4); Grudge's Paralysis (every fixture's gap is shorter than its 4 s); the sustained figure averages two co-phased Terrain curses on one path apart (wilting-beam-build about ×0.993 against the joint on / off figure; the windows and the recount are exact).",
+    current: "Read so (user decision 2026-12-07): the curse is on the dummy while its area lives, uptime min(1, D ÷ max(trigger interval, 8 s ÷ Cooldown Recovery Speed)), from its first cast (src/terrain-curse.js). Proven: the Split, the buff header, the entity flush 0x141d74b70 → 0x141d6a4a0, the buff-area component's queue (0x141d69b60) and its teardown 0x141d4fc20 removing the recorded layers with reason 1 (no linger). Inferred: I-1 the area entity is destroyed when its duration ends; I-2 its component outlives the destroy flush until the buff-area update drains the queue (a removal 1 or 2 frames after the end, not counted). The curse's own value (its damage taken, Scorch, Entangled Pain, Deepened Curse) follows its area; the Cursed state is held while another source keeps one on the dummy. Also inferred: with no trigger the curse is pressed when its area ends as an instant cast taking none of your time (Terrain's text \"becomes an instant-cast skill\"). The attacker's \"against Cursed\" lines on hits take the Cursed share too (2026-12-27; 4 T Howling Gale ×0.986, the Rosa Frost Spike builds ×0.992, The Three Saints ×0.967). Left held: those lines on DoT and ailment records (fixed at application, R4); Grudge's Paralysis (every fixture's gap is shorter than its 4 s); the sustained figure averages two co-phased Terrain curses on one path apart (wilting-beam-build about ×0.993 against the joint on / off figure; the windows and the recount are exact).",
     alternatives: [
       { reading: "The curse stays on the dummy after its area ends, until the next area (held: the reading before 2026-12-07)", effect: "×1 (today's figures before the change): Selena Trauma SS14 sustained ×1.077, 60 s ×1.066" }
     ],
@@ -4337,6 +4351,21 @@ export const OPEN_QUESTIONS = Object.freeze([
     appliesWhen: (ctx) => Boolean(ctx.planner?.hitRateFacts?.pressInputs?.skills?.some((item) => item.cadence || /presses per|Blessing held at|Pure Heart held at/.test(item.reason || "")))
   },
   {
+    id: "mobility-channel-charges",
+    title: "Tapping a Mobility skill while you channel",
+    question: "Elegy of Immortality gives your Mobility skills a charge for every 6 times you channel, and +16% for every Mobility skill cast in the last 4 s, up to 4. Do you keep 4 stacks by pressing it once a second while you channel, and does the press cost any channelling time?",
+    evidence: "game code (not tested)",
+    current: "The charges are proven (record 801995904: one charge to every equipped Mobility skill per 6 channel steps, up to its Max Charges; a stored charge has no wait between two casts). An instant skill (Blink, Speed Phantom, Shadow Dash, Frigid Transmission) has no casting action, so its press takes none of your time. Pressing it as often as the line needs, 4 casts per 4 s, and no more, is the best case (user rule 2026-10-14): the first press is at the start and the stacks come one by one. After a press the held key starts the channel again within a few frames and its stacks stay; the Gale's hit timer starting again (at most one hit either way) is not read. With an Activation Medium that nothing on the build sets off, you press the skill yourself.",
+    alternatives: [
+      { reading: "You only hold the channel and never press it", effect: "the 4 T Howling Gale build ×0.534 (sustained)" },
+      { reading: "Only its own cooldown, no charges from channelling", effect: "×0.737 there" },
+      { reading: "Each press costs 1 s of channelling (the planner before 2026-12-27)", effect: "a 2 T Whirlwind build with Blink every 6 s ×0.833; a build pressing it once a second would deal almost nothing" }
+    ],
+    test: "Hold the channel and tap the Mobility skill once a second: its charges should stay up and the ring's buff should read 4. Compare a 30 s run with one where you only hold the channel.",
+    source: "research/build-howling-gale-audit-2026-12-27.md §A; game records 801995904, 144600752; src/mobility-presses.js; src/press-schedule.js",
+    appliesWhen: (ctx) => Boolean(ctx.planner?.hitRateFacts?.pressInputs?.skills?.some((item) => item.charged || (item.windows || []).some((window) => window.kind === "counter")))
+  },
+  {
     id: "skill-use-window-share",
     title: "A skill used at a set cadence: how much of each buff window it keeps",
     question: "On the Config tab (Skill use, user decision 2026-11-29) a skill you press can be set to every N s or never. With every Mobility skill so set, the planner holds an \"after using Mobility Skills\" line of D s for min(1, D × presses per second) of the time, a Blessing gained on the use at its max while the presses come more often than its duration (each renews every stack), else at what builds up between lapses, Pure Heart at min(max, presses per second × duration × stacks per use) (each stack on its own timer), Periodic Burst's stack every max(6 s, cooldown, N), an item trigger on a Mobility use at most once per press, and the presses of several set skills as one even stream. Is that how the game holds them at a cadence slower than the window?",
@@ -4609,6 +4638,19 @@ export const OPEN_QUESTIONS = Object.freeze([
     appliesWhen: (ctx) => ctx.hasText(/\bThrill Barrier\b/i)
   },
   {
+    id: "barrier-other-sources",
+    title: "A Barrier gained by moving, being hit or on a timer: how long it is up",
+    question: "While you keep moving, is your Barrier up nearly all the time with \"100% chance to gain a Barrier for every 5 m you move\"?",
+    evidence: "game data (partial)",
+    current: "Applied 2026-12-28 (src/barrier-sources.js barrierInForce): any Barrier in force counts for the lines that need one (\"while Barrier is active\") and for the Tenacity Blessing gained \"every 1 s when having Barrier\"; before, only Guard's did. Records (proven): 308512 adds buff 350, the Barrier, for each distance moved; 573595392 when you take damage; 464003424 and 711722112 on a timer, the second only while standing still; 293619 on a Mobility Skill after moving far enough. Buff 350 lasts 10 s and is refused while one is held, so it is up 10 s of every 10 s and the wait for the next gain. The Tenacity gain (589220864) needs only the Barrier's tag and its own timer, and each gain renews every stack, so short gaps keep the stacks full. Inferred: the dummy never breaks a Barrier, you never stop moving in the Moving choice, and being hit follows the \"Hit or blocked recently\" choice. A Barrier that only Guard's uses give now starts with its 5th use for a Blessing's own damage line; the \"while Barrier is active\" lines hold it from the start.",
+    alternatives: [
+      { reading: "A hit breaks the Barrier early (bosses and maps)", effect: "shorter Barriers; the Blessing stays full while one comes back within its duration" }
+    ],
+    test: "Put on a ring or gloves with \"100% chance to gain a Barrier for every 5 m you move\", keep moving at the dummy and watch the Barrier icon for 30 s.",
+    source: "research/howling-gale-cast-speed-2026-12-28.md §2 B; src/barrier-sources.js",
+    appliesWhen: (ctx) => Boolean(ctx.planner?.barrierHold)
+  },
+  {
     id: "guard-barrier-gates",
     title: "Guard: how long its Barrier is up",
     question: "Does Guard's Barrier stay up, or does it lapse for its 5 or 6 counted uses after each 10 s Barrier? And is the Barrier gained on the 5th or the 6th counted use?",
@@ -4829,6 +4871,17 @@ export const OPEN_QUESTIONS = Object.freeze([
     test: "Focused Slash Lv16, no gear: read the Fervor Rating and the dummy average after 20 s.",
     source: "src/skill-hit-model.js fervorBonus; src/planner.js Fervor source line",
     appliesWhen: (ctx) => ctx.skillHits.some((hit) => /^Focused (Slash|Shot)$/.test(hit.name))
+  },
+  {
+    id: "sentry-recast-heat-up",
+    title: "How often a Sentry is cast again",
+    question: "Activation Medium: Rhythm fires every 0.5 s. Does it cast your Sentry again each time, or only when the Sentry's 8 s run out? And do you press one you cast yourself sooner than that?",
+    evidence: "provisional",
+    current: "Only when the 8 s run out, triggered (user decision, 2026-12-28) or pressed. So \"+30% additional Sentry Damage if Sentry Skill has been cast recently\" (Heat Up, 4 s from a cast, game record 178625) is up half the time, and Rhythm's bonus counts all the metres you move in those 8 s.",
+    alternatives: [{ reading: "It casts the Sentry again every 0.5 s", effect: "Heat Up is up all the time, but Rhythm's bonus counts only the 5 m or so you move between two casts: about ×1.02 on a Ghost Blade build with both lines" }, { reading: "You press a Sentry again every 4 s", effect: "Heat Up is up all the time (up to ×1.13 on the Sentry), less the time the presses take" }],
+    test: "Put Activation Medium: Rhythm on Ghost Blade Einherjar and watch the Heat Up buff icon while you move: does it stay on, or go away for 4 s of every 8?",
+    source: "research/contradiction-check-2026-12-28.md; src/sentry-casts.js; src/skill-hit-model.js (the 8 s recast)",
+    appliesWhen: (ctx) => ctx.skillHits.some((hit) => hit.profile?.sentry && !hit.rate?.autoRecast && (hit.rate?.trigger?.perMetre || ctx.hasText(/if Sentry Skill has been cast recently/i)))
   },
   {
     id: "sentry-timing",
@@ -5209,13 +5262,28 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "legendary-unmodeled-families",
     title: "Legendary lines still Not modeled, with the missing fact",
-    question: "Which of these facts can be read in game or from the hovers: Transcendence's uptime (Mortal's Reverie); Blur Rating per metre or per second (Chain behind the Curtain, Eternal Sea Fog, Illusory Chimera); the Storm and Zodiac Flash effects (Heart of the Storm, Realm Beyond Reach); Shattering's own hit (Frozen Will); Sentries that activate Spell Burst (Imperial Iron Sentry); Barrage Wave Interval; Dragon Breath Armor's self-Ignite; Tangle crit (Old Grudge); Combo Finisher damage per Infiltration (Vajra Handguards); Life consumed at Full Life (Strange Snow); \"Legendary enemy units\" (Memory); Physical damage taken converted to Lightning within 10 m (Pantheon's Elegy); Blessing Duration lines; Blessings on Curse casts and on Spell Burst (Cover the Sun, Tranquil Stir); the Minion lines (Contained Mind, Iron and Bloom, Quantum Convergence); Ghost Slaughter's Fervor consumption at Low Life?",
+    question: "Which of these facts can be read in game or from the hovers: Transcendence's uptime (Mortal's Reverie); Blur Rating per metre or per second (Chain behind the Curtain, Eternal Sea Fog, Illusory Chimera); the Storm effect (Heart of the Storm); Shattering's own hit (Frozen Will); Sentries that activate Spell Burst (Imperial Iron Sentry); Barrage Wave Interval; Dragon Breath Armor's self-Ignite; Tangle crit (Old Grudge); Combo Finisher damage per Infiltration (Vajra Handguards); Life consumed at Full Life (Strange Snow); \"Legendary enemy units\" (Memory); Physical damage taken converted to Lightning within 10 m (Pantheon's Elegy); Blessing Duration lines; Blessings on Curse casts and on Spell Burst (Cover the Sun, Tranquil Stir); the Minion lines (Contained Mind, Iron and Bloom, Quantum Convergence); Ghost Slaughter's Fervor consumption at Low Life?",
     evidence: "unknown",
     current: "Unknown: each family is listed in research/legendaries-chunk12-2026-11-01.md §12 with the fact it needs; the lines read Not modeled (or Partly modeled) until then.",
     alternatives: [{ reading: "A best-case reading for each family (full uptime, every trigger at its cap)", effect: "more damage than the game gives where the fact turns out lower" }],
     test: "One controlled dummy run per family (with and without the item), as listed in the audit document.",
     source: "research/legendaries-chunk12-2026-11-01.md §12",
-    appliesWhen: (ctx) => ctx.hasText(/additional Combo Finisher Damage to an enemy|triggers Shattering|Transcendence|Blur Rating for every|Blur Rating per second|windfield|Aquarius|Hercules|Scutum|Sentries can activate Spell Burst|Wave Interval|ignores enemy Fire Resistance|inflicts \d+ Affliction to nearby|Legendary enemy units|Damage taken by enemies within \d+m to Lightning|% Blessing Duration|a random Blessing when consuming|simultaneously apply|empty Support Skill slot|initial Multistrike Count for|Life lost by a Synthetic Troop Minion|Consumes all Fervor Rating/i)
+    appliesWhen: (ctx) => ctx.hasText(/additional Combo Finisher Damage to an enemy|triggers Shattering|Transcendence|Blur Rating for every|Blur Rating per second|windfield|Sentries can activate Spell Burst|Wave Interval|ignores enemy Fire Resistance|inflicts \d+ Affliction to nearby|Legendary enemy units|Damage taken by enemies within \d+m to Lightning|% Blessing Duration|a random Blessing when consuming|simultaneously apply|empty Support Skill slot|initial Multistrike Count for|Life lost by a Synthetic Troop Minion|Consumes all Fervor Rating/i)
+  },
+  // Realm Beyond Reach's Scutum, Aquarius and Hercules (src/constellation-flash.js; 2026-12-28).
+  {
+    id: "constellation-flash",
+    title: "Scutum, Aquarius and Hercules Flash (Realm Beyond Reach): the skills they cast beside your own",
+    question: "When a Flash casts a skill you also have on the board, what happens to your own buff: does a weaker cast replace it? Does an Aquarius Flash use up a charge of your own Elixir, and does Black Hole's own damage reach the dummy when Hercules Flash casts it?",
+    evidence: "game data (partial)",
+    current: "Records 3317237, 6828069 and 15791893: at the stated number of stacks every listed skill is cast together at Lv. 20 on a timer (Scutum's 11 Defensive Skills every 10 s, Aquarius's seven Dews every 6 s, Hercules's 18 Empower Skills every 12 s), with no enemy and no key press needed and no cooldown waited for, so they are up when a fight starts. A stack is a corroded line of an equipped Legendary item, this necklace's own included; a corrosion base affix, First Aember's lines and Vorax grafts do not count (read in the game client). Read by the rule for any skill an item triggers: your skill levels raise the casts, no support reaches them. Assumed: the same buff from you and from the Flash is one buff, up when either is, at the larger value; no Elixir charge of yours is spent. The casts are made at your own place, so the dummy is read as standing in reach of them (Arcane Circle's stacks from a Boss, Fixate, Black Hole, Ice Bond's beam). Not read: Black Hole's own damage over time, Safeguard Ring, Aegis of Fire's Block Chance while its buff does not outlast the 10 s, the Weaken and extra Barrier Shield of Reform, Brisk Wind's Movement Speed, and the 4 Tenacity Blessing stacks Defensive Buffer spends when you hold them.",
+    alternatives: [
+      { reading: "The Flash's cast replaces your own stronger buff until you cast it again", effect: "less damage where your own copy has supports or a higher level: with Hercules the buff can fall to the Flash's value for part of every 12 s" },
+      { reading: "The casts stay at Lv. 20 whatever your skill levels", effect: "less with Scutum and Aquarius; more with Hercules, whose stacks lower Empower levels by 2 each" }
+    ],
+    test: "With 5 or more stacks and one of the listed Empower Skills on your skill bar, stand on the training dummy and watch that buff's tooltip value: note whether it changes when the Flash goes off every 12 s.",
+    source: "records 3317237, 6828069, 15791893 (rows 1-3); src/constellation-flash.js",
+    appliesWhen: (ctx) => Boolean(ctx.planner.constellationFlash)
   },
   // Supports granted in turns (src/rotating-supports.js; user-approved 2026-12-14).
   {
@@ -6798,12 +6866,13 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "On the dummy's first seconds, how many ailment types does a per-type line count?",
     question: "\"For every type of Ailment the enemy has\" lines (Warlock (6,3), Dirty Tricks, Elder Sage Girdle) and \"for each type of Elemental Ailment\" lines read the types on the dummy when the hit lands. The dummy starts clean: when does each type arrive, and how long does it stay?",
     evidence: "provisional",
-    current: "On the tick engine each per-type line reads the types held on that tick, each body its own way (an increased, additional or penetration body per type × n, a (multiplies) body (1 + X%)^n). A type your hits or the follower keep is held from its own inflicting hit (certain) for the ailment's duration on the loop (Numbed 2 s, the others 4 s); a type only your Minions keep counts the trigger bus's share from their landings when it drives 1000047, else the planner's uptime from t = 0. The Minions' own per-type bodies take their factor over the planner's (an increased one on the Minion skill's increased pool, read as one pool). The sustained figure keeps the planner's count. A per-type Ailment Damage body on a DoT (\"+X% additional Ailment Damage (multiplies)\", trauma-build) keeps the planner's count: the beam's ailments would need the loop's ailment runs.",
+    current: "On the tick engine each per-type line reads the types held on that tick, each body its own way (an increased, additional or penetration body per type × n, a (multiplies) body (1 + X%)^n). Ignite, Trauma and Wilt count for the time their stacks are up (your own at their chance and duration, the follower's from each of its strikes), on the sustained figure too; another type your hits or the follower keep is held from its own inflicting hit for its duration (Numbed 2 s, the others 4 s); a type only your Minions keep counts the trigger bus's share from their landings when it drives 1000047, else the planner's uptime from t = 0. The Minions' own per-type bodies take their factor over the planner's (an increased one on the Minion skill's increased pool, read as one pool). A per-type Ailment Damage body on a DoT (\"+X% additional Ailment Damage (multiplies)\", trauma-build) keeps the planner's count: the beam's ailments would need the loop's ailment runs.",
     alternatives: [
-      { reading: "Every type counts from t = 0 (the loop before step 4a)", effect: "Gemma's 5 s window ×1.069 (×1.13 with the bus), the 60 s average ×1.006; the last 5 s unchanged" }
+      { reading: "Every type counts from t = 0 (the loop before step 4a)", effect: "Gemma's 5 s window ×1.069 (×1.13 with the bus), the 60 s average ×1.006; the last 5 s unchanged" },
+      { reading: "Ignite, Trauma and Wilt count all the time once inflicted", effect: "20 T Bing ×1.046, 30 T Bing ×1.042, Youga's Thunderbolt Overload ×1.015, 4 T Howling Gale ×1.008" }
     ],
     test: "Gemma's Chromatic Shot build: compare the first two seconds of damage on a fresh dummy (before the follower's first Lightning Storm) with the same span ten seconds in.",
-    source: "src/tick-layers.js ailmentTypeLayer, minionTypeModifiers; src/line-conditions.js ailmentTypes, elementalAilmentTypes; src/tick-minions.js",
+    source: "src/ailment-type-shares.js; src/tick-layers.js ailmentTypeLayer, minionTypeModifiers; src/line-conditions.js ailmentTypes, elementalAilmentTypes; src/tick-minions.js",
     appliesWhen: (ctx) => engineDrives(ctx) && (ctx.planner?.dummyRecount?.engine?.liveLayers || []).some((layer) => layer.key === "ailmentTypes")
   },
   // 2026-11-05 (src/tick-layers.js onTargetBlessing / placeHitGains): shown when the engine drives the figure and a Blessing gain needs a dummy state.
@@ -6921,7 +6990,7 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Howling Gale: Furious Sweep: the Gale's hits at full stacks",
     question: "Howling Gale: Furious Sweep gives the Gale \"+X% additional Attack Frequency for each channeled stack\". Does the Gale hit the dummy 1.5 × Cast Speed × (1 + X% × stacks) times a second, with your Max Channeled Stacks as the limit and the Gale on the dummy all the time?",
     evidence: "game code (not tested)",
-    current: "Yes. The client's own timer for the Gale reads 1.5 × (1 + increased Cast Speed) × (1 + X% × stacks) × each additional Cast Speed, linear in the stacks, with the overshoot carried. Inferred: the stacks stop at Max Channeled Stacks, and the Gale always covers a lone dummy. The windows hold full stacks from the start (the real climb takes about 2 to 3 s).",
+    current: "Yes. The client's own timer for the Gale reads 1.5 × (1 + increased Cast Speed) × (1 + X% × stacks) × each additional Cast Speed, linear in the stacks, with the overshoot carried. Inferred: the stacks stop at Max Channeled Stacks, and the Gale always covers a lone dummy. The 5 s / 20 s windows and the recount start at 1 stack and climb one a channel step.",
     alternatives: [
       { reading: "The Gale circles and leaves the dummy for part of the time", effect: "lower, by the share of the time it is away" }
     ],
@@ -6974,7 +7043,7 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Do your Minions' hits put ailments on the dummy for the per-ailment-type counters and the ailment conditions?",
     question: "With \"Adds X - Y Base Ailment Damage to Minions\" and \"+X% chance for Minions to inflict Damaging Ailments\", do module and Synthetic Troop Minions' hits inflict Ignite, Trauma and Wilt on the dummy, so that \"for every type of Ailment the enemy has\" lines (Dirty Tricks, Warlock) count them and \"enemy with Trauma\" / \"against Traumatized enemies\" conditions (the follower's Armor Penetration affix) hold?",
     evidence: "game data (partial)",
-    current: "Best case, provisional (2026-11-03): each damaging ailment type you do not already keep on the dummy holds 1 − (1 − p)^(Minion hits/s × its base duration) of the time (Ignite and Trauma 4 s, Wilt 1.5 s), p the whole-percent roll of the Minion chance (82980 writes the three chance fields 2006480 / 2006510 / 2006520), and adds that share to the ailment-type count. Dirty Tricks (13332725) counts the target's states whoever inflicted them. Since 2026-11-03 these types also sit in the enemy-ailment model (src/enemy-ailments.js minionTypes), so every \"enemy with <Ailment>\" / \"<Ailment>ed enemies\" condition and state-dependent effect reads them: at their uptime where the reader settles a share (the follower's Armor shred and Physical-taken affixes, line conditions on the enemy's state, \"damage against <Ailment>ed enemies\" lines), held otherwise; \"when inflicting\" readers and your own Trauma / Wilt stack counts do not take them. No Minion ailment damage is added (open question talent-minion-ailments). Since 2026-11-03 (wiring audit gap 2) the Minion chance and base are read from the game recipes (node 108 on the Minions, to [3]; the Minion-tagged base attributes), so \"+X% Ignite chance for Minions\" (31953) counts, and \"+X% Numbed chance for Minions\" (976439744, field 2006530) holds Numbed 1 − (1 − p)^(Minion Lightning hits/s × 2 s) of the time (no base needed); a Numbed only your Minions keep holds its share of the Numbed stacks (10 with Lightning hits of yours, else 1). The per-type counts and the group-state readers (\"enemies with Elemental Ailments\", \"affected by Ailments\") read the one enemy-ailment list with these shares. G8 (2026-11-30, user decision): Nature's Party's Numbed (record 1953125 rows 3–4, the Thunder Magus) joins the dummy's buff set the same way, as a Minion-inflicted Numbed at min(1, inflictions/s × 2 s), so the per-Ailment-type counters count it; the Magus settles its own Lightning taken from it (src/minion-damage-model.js) and skips the keyword's derived line.",
+    current: "Best case, provisional (2026-11-03): each damaging ailment type you do not already keep on the dummy holds 1 − (1 − p)^(Minion hits/s × its base duration) of the time (Ignite and Trauma 4 s, Wilt 1.5 s), p the whole-percent roll of the Minion chance (82980 writes the three chance fields 2006480 / 2006510 / 2006520), and adds that share to the ailment-type count. Dirty Tricks (13332725) counts the target's states whoever inflicted them. Since 2026-11-03 these types also sit in the enemy-ailment model (src/enemy-ailments.js minionTypes), so every \"enemy with <Ailment>\" / \"<Ailment>ed enemies\" condition and state-dependent effect reads them: at their uptime where the reader settles a share (the follower's Armor shred and Physical-taken affixes, line conditions on the enemy's state, \"damage against <Ailment>ed enemies\" lines), held otherwise; \"when inflicting\" readers and your own Trauma / Wilt stack counts do not take them. A support that gives a summon's hits Numbed or Frostbite (High Voltage, Glacial Freeze) counts as its Minions' too, from their own hits (2026-12-27). No Minion ailment damage is added (open question talent-minion-ailments). Since 2026-11-03 (wiring audit gap 2) the Minion chance and base are read from the game recipes (node 108 on the Minions, to [3]; the Minion-tagged base attributes), so \"+X% Ignite chance for Minions\" (31953) counts, and \"+X% Numbed chance for Minions\" (976439744, field 2006530) holds Numbed 1 − (1 − p)^(Minion Lightning hits/s × 2 s) of the time (no base needed); a Numbed only your Minions keep holds its share of the Numbed stacks (10 with Lightning hits of yours, else 1). The per-type counts and the group-state readers (\"enemies with Elemental Ailments\", \"affected by Ailments\") read the one enemy-ailment list with these shares. G8 (2026-11-30, user decision): Nature's Party's Numbed (record 1953125 rows 3–4, the Thunder Magus) joins the dummy's buff set the same way, as a Minion-inflicted Numbed at min(1, inflictions/s × 2 s), so the per-Ailment-type counters count it; the Magus settles its own Lightning taken from it (src/minion-damage-model.js) and skips the keyword's derived line.",
     alternatives: [
       { reading: "Module and troop Minion hits apply no ailments", effect: "no added type and no Trauma on the dummy (Gemma Chromatic Shot: ×1/1.291 for the types, ×1/1.034 for Swift Shadow Raid's Armor Penetration)" }
     ],

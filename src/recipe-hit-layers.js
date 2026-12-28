@@ -320,7 +320,8 @@ export function hitLineFromFacts(facts, textParsed, state = null) {
   const scope = { damageTypes: setOf(fact.damageTypes), skillTags: ownTags.length ? new Set(ownTags) : null, hitOnly: fact.hitOnly };
   const recipe = { affixId: fact.affixId, ...(fact.conditions.length ? { conditions: fact.conditions } : {}) };
   switch (fact.kind) {
-    case "damage": return { kind: "damage", layer: fact.layer, value: fact.value, scope, condition: textParsed?.condition ?? settledLabel ?? (fact.conditions.length ? fact.conditions.join(", ") : null), recipe };
+    // (`share`: the state of a conditional line held part of the time, src/skill-hit-lines.js.)
+    case "damage": return { kind: "damage", layer: fact.layer, value: fact.value * (textParsed?.share ?? 1), scope, condition: textParsed?.condition ?? settledLabel ?? (fact.conditions.length ? fact.conditions.join(", ") : null), recipe };
     case "maxDamage": case "minDamage": return { kind: fact.kind, value: fact.value, scope, recipe };
     case "taken": return { kind: "taken", layer: fact.layer, value: fact.value, scope, enemy: true, recipe };
     case "penetration": return { kind: "penetration", value: fact.value, damageTypes: new Set(fact.damageTypes), recipe };

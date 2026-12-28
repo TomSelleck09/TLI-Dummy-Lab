@@ -1,7 +1,8 @@
 // Linked rolls (user request 2026-12-21): a gear line whose numbers read one game parameter ("+(25–31)% Attack and Cast Speed\n
 // +(25–31)% Minion Attack and Cast Speed": config_modifier description "200000020_d1_200000425_d1_mt4", one stored roll) is one roll in the
 // crafters. The table (src/data/gear/linked-rolls-ss14.generated.js, scripts/build-linked-rolls.mjs) lists the line signatures the game
-// rows prove; this file reads it for a template. Display and editing only: the stored item keeps writing every number.
+// rows prove; this file reads it for a template. The stored item keeps writing every number. The game log holds one value per roll, so
+// the log import (src/game-log-import.js fillTemplate, kismetRollsFromGame) gives every number of a linked roll that value (2026-12-28).
 import { linkedRollSignaturesSs14 } from "./data/gear/linked-rolls-ss14.generated.js";
 
 const RANGE = /\((-?\d+(?:\.\d+)?)\s*[–-]\s*(-?\d+(?:\.\d+)?)\)/g;

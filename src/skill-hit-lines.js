@@ -60,6 +60,7 @@ const ENEMY_STATE_AILMENTS = Object.freeze({ Ignited: "Ignite", Traumatized: "Tr
 const hasEnemyAilment = (enemyAilments, name) => typeof enemyAilments?.has === "function" ? Boolean(enemyAilments.has(name)) : (enemyAilments?.types || []).some((type) => type?.name === name);
 // Ignited / Traumatized and the Ailment group from the dummy's unit buff set (src/unit-buff-set.js, W8 step 1); null with TLI_BUFF_SET=off.
 const setHolds = (enemyAilments, name) => { const buffs = name === "Ignite" || name === "Trauma" ? enemyBuffSet(enemyAilments) : null; return buffs ? buffs.holds(name) : hasEnemyAilment(enemyAilments, name); };
+const stateShare = (enemyAilments, name) => Math.min(1, Number((enemyAilments?.types || []).find((type) => type?.name === name)?.uptime ?? 1));
 
 // "against Elites" / "against Bosses" hold on the dummy (Boss, so also Elite); "against Cursed enemies"
 // holds when the planner says the target is cursed. "against <State> enemies" (Frozen, Frostbitten, Ignited, Numbed, …) and
@@ -77,7 +78,13 @@ function parseCondition(text, { targetCursed = false, enemyAilments = null, gene
   if (/^Cursed enemies$/i.test(text)) return targetCursed ? { ok: true, condition: "against Cursed enemies (curse on the dummy)" } : { ok: false };
   if (!genericBody) return { ok: false };
   const state = text.match(/^(\w+) enemies$/);
-  if (state && ENEMY_STATE_AILMENTS[state[1]]) return setHolds(enemyAilments, ENEMY_STATE_AILMENTS[state[1]]) ? { ok: true, condition: `against ${state[1]} enemies (enemy-ailment model: the dummy is ${state[1]})` } : { ok: false };
+  if (state && ENEMY_STATE_AILMENTS[state[1]]) {
+    const name = ENEMY_STATE_AILMENTS[state[1]];
+    if (!setHolds(enemyAilments, name)) return { ok: false };
+    // An ailment only the follower or your Minions keep, part of the time: the line at that share, as src/build-mechanics.js reads it (2026-12-28).
+    const share = stateShare(enemyAilments, name);
+    return { ok: true, condition: `against ${state[1]} enemies (enemy-ailment model: the dummy is ${state[1]}${share < 1 ? ` ${Math.round(share * 1e4) / 100}% of the time` : ""})`, ...(share < 1 ? { share } : {}) };
+  }
   if (/^enemies affected by Ailments$/i.test(text)) return (enemyBuffSet(enemyAilments)?.count() ?? enemyAilments?.count ?? 0) > 0 ? { ok: true, condition: "against enemies affected by Ailments (enemy-ailment model)" } : { ok: false };
   return { ok: false };
 }
@@ -116,7 +123,7 @@ export function classifyHitLine(text, options = {}) {
   if (parsed.kind === "armourPenetration") return conditional || parsed.minion ? null : { kind: "armourPenetration", value: parsed.value, ...(parsed.skillTags ? { skillTags: new Set(parsed.skillTags) } : {}) };
   const scope = hitScope(parsed);
   // The full line (condition included) is the game shape; src/affix-bucket.js applies its bucket where listed (2026-10-17 game bucket code).
-  return scope ? { kind: "damage", layer: gameDamageLayer(text) ?? parsed.layer, value: parsed.value, scope, condition: condition.condition } : null;
+  return scope ? { kind: "damage", layer: gameDamageLayer(text) ?? parsed.layer, value: parsed.value * (condition.share ?? 1), scope, condition: condition.condition, ...(condition.share < 1 ? { share: condition.share } : {}) } : null;
 }
 
 /**

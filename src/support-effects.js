@@ -1153,9 +1153,9 @@ function clauseStatus(clause, support, ctx) {
       // skill-dot
       if (!clause.typed) return s("In calc", "the skill's damage over time", ["skill-dot"]);
       if (clause.typed === "Hit") return s("No DPS effect", "hit-only line; damage over time does not hit");
-      if (clause.typed === "Area") return s("No DPS effect", "Area Damage never boosts damage over time (user-confirmed 2026-10-11)");
+      if (clause.typed === "Area") return tags.has("Area") ? s("In calc", "Area skill's own damage over time (dummy test 2026-12-27)", ["skill-dot"]) : s("Inactive", "the skill is not an Area skill");
       if (clause.typed === "Spell") return tags.has("Spell") ? s("In calc", "Spell skill's own damage over time (user-confirmed 2026-10-11)", ["skill-dot"]) : s("Inactive", "the skill is not a Spell");
-      if (["Projectile", "Melee", "Attack"].includes(clause.typed)) return s("No DPS effect", `"${clause.typed}" scope on damage over time: no effect assumed by analogy with Area (provisional)`);
+      if (["Projectile", "Melee", "Attack"].includes(clause.typed)) return s("No DPS effect", `"${clause.typed}" scope on damage over time: no effect assumed (provisional)`);
       return dotTypedApplies(clause.typed, ctx.damageType) ? s("In calc", "the skill's damage over time", ["skill-dot"]) : s("Inactive", `the damage over time is ${ctx.damageType || "untyped"}`);
     }
     case "conditionalAdditional": {
@@ -1831,7 +1831,8 @@ function resolveCensusCondition(clause, full, siblings, setupKey) {
       if (!explicitRadiusHolds(clause.meters, state.nearTarget, state.distantMeters)) return off(`the dummy is outside ${clause.meters} m (the Distant alternative stands ${distantMetersOf(state)} m away)`);
       // Record 164098032's node 700 carries calcCountByRarity: the Boss dummy counts as 5 Traumatized enemies (src/boss-enemy-count.js; G1e 2026-11-13).
       const enemies = recordCountsBossAsFive(clause.recipe) ? BOSS_ENEMY_COUNT : 1;
-      const applied = Math.min(clause.cap, clause.value * enemies);
+      // A Trauma only the follower or your Minions keep: × the time they do.
+      const applied = Math.min(clause.cap, clause.value * enemies) * Math.min(1, enemyBuffSet(state)?.share("Trauma") ?? 1);
       return on(`${enemies === 1 ? "1 Traumatized enemy (the training dummy)" : `the Traumatized Boss dummy, counted as ${enemies} enemies (calcCountByRarity, the game's Enemy Count rule),`} within ${clause.meters} m: +${clause.value}% × ${enemies} (up to +${clause.cap}%; game recipe ${clause.recipe})`, { appliedValue: r(applied) });
     }
     case "galeSeconds": {
@@ -1840,7 +1841,7 @@ function resolveCensusCondition(clause, full, siblings, setupKey) {
       // Cold start: one stack per second of Gale from 0, the 20 s window's average (provisional).
       const window = 20;
       const stacks = prebuilt ? clause.cap : (Array.from({ length: window }, (_, second) => Math.min(clause.cap, second)).reduce((a, b) => a + b, 0) / window);
-      return on(prebuilt ? `the channel is held on the dummy, so the Gale's stacks sit at their cap ${clause.cap} (own buffs pre-built; game recipe ${clause.recipe}): +${clause.value}% × ${clause.cap}` : `own buffs not pre-built: one stack per second of Gale from 0, ${r(stacks)} on average over ${window} s (provisional)`, { appliedValue: r(clause.value * stacks), provisional: !prebuilt });
+      return on(prebuilt ? `the channel is held on the dummy, so the Gale's stacks sit at their cap ${clause.cap} (one a second from the start in the 5 s / 20 s windows and the recount; game recipe ${clause.recipe}): +${clause.value}% × ${clause.cap}` : `own buffs not pre-built: one stack per second of Gale from 0, ${r(stacks)} on average over ${window} s (provisional)`, { appliedValue: r(clause.value * stacks), provisional: !prebuilt });
     }
     case "focusPtsConsumed":
     case "focusPtsGained": {

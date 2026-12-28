@@ -37,7 +37,9 @@ const JOINED = [
   [/^(Enemies with Notoriety have Giantism) ([+-][\d.]+ ?% additional damage against Distant enemies)$/, "$1\n$2"],
   // Imperial Iron Sentry's Multistrike option (records 205403328 and 747056704, two lines in game; src/sentry-multistrike.js): "Sentries can perform
   // Multistrike +105% additional damage for deployed Sentries when they Multistrike".
-  [/^(Sentries can perform Multistrike) (\+?\(?[\d.]+(?: ?[–-] ?[\d.]+\))? ?% additional damage for deployed Sentries when they Multistrike)$/, "$1\n$2"]
+  [/^(Sentries can perform Multistrike) (\+?\(?[\d.]+(?: ?[–-] ?[\d.]+\))? ?% additional damage for deployed Sentries when they Multistrike)$/, "$1\n$2"],
+  // Realm Beyond Reach, corroded: "… when having at least 5 stack(s) of Scutum +20% Skill Effect Duration" (src/constellation-flash.js reads the first).
+  [/(Flash when having at least \d+ stack\(s\) of (?:Scutum|Aquarius|Hercules)) (\+[\d.]+ ?% Skill Effect Duration)$/, "$1\n$2"]
 ];
 
 /** The text with the known joined legendary lines split at their line breaks (the same string when nothing matches). */

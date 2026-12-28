@@ -2,23 +2,33 @@
 // stored roll). Wording (rolled ranges as "#") → groups of range indexes that roll together; proof: the game rows each wording matched.
 // Read by src/linked-rolls.js. Do not edit by hand.
 export const linkedRollSignaturesSs14 = {
+  "#% additional Ignite Damage taken\n#% Ignite Effect received": [[0,1]], // rows 100350120
+  "#% chance to Ignite targets\n#% additional Ignite Duration\n+1 Ignite limit": [[0,1]], // rows 100350525
   "+#% Armor DMG Mitigation Penetration\n+#% Armor DMG Mitigation Penetration for Minions": [[0,1]], // rows 1504012, 1504112, 1504212, 1505011 (+35)
-  "+#% Attack and Cast Speed\n+#% Minion Attack and Cast Speed": [[0,1]], // rows 100350321, 110010600, 110010601, 110010602 (+276)
-  "+#% Attack and Spell Block while Dual Wielding\n+#% Block Ratio when holding a Shield": [[0,1]], // rows 51240530
+  "+#% Attack and Cast Speed\n+#% Minion Attack and Cast Speed": [[0,1]], // rows 100350021, 100350321, 110010600, 110010601 (+277)
+  "+#% Attack and Spell Block while Dual Wielding\n+#% Block Ratio when holding a Shield": [[0,1]], // rows 51240530, 51240531
   "+#% Attack and Spell Block while Dual Wielding +#% Block Ratio when holding a Shield": [[0,1]], // rows 51240531
   "+#% Cast Speed\n+#% Minion Cast Speed": [[0,1]], // rows 110120100, 110120101, 110120102, 110120103 (+19)
+  "+#% Critical Strike Damage\n+#% Minion Critical Strike Damage": [[0,1]], // rows 100350103, 100350403
+  "+#% Critical Strike Rating\n+#% Minion Critical Strike Rating": [[0,1]], // rows 100350013, 100350020, 100350313, 100350320
   "+#% Elemental Resistance\n+#% Erosion Resistance": [[0,1]], // rows 130210400, 130210401, 130210402, 130210480 (+28)
   "+#% Elemental and Erosion Resistance Penetration\n+#% Elemental and Erosion Resistance Penetration for Minions": [[0,1]], // rows 1504011, 1504111, 1504211, 1505010 (+20)
   "+#% Elemental and Erosion Resistance Penetration\nMinion Damage penetrates #% Elemental Resistance": [[0,1]], // rows 130800000, 130800001, 130800002, 130800003 (+11)
+  "+#% Ignite damage\n+#% chance to Ignite targets": [[0,1]], // rows 51310311
   "+#% Ignite damage +#% chance to Ignite targets": [[0,1]], // rows 51310311
+  "+#% Physique for Synthetic Troop Minions\n+#% chance for Synthetic Troop Minions to deal Double Damage": [[0,1]], // rows 100350511
   "+#% Skill Area\n+#% Minion Skill Area": [[0,1]], // rows 111700000, 111700001, 111700002, 111700003 (+61)
+  "+#% Spell Damage\n+#% Minion Damage": [[0,1]], // rows 100350006, 100350306
+  "+#% Steep Strike chance.\n+#% additional Steep Strike Damage": [[0,1]], // rows 100350503
   "+#% additional Lightning Damage against Numbed enemies\n+#% additional Max Lightning Damage to an enemy when they have at least 10 stack(s) of Numbed": [[0,1]], // rows 51431520, 51431521
   "+#% additional Lightning Damage against Numbed enemies +#% additional Max Lightning Damage to an enemy when they have at least 10 stack(s) of Numbed": [[0,1]], // rows 51431521
+  "+#% chance to deal Double Damage\n+#% chance for Minions to deal Double Damage": [[0,1]], // rows 100350110, 100350410
   "+#% damage\n+#% Minion Damage": [[0,1]], // rows 1502010, 85020101, 140800000, 140800001 (+26)
   "Damage penetrates #% Elemental Resistance of Frostbitten enemies\nDamage penetrates #% Elemental Resistance of Numbed enemies": [[0,1]], // rows 51528330, 51528331
   "Damage penetrates #% Elemental Resistance of Frostbitten enemies Damage penetrates #% Elemental Resistance of Numbed enemies": [[0,1]], // rows 51528331
   "Gains the following buffs by turns. Each buff lasts for 8 s:\n+#% additional Erosion Damage\n+#% additional Elemental Damage\n+#% additional Physical Damage": [[0,1,2]], // rows 51512840, 51512841
   "Gains the following buffs by turns. Each buff lasts for 8 s: +#% additional Erosion Damage +#% additional Elemental Damage +#% additional Physical Damage": [[0,1,2]], // rows 51512841
   "Has Profane. Minions have Profane\n+#% Erosion Damage\n+#% Minion Erosion Damage": [[0,1]], // rows 140201300, 140201301, 140201380, 140231700 (+2)
+  "Projectile Damage increases with the distance traveled, dealing up to +#% damage to Distant enemies\nProjectile Damage increases with the distance traveled, increasing the Critical Strike Rating by up to +#% against distant enemies": [[0,1]], // rows 100350527
   "Regenerates #% Life per second\nRegenerates #% Life per second when taking Damage Over Time": [[0,1]], // rows 51440550
 };

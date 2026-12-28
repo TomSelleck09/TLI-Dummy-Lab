@@ -26,6 +26,8 @@ try { await loadAffixRecipes(); } catch { /* the wording readers stay */ }
 // (attr 5126) puts Lightning on a third of its Physical rows' hits (`randomElementHitsPerSecond`, `randomShare`), so its Numbed rolls
 // chance × 1/3 on each of them. With a per-Minion chance the uptime is 1 − Π over the Minions of (1 − p_m × share)^(hits × D). Its Frostbite
 // is the Minion Frostbite holder's (src/minion-frostbite.js).
+// A summon support that gives the hits the chance (High Voltage's Numbed, record 15846133; src/support-text.js summonInflictions; 2026-12-27) is the same
+// on that summon's Minions: 2 s from each of their landings over the cycle (`supportNumbed`), not an infliction of yours held from the start.
 // A summon support's block ("The supported skill cannot inflict Wilt", Passivation 562487; Elemental Fusion's Ignite and Numbed): that Minion's hits
 // count for no type it blocks (`blockedAilments` on its minionHits entry, src/summon-support-minion.js summonAilmentBlocks).
 const DURATIONS = Object.freeze({ Ignite: 4, Trauma: 4, Wilt: 1.5, Numbed: 2 });
@@ -127,8 +129,14 @@ export function resolveMinionAilmentTypes({ modifierTexts = [], playerTypes = []
     // Each Minion's chance: the build's Minion chance + its own (one field, then the whole-percent roll), on its own hits.
     const minionChance = (item) => rollOf(rawChance + (Number(item.ownChance?.[name]) || 0));
     const ownBest = perMinion ? Math.max(chancePercent, ...minionHits.map(minionChance)) : chancePercent;
+    const supported = numbed && Array.isArray(minionHits) ? minionHits.filter((item) => item.supportNumbed) : [];
     let uptime;
     if (!(base > 0) || !(ownBest > 0) || blocked || already || !(hitsPerSecond > 0)) uptime = 0;
+    // A support's Numbed on its summon's hits (`supportNumbed`, src/minion-damage-model.js: 2 s from each landing over the cycle), beside the others' rolls.
+    else if (supported.length) {
+      const others = minionHits.filter((item) => !supported.includes(item));
+      uptime = 1 - supported.reduce((product, item) => product * (1 - item.supportNumbed.uptime), 1) * (1 - chancePercent / 100) ** ((weighted(others, name, "lightningHitsPerSecond") || 0) * durationSeconds);
+    }
     else if (!perMinion) uptime = 1 - (1 - chancePercent / 100) ** (weighted(minionHits, name, numbed ? "lightningHitsPerSecond" : "hitsPerSecond") * durationSeconds);
     else {
       // 1 − Π over the Minions of (1 − p)^(its hits × D × its duration factor); the random element's hits roll p × its share.

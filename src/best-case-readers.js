@@ -10,6 +10,7 @@ import { PARALYSIS_ON_BLOCK_LINE } from "./combat-states.js";
 import { normalizePercentageText } from "./percentage-text.js";
 import { shortSourceName } from "./config-chips.js";
 import { RECENTLY_SECONDS } from "./mobility-use.js";
+import { BARRIER_READER_LINE } from "./barrier-sources.js";
 
 const clausesOf = (line) => String(line.text ?? "").split(/\s*\|\s*|\s+·\s+|\r?\n/).map((text) => normalizePercentageText(text).replace(/\s+/g, " ").trim()).filter(Boolean);
 const ownClauses = (planner) => (planner.modifierTexts || []).filter((line) => line && line.origin !== "derived" && !line.lineEffect).flatMap((line) => clausesOf(line).map((text) => ({ source: line.source, text })));
@@ -121,6 +122,8 @@ export function hitRecentlyReaders(planner) {
   }
   // Barrier Burst is cast upon taking damage; Rosa's Repent to the Light stacks its Block Ratio per Block.
   for (const hit of planner.skillHits || []) if (hit.itemMainSkill?.kind === "barrierBurst") uses.push(`${hit.itemMainSkill.item || "Item"}: Barrier Burst, cast upon taking damage`);
+  // A Barrier gained when taking damage that a line or a Blessing needs (src/barrier-sources.js barrierInForce).
+  if ((planner.barrierHold?.readers || []).length || !planner.conditions?.barrier) uses.push(...named(clauses.filter(({ text }) => /chance to gain a Barrier when taking damage\. Interval/i.test(text) && (planner.modifierTexts || []).some((line) => BARRIER_READER_LINE.test(String(line.text ?? "").trim())))));
   if (state.rosa?.chariot?.repent?.on) uses.push(...named(clauses.filter(({ text }) => /^Gains Repent to the Light\b/i.test(text))));
   return unique(uses);
 }

@@ -25,6 +25,7 @@ import { COMMAND_GATED, COMMAND_SPEED } from "./command-lines.js";
 const MECHANICAL_PARTS_MAX_STACKS = 99;
 // Census batch 6 (src/minion-sentry-batch6.js): Minion, Spirit Magus and module support clauses and the Minion skills' own text.
 import { minionBatch6Early, minionBatch6Plan, applyBatch6SkillMechanics, dedupeBatch6Clauses } from "./minion-sentry-batch6.js";
+import { summonInflictions } from "./support-text.js";
 import { moduleElementalProtocol, moduleFrostbiteShare, moduleMinionEntries } from "./module-protocols.js";
 // Supports on a summon read on its Minion skills (2026-10-28; provisional, open question summon-support-minion-tags).
 import { summonSupportReading } from "./summon-support-minion.js";
@@ -1457,6 +1458,11 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   // The summary keeps the chance's source.
   const protocolFrostbite = new Map(elementalProtocol ? skills.filter((item) => item.gainedParts?.length && item.percent > 0).map((item) => [item.name, { chance: wholePercentRoll(Math.min(100, elementalProtocol.chances.Frostbite)), share: item.type === "Cold" ? 1 : elementalProtocol.randomShare }]).filter(([, item]) => item.chance > 0) : []);
   for (const [name, item] of protocolFrostbite) if (!frostbiteChances.has(name)) frostbiteChances.set(name, item.chance);
+  // A support of the summon that gives its Minions the chance on every Cold or Lightning hit (src/support-text.js summonInflictions; 2026-12-27).
+  const supportInflictions = summonInflictions(setups);
+  if (supportInflictions?.chances.Frostbite) for (const item of skills) if (!item.buffOnly && item.percent > 0 && minionSkillCarries(item, "Cold")) frostbiteChances.set(item.name, supportInflictions.chances.Frostbite);
+  const supportNumbedSkills = new Set(supportInflictions?.chances.Numbed ? skills.filter((item) => !item.buffOnly && item.percent > 0 && minionSkillCarries(item, "Lightning")).map((item) => item.name) : []);
+  const numbedLandings = [];
   const frostbiteShare = frostbiteChances.size ? summonFrostbiteShare(resolved.summon) ?? moduleFrostbiteShare(setups) : null; // (a module's: Source Code: Condensation)
   const frostbitePerStack = frostbiteChances.size && party?.frost && resolved.key === "frost-magus" ? Number(party.frost.maxFrostbitePerStack) || 0 : 0;
   const frostbiteOwnerField = Number(frostbite?.ownerField ?? MINION_FROSTBITE.baseRating);
@@ -1521,9 +1527,11 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
       // seconds not already covered by the previous cast. Nourishment ("damage dealt by this skill") lifts every tick.
       const ticks = Math.max(1, Math.round(skill.persistentSeconds || 1));
       // A recast refreshes the area, so a held area ticks once per second whatever the cast rate (chunk 10: at a use under 1 s the old per-use window dropped every tick).
+      const firstTick = events.length;
       let atTick = Math.max(landAt, persistentCoveredUntil.get(skill.name) ?? -Infinity);
       for (; atTick < landAt + ticks - 1e-9 && atTick < horizon; atTick += 1) events.push({ time: atTick, skill: skill.name, type: skill.type, damage: skill.perHit(null) * perPass * weight * nourishment.factor * bondDamageRatio(skill, atTick) * bloom * ramp, weight, buffed: false, ...nourishTag, ...useTag, tick: atTick - landAt });
       persistentCoveredUntil.set(skill.name, atTick);
+      if (supportNumbedSkills.has(skill.name)) for (const event of events.slice(firstTick)) numbedLandings.push({ time: event.time, weight });
       return;
     }
     const active = activeAt(landAt).filter((buff) => buff.skill !== skill.name || buff.selfApplies !== false);
@@ -1551,9 +1559,13 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
       for (let k = 1; k <= strikeCount; k++) {
         const after = firstSeconds === intervalSeconds ? k * intervalSeconds : firstSeconds + (k - 1) * intervalSeconds;
         events.push({ time: landAt + after, castAt: landAt, ...eventBase, damage: castDamage / strikeCount, strike: k, tick: after });
+        if (supportNumbedSkills.has(skill.name)) numbedLandings.push({ time: landAt + after, weight });
       }
       strikeEvents = true;
-    } else events.push({ time: landAt, ...eventBase, damage: castDamage });
+    } else {
+      events.push({ time: landAt, ...eventBase, damage: castDamage });
+      if (supportNumbedSkills.has(skill.name)) numbedLandings.push({ time: landAt, weight });
+    }
     if (frostbiteChances.has(skill.name)) {
       const stacks = nourishment.after ?? nourishment.dist ?? (nourishDist ? nourishDist.slice() : null);
       // Elemental Protocol: each of the cast's hits rolls the chance × the Cold share; each Minion's cast happens at its share.
@@ -1768,11 +1780,16 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
     const averageStacks = weightSum > 0 ? round(steadyLandings.reduce((total, item) => total + item.probability * item.stacks, 0) / weightSum) : 0;
     const skillNames = [...frostbiteChances.keys()];
     frostbiteSummary = {
-      skills: skillNames, chancePercent: Math.max(...frostbiteChances.values()), ...(protocolFrostbite.size ? { chanceSource: `${elementalProtocol.source} (game affix ${elementalProtocol.affix}: +${elementalProtocol.chances.Frostbite}% Frostbite chance for this module's Minions; a hit carries Cold a third of the time, attr 5126's random element)` } : {}), ownerField: round(frostbiteOwnerField), share: frostbiteShare, perStack: frostbitePerStack, averageStacks, ...hold,
+      skills: skillNames, chancePercent: Math.max(...frostbiteChances.values()), ...(supportInflictions?.chances.Frostbite ? { chanceSource: `${supportInflictions.sources.join(", ")}: every Cold hit of this summon's Minions` } : protocolFrostbite.size ? { chanceSource: `${elementalProtocol.source} (game affix ${elementalProtocol.affix}: +${elementalProtocol.chances.Frostbite}% Frostbite chance for this module's Minions; a hit carries Cold a third of the time, attr 5126's random element)` } : {}), ownerField: round(frostbiteOwnerField), share: frostbiteShare, perStack: frostbitePerStack, averageStacks, ...hold,
       ratingRule: `${frostbiteShare ? `your Frostbite Rating ${round(frostbiteOwnerField)} (10 + your Max Frostbite Rating lines) shared by ${resolved.summon} (game affix 11905909)` : `${MINION_FROSTBITE.baseRating} (field 2007015)`}${frostbitePerStack ? ` + ${frostbitePerStack} per Nourishment stack held at the hit (Nature's Party, game row 1953125; ${averageStacks} on average)` : ""}, max ${MINION_FROSTBITE.ratingCap}`,
       reason: hold.inflictionsPerSecond > 0 ? null : `${skillNames.join(" and ")} never land${enhanced && skillNames.includes(enhanced.name) && enhancedShare === 0 ? ` (${enhanced.name} is the Enhanced Skill, at a ${round(magus?.enhancedChancePercent ?? 0)}% Enhanced-skill chance)` : ""}`
     };
   }
+  // The Numbed your support gives this Minion's hits: 2 s from each landing, over the cycle (exact for a certain chance).
+  const supportNumbed = supportNumbedSkills.size ? (() => {
+    const hold = minionFrostbiteHold(sdPlan?.chosen ? [] : numbedLandings.map((item) => ({ time: item.time, probability: Math.min(1, item.weight), ratings: [[0, 1]] })), { durationSeconds: 2 * ailmentDurationFactor("Numbed"), steadyFrom, steadyTo });
+    return { uptime: hold.uptime, firstSeconds: hold.firstSeconds, skills: [...supportNumbedSkills], source: supportInflictions.sources.join(", ") };
+  })() : null;
   // A strike's steady time is its cast's (G1: castAt), so the strike skill's steady figure is whole casts.
   const steadyAt = (event) => event.castAt ?? event.time;
   const steadyDps = events.filter((event) => steadyAt(event) >= steadyFrom && steadyAt(event) < steadyTo).reduce((total, event) => total + event.damage, 0) / (steadyTo - steadyFrom);
@@ -1876,6 +1893,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
     notes, warnings, assumptions, modeled: steadyDps > 0,
     // The Frostbite this Minion's hits inflict (src/minion-frostbite.js; only a Minion whose skills inflict it carries the key).
     ...(frostbiteSummary ? { frostbite: frostbiteSummary } : {}),
+    ...(supportNumbed ? { supportNumbed } : {}),
     // Census batch 6 (src/minion-sentry-batch6.js): the support clauses and own-text mechanics applied to this Minion.
     batch6: batch6Plan.applied.length || batch6Skills.notes.length || quakeCasts || batch6Early.savage || batch6Plan.frostRelease?.triggerEvery ? { applied: batch6Plan.applied, notes: [...batch6Plan.notes, ...batch6Skills.notes], quakeCasts, savageGrowth: batch6Early.savage, frostReleaseTrigger: batch6Plan.frostRelease?.triggerEvery || null, troop: batch6Plan.troop } : null,
     // Hero trait audit B6 (src/moto-iris-traits.js): what the Moto / Iris inputs did on this Minion (the module badges read it).

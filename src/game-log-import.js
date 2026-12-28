@@ -57,6 +57,7 @@ import { canPlaceSlate, netherKingFilledBrands, netherKingGrowCount, netherKingG
 import { DEFAULT_GAME_DIRECTION, GAME_SLATE_NAME_ALIASES, LEGENDARY_SLATE_GEOMETRY, UNDRAWN_GAME_SLATES, craftedSlateGod, craftedSlateShapeForId, gameDirectionTurn, netherDirectionTurn, plannerGodKey, plannerPlacementForCells, legendaryShapeReading, slatePlacementCandidates, solveSlateBoard, turnKeepsFootprint } from "./slate-shape-ids.js";
 import { isValidPedigreeAffix, pedigreeAffixValue } from "./pedigree-slots.js";
 import { newGodPedigreeAffixesSs14 } from "./data/slates/new-god-talents-ss14.js";
+import { linkedRollLeaders } from "./linked-rolls.js";
 import { etherealPrismBases, prismAffixes, prismHazeBaseAffixes, prismMutationAffix, prismMutationDownsides } from "./prism-crafting.js";
 
 export const GAME_LOG_FOLDER_HINT = "<Torchlight Infinite>\\UE_game\\TorchLight\\Saved\\Logs";
@@ -500,23 +501,68 @@ function* choose(count, size, prefix = []) {
   if (prefix.length === count) { yield prefix; return; }
   for (let index = 0; index < size; index += 1) if (!prefix.includes(index)) yield* choose(count, size, [...prefix, index]);
 }
-/** Fills a "(a–b)" template with logged rolls. Extra rolls must equal fixed numbers in the text. */
+/**
+ * The rolls of a template whose printed ranges share one ("+(73–94)% Cast Speed / +(73–94)% Minion Cast Speed": one game parameter,
+ * src/linked-rolls.js), or null when every range rolls on its own: { leaders: per range the range it follows, rolls: the leading ranges }.
+ * The log holds one value per game parameter, so such a line logs fewer values than it prints numbers. Only the table links ranges:
+ * equal ranges it does not list stay two rolls, and a line logged short of them is reported, never guessed.
+ */
+function sharedRolls(template) {
+  const leaders = linkedRollLeaders(template), rolls = [...new Set(leaders)];
+  return rolls.length < leaders.length ? { leaders, rolls } : null;
+}
+/**
+ * The logged value (an index of `args`) each roll of `shared` takes: a pick inside every roll's range (`outside`: in logged order, whatever the range) whose
+ * other logged values are fixed numbers of the text or repeat a roll once per further number it prints; null when none fits.
+ */
+function pickSharedRolls(shared, args, bounds, isFixed, outside = false) {
+  if (args.length < shared.rolls.length) return null;
+  for (const pick of choose(shared.rolls.length, args.length)) {
+    if (outside ? pick.some((argIndex, at) => at && argIndex < pick[at - 1]) : !pick.every((argIndex, at) => args[argIndex] >= bounds[shared.rolls[at]].min - 1e-6 && args[argIndex] <= bounds[shared.rolls[at]].max + 1e-6)) continue;
+    const spare = shared.rolls.map((roll) => shared.leaders.filter((leader) => leader === roll).length - 1);
+    const fits = args.every((value, index) => {
+      if (pick.includes(index) || isFixed(value)) return true;
+      const copy = pick.findIndex((argIndex, at) => spare[at] > 0 && Math.abs(args[argIndex] - value) < 1e-6);
+      if (copy < 0) return false;
+      spare[copy] -= 1; return true;
+    });
+    if (fits) return pick;
+  }
+  return null;
+}
+/** Fills a "(a–b)" template with logged rolls, every number of a shared roll with its one value. Extra rolls must equal fixed numbers in the text. */
 export function fillTemplate(template, args = []) {
   const ranges = [...String(template).matchAll(RANGE)].map((match) => ({ min: Math.min(+match[1], +match[2]), max: Math.max(+match[1], +match[2]) }));
   const fixed = (String(template).replace(RANGE, " ").match(NUMBER) || []).map((value) => Math.abs(Number(value)));
   const leftoversFit = (used) => args.every((value, index) => used.includes(index) || fixed.some((number) => Math.abs(number - Math.abs(value)) < 1e-6));
-  if (args.length < ranges.length) return { ok: false, reason: `${ranges.length} rolled values expected, ${args.length} logged` };
-  for (const pick of choose(ranges.length, args.length)) {
+  const shared = sharedRolls(template), isFixed = (value) => fixed.some((number) => Math.abs(number - Math.abs(value)) < 1e-6);
+  const fillShared = (pick, note) => { let index = 0; return { ok: true, text: String(template).replace(RANGE, () => formatNumber(args[pick[shared.rolls.indexOf(shared.leaders[index++])]])), ...(note ? { note } : {}) }; };
+  const sharedPick = shared && pickSharedRolls(shared, args, ranges, isFixed);
+  if (sharedPick) return fillShared(sharedPick);
+  const sharedOutside = shared && pickSharedRolls(shared, args, ranges, isFixed, true);
+  if (args.length < ranges.length && !sharedOutside) return { ok: false, reason: `${shared ? shared.rolls.length : ranges.length} rolled value${(shared ? shared.rolls.length : ranges.length) === 1 ? "" : "s"} expected, ${args.length} logged` };
+  if (args.length >= ranges.length) for (const pick of choose(ranges.length, args.length)) {
     if (!pick.every((argIndex, rangeIndex) => args[argIndex] >= ranges[rangeIndex].min - 1e-6 && args[argIndex] <= ranges[rangeIndex].max + 1e-6)) continue;
     if (!leftoversFit(pick)) continue;
     let index = 0;
     return { ok: true, text: String(template).replace(RANGE, () => formatNumber(args[pick[index++]])) };
   }
+  if (sharedOutside) return fillShared(sharedOutside, "roll outside the catalog range");
   if (ranges.length && args.length === ranges.length) {
     let index = 0;
     return { ok: true, text: String(template).replace(RANGE, () => formatNumber(args[index++])), note: "roll outside the catalog range" };
   }
   return { ok: false, reason: ranges.length ? "logged rolls do not fit the catalog ranges" : "logged values differ from the catalog text" };
+}
+
+/** Another tier's values in a template that also logs its fixed numbers ("Reaps (0.1–0.12) s … a 1 s Recovery Time" logging 0.04, 1), else null. */
+function fillOutside(template, args) {
+  const ranges = String(template).match(RANGE) || [], fixed = (String(template).replace(RANGE, " ").match(NUMBER) || []).map((value) => Math.abs(Number(value)));
+  if (!ranges.length || args.length <= ranges.length) return null;
+  const bounds = ranges.map(() => null), all = { leaders: ranges.map((_, index) => index), rolls: ranges.map((_, index) => index) };
+  const pick = pickSharedRolls(all, args, bounds, (value) => fixed.some((number) => Math.abs(number - Math.abs(value)) < 1e-6), true);
+  let index = 0;
+  return pick && { ok: true, text: String(template).replace(RANGE, () => formatNumber(args[pick[index++]])), note: "roll outside the catalog range" };
 }
 
 // ---------------------------------------------------------------- report
@@ -572,7 +618,14 @@ function resolveGear(tree, idMap, report) {
     const [baseName, baseType] = idMap.itemBases[item.BaseId] || [];
     // A tiered legendary line's tier-2 id is not in the id map (reference data lists tier 1 and the corroded tier only).
     const lineText = (affix, kinds) => { const tierText = legendaryTierTextForAffixId(affix.Id), entry = idMap.affixes[affix.Id] || (tierText ? ["legendary", tierText] : null); return entry && (!kinds || kinds.includes(entry[0])) ? entry : null; };
-    const unresolved = (what, affix, reason) => add(report, "gear", "unresolved", `${label}: ${what} ${affix.Id}${argsOf(affix).length ? ` = ${argsOf(affix).join(", ")}` : ""}`, reason);
+    // Every logged line that can't be read is listed with its item, its side and, when a table holds it, its wording.
+    let lost = 0;
+    const itemName = idMap.legendaries[item.UniqueItmId] || baseName;
+    const unresolved = (what, affix, reason, template = null) => {
+      const logged = `${affix.Id}${argsOf(affix).length ? ` = ${argsOf(affix).join(", ")}` : ""}`, wording = template && String(template).replace(/\\n|\n/g, " / ");
+      lost += 1;
+      add(report, "gear", "unresolved", `${label}${itemName ? ` (${itemName})` : ""}: ${what} ${wording ? `"${wording}" (${logged})` : logged}`, reason);
+    };
     const blendAndTower = () => {
       const extra = { modifiers: [], fields: {} };
       for (const affix of entries(item.EnchantAffixs)) {
@@ -585,7 +638,7 @@ function resolveGear(tree, idMap, report) {
         // (src/data/changed-item-ids.js): the item reads the current line, as a saved item does.
         const previous = sequence && towerSequenceSs13Texts[sequence.id];
         const filled = sequence && (previous && fillTemplate(previous, argsOf(affix)).ok ? { ok: true } : fillTemplate(sequence.modifier, argsOf(affix)));
-        if (sequence && filled.ok) { extra.fields.towerSequenceId = sequence.id; extra.modifiers.push(sequence.modifier); } else unresolved("TOWER sequence", affix, sequence ? filled.reason : "not in the TOWER sequence table");
+        if (sequence && filled.ok) { extra.fields.towerSequenceId = sequence.id; extra.modifiers.push(sequence.modifier); } else unresolved("TOWER sequence", affix, sequence ? filled.reason : "not in the TOWER sequence table", sequence?.modifier);
       }
       return extra;
     };
@@ -601,6 +654,10 @@ function resolveGear(tree, idMap, report) {
     inventory.push(inventoryItem);
     const { id: ignored, source, slot: itemSlot, ...override } = inventoryItem;
     overrides[slot] = { ...override, source: "game-log", sourceInventoryId: id };
+    // An item that ends with fewer lines than the log holds says so, beside each line's own entry.
+    const logged = [item.BaseAttrAffix, item.FixedBaseAffix, item.BaseAffix, item.Prefix, item.Suffix, item.EnchantAffixs, item.ChipAffix];
+    if (lost) add(report, "gear", "notes", `${label}: ${result.name} is imported with ${lost} of its ${logged.reduce((count, list) => count + entries(list).length, 0)} logged lines missing; add ${lost === 1 ? "it" : "them"} by hand`);
+    if (logged.some(isCut)) add(report, "gear", "notes", `${label}: the log cuts ${result.name}'s lines short, so some may be missing`);
     add(report, "gear", "imported", `${label}: ${result.name} (${result.modifiers.length + (result.corrosionModifiers?.length || 0)} lines)`);
   }
   return { inventory, overrides };
@@ -629,7 +686,8 @@ export function craftFamilyTier(baseType, group, id, args) {
   if (!family) return { family: null, tier };
   const listed = family.tiers.find((entry) => entry.tier === tier);
   if (listed) return { family, tier, entry: listed, filled: fillTemplate(listed.template, args), offTable: false };
-  const fits = family.tiers.map((entry) => ({ entry, filled: fillTemplate(entry.template, args) })).filter((option) => option.filled.ok);
+  const readAs = (template) => { const filled = fillTemplate(template, args); return filled.ok ? filled : fillOutside(template, args); };
+  const fits = family.tiers.map((entry) => ({ entry, filled: readAs(entry.template) })).filter((option) => option.filled?.ok);
   const pick = fits.find((option) => !option.filled.note) || fits[0];
   return pick ? { family, tier, entry: pick.entry, filled: pick.filled, offTable: true } : { family, tier, entry: null, filled: null, offTable: true };
 }
@@ -643,7 +701,7 @@ function resolveRare(item, baseName, baseType, label, idMap, report, unresolved,
   for (const affix of [...entries(item.BaseAttrAffix), ...entries(item.FixedBaseAffix)]) {
     const entry = lineText(affix);
     const filled = entry && fillTemplate(entry[1], argsOf(affix));
-    if (!filled?.ok) { unresolved("implicit", affix, entry ? filled.reason : "no text for this id"); continue; }
+    if (!filled?.ok) { unresolved("implicit", affix, entry ? filled.reason : "no text for this id", entry?.[1]); continue; }
     implicitModifiers.push(base.modifiers.find((text) => affixSignature(text) === affixSignature(filled.text)) || filled.text);
   }
   const baseAffixModifiers = [], baseAffixTierIds = [], corrosionModifiers = [];
@@ -653,12 +711,12 @@ function resolveRare(item, baseName, baseType, label, idMap, report, unresolved,
     const corrosion = lineText(affix, ["corrosion"]);
     if (corrosion) {
       const filled = fillTemplate(corrosion[1], argsOf(affix));
-      if (filled.ok) corrosionModifiers.push(filled.text); else unresolved("corrosion base affix", affix, filled.reason);
+      if (filled.ok) corrosionModifiers.push(filled.text); else unresolved("corrosion base affix", affix, filled.reason, corrosion[1]);
       continue;
     }
     const entry = ss14BaseAffixEntry(affix.Id) || lineText(affix, ["base"]);
     const filled = entry && fillTemplate(entry[1], argsOf(affix));
-    if (!filled?.ok) { unresolved("base affix", affix, entry ? filled.reason : "no text for this id"); continue; }
+    if (!filled?.ok) { unresolved("base affix", affix, entry ? filled.reason : "no text for this id", entry?.[1]); continue; }
     const tiers = baseAffixTiersSs13[baseType] || {};
     const tierKey = Object.keys(tiers).find((template) => affixSignature(template) === affixSignature(entry[1]));
     baseAffixModifiers.push(filled.text); baseAffixTierIds.push(tierKey ? String(tiers[tierKey]) : "");
@@ -672,7 +730,7 @@ function resolveRare(item, baseName, baseType, label, idMap, report, unresolved,
     for (const affix of affixes) {
       const id = String(affix.Id);
       const resolved = /^\d{9}$/.test(id) ? craftFamilyTier(baseType, group, id, argsOf(affix)) : null;
-      if (!resolved?.filled?.ok) { unresolved(group, affix, !resolved?.family ? "not a craft affix family for this base" : resolved.filled?.reason || `tier ${resolved.tier} not in the craft table`); continue; }
+      if (!resolved?.filled?.ok) { unresolved(group, affix, !resolved?.family ? "not a craft affix family for this base" : resolved.filled?.reason || `tier ${resolved.tier} not in the craft table`, resolved?.entry?.template || resolved?.family?.tiers[0]?.template); continue; }
       if (resolved.offTable) add(report, "gear", "notes", `${label}: ${group} ${id} is tier ${resolved.tier}, which the planner's craft table does not list; read with the family's T${resolved.entry.tier} text and the logged values`);
       (group === "prefix" ? prefixModifiers : suffixModifiers).push(resolved.filled.text);
       families.push(resolved.family.id); tiers.push(resolved.offTable ? resolved.tier : resolved.entry.tier);
@@ -743,14 +801,14 @@ function resolveVorax(item, baseName, label, idMap, report, unresolved) {
     const args = argsOf(affix);
     if (args.length && args.every((value) => value === 0)) continue; // Vorax bases list 0 Armor / Evasion / Energy Shield.
     const filled = text(affix) && fillTemplate(text(affix), args);
-    if (filled?.ok) implicitModifiers.push(filled.text); else unresolved("implicit", affix, text(affix) ? filled.reason : "no text for this id");
+    if (filled?.ok) implicitModifiers.push(filled.text); else unresolved("implicit", affix, text(affix) ? filled.reason : "no text for this id", text(affix));
   }
   const baseAffixModifiers = [], baseAffixTierIds = [];
   for (const affix of entries(item.BaseAffix)) {
     const template = text(affix);
     const entry = template && (voraxCraftingSs13.baseAffixes[baseName] || []).find((option) => affixSignature(option.modifier) === affixSignature(template));
     const filled = entry && fillTemplate(entry.modifier, argsOf(affix));
-    if (!filled?.ok) { unresolved("base affix", affix, template ? "not in the Vorax base affix table" : "no text for this id"); continue; }
+    if (!filled?.ok) { unresolved("base affix", affix, !template ? "no text for this id" : entry ? filled.reason : "not in the Vorax base affix table", template); continue; }
     baseAffixModifiers.push(filled.text); baseAffixTierIds.push(String(entry.tier));
   }
   while (baseAffixTierIds.length < 2) baseAffixTierIds.push("");
@@ -785,9 +843,9 @@ function resolveVorax(item, baseName, label, idMap, report, unresolved) {
         }
       }
       const unique = [...new Map(candidates.map((candidate) => [`${candidate.id}|${candidate.tier}`, candidate])).values()];
-      if (unique.length !== 1) { unresolved(group, affix, unique.length ? "matches several Vorax affix families" : "not in the Vorax affix tables for this base"); continue; }
-      const filled = fillTemplate(unique[0].template, argsOf(affix));
-      if (!filled.ok) { unresolved(group, affix, filled.reason); continue; }
+      if (unique.length !== 1) { unresolved(group, affix, unique.length ? "matches several Vorax affix families" : "not in the Vorax affix tables for this base", template); continue; }
+      const filled = (unique[0].legendary ? fillLegendaryLine : fillTemplate)(unique[0].template, argsOf(affix));
+      if (!filled.ok) { unresolved(group, affix, filled.reason, unique[0].template); continue; }
       (group === "prefix" ? prefixModifiers : suffixModifiers).push(filled.text);
       families.push(unique[0].id); tiers.push(unique[0].tier); legendary.push(unique[0].legendary);
     }
@@ -825,25 +883,7 @@ function fillLegendaryLine(template, args) {
   if (filled.ok) return filled;
   const ranges = (String(template).match(RANGE) || []).length;
   if (args.length > ranges) { const trailing = fillTemplate(template, args.slice(args.length - ranges)); if (trailing.ok) return trailing; }
-  // One rolled value printed twice ("+(40–60)% Ignite damage +(40–60)% chance to Ignite targets", Kaleidoscope's three
-  // "+(35–50)% additional … Damage" buffs): the game row has one parameter per distinct range, so each copy takes that value.
-  const repeated = fillRepeatedRanges(template, args);
-  if (repeated) return repeated;
   return ranges ? filled : { ok: true, text: String(template) };
-}
-function fillRepeatedRanges(template, args) {
-  const list = [...String(template).matchAll(RANGE)].map((match) => `${Math.min(+match[1], +match[2])}|${Math.max(+match[1], +match[2])}`);
-  const distinct = [...new Set(list)];
-  if (distinct.length === list.length || args.length < distinct.length) return null;
-  const bounds = distinct.map((key) => key.split("|").map(Number));
-  const fixed = (String(template).replace(RANGE, " ").match(NUMBER) || []).map((value) => Math.abs(Number(value)));
-  for (const pick of choose(distinct.length, args.length)) {
-    if (!pick.every((argIndex, k) => args[argIndex] >= bounds[k][0] - 1e-6 && args[argIndex] <= bounds[k][1] + 1e-6)) continue;
-    if (!args.every((value, index) => pick.includes(index) || fixed.some((number) => Math.abs(number - Math.abs(value)) < 1e-6))) continue;
-    let index = 0;
-    return { ok: true, text: String(template).replace(RANGE, () => formatNumber(args[pick[distinct.indexOf(list[index++])]])) };
-  }
-  return null;
 }
 
 function resolveLegendary(item, label, idMap, report, unresolved, lineText) {
@@ -890,7 +930,7 @@ function resolveLegendary(item, label, idMap, report, unresolved, lineText) {
     if (!hit) { unresolved("legendary line", affix, `"${entry[1].replace(/\n/g, " / ")}" is not a line of ${name} in the planner catalog`); continue; }
     const keywordLines = hit.option.keyword ? fillTemplate(entry[1], argsOf(affix)) : null;
     const filled = keywordLines?.ok ? { ok: true, text: [hit.option.keyword, ...hit.option.effect, ...keywordLines.text.split("\n").slice(1)].join("\n") } : keywordLines || fillTemplate(hit.option.template, argsOf(affix));
-    if (!filled.ok) { unresolved("legendary line", affix, filled.reason); continue; }
+    if (!filled.ok) { unresolved("legendary line", affix, filled.reason, hit.option.template); continue; }
     matched.set(hit.index, { text: filled.text, corroded: hit.option.corroded || corrodedId });
   }
   const order = [...matched.keys()].sort((a, b) => a - b);
@@ -900,7 +940,7 @@ function resolveLegendary(item, label, idMap, report, unresolved, lineText) {
   for (const affix of entries(item.BaseAffix)) {
     const entry = lineText(affix, ["corrosion"]);
     const filled = entry && fillTemplate(entry[1], argsOf(affix));
-    if (filled?.ok) corrosionModifiers.push(filled.text); else unresolved("corrosion base affix", affix, entry ? filled.reason : "no text for this id");
+    if (filled?.ok) corrosionModifiers.push(filled.text); else unresolved("corrosion base affix", affix, entry ? filled.reason : "no text for this id", entry?.[1]);
   }
   // The base item's implicit (BaseAttrAffix / FixedBaseAffix) is its own game record, separate from the legendary lines
   // (Prefix / Suffix), so Sun's Embrace's +1615 implicit Gear Armor and its +3168 legendary Gear Armor are two lines. The
@@ -911,7 +951,7 @@ function resolveLegendary(item, label, idMap, report, unresolved, lineText) {
   for (const affix of [...entries(item.BaseAttrAffix), ...entries(item.FixedBaseAffix)]) {
     const entry = lineText(affix);
     const filled = entry && fillTemplate(entry[1], argsOf(affix));
-    if (!filled?.ok) { unresolved("implicit", affix, entry ? filled.reason : "no text for this id"); continue; }
+    if (!filled?.ok) { unresolved("implicit", affix, entry ? filled.reason : "no text for this id", entry?.[1]); continue; }
     implicitModifiers.push(filled.text);
   }
   const [, baseType] = idMap.itemBases[item.BaseId] || [];
@@ -1507,18 +1547,17 @@ export function kismetRollsFromGame(entry, args = []) {
   const inRange = (value, control) => value >= control.min - 1e-6 && value <= control.max + 1e-6;
   const fixed = (entry.affixes.join("\n").replace(RANGE, " ").match(NUMBER) || []).map((value) => Math.abs(Number(value)));
   const isFixed = (value) => fixed.some((number) => Math.abs(number - Math.abs(value)) < 1e-6);
+  // One logged value for the ranges that share a roll (Kismet: Volcano logs [-25, 1] for its two (-25–-20)% lines and its "+1 Ignite
+  // limit"; the user's hand-entered 54 s build reads the same value on both lines). The controls come in the text's range order.
+  const shared = sharedRolls(entry.affixes.join("\n")), sharedPick = shared?.leaders.length === controls.length ? pickSharedRolls(shared, args, controls, isFixed) : null;
+  if (sharedPick) return { rolls: shared.leaders.map((leader) => args[sharedPick[shared.rolls.indexOf(leader)]]), shared: true };
+  const past = shared?.leaders.length === controls.length ? pickSharedRolls(shared, args, controls, isFixed, true) : null;
+  if (past) return { reason: `roll ${args[past[0]]} is outside the catalog range (${controls[0].min}–${controls[0].max})` };
   if (!controls.length) return args.every(isFixed) ? { rolls: [] } : { reason: `logged values ${args.join(", ")} differ from the catalog text` };
   for (const pick of args.length >= controls.length ? choose(controls.length, args.length) : []) {
     if (!pick.every((argIndex, index) => inRange(args[argIndex], controls[index]))) continue;
     if (!args.every((value, index) => pick.includes(index) || isFixed(value))) continue;
     return { rolls: pick.map((index) => args[index]) };
-  }
-  // One logged value for several identical ranges (Kismet: Volcano logs [-25, 1] for its two (-25–-20)% lines and its
-  // "+1 Ignite limit"): the value fills each range. The user's hand-entered 54 s build reads the same value on both lines.
-  const rolled = args.filter((value) => !isFixed(value) || controls.some((control) => inRange(value, control)));
-  const same = controls.every((control) => control.min === controls[0].min && control.max === controls[0].max);
-  if (rolled.length === 1 && same) {
-    return inRange(rolled[0], controls[0]) ? { rolls: controls.map(() => rolled[0]), shared: true } : { reason: `roll ${rolled[0]} is outside the catalog range (${controls[0].min}–${controls[0].max})` };
   }
   return { reason: `logged values ${args.join(", ") || "none"} do not fit the catalog ranges ${controls.map((control) => `(${control.min}–${control.max})`).join(", ")}` };
 }
@@ -1670,8 +1709,21 @@ export function memoryBaseStatById(id, idMap) {
   return { memory: entry[0], text: entry[1] };
 }
 
+/**
+ * The one roll a memory line stores: the logged value of its first printed range. A line that prints a fixed number first ("+4% additional
+ * Attack and Cast Speed for Combo Starters / +(15–19)% …", "-20% All Stats / +(98–100) to All Stats") logs that number first too.
+ */
+function firstRollOf(text, args) {
+  const range = /\((-?\d+(?:\.\d+)?)\s*[–-]\s*(-?\d+(?:\.\d+)?)\)/.exec(String(text ?? ""));
+  if (!range || args.length < 2) return args[0] ?? null;
+  const fixed = (String(text).replace(RANGE, " ").match(NUMBER) || []).map((value) => Math.abs(Number(value))), low = Math.min(+range[1], +range[2]), high = Math.max(+range[1], +range[2]);
+  const at = args.findIndex((value) => value >= low - 1e-6 && value <= high + 1e-6);
+  return at > 0 && args.slice(0, at).every((value) => fixed.some((number) => Math.abs(number - Math.abs(value)) < 1e-6)) ? args[at] : args[0];
+}
+
 function resolveMemoryAffix(affix, type, kind, idMap) {
-  const id = String(affix.Id), roll = argsOf(affix)[0] ?? null;
+  const id = String(affix.Id);
+  let roll = argsOf(affix)[0] ?? null;
   const observed = observedGameAffixIdsSs13[id];
   if (observed?.family === "memory" && observed.type === type && observed.kind === kind) return { label: observed.label, tier: observed.tier, roll };
   const familyText = idMap.affixes[id]?.[0] === "memory" ? idMap.affixes[id][1] : idMap.affixes[`${id.slice(0, -2)}00`]?.[0] === "memory" ? idMap.affixes[`${id.slice(0, -2)}00`][1] : null;
@@ -1681,6 +1733,7 @@ function resolveMemoryAffix(affix, type, kind, idMap) {
   const tier = Number(id.slice(-2));
   if (!(tier >= 0 && tier <= 3)) return { reason: `tier ${tier} out of range` };
   const row = memoryAffixTiersSs13.find((entry) => entry.type === type && entry.kind === kind && entry.tier === tier && statSignature(entry.text) === statSignature(label));
+  if (row) roll = firstRollOf(row.text, argsOf(affix));
   if (row?.ranges?.length && roll != null && !(roll >= row.ranges[0].min && roll <= row.ranges[0].max)) return { reason: `roll ${roll} outside the reference data T${tier} range` };
   return { label, tier, roll };
 }
@@ -1773,7 +1826,7 @@ function resolveHero(tree, idMap, report, state) {
       if (!revived) { add(report, "hero", "unresolved", `${label}: revived affix ${affix.Id}`, "not in the revival table"); continue; }
       memory.revivedAffix = revived.name || normalizeRevivedAffix(revived.text);
       if (!revived.name && revived.tier) memory.revivedTier = Math.max(1, Math.min(3, revived.tier));
-      const roll = argsOf(affix)[0];
+      const roll = firstRollOf(revived.text, argsOf(affix));
       if (Number.isFinite(roll)) memory.revivedRoll = Math.round(roll);
       add(report, "hero", "imported", `${label}: revived ${memory.revivedAffix}`);
     }

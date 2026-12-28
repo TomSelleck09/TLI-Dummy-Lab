@@ -57,7 +57,7 @@
 //   (triggered casts, no Spell Burst). Multi-Coupling Equation counts the Empower / Defensive buffs held, each at its own uptime (C5).
 
 import { normalizePercentageText } from "./percentage-text.js";
-import { ownBuffRecordOf, OWN_STATUS_TAGS } from "./unit-buff-set.js";
+import { heldCountShares, ownBuffRecordOf, OWN_STATUS_TAGS } from "./unit-buff-set.js";
 
 export const BLAST_NOVA = "bing-blast-nova";
 export const CREATIVE_GENIUS = "bing-creative-genius";
@@ -366,8 +366,8 @@ function creativeState(lines, modifierTexts, requestedConditions, facts, inputs)
   const coupling = couplingLine ? { per: Number(couplingLine.match[1]), gain: Number(couplingLine.match[2]), maxStacks: Number(couplingLine.match[3]), count: empowerDefensive.length, names: empowerDefensive, shares: boardShares, held: heldDefensive } : null;
   if (coupling) {
     const stacksAt = (count) => Math.min(coupling.maxStacks, Math.floor(count / coupling.per + EPS));
-    let board = [1];
-    for (const { share } of boardShares) { const next = new Array(board.length + 1).fill(0); board.forEach((p, k) => { next[k] += p * (1 - share); next[k + 1] += p * share; }); board = next; }
+    // (`castTogether`: the names a constellation Flash casts at the same moment, src/constellation-flash.js.)
+    const together = new Set(inputs.castTogether || []), board = heldCountShares(boardShares.filter(({ name }) => !together.has(name)).map(({ share }) => share), boardShares.filter(({ name }) => together.has(name)).map(({ share }) => share));
     const itemCounts = heldDefensive?.counts?.length ? heldDefensive.counts : [{ count: 0, share: 1 }];
     const dist = [];
     board.forEach((p, k) => { for (const item of itemCounts) if (p * item.share > EPS) dist.push({ count: k + item.count, share: p * item.share }); });

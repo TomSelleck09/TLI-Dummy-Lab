@@ -17,6 +17,7 @@ import { SAINTS_ELEMENTS, saintsLineStatus, saintsReadsResistances } from "./thr
 import { TROOP_FAMILIES } from "./moto-iris-traits.js";
 import { STORM_PATTERNS } from "./heart-of-the-storm.js";
 import { sentryMultistrikeLineStatus } from "./sentry-multistrike.js";
+import { constellationFlashStatus } from "./constellation-flash-status.js";
 
 const active = (yes) => (yes ? "In calc" : "Inactive");
 
@@ -120,6 +121,9 @@ export function legendaryLineReason(text, planner) {
   const line = String(text || "").replace(/\s+/g, " ").trim();
   // Imperial Iron Sentry's Sentry Multistrike option (src/sentry-multistrike.js): the reason of an Inactive / No DPS effect badge.
   const sentry = planner?.activation ? sentryMultistrikeLineStatus(line, planner) : null;
+  // Realm Beyond Reach's Scutum, Aquarius or Hercules line: what its stacks and its Flash do here.
+  const constellation = constellationFlashStatus(line, planner);
+  if (constellation) return constellation.reason;
   if (sentry && (sentry.status === "Inactive" || sentry.status === "No DPS effect")) return sentry.reason;
   if (STRAY_RETURN_LINE.test(line) && planner?.activation && !(planner.skillHits || []).some((hit) => hit.strayBirdReturn?.active)) {
     if (planner.lineEffects?.state?.carino?.returning) return "Carino's Evil Ouroboros return is modeled instead";
@@ -141,6 +145,8 @@ export function legendaryLineStatus(text, planner, engines) {
   const line = String(text || "").replace(/\s+/g, " ").trim();
   // "Sentries can perform Multistrike" and "+X% additional damage for deployed Sentries when they Multistrike" (records 205403328 / 747056704;
   // src/sentry-multistrike.js, 2026-12-16): Provisional where a Sentry's hits take them, else No DPS effect / Inactive with the reason.
+  const constellation = constellationFlashStatus(line, planner);
+  if (constellation) return constellation.status;
   const sentryMultistrike = sentryMultistrikeLineStatus(line, planner);
   if (sentryMultistrike) return sentryMultistrike.status;
   // Item-triggered buff and hit skills (census 2026-10-26 #2 / #7; src/empower-buffs.js): "+X% chance to trigger Lv. N Bull's Rage and

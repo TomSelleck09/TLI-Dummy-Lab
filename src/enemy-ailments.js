@@ -1,13 +1,14 @@
 import { buildWideAilmentBlock } from "./ailment-blocks.js";
 import { areaNumbed, shadowNumbedChance } from "./numbed-stacks.js";
 import { normalizePercentageText } from "./percentage-text.js";
-import { supportProgressionSs13 } from "./data/skills/support-progression-ss13.generated.js";
+import { summonInflictions, supportText } from "./support-text.js";
 import { collectAilmentTypedSources, collectDamagingAilmentChance } from "./ailment-model.js";
-import { inflictedFrostbiteRating, BUFF_VALUES } from "./combat-states.js";
+import { BUFF_VALUES, damageTypeGroups, deemedFrostbiteRating, inflictedFrostbiteRating } from "./combat-states.js";
 import { allSkillEffectsSs13 } from "./data/skills/all-skill-effects-ss13.generated.js";
 import { physicalConversionBlocked } from "./passive-support-lines.js";
 import { affixRecipesLoaded, interpretLine, loadAffixRecipes } from "./recipe-interpreter.js";
 import { createUnitBuffSet } from "./unit-buff-set.js";
+import { followerMarkerKey } from "./ailment-type-shares.js";
 
 try { await loadAffixRecipes(); } catch { /* the wording readers stay */ }
 
@@ -73,7 +74,6 @@ export const ailmentStateNames = {
   Frostbitten: "Frostbite", Numbed: "Numbed", Frozen: "Frozen"
 };
 
-const supportText = (support) => [...(support.effects || []), supportProgressionSs13[support.name]?.baseEffect || ""].join("\n");
 
 const DAMAGE_TYPES = ["Physical", "Fire", "Cold", "Lightning", "Erosion"];
 
@@ -113,12 +113,12 @@ function dealsHitDamage(setup, type, modifierTexts, { conversion = true } = {}) 
 // `dealtBySetup` (2026-11-05, Rosa build audit gap 1): the damage types each modeled hit really deals (Map setupKey → types, the hit pass's
 // parts with damage), read in place of the tag / added-line guess for that setup: a Physical-tagged Attack with an all-Elemental weapon
 // deals Hit Fire, Cold and Lightning Damage (High Voltage, Glacial Freeze).
-export function collectEnemyAilments({ cursedAilments = [], setups = [], activeNames = new Set(), modifierTexts = [], mainName = "Scorching Beam", applierNames = [], auraChance = null, minionTypes = [], ownHits = null, ownDamage = null, dealtBySetup = null, scopedLinesFor = null } = {}) {
+export function collectEnemyAilments({ cursedAilments = [], setups = [], activeNames = new Set(), modifierTexts = [], mainName = "Scorching Beam", applierNames = [], auraChance = null, minionTypes = [], ownHits = null, ownDamage = null, dealtBySetup = null, scopedLinesFor = null, dealtDamageTypes = null, curses = [], followerShares = null } = {}) {
   const deals = (setup, type) => dealtBySetup?.has?.(setup.setupKey) ? dealtBySetup.get(setup.setupKey).includes(type) : dealsHitDamage(setup, type, modifierTexts);
   const types = new Map();
   const set = createUnitBuffSet("dummy");
   const add = (name, damaging, source, reason, extra = null) => {
-    set.add({ name, damaging, source, reason, inflictedBy: extra?.byFollower ? "follower" : "you", stage: "model", ...(extra?.setupKey ? { setupKey: extra.setupKey } : {}) });
+    set.add({ name, damaging, source, reason, inflictedBy: extra?.byFollower ? "follower" : "you", stage: "model", ...(extra?.share < 1 ? { share: extra.share } : {}), ...(extra?.setupKey ? { setupKey: extra.setupKey } : {}) });
     if (!types.has(name)) types.set(name, { name, damaging, source, reason, ...(extra || {}) });
   };
   const hits = ownHits !== false, damage = ownDamage !== false;
@@ -175,7 +175,8 @@ export function collectEnemyAilments({ cursedAilments = [], setups = [], activeN
     if (!activeNames.has(setup.name)) continue;
     for (const support of setup.supports || []) {
       if (support.enabled === false) continue;
-      for (const match of supportText(support).matchAll(/Inflicts (Frostbite|Numbed) when the supported skill deals Hit (\w+) Damage/gi)) {
+      // (On a summon the hits are its Minions', and so is the ailment: src/minion-ailment-types.js, src/minion-frostbite.js; 2026-12-27.)
+      if (!summonInflictions([setup])) for (const match of supportText(support).matchAll(/Inflicts (Frostbite|Numbed) when the supported skill deals Hit (\w+) Damage/gi)) {
         if (deals(setup, match[2])) add(match[1], false, `${setup.name}: ${support.name}`, `${setup.name} deals Hit ${match[2]} Damage`);
         else if (match[1] === "Frostbite" && /^cold$/i.test(match[2]) && fireInflictsFrostbite && deals(setup, "Fire")) add("Frostbite", false, `${setup.name}: ${support.name}`, `${setup.name} deals Hit Fire Damage (Your Fire Damage can also inflict Frostbite)`);
       }
@@ -284,12 +285,13 @@ export function collectEnemyAilments({ cursedAilments = [], setups = [], activeN
     if (dealer) add(name, false, recipeSource("chance", key), `${dealer.name} deals Hit ${type} Damage with a ${name} chance (game field ${key === "frostbite" ? 2006490 : 2006530})`);
   }
   // The follower's skills (src/follower-model.js FOLLOWER_MARKERS, 2026-10-17): "The Follower inflicts <Ailment> on the dummy" —
-  // the dummy carries an ailment the follower inflicts whoever deals the main damage (provisional: the follower casts at its
-  // cadence and keeps it applied).
+  // the dummy carries an ailment the follower inflicts whoever deals the main damage. Its Ignite, Trauma and Wilt hold for the time its casts keep them
+  // there (`followerShares`: the measuring pass's, src/ailment-type-shares.js followerMarkerShares; held before it, and for one with no cadence).
   for (const line of modifierTexts) {
     const match = normalizePercentageText(String(line.text)).trim().match(/^The Follower inflicts (Trauma|Wilt|Ignite|Numbed|Frostbite) on the dummy$/i);
-    if (match) { const name = match[1][0].toUpperCase() + match[1].slice(1).toLowerCase(); add(name, damagingAilments.includes(name), line.source, "inflicted by the follower's skill", { byFollower: true }); }
+    if (match) { const name = match[1][0].toUpperCase() + match[1].slice(1).toLowerCase(); const share = followerShares?.[followerMarkerKey(line, name)] ?? 1; add(name, damagingAilments.includes(name), line.source, "inflicted by the follower's skill", { byFollower: true, ...(share < 1 ? { share } : {}) }); }
   }
+  for (const type of types.values()) if (type.share < 1) { delete type.share; const uptime = set.share(type.name, { by: ["follower"] }); if (uptime < 1) type.uptime = uptime; }
   // Gemma – Frostbitten Heart (hero trait audit B3, 2026-10-19; src/gemma-traits.js): "When dealing Cold Damage, triggers Cold
   // Pulse at the enemy's location. Interval: 4 s" and "Inflicts Frostbite when Cold Pulse hits an enemy": an active skill that
   // deals Cold Damage (its tag, added Cold, a conversion to Cold) keeps the dummy Frostbitten (held between pulses, as every
@@ -301,19 +303,27 @@ export function collectEnemyAilments({ cursedAilments = [], setups = [], activeN
     if (dealer) add("Frostbite", false, "Hero trait: Frostbitten Heart (Cold Pulse)", `Cold Pulse: ${dealer.name} deals Cold Damage`);
   }
   if (types.has("Frostbite")) {
-    const rating = inflictedFrostbiteRating(modifierTexts);
+    // The rating the combat pass holds (src/combat-states.js): Prophet's Dirge's "+20 to Max Frostbite Rating for each damage type … dealt recently"
+    // at the types your own damage deals (`dealtDamageTypes`, src/own-dealt-types.js, the hit pass's once measured), and First Flake's deemed rating
+    // per type of ailment and skill-bar curse on the dummy. The crowd control types First Flake also counts are the combat pass's own, and are left out:
+    // a dummy they alone would freeze is Frozen for that pass's readers only.
+    const onDummy = new Set([...types.keys(), ...(minionTypes || []).filter((item) => item?.uptime > 0).map((item) => item.name)].filter((name) => !buildWideAilmentBlock(modifierTexts, name)));
+    const rating = inflictedFrostbiteRating(modifierTexts, { typeGroups: damageTypeGroups(dealtDamageTypes) }) + deemedFrostbiteRating(modifierTexts, onDummy.size + new Set(curses).size);
     if (rating >= BUFF_VALUES.frostbiteFreezeAt) add("Frozen", false, types.get("Frostbite").source, `Frostbite Rating ${rating} ≥ ${BUFF_VALUES.frostbiteFreezeAt}`, types.get("Frostbite").byFollower ? { byFollower: true } : null);
   }
   // Build-wide "Cannot inflict X" (src/ailment-blocks.js) removes that ailment from the dummy.
   for (const name of [...types.keys()]) if (buildWideAilmentBlock(modifierTexts, name === "Frozen" ? "Freeze" : name)) { types.delete(name); set.remove(name); }
   if (!types.has("Frostbite")) { types.delete("Frozen"); set.remove("Frozen"); }
+  // (One only the follower keeps, part of the time, takes your Minions' share beside its own.)
   // Your Minions' types join only where no source of yours or the follower's holds the ailment (src/minion-ailment-types.js gives such a
   // type no uptime), so the set records them under the same rule.
-  for (const item of minionTypes || []) if (item?.uptime > 0 && !types.has(item.name) && !buildWideAilmentBlock(modifierTexts, item.name)) {
-    types.set(item.name, { name: item.name, damaging: item.damaging !== false, source: "Minions", reason: `inflicted by your Minions (${item.reason})`, byMinions: true, uptime: item.uptime });
+  for (const item of minionTypes || []) if (item?.uptime > 0 && !(types.has(item.name) && !(types.get(item.name).uptime < 1)) && !buildWideAilmentBlock(modifierTexts, item.name)) {
+    const partTime = types.get(item.name);
+    if (partTime) partTime.uptime = 1 - (1 - partTime.uptime) * (1 - item.uptime);
+    else types.set(item.name, { name: item.name, damaging: item.damaging !== false, source: "Minions", reason: `inflicted by your Minions (${item.reason})`, byMinions: true, uptime: item.uptime });
     set.add({ name: item.name, damaging: item.damaging !== false, source: "Minions", reason: `inflicted by your Minions (${item.reason})`, inflictedBy: "minion", share: item.uptime, stage: "model" });
   }
   const list = [...types.values()];
-  const count = Math.round(list.reduce((total, item) => total + (item.byMinions ? item.uptime : 1), 0) * 1e6) / 1e6;
+  const count = Math.round(list.reduce((total, item) => total + (item.uptime ?? 1), 0) * 1e6) / 1e6;
   return { types: list, count, damagingCount: list.filter((item) => item.damaging && !item.byMinions).length, has: (name) => types.has(name), set };
 }

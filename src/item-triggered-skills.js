@@ -16,6 +16,7 @@ try { RECIPES = (await loadAffixRecipes())?.AFFIX_RECIPES || null; } catch { REC
 // does, null when the line resolves to no record or the record has no node 2320 (the cap stays).
 const castRowsOf = (id) => (RECIPES?.[id]?.r || []).flatMap((row) => (row.e || []).filter((effect) => effect.n === 2320));
 export function itemTriggerChecksCooldown(line) {
+  if (line?.flash) return false; // (a constellation Flash's line stands for its record's casts, checkCD false: src/constellation-flash.js)
   if (!line || !RECIPES) return null;
   const ids = [...(lineGameIds(line)?.ids || [])];
   if (!ids.length) { const chosen = interpretLine(line.text, { line, origin: line.origin ?? null })?.chosen?.id; if (chosen != null) ids.push(chosen); }

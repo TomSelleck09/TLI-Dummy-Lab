@@ -24,6 +24,15 @@ export const EXTRA_ROW_NAME = "the fourth trait row";
 export const SELENA_DANCE_HERO_ID = "selena-dance-of-the-deep";
 const EXTRA_PICK_HEROES = new Set(["youga-the-ultimate-one"]);
 
+/** Bing – Creative Genius picks two traits a level: these in the upper group, the others in the lower one. */
+export const DUAL_TRAIT_HERO_ID = "bing-creative-genius";
+export const DUAL_TRAIT_UPPER = { 45: ["Inspiration Overflow"], 60: ["Mind Domain", "Trouble Maker"], 75: ["Brainstorm", "Flash of Brilliance"] };
+/** Where a hero without a tree keeps the pick of a trait's level in `selectedTraits`: its own key first, then an older build's key for the level alone. */
+export function heroTraitKeys(heroId, trait) {
+  const level = `${heroId === "selena-sing-with-the-tide" ? "" : `${heroId}:`}level${trait.level}`;
+  return heroId === DUAL_TRAIT_HERO_ID ? [`${level}:${DUAL_TRAIT_UPPER[trait.level]?.includes(trait.name) ? "upper" : "lower"}`, level] : [level];
+}
+
 // Board coordinates (the Trait Path tab, src/app.js): x across 0–400 (x / 4 = % of the board), y in px; the base trait on
 // the first row, then one row per tree depth.
 const BOARD_ROWS = [46, 105, 175, 235];

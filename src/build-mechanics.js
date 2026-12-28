@@ -2,6 +2,7 @@ import { normalizePercentageText } from "./percentage-text.js";
 import { parseCharacterStatClause } from "./character-stats.js";
 import { supportProgressionSs13 } from "./data/skills/support-progression-ss13.generated.js";
 import { collectEnemyAilments, ailmentStateNames } from "./enemy-ailments.js";
+import { skillDealtTypes } from "./own-dealt-types.js";
 import { enemyBuffSet } from "./unit-buff-set.js";
 import { dummyTarget, dummyTargetWord } from "./dummy-target.js";
 import { allSkillEffectsSs13 } from "./data/skills/all-skill-effects-ss13.generated.js";
@@ -179,7 +180,7 @@ function intelligenceFromSheetReading(line, intelligence, mark) {
   if (read) { intelligence.sources.push({ source: line.source, text: line.text }); mark(line, "Intelligence (main-stat damage; the stat sheet's reading)"); }
 }
 
-export function collectBuildMechanics({ cursedAilments = [], main, setups = [], activeNames = new Set(), modifierTexts = [], specialSupportConfigs = {}, castsPerSecond = 0, curseLimitMaximum = 1, skillCurses = [], heroMemories = { lines: [] }, targetLife = true, auraAilmentChance = null, minionsDealDamage = false, twoHandedWeapon = false, grantedSupportLevelBonus = () => 0, triggeredSkillLevel = null, minionAilmentTypes = [], eventSources = null, tenacityGain = null, dealtTypesBySetup = null, statReader = null, otherCurse = false } = {}) {
+export function collectBuildMechanics({ followerAilmentShares = null, cursedAilments = [], main, setups = [], activeNames = new Set(), modifierTexts = [], specialSupportConfigs = {}, castsPerSecond = 0, curseLimitMaximum = 1, skillCurses = [], heroMemories = { lines: [] }, targetLife = true, auraAilmentChance = null, minionsDealDamage = false, twoHandedWeapon = false, grantedSupportLevelBonus = () => 0, triggeredSkillLevel = null, minionAilmentTypes = [], eventSources = null, tenacityGain = null, dealtTypesBySetup = null, statReader = null, otherCurse = false, dealtDamageTypesOf = null } = {}) {
   const recognized = new Map();
   // A curse an item or a talent casts (node 2320 at the level parameter: "Triggers Lv. N X Curse …", Fiery Oath, Dual Kismet: Spindle, the Minion
   // and Nearby Sentries triggers) takes the build's skill level lines from its printed level (user decision 2026-11-16; src/planner.js
@@ -377,8 +378,11 @@ export function collectBuildMechanics({ cursedAilments = [], main, setups = [], 
   // Build-wide "Cannot inflict Ignite" (src/ailment-blocks.js): the beam's Ignite ledger gets no application chance.
   const igniteBlocked = buildWideAilmentBlock(modifierTexts, "Ignite");
   for (const line of modifierTexts) if (blockedAilmentsOf(line.text).length) mark(line, `Cannot inflict ${blockedAilmentsOf(line.text).join(", ")} (every skill; src/ailment-blocks.js)`);
+  // The damage types of the active skills and of the ailments with a base: the penetration ledger's (`dealtTypes`) and your own damage's (`ownDealtTypes`).
+  const ailmentBaseLines = [...modifierTexts, ...scopedAilmentLines], hasBase = (key) => (({ base, flatBase }) => base.length || flatBase.length)(collectAilmentTypedSources(key, ailmentBaseLines));
+  const { all: dealtTypes, own: ownDealtTypes } = skillDealtTypes({ setups, activeNames, dealtBySetup: dealtTypesBySetup, baseTypes: [...(hasBase("wilt") ? ["Erosion"] : []), ...(hasBase("trauma") ? ["Physical"] : [])] });
   // A re-collect sees the buff's lines already pushed into modifierTexts (src/planner.js): they count once.
-  const enemyAilments = collectEnemyAilments({ cursedAilments, setups, activeNames, modifierTexts: [...modifierTexts.filter((line) => !line.focusBuff), ...allScopedAilmentLines, ...focusLines.lines], mainName: main?.name, applierNames, auraChance: auraAilmentChance, minionTypes: minionAilmentTypes, ownHits: eventSources ? Boolean(eventSources.hit) : null, ownDamage: eventSources ? Boolean(eventSources.hit || eventSources.dot) : null, dealtBySetup: dealtTypesBySetup, scopedLinesFor: collectSkillScopedAilmentLines });
+  const enemyAilments = collectEnemyAilments({ cursedAilments, setups, activeNames, modifierTexts: [...modifierTexts.filter((line) => !line.focusBuff), ...allScopedAilmentLines, ...focusLines.lines], mainName: main?.name, applierNames, auraChance: auraAilmentChance, minionTypes: minionAilmentTypes, followerShares: followerAilmentShares, ownHits: eventSources ? Boolean(eventSources.hit) : null, ownDamage: eventSources ? Boolean(eventSources.hit || eventSources.dot) : null, dealtBySetup: dealtTypesBySetup, scopedLinesFor: collectSkillScopedAilmentLines, dealtDamageTypes: dealtDamageTypesOf?.(ownDealtTypes) ?? null, curses: skillCurses });
   for (const line of modifierTexts) {
     // "to Elites" reads like "against Elites" (Ethereal Prism Crushing Blast "+30% additional damage to Elites", game affix
     // 200000062: All Damage additional 30 with the Elite condition; core audit batch B1).
@@ -395,11 +399,11 @@ export function collectBuildMechanics({ cursedAilments = [], main, setups = [], 
     if (!present) { mark(line, `Inactive: target is not ${word || "affected by an Ailment"}`); continue; }
     // An ailment only your Minions keep on the dummy (src/minion-ailment-types.js; provisional) holds its uptime share: the line's
     // value × that share (one increased or additional term, so the time average is linear in it).
-    const minionShare = targetFlag ? 1 : buffs ? buffs.share(state === "any" ? "Ailment" : state) : state === "any" ? (enemyAilments.types.every((type) => type.byMinions) ? 1 - enemyAilments.types.reduce((off, type) => off * (1 - type.uptime), 1) : 1)
-      : (enemyAilments.types.find((type) => type.name === state)?.byMinions ? enemyAilments.types.find((type) => type.name === state).uptime : 1);
+    const minionShare = targetFlag ? 1 : buffs ? buffs.share(state === "any" ? "Ailment" : state) : state === "any" ? (enemyAilments.types.every((type) => type.uptime < 1) ? 1 - enemyAilments.types.reduce((off, type) => off * (1 - type.uptime), 1) : 1)
+      : enemyAilments.types.find((type) => type.name === state)?.uptime ?? 1;
     const value = number(match[1]) * (line.multiplier ?? 1) * minionShare;
     const targetLabel = targetFlag ? `${targetFlag === "boss" ? "a Boss" : "an Elite"} (the dummy counts as a Boss)` : "";
-    pushAll({ source: line.source, text: line.text, value, category: match[2] ? "Additional damage" : "Increased damage", condition: targetFlag ? `target is ${targetLabel}` : `target ${word || "has an Ailment"}${minionShare < 1 ? ` (your Minions' ${Math.round(minionShare * 1e4) / 100}% of the time)` : ""}` }, { hitBucket: match[2] ? "additional" : "increased", igniteBucket: match[2] ? "additional" : "increased" });
+    pushAll({ source: line.source, text: line.text, value, category: match[2] ? "Additional damage" : "Increased damage", condition: targetFlag ? `target is ${targetLabel}` : `target ${word || "has an Ailment"}${minionShare < 1 ? ` (${Math.round(minionShare * 1e4) / 100}% of the time)` : ""}` }, { hitBucket: match[2] ? "additional" : "increased", igniteBucket: match[2] ? "additional" : "increased" });
     mark(line, targetFlag ? `Damage vs ${targetLabel}` : `Damage vs ${word || "ailing"} target`);
   }
 
@@ -885,23 +889,7 @@ export function collectBuildMechanics({ cursedAilments = [], main, setups = [], 
   const hitSkill = setups.find((setup) => setup.name === "Scorching Beam") || (main?.name === "Scorching Beam" ? main : null);
   // Damage types the build deals, for penetration: Fire (the beam and Ignite path, as before), the damage-type
   // tags of active skills (Wilting Beam: Erosion), and the types of ailments with a base (Wilt: Erosion).
-  const dealtTypes = new Set(["Fire"]);
-  // `ownDealtTypes`: the types your own damage deals, for the line conditions' "dealt <Type> recently" readers (src/planner.js
-  // dealtDamageTypes). A Summon skill's damage is its Minions' (their hits raise trigger 1000047, not your 1000030: Prophet's Dirge's per-type
-  // rows 1033360248 run on 1000030 with the type tag), so a Summon setup's tags stay out of it (Ghost Blade ES audit G6, 2026-12-16: Module:
-  // God of Swords' Physical tag counted a fourth type for the Dirge). The penetration ledger keeps them (`dealtTypes`).
-  const ownDealtTypes = new Set(["Fire"]);
-  for (const setup of setups) {
-    if (!activeNames.has(setup.name)) continue;
-    // A modeled hit's measured types (the hit pass, 2026-11-05) replace its tag guess.
-    const measured = dealtTypesBySetup?.get?.(setup.setupKey);
-    if (measured) { for (const type of measured) { dealtTypes.add(type); ownDealtTypes.add(type); } continue; }
-    const summon = (setup.tags || []).some((tag) => /^Summon$/i.test(String(tag)));
-    for (const tag of setup.tags || []) { const type = ["Physical", "Fire", "Cold", "Lightning", "Erosion"].find((item) => item.toLowerCase() === String(tag).toLowerCase()); if (type) { dealtTypes.add(type); if (!summon) ownDealtTypes.add(type); } }
-  }
-  const ailmentBaseLines = [...modifierTexts, ...scopedAilmentLines];
-  if ((({ base, flatBase }) => base.length || flatBase.length)(collectAilmentTypedSources("wilt", ailmentBaseLines))) { dealtTypes.add("Erosion"); ownDealtTypes.add("Erosion"); }
-  if ((({ base, flatBase }) => base.length || flatBase.length)(collectAilmentTypedSources("trauma", ailmentBaseLines))) { dealtTypes.add("Physical"); ownDealtTypes.add("Physical"); }
+  // `ownDealtTypes`: the types your own damage deals (read above, src/own-dealt-types.js), for the line conditions' "dealt <Type> recently" readers.
   const generic = collectGenericDamageLines({ modifierTexts, hitSkill, hitActive: Boolean(hitSkill) && activeNames.has("Scorching Beam"), dotMain: main, heroMemories, skip: (line) => recognized.has(normalizePercentageText(line.text)), dealtTypes: [...dealtTypes] });
   const ignitePenetration = [];
   const penetrationSources = [];

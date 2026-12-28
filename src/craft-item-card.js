@@ -34,6 +34,7 @@ export function cardRowMarkup({ key, controls = "", clearLabel = "", className =
   const id = domId(key);
   return `<div class="craft-card-row${className ? ` ${className}` : ""}" data-card-row="${escapeHtml(key)}">`
     + `<div class="craft-card-row-head"><button type="button" class="craft-card-row-button" id="${id}-row" data-card-row-toggle="${escapeHtml(key)}" aria-expanded="false" aria-controls="${id}-picker"><span class="craft-card-row-summary" data-card-summary="${escapeHtml(key)}"></span></button>`
+    + `<span class="craft-card-damage" data-card-damage="${escapeHtml(key)}"></span>`
     + `<span class="craft-card-values" data-card-values="${escapeHtml(key)}"></span></div>`
     + `<div class="craft-card-picker" id="${id}-picker" data-card-picker="${escapeHtml(key)}" role="group" aria-labelledby="${id}-row" hidden>${controls}`
     + `${clearLabel ? `<div class="craft-card-picker-actions"><button type="button" class="craft-card-clear" data-card-clear="${escapeHtml(key)}">${escapeHtml(clearLabel)}</button></div>` : ""}</div></div>`;

@@ -32,6 +32,28 @@ export function asViewedPlayerPanel(fn) {
   viewedPlayerPanel = true;
   try { return fn(); } finally { viewedPlayerPanel = previous; }
 }
+
+// A slate that is not on the board, counted "on its own" (2026-12-27; the damage changes of an unplaced slate, src/damage-change.js withSlateOnItsOwn): its talents
+// count as on the board, off every other slate's cells, so nothing touches it (no copy, projection or connecting line either way), and no Authority reads or
+// counts it. The Max Active rules hold: against the placed slates it is the last one. Set by `asSlateOnItsOwn` alone, for the length of one synchronous call.
+let slateOnItsOwn = null;
+const OFF_THE_BOARD = Object.freeze({ column: 1001, row: 1001, rotation: 0, flipX: 1, flipY: 1 });
+/** Runs `fn` (a synchronous calculation) with the equipped slate `id` counted on its own. */
+export function asSlateOnItsOwn(id, fn) {
+  const previous = slateOnItsOwn;
+  slateOnItsOwn = id;
+  try { return fn(); } finally { slateOnItsOwn = previous; }
+}
+
+// The points of a talent counted as spent in its tree while the talent itself is at 0 (2026-12-27; the damage changes' "Its points give", src/damage-change.js
+// withoutTalentNode): what the talent alone gives, not the core talents its points unlock. Set by `withTalentPointsHeld` alone, for one synchronous call.
+let talentPointsHeld = null;
+/** Runs `fn` (a synchronous calculation) with `points` spent in the tree `panel` on no talent. */
+export function withTalentPointsHeld(held, fn) {
+  const previous = talentPointsHeld;
+  talentPointsHeld = held;
+  try { return fn(); } finally { talentPointsHeld = previous; }
+}
 /** A "(Max Active Divinity: 1)" slate talent (any Judgment scaling: numbers are masked). */
 export const isMaxActiveDivinityAffix = (affix) => maxOneDivinityKeys.has(divinityKey(affix));
 /** A slate talent's Max Active key (numbers masked): the key the stronger-copy rule and resolvedSlates[].divinityLimitedBy use. */
@@ -88,6 +110,7 @@ export function resolveTalentCandidate(captured, catalogue, ranks, selections, {
       // ranks is replaced only by its own prism (9 T Serpent Beam audit G2, 2026-12-19: it dropped Psychic (5,2)'s Blur Effect).
       return { ...node, rank, inverseEffectMultiplier:multiplier, effectsPerRank:node.reflectedFrom?reflectedEffectsPerRank(source.description,rank,multiplier):scaleEffects(numeric,1), ...(Object.keys(flags).length?{effects:flags}:{}), ...(known?.replacedBy&&!node.reflectedFrom&&selections.useCapturedRanks!==false?{replacedBy:known.replacedBy}:{}), ...(prism&&!node.reflectedFrom&&node.coordinate.join(",")===selections.installedPrismNodes?.[name]?{replacedBy:"Prism"}:{}) };
     });
+    if (talentPointsHeld?.panel === name) allocatedNodes.push({ coordinate: [-1, -1], rank: talentPointsHeld.points, effectsPerRank: {}, description: "", replacedBy: "held points" }); // (every reader skips a replaced talent, the point sums count it)
     const points = allocatedNodes.reduce((sum, node) => sum + node.rank, 0);
     // An Ethereal Prism grants its base as a core talent (replacing the panel's core unless the
     // "Mutated Core Talents no longer replace the original talent" affix keeps both), at its record's 24 points on the panel.
@@ -109,7 +132,7 @@ export function resolveTalentCandidate(captured, catalogue, ranks, selections, {
 
 export function resolveSlateCandidate(captured, equippedIds, state = {}) {
   const warnings = [];
-  const placements = state.placements || captured.capturedPlacements;
+  const own = slateOnItsOwn, board = state.placements || captured.capturedPlacements, placements = own ? { ...board, [own]: OFF_THE_BOARD } : board;
   const crafted = (state.inventory || []).map((slate) => {
     // Pedigree slots only hold rolled talent nodes; invalid saved values are ignored here.
     const pedigree = isPedigreeSlate(slate) ? normalizePedigreeAffixes(slate.affixes) : null;
@@ -119,7 +142,8 @@ export function resolveSlateCandidate(captured, equippedIds, state = {}) {
   // "(Max Active Divinity Slate(s): N)" (game data, slates audit 2026-10-22): past a template's count (Pedigree of Gods, Prairie
   // and every Nether King's Divinity 1; Sparks of Moth Fire, Fallen Starlight, A Corner of Divinity 3), the later copies in board
   // order take no effect, and no Authority or link comes from them.
-  const overLimit = overLimitSlates(allSlates.filter((slate) => equippedIds.includes(slate.id) && placements?.[slate.id]));
+  const placedSlates = allSlates.filter((slate) => equippedIds.includes(slate.id) && placements?.[slate.id]);
+  const overLimit = overLimitSlates(own ? [...placedSlates.filter((slate) => slate.id !== own), ...placedSlates.filter((slate) => slate.id === own)] : placedSlates);
   const effectiveIds = equippedIds.filter((id) => !overLimit.has(id));
   const affected = judgmentAffectedSlateIds(allSlates, placements, effectiveIds);
   // Judgment's Effect Increase Multiplier nodes (its own lines, its Brands at the Authority's -30%) raise the link boost.
@@ -180,7 +204,7 @@ export function resolveSlateCandidate(captured, equippedIds, state = {}) {
     item.copyStatus = "resolved-from-current-layout";
   }
   const effective = active.filter((item) => !overLimit.has(item.id));
-  const authority = resolveNetherKingAuthority(effective, placements, multipliers, active);
+  const authority = resolveNetherKingAuthority(own ? effective.filter((item) => item.id !== own) : effective, placements, multipliers, active);
   for (const item of slates) item.authorityContext = authority.context;
   // "(Max Active Divinity: 1)" nodes: one copy counts across the equipped slates (copies and projections included); game text
   // (Effect Increase, Projection): "the stronger effect takes priority when exceeding the limit" (a tie keeps the first).

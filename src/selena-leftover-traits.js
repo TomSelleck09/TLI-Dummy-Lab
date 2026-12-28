@@ -47,7 +47,9 @@
 import { normalizePercentageText } from "./percentage-text.js";
 import { setupTrigger } from "./press-schedule.js";
 import { setupBoardTab } from "./magus-active-slot.js";
-import { instantSkillsSs14, instantSkillVariantsSs14 } from "./data/skills/instant-skills-ss14.generated.js";
+import { isInstantSetup } from "./instant-skills.js";
+
+export { isInstantSetup };
 
 export const SING_WITH_THE_TIDE_ID = "selena-sing-with-the-tide";
 export const DANCE_OF_THE_DEEP_ID = "selena-dance-of-the-deep";
@@ -66,12 +68,6 @@ export const SELENA_B13_PATTERNS = Object.freeze({
 });
 export const cleanSelenaB13 = clean;
 
-/** Whether the setup's skill is instant (no attacking or casting action; scripts/build-instant-skills.mjs), an enabled support's own Split first. */
-export function isInstantSetup(setup) {
-  const variants = instantSkillVariantsSs14[setup?.name];
-  const picked = variants && (setup.supports || []).find((support) => support?.enabled !== false && Object.hasOwn(variants, support.name));
-  return picked ? variants[picked.name].instant : Object.hasOwn(instantSkillsSs14, setup?.name ?? "");
-}
 /**
  * Whether Bard Song sings this skill when you cast it yourself (SS14 client 0x141dc8080 / 0x142079a00, static): not Channeled, not Mobility
  * (after its supports' tag changes, which setup.tags holds) and not instant. A triggered cast is never sung: the callers check that.

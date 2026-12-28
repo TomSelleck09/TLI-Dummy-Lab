@@ -15,13 +15,20 @@ import { createEditQueue, readerPlanner, stateEquipmentItems } from "./planner-r
 import { renderKeyedChildren } from "./keyed-children.js";
 import { pendingSubject, standInPlanner } from "./stand-in-planner.js";
 import { setHtml } from "./live-html.js";
+import { withCoreTalent, withHeroTrait, withoutHeroTrait, withoutTalentNode, withTalentPoint, slotForItem, withItem, withMemory, withoutSlate, withSkill, withSlate, withSlateOnItsOwn, withSupport } from "./damage-change.js";
+import { createDamageChangeClient } from "./damage-change-client.js";
+import { candidateIds, createDamageBadges, createListOrder, damageChange, EDIT_DELAY, HOVER_DELAY, LONG_LIST, NOT_POSSIBLE, readOnceWorn, ROLL_DELAY } from "./damage-badges.js";
+import { arrangeRows, damageBadge, damageBadgeMarkup, damageCompareMarkup, damageSortMarkup, damageToggleMarkup, damageTooltipMarkup, hoverChangeMarkup, onScreen, slateAddsMarkup, slateOwnMarkup, slatePlaceNoteMarkup, writeDamageBadge } from "./damage-badge-view.js";
+import { craftItemFromParts, craftPartText, withCraftPart } from "./craft-item-parts.js";
+import { calculatedState } from "./state-patch.js";
+import { sustainedFigure } from "./sustained-figure.js";
 import { boostedKismetAffixHtml, microFateEffectScale, parseKismetEffect, starTrailNote } from "./kismet-effects.js";
 import { parseBlockModifier } from "./block-model.js";
 import { kismetAffixCoverage, pactEffectCoverage } from "./pact-coverage.js";
 import { modeledCoreTalents } from "./core-talent-model.js";
 import { heroMemoryLineCoverage, revivedAffixCoverage } from "./hero-memory-model.js"; import { catsNightSafariStatus } from "./erika-wind-stalker.js";
 import { findSupportValidation } from "./data/stats/support-validation-2026-09-08.js";
-import { calculatePlanner as calculatePlannerNow, buildCharacterLevel } from "./planner.js";
+import { calculatePlanner as calculatePlannerNow, buildCharacterLevel, settledChoices } from "./planner.js";
 import { automaticCombatConditionIds, bestCaseCombat, withRemovedCombatDefaults } from "./combat-condition-mode.js";
 import { classifySkillCoverage, supportClauseCoverage, supportLineCoverage } from "./skill-coverage.js";
 import { curseSlotSummary } from "./curse-limit.js";
@@ -99,9 +106,10 @@ import { corrodedLinesById, corrodedLinesFor } from "./legendary-corroded-lines.
 import { corrosionImplicitsForBase, defaultBaseForItem } from "./data/gear/corrosion-implicits-ss13.js";
 import { BELT_BLEND_CATEGORIES, beltBlendById, beltBlendOptions } from "./belt-blend-options.js";
 import { legendaryEntryForItem } from "./legendary-catalog.js";
-import { affixPanelRows, affixPanelToggle, affixSlotEntry, graftLineTypeKey, graftListDonors, defaultPanelLibrary, defaultPanelSlot, familyPanelSummary, groupPanelFamilies, itemLevelOptions, keptPanelLibrary, optionPanelRows, optionPanelToggle, panelGroupFamily, panelLibraries, slotSide, voraxItemLevelOptions } from "./craft-affix-panel.js";
+import { affixFillTarget, affixPanelRows, affixPanelToggle, affixSlotEntry, graftLineTypeKey, graftListDonors, defaultPanelLibrary, defaultPanelSlot, familyPanelSummary, groupPanelFamilies, itemLevelOptions, keptPanelLibrary, optionFillTarget, optionPanelRows, optionPanelToggle, panelGroupFamily, panelLibraries, slotSide, voraxItemLevelOptions } from "./craft-affix-panel.js";
 import { panelFamilyGroupsSs14 } from "./data/gear/panel-family-groups-ss14.generated.js";
 import { keptMemoryRow, memoryCardRows, memoryFamilyRow, memoryPanelToggle } from "./memory-craft-panel.js";
+import { craftedSlateItem } from "./slate-craft-item.js";
 import { keptSlateRow, slateAffixKind, slateFilterRow, slatePanelToggle, SLATE_AFFIX_FILTERS, SLATE_SLOT_FILTERS } from "./slate-craft-panel.js";
 import { lunarPhaseHero, lunarPhaseConflict, mismatchedLunarSlots } from "./hero-exclusive-revivals.js";
 import { changedNumberIndexes, markRolledNumbers, rolledNumberIndexes, rolledPieceMarker, tierNumberIndexes } from "./rolled-numbers.js";
@@ -149,8 +157,9 @@ import { baseTraitDescriptionForLevel, withoutArtificialMoonLines, baseTraitLeve
 import { baseTraitReducedLine, baseTraitReductionLabel, baseTraitSlotFit, baseTraitSlotNoteHtml, baseTraitSlotReduction } from "./base-trait-memory-preview.js";
 import { baseTraitBarMarkup, baseTraitRefusalReason } from "./hero-memory-base-bar.js";
 import { MAX_TALENT_POINTS, TALENT_THRESHOLDS, allocateTalentToMaxWithPrerequisites, allocateTalentWithPrerequisites, canAllocateTalent, pruneInvalidTalentRanks, removeTalentWithDependents, talentEffectText, talentPointTotals, openTalentColumns } from "./talent-rules.js";
+import { professionTreeLayoutsAllSs13, talentLayouts, talentRuleArgs } from "./talent-layouts.js";
 import { godTalentTreesSs13, talentFamiliesSs13, talentPickerGroups } from "./talent-selection-rules.js";
-import { SLATE_BOARD_ROWS, adjacentSlateIds, autoPlaceSlates, canPlaceSlate, isCopySlate, netherKingPreviewGrowth, repairSlatePlacements, slateArtTransform, slateGrownIndexes, slateOffsets, slateSize, slateThumbnail, slateTransformRules } from "./slate-board.js";
+import { SLATE_BOARD_ROWS, adjacentSlateIds, autoPlaceSlates, canPlaceSlate, editedSlatePlace, isCopySlate, netherKingPreviewGrowth, repairSlatePlacements, slateArtTransform, slateGrownIndexes, slateOffsets, slateSize, slateThumbnail, slateTransformRules } from "./slate-board.js";
 import { downloadBackup, isSafeMode, setSafeMode } from "./recovery-core.js";
 import { buildCodeFromFileText, buildFileName, buildFileText, copyBuildCodeToClipboard, downloadTextFile, shareableBuildCode } from "./build-file.js";
 import { restoreLatestRevision } from "./planner-state.js";
@@ -163,7 +172,7 @@ import { Tob1CodeError, decodeTob1Build, isTob1Code } from "./tob1-code.js";
 import { importTob1BuildAsync, tob1BuildName, tob1ReportText } from "./tob1-import.js";
 import { exportTob1Code } from "./tob1-export.js";
 import { tob1ImportSummaryMarkup } from "./tob1-import-view.js";
-import { heroTraitTree, heroTreeRules, heroTreeSelections, heroTreeCapacity, treeRowLevelKey, TREE_ROW_LEVELS, EXTRA_PICK_LEVEL, treeBoardLayout } from "./hero-trait-tree.js";
+import { DUAL_TRAIT_HERO_ID, DUAL_TRAIT_UPPER, heroTraitTree, heroTreeRules, heroTreeSelections, heroTreeCapacity, treeRowLevelKey, TREE_ROW_LEVELS, EXTRA_PICK_LEVEL, treeBoardLayout } from "./hero-trait-tree.js";
 import { treeExtraRowMarkup, treeExtraRowTooltipHtml, EXTRA_ROW_NOTE } from "./hero-trait-tree-markup.js";
 import { heroTraitLevelBonus } from "./character-stats.js";
 import { normalizeSunsEmbraceItem } from "./suns-embrace-normalization.js";
@@ -175,7 +184,8 @@ import { allPlaceholderTemplates, keywordRollParts, placeholderOption, placehold
 import { itemCardRarity, usesVoraxCard } from "./graft-legendaries.js";
 import { upgradeLegacyCapturedCorrosion } from "./legacy-corrosion-migration.js";
 import { corrosionEditorChoice, corrosionEntryRanges, corrosionEntryValues, corrosionPoolForItem, matchCorrosionEntry } from "./corrosion-implicit-options.js";
-import { legendaryCardEditState, legendaryCardLineEdit, legendaryItemFromCardEdit, resolveModifierRolls } from "./legendary-card-edit.js";
+import { legendaryCardEditState, legendaryCardLineEdit, legendaryItemFromCardEdit, legendaryLineTemplate, resolveModifierRolls } from "./legendary-card-edit.js";
+import { craftedLegendaryItem, withLegendaryCorrosion, withLegendaryLine, withLegendarySpecial } from "./legendary-craft-item.js";
 import { legendariesByType, legendariesListed, legendaryOfType, legendaryStatTypes, legendaryVariants, legendaryItemType, legendaryKind, legendaryListView, legendaryTypeGroups, legendaryTypePicture } from "./legendary-list.js";
 import { legendaryMatchesSearch } from "./legendary-search.js";
 import { AEMBER_MAX_LINES, AEMBER_SOURCE, FIRST_AEMBER_ID, aemberPool, aemberTransformTargets, canAddAemberLine, craftTransformedAember, isAemberItem, isFirstAember, isTransformedAember, legendaryGameBase } from "./first-aember.js";
@@ -416,7 +426,6 @@ let selectorTargetRow = 0;
 let selectorTargetSupportSlot = null;
 let selectorTargetSetupName = null;
 const capturedTalentPanels = new Map(selenaScorchingBeamTalentSetupSs13.panels.map((panel) => [panel.name,panel]));
-const professionTreeLayoutsAllSs13 = Object.fromEntries(Object.entries(allProfessionTalentCatalogueSs13).map(([name,panel]) => [name,{ nodes:panel.nodes, edges:panel.edges.filter(([x1,y1,x2,y2]) => Math.abs(x1-x2)<=1 && Math.abs(y1-y2)<=1) }]));
 const allTalentPanelsSs13 = Object.values(allProfessionTalentCatalogueSs13).map((panel) => ({
   ...panel,
   ...(capturedTalentPanels.get(panel.name) || {}),
@@ -859,6 +868,7 @@ function requestWorkerRender() {
   if (plannerWorker.key !== keys.key) {
     if (client.request(state, keys) === null) return false;
     plannerWorker.key = keys.key;
+    damageBadges.setBuild(null);
     if (plannerWorker.buildSwitch) plannerWorker.switching = true;
     setStatsCalculating(true, { content: plannerWorker.buildSwitch });
     plannerWorker.buildSwitch = false;
@@ -893,6 +903,668 @@ function setStatsCalculating(on, { content = false } = {}) {
     if (main?.classList.contains("is-calculating-build")) { main.classList.remove("is-calculating-build", "calc-chip-on"); main.removeAttribute("aria-busy"); }
   }
 }
+// ---- Damage changes (2026-12-27; design research/damage-change-mockup-2026-12-27/): how much an affix or an item would change the build's Sustained, on
+// the Craft dialogs (items, legendaries, memories, slates), the skill, Aura, support and core talent pickers, the Gear and memory inventories and the hover text of a slate, a hero trait
+// and a talent. src/damage-badges.js keeps the settings, the known figures and the one background request,
+// src/damage-badge-view.js the markup; here are the places that show them. Nothing in this block calculates on the main thread: it compares with the
+// last finished result only (takeDamageBuild), and everything reads "…" while a newer one is calculated.
+const damageBadges = createDamageBadges({ client: null, storage: (() => { try { return localStorage; } catch { return null; } })(), phone: phoneLayout, paused: () => calculationsPaused, onSettings: () => redrawDamageChanges() });
+if (plannerDebug) globalThis.__damageStats = damageBadges.stats;
+/** The finished result every change is compared with: the sidebar's Sustained under All skills, the choices it settled and the state it was calculated from. */
+function takeDamageBuild(planner) {
+  if (!damageBadges.listed) { damageBadges.setBuild(null); return; }
+  const live = capturePlannerState(), key = cachedPlanner.keysOf(live).key;
+  if (damageBadges.build?.key === key) return;
+  const choices = settledChoices(planner);
+  if (planner.summonCopies?.length) choices.groups = choices.groups.filter((label) => label !== "Summon copies"); // a candidate can change which copy is the better one
+  damageBadges.setBuild({ key, planner, choices, before: sustainedFigure(planner), state: structuredClone(calculatedState(live)) }); // (the live state is edited in place)
+}
+// Whether no reader takes this line, so that its 0% says nothing: the line's own tooltip status on this build, where that can tell.
+const unreadLines = { planner: null, known: new Map() };
+function damageLineUnread(text, item) {
+  const planner = damageBadges.build?.planner;
+  if (!planner || !text) return false;
+  if (unreadLines.planner !== planner) { unreadLines.planner = planner; unreadLines.known.clear(); }
+  if (readOnceWorn(text) && !planner.equipment.allItems.some((worn) => worn.modifiers?.includes(text))) return false;
+  if (!unreadLines.known.has(text)) { setCoverageContext(planner); unreadLines.known.set(text, gearLineCoverage(item, text, true, planner.block, planner.lowResources, planner.blurEffects) === "Not modeled"); }
+  return unreadLines.known.get(text);
+}
+const slotLabel = (slot) => t(equipmentSlots.find(([key]) => key === slot)?.[1] || titleCase(slot));
+/** The on / off button in a crafting dialog's header, left of its cost button (of the close button where it has none), while the dialog shows changes (`shown`). */
+function syncDamageToggle(header, shown) {
+  if (!header) return;
+  let button = header.querySelector("[data-damage-toggle]");
+  if (!shown || !damageBadges.available) { if (button) button.hidden = true; return; }
+  const template = document.createElement("template"); template.innerHTML = damageToggleMarkup(damageBadges.on);
+  const fresh = template.content.firstElementChild;
+  if (!button) header.insertBefore(button = fresh, header.querySelector(":scope>.craft-cost-toggle,:scope>button:last-child"));
+  button.hidden = false; button.setAttribute("aria-pressed", String(damageBadges.on)); button.title = fresh.title;
+  if (button.textContent !== fresh.textContent) button.textContent = fresh.textContent;
+}
+// A setting changed: every place draws again, and a build finished while the changes were off is taken now.
+function redrawDamageChanges() {
+  if (damageBadges.listed && !damageBadges.build && shownPlanner && !plannerCalculating() && cachedPlanner.peek(capturePlannerState()) === shownPlanner) takeDamageBuild(shownPlanner);
+  craftListOrder.resort(); legendaryListOrder.resort(); memoryListOrder.resort(); slateListOrder.resort(); selectorListOrder.resort(); coreListOrder.resort();
+  renderEquipment(); queueCrafterDamage(); queueDialogDamage(); queueSelectorDamage(); queueCoreDamage(); syncBoardDamage();
+}
+
+// The Gear inventory: each item not worn, in the slot Equip would put it in now, against what is worn there; its hover text has the other slot it fits too.
+const TWO_SLOT_ITEMS = { leftRing: ["leftRing", "rightRing"], rightRing: ["leftRing", "rightRing"], mainHand: ["mainHand", "secondaryHand"] };
+const inventoryDamage = new Map(); // item id → [{ slot, id, worn, item }], Equip's slot first
+let inventoryDamageItems = [[], []];
+const damageInventory = damageBadges.surface({ name: "inventory", priority: 1, listed: true, changed: () => drawInventoryDamage(), first: () => [...document.querySelectorAll("#equipment-inventory [data-inventory-damage]")].filter((tile) => onScreen(tile.closest(".inventory-item"))).map((tile) => inventoryDamage.get(tile.dataset.inventoryDamage)?.[0].id).filter(Boolean) });
+function collectInventoryDamage(items, wornItems) {
+  inventoryDamage.clear(); inventoryDamageItems = [items, wornItems];
+  if (!damageBadges.listed) return;
+  const idOf = candidateIds(), live = capturePlannerState(), worn = new Map(wornItems.filter((item) => !disabledEquipmentSlots.has(item.slot)).map((item) => [item.slot, item])), mainHandItem = worn.get("mainHand") || null;
+  for (const item of items) {
+    if (isItemEquipped(item)) continue;
+    const slots = (isTwoHandedItem(item) ? [item.slot] : TWO_SLOT_ITEMS[item.slot] || [item.slot]).filter((slot) => canDropGearInSlot(item, slot, { mainHandItem }));
+    if (slots.length > 1 && slotForItem(live, item, selectedEquipmentSlot) === slots[1]) slots.reverse();
+    if (slots.length) inventoryDamage.set(item.id, slots.map((slot) => ({ slot, item, worn: worn.get(slot)?.name || "", id: idOf("item", { slot, item }) })));
+  }
+}
+/** Asks for the inventory's changes while the Gear tab shows, and for none otherwise. */
+function showInventoryDamage() {
+  const open = damageBadges.listed && activeSectionTab === "gear" && !document.querySelector("#equipment-view")?.closest("[hidden]");
+  damageInventory.show(open ? [...inventoryDamage.values()].flatMap((entries) => entries.slice(0, 1)).concat([...inventoryDamage.values()].flatMap((entries) => entries.slice(1))).map(({ id, item, slot }) => ({ id, state: (state) => withItem(state, item, slot) })) : null);
+}
+/** The slot the user has open moved: Equip may put a ring or a one-handed weapon somewhere else now. */
+function syncInventoryDamage() { collectInventoryDamage(...inventoryDamageItems); showInventoryDamage(); drawInventoryDamage(); }
+/** An inventory item's changes, one per slot it fits and Equip's slot first: [{ badge, before, after, label, wornName }], [] for an item that shows none. */
+function inventoryItemDamage(itemId) {
+  const before = damageBadges.build?.before;
+  return (inventoryDamage.get(itemId) || []).map(({ id, slot, worn }) => {
+    const { waiting, error, sustained: after } = damageBadges.value(id);
+    return { badge: waiting ? damageBadge() : damageBadge({ change: damageChange(before, after), error: Boolean(error) }), before, after, label: slotLabel(slot), wornName: worn && displayGameText("item", worn) };
+  });
+}
+const inventoryDamageHtml = (item) => { const [change] = inventoryItemDamage(item.id); return change ? `<span class="inventory-item-damage" data-inventory-damage="${escapeHtml(item.id)}">${damageBadgeMarkup(change.badge)}</span>` : ""; };
+const itemDamageTooltip = (itemId) => { const rows = inventoryItemDamage(itemId); return rows.length ? damageTooltipMarkup(rows) : ""; };
+function drawInventoryDamage() {
+  for (const holder of document.querySelectorAll("#equipment-inventory [data-inventory-damage]")) writeDamageBadge(holder, inventoryItemDamage(holder.dataset.inventoryDamage)[0]?.badge || null);
+  for (const section of document.querySelectorAll("[data-damage-tooltip]")) { const html = itemDamageTooltip(section.dataset.damageTooltip); if (html && section.innerHTML !== html) section.innerHTML = html; }
+}
+
+// The Craft Rare / Vorax Item dialog and the Craft / Edit Legendary card. Every figure is against one candidate, the item as it stands, worn where Equip would put it: a panel row puts its
+// affix where a click would (another empty slot of its side, or in place of the selected one), a card line is the item against the item without it, the footer the item against what is worn.
+const CRAFT_LINE_KEYS = ["affix-0", "affix-1", "affix-2", "affix-3", "affix-4", "affix-5", "base-0", "base-1", "corrosion", "blend", "tower"];
+const craftListOrder = createListOrder();
+let craftList = null; // the shown panel list: { key, attribute, slot (the card row it fills), rows: [{ id, group, text, part, section }] }, part() the affix at its best roll
+let crafterDamage = null, crafterDamageQueued = false, craftRollMoved = 0;
+const damageCrafter = damageBadges.surface({ name: "crafter", priority: 2, changed: (ids) => { if (ids) drawCrafterDamage(); else queueCrafterDamage(); }, first: () => {
+  if (!crafterDamage) return [];
+  const list = document.querySelector("#equipment-crafter-body [data-affix-panel-list]"), rows = list && craftList ? [...list.querySelectorAll(`[${craftList.attribute}]`)].filter((row) => onScreen(row, list)) : [];
+  return [crafterDamage.reference, ...rows.map((row) => crafterDamage.rows.get(row.getAttribute(craftList.attribute))?.id)].filter(Boolean);
+} });
+// After the dialog's own handlers, before the page is painted: one edit redraws the card and the panel several times.
+function queueCrafterDamage() {
+  if (crafterDamageQueued) return;
+  crafterDamageQueued = true;
+  queueMicrotask(() => { crafterDamageQueued = false; syncCrafterDamage(); syncLegendaryListDamage(); });
+}
+/** The item the open card shows, how it reads with one row's pick (`part`) and its filled rows with the item without each: { item, with(slot, part), lines: [{ key, text, item }] }. */
+function craftedDamageParts(body) {
+  if (equipmentCraftMode === "legendary") return legendaryDamageParts();
+  const parts = craftItemParts(body), id = editingCraftItemId || null, put = (key, part) => ({ ...craftItemFromParts(withCraftPart(parts, key, part)), ...(id ? { id } : {}) });
+  return parts && { item: { ...craftItemFromParts(parts), ...(id ? { id } : {}) }, with: put, lines: CRAFT_LINE_KEYS.map((key) => ({ key, text: craftPartText(parts, key) })).filter(({ text }) => text).map((line) => ({ ...line, item: put(line.key, null) })) };
+}
+function legendaryDamageParts() {
+  const selected = legendaryGearSs13[selectedLegendaryIndex], item = legendaryCardItem();
+  if (!selected) return null;
+  const blend = beltBlendById(selectedLegendaryBeltBlendId), sequence = towerSequenceById(selectedLegendaryTowerSequenceId), aember = Boolean(craftAemberItem(selected)), corrosion = (item?.corrosionModifiers || []).filter(Boolean);
+  const put = (slot, part) => part?.entry ? legendaryVariantItem(part.entry) : !item ? null
+    : slot === "lblend" ? withLegendarySpecial(item, "beltBlendId", blend, part) : slot === "ltower" ? withLegendarySpecial(item, "towerSequenceId", sequence, part)
+    : slot === "lcorrosion" ? withLegendaryCorrosion(item, part || []) : slot === "aember" ? withLegendaryCorrosion(item, [...corrosion, part]) : withLegendaryLine(item, legendaryLineText(Number(slot.slice(5))), part || "");
+  const lines = item ? [
+    ...(aember ? corrosion.map((text, position) => ({ key: `aember-${position}`, text, item: withLegendaryCorrosion(item, corrosion.filter((_, index) => index !== position)) })) : [{ key: "lcorrosion", text: corrosion.join("\n") }]),
+    { key: "lblend", text: blend?.modifier }, { key: "ltower", text: sequence?.modifier }, ...legendaryCardLineIndexes(selected).map((index) => ({ key: `lmod-${index}`, text: legendaryLineText(index) }))
+  ].filter(({ text }) => text && !/^<[^>]+>$/.test(text)).map((line) => ({ ...line, item: line.item || put(line.key, null) })) : [];
+  return { item, with: put, lines };
+}
+function syncCrafterDamage() {
+  const dialog = $("#equipment-crafter"), body = $("#equipment-crafter-body"), panel = body?.querySelector("[data-craft-affix-panel]");
+  const card = dialog?.open ? body.querySelector("[data-craft-item-card]") : null, on = Boolean(card) && damageBadges.on;
+  syncDamageToggle(dialog?.querySelector(":scope>header"), Boolean(card || dialog?.open && body.querySelector("[data-legendary-list]")));
+  if (panel) {
+    panel.classList.toggle("with-damage", on);
+    // (First Aember's Desecration list only sets what Transform would give: no changes, no sorting.)
+    const sort = panel.querySelector("[data-damage-sort-row]"), head = panel.querySelector(".craft-affix-panel-head small"), listed = on && Boolean(craftList);
+    if (sort) { sort.hidden = !listed; const html = listed ? damageSortMarkup(damageBadges.sort) : ""; if (sort.innerHTML !== html) sort.innerHTML = html; }
+    if (head) head.textContent = t(listed ? "Damage · Highest tier" : "Highest Tier");
+  }
+  body?.querySelector(".item-card-crafter")?.classList.toggle("with-damage", on);
+  crafterDamage = null;
+  const live = on ? capturePlannerState() : null, parts = on ? craftedDamageParts(body) : null, rows = parts && craftList && !panel?.hidden ? craftList.rows.map((row) => ({ ...row, item: row.group ? null : parts.with(craftList.slot, row.part()) })) : [];
+  // (Unholy Prayer before its Blessing is picked is no item yet: its choices are compared with what is worn.)
+  const item = parts?.item || rows.find((row) => row.item)?.item;
+  if (item) {
+    const id = editingCraftItemId || null;
+    const slot = (id && equippedSlotForInventoryItem({ id })) || slotForItem(live, item, selectedEquipmentSlot);
+    // (Null where the item cannot be worn: a Weapon 2 item under a two-hander.)
+    if (withItem(live, item, slot)) {
+      const idOf = candidateIds(), jobs = [], candidate = (own) => { const key = idOf("item", { slot, item: own }); jobs.push({ id: key, state: (state) => withItem(state, own, slot) }); return key; };
+      const worn = !disabledEquipmentSlots.has(slot) && Boolean(live.equipmentOverrides?.[slot] || selenaScorchingBeamGearSs13.items.some((entry) => entry.slot === slot));
+      crafterDamage = { slot, worn, reference: parts.item ? candidate(parts.item) : null, rows: new Map(), lines: new Map(), unread: (text) => damageLineUnread(text, item) };
+      for (const row of rows) crafterDamage.rows.set(row.id, { group: row.group, text: row.text, id: row.item ? candidate(row.item) : null });
+      for (const line of parts.lines) crafterDamage.lines.set(line.key, { text: line.text, id: candidate(line.item) });
+      damageCrafter.show(jobs, { delay: Date.now() - craftRollMoved < 50 ? ROLL_DELAY : EDIT_DELAY });
+    }
+  }
+  if (!crafterDamage) damageCrafter.show(card && on ? [] : null);
+  drawCrafterDamage();
+}
+// The drawing every crafter shares. `made`: what is being crafted, { reference: its own candidate's id (none: what is worn), rows and lines by key, refused(entry): why the
+// app does not take a candidate, unread(text), selected: "onItem" | "selected" }.
+const craftedReference = (made) => { const before = damageBadges.build?.before; return made.reference ? damageBadges.value(made.reference) : before === undefined ? { waiting: true } : { sustained: before }; };
+/** A candidate's change against the thing as it stands, or (`without`) what that has over the candidate: { badge, change }. */
+function craftedBadge(made, entry, without = false) {
+  const reference = craftedReference(made), value = damageBadges.value(entry.id);
+  if (reference.waiting || value.waiting) return { badge: damageBadge(), change: undefined };
+  if (reference.error || value.error) return { badge: damageBadge({ error: (reference.error || value.error) === NOT_POSSIBLE && made.refused?.(reference.error ? made : entry) || true }), change: null };
+  const change = without ? damageChange(value.sustained, reference.sustained) : damageChange(reference.sustained, value.sustained);
+  const badge = damageBadge({ change }), unread = badge.kind === "same" && Boolean(made.unread?.(entry.text));
+  return unread ? { badge: damageBadge({ change, unread }), change: null } : { badge, change };
+}
+/** A panel row's badge, written into its own holder: its change (undefined: waiting or none). */
+function drawCraftRow(element, made, row) {
+  let holder = element.querySelector(".craft-affix-option-damage");
+  if (!made) { holder?.remove(); return undefined; }
+  if (!holder) { holder = document.createElement("span"); holder.className = "craft-affix-option-damage"; (element.querySelector(".craft-affix-option-text") || element.lastElementChild).after(holder); }
+  const { badge, change } = row?.id ? craftedBadge(made, row) : { badge: row?.group === 1 ? damageBadge({ [made.selected || "onItem"]: true }) : null, change: undefined };
+  writeDamageBadge(holder, badge);
+  return change;
+}
+function drawCraftList(list, listed, made, order) {
+  if (!list || !listed) return;
+  const rows = [], games = new Map(listed.rows.map((row, index) => [row.id, index]));
+  for (const element of list.querySelectorAll(`[${listed.attribute}]`)) {
+    const id = element.getAttribute(listed.attribute), row = made?.rows.get(id), change = drawCraftRow(element, made, row);
+    if (row) rows.push({ id, change, group: row.group });
+  }
+  const arrange = (ids) => { for (const section of new Set(listed.rows.map((row) => row.section))) arrangeRows(list, listed.attribute, ids.filter((id) => listed.rows[games.get(id)].section === section)); }; // (under its own heading)
+  if (!made) arrange([...games.keys()]);
+  else if (rows.length) arrange(order.arrange({ key: listed.key, sort: damageBadges.sort, rows: rows.sort((a, b) => games.get(a.id) - games.get(b.id)) }));
+}
+function drawCardDamage(root, made) {
+  for (const holder of root?.querySelectorAll("[data-card-damage]") || []) { const line = made?.lines.get(holder.dataset.cardDamage); writeDamageBadge(holder, line ? craftedBadge(made, line, true).badge : null); }
+}
+/** The comparison at the start of a dialog's buttons; words: { slotLabel } or { text }, null for none. */
+function drawDamageCompare(footer, made, words) {
+  let compare = footer?.querySelector("[data-damage-compare]");
+  if (footer && !compare) { compare = document.createElement("div"); compare.className = "damage-compare"; compare.dataset.damageCompare = ""; footer.prepend(compare); }
+  if (!compare) return;
+  const shown = Boolean(made?.reference && words), before = damageBadges.build?.before, { waiting, error, sustained: after } = shown ? damageBadges.value(made.reference) : {};
+  compare.hidden = !shown;
+  const html = shown ? damageCompareMarkup({ ...words, badge: damageBadge({ change: waiting ? undefined : damageChange(before, after), error: error ? error === NOT_POSSIBLE && made.refused?.(made) || true : false }), before, after }) : "";
+  if (compare.innerHTML !== html) compare.innerHTML = html;
+}
+function drawCrafterDamage() {
+  const body = $("#equipment-crafter-body"), made = crafterDamage;
+  drawCraftList(body?.querySelector("[data-affix-panel-list]"), craftList, made, craftListOrder);
+  drawCardDamage(body, made);
+  drawDamageCompare($("#equipment-crafter>footer"), made, made && { slotLabel: made.worn ? slotLabel(made.slot) : "" });
+}
+// The affix (family row) or option a panel row stands for, at the best roll of the tier it shows, as a tick rolls it.
+const bestRolled = (template) => resolveModifierRolls(template, modifierRollRanges(template).map(preferredModifierRoll));
+function craftFamilyList(body, index, rows, listName) {
+  const legendary = isVoraxLegendaryAffix(body, index), pool = craftAffixPool(body.querySelector("[data-craft-type]")?.value, index, body);
+  return { key: `${equipmentCraftMode}|${body.querySelector("[data-craft-type]")?.value}|${body.querySelector("[data-craft-level]")?.value}|${slotSide(index)}|${listName}`, attribute: "data-affix-panel-family", slot: `affix-${legendary ? index : affixFillTarget(affixPanelSlotEntries(body), index)}`, rows: rows.map((row) => {
+    const familyId = row.familyId || row.id, template = row.tier == null ? "" : pool.find((family) => family.id === familyId)?.tiers.find((tier) => String(tier.tier) === String(row.tier))?.template || "", text = template && bestRolled(template);
+    return { id: row.id, text, group: row.checked ? 1 : row.disabled || !text ? 2 : 0, part: () => ({ familyId, tier: String(row.tier), legendary, text }) };
+  }) };
+}
+function craftOptionList(body, group, rows, listName) {
+  const type = equipmentCraftMode === "legendary" ? legendaryGearSs13[selectedLegendaryIndex]?.id : body.querySelector("[data-craft-type]")?.value, corrosion = group.kind === "corrosion" ? craftCorrosionPool(type) : group.kind === "lcorrosion" ? corrosionImplicitsForBase(selectedLegendaryBase) : [];
+  // (An edited legendary's saved corrosion line picked again is the saved one: the handler of [data-legendary-corrosion].)
+  const saved = (value) => { const edit = legendaryCardEditActive() ? legendaryCardEdit : null; return edit && (value === "current" || edit.corrosion.value.startsWith("pool:") && Number(value) === edit.corrosion.index) ? (edit.item.corrosionModifiers || []).filter(Boolean) : null; };
+  const parts = { base: (row) => ({ text: bestRolled(row.value.trim()), tier: row.tier || "" }), corrosion: (row) => corrosion[Number(row.value)] ? [interpolateCorrosionRoll(corrosion[Number(row.value)])] : null, blend: (row) => beltBlendById(row.value), tower: (row) => towerSequenceById(row.value) };
+  Object.assign(parts, { lcorrosion: (row) => saved(row.value) || parts.corrosion(row), lblend: parts.blend, ltower: parts.tower });
+  if (!parts[group.kind]) return null;
+  // (Both Base Affix slots of a rare item offer the same list.)
+  return { key: `${equipmentCraftMode}|${type}|${group.kind === "base" && equipmentCraftMode === "rare" ? "base" : group.keyOf(group.selected)}|${listName}`, attribute: "data-affix-panel-option", slot: group.keyOf(optionFillTarget(optionPanelValues(group), group.selected)), rows: rows.map((row) => {
+    const part = row.checked ? null : parts[group.kind](row);
+    return { id: String(row.index), text: Array.isArray(part) ? part.join("\n") : part?.modifier || part?.text || "", group: row.checked ? 1 : part ? 0 : 2, part: () => part };
+  }) };
+}
+// A Legendary Mod line's choices (its random roll, its tier, the ring option, the Blessing), and First Aember's lines.
+function legendaryChoiceList(item, index, groups) {
+  const part = (group, value) => { if (group === "variant") return { entry: legendaryGearSs13.find((entry) => entry.id === value) }; return legendaryChoiceText(item, index, { placeholder: { placeholderId: value }, tier: { tier: Number(value) }, ring: { ring: value } }[group]); };
+  return groups.length ? { key: `legendary|${item.id}|lmod-${index}`, attribute: "data-affix-panel-choice", slot: `lmod-${index}`, rows: groups.flatMap((group) => group.rows.map((row) => {
+    const own = row.checked ? null : part(group.key, row.value);
+    return { id: `${group.key}:${row.value}`, section: group.key, text: own?.entry ? row.text : own || "", group: row.checked ? 1 : 0, part: () => own };
+  })) } : null;
+}
+function legendaryAemberList(texts) {
+  return { key: "legendary|aember", attribute: "data-affix-panel-choice", slot: "aember", rows: aemberPool().map((entry, index) => {
+    const checked = editingAemberLines.some((line) => line.index === index), text = interpolateCorrosionRoll(entry, 100);
+    return { id: `aember:${index}`, text, group: checked ? 1 : canAddAemberLine(texts, index) ? 0 : 2, part: () => text };
+  }) };
+}
+
+// The Craft Legendary list: each legendary as its card would open and Add to Inventory add it, worn where Equip would put it, against what is worn there.
+// Only the shown type or search is asked for; a long list (LONG_LIST) in the game's order only as far as it was on screen, and a list is sorted once, when all of it is known.
+const legendaryListOrder = createListOrder(), legendaryTileItems = new Map(), legendaryTileIds = new Map(); // catalog id → that item; and "catalog id|slot" → its candidate's id
+let legendaryTiles = null; // the shown list: { key, place, sections: [[entry]], seen: ids of the tiles that were on screen, shown: their order, rows: entry id → { id, item, slot } }
+const legendarySort = () => legendaryListOrder.sortOf({ place: legendaryTiles.place, long: legendaryTiles.rows.size > LONG_LIST, sort: damageBadges.sort });
+/** A long list in the game's order: only what was on screen is asked for. */
+const legendaryPartly = () => legendaryTiles.rows.size > LONG_LIST && legendarySort() === "game";
+const shownLegendaryTiles = () => { const scroller = legendaryScroller(); return [...document.querySelectorAll("#equipment-crafter-body [data-legendary-damage]")].filter((holder) => onScreen(holder.closest(".legendary-choice"), scroller)).map((holder) => legendaryTiles?.rows.get(holder.dataset.legendaryDamage)?.id).filter(Boolean); };
+const damageLegendaries = damageBadges.surface({ name: "legendaries", priority: 2, changed: (ids) => { if (ids) drawLegendaryListDamage(); else queueCrafterDamage(); }, first: shownLegendaryTiles });
+function legendaryTileItem(entry) {
+  if (!legendaryTileItems.has(entry.id)) {
+    const base = defaultBaseForItem(entry), { id: _id, ...item } = craftedLegendaryItem({ entry, base, lines: entry.modifiers.map((_, index) => legendaryLineRolled(legendaryLineTemplate(entry, index))), energy: maxEquipmentEnergy(100, entry.slot, base) });
+    legendaryTileItems.set(entry.id, item);
+  }
+  return legendaryTileItems.get(entry.id);
+}
+function syncLegendaryListDamage() {
+  const list = $("#equipment-crafter")?.open ? $("#equipment-crafter-body")?.querySelector("[data-legendary-list]") : null;
+  if (list && legendaryTiles) legendaryTiles.rows = new Map();
+  if (list && legendaryTiles && damageBadges.on) {
+    const live = capturePlannerState(), idOf = candidateIds(), places = new Map(); // where Equip puts an item: by its slot and its hands
+    for (const entry of legendaryTiles.sections.flat()) {
+      if (legendaryOpensUnpicked(entry)) continue; // no item before its Blessing is picked
+      const item = legendaryTileItem(entry), kind = `${item.slot}|${isTwoHandedItem(item)}`;
+      if (!places.has(kind)) { const slot = slotForItem(live, item, selectedEquipmentSlot); places.set(kind, withItem(live, item, slot) ? slot : null); }
+      const slot = places.get(kind), key = `${entry.id}|${slot}`;
+      if (!slot) continue;
+      if (!legendaryTileIds.has(key)) legendaryTileIds.set(key, idOf("item", { slot, item }));
+      legendaryTiles.rows.set(entry.id, { id: legendaryTileIds.get(key), item, slot });
+    }
+    askLegendaryTiles();
+  } else damageLegendaries.show(null);
+  drawLegendaryListDamage();
+}
+function askLegendaryTiles() {
+  const { rows, seen } = legendaryTiles, partly = legendaryPartly();
+  if (partly) for (const id of shownLegendaryTiles()) seen.add(id);
+  damageLegendaries.show([...rows.values()].filter(({ id }) => !partly || seen.has(id)).map(({ id, item, slot }) => ({ id, state: (state) => withItem(state, item, slot) })));
+}
+function drawLegendaryListDamage() {
+  const body = $("#equipment-crafter-body"), list = body?.querySelector("[data-legendary-list]"), bar = body?.querySelector("[data-legendary-sort]");
+  if (!list || !bar) return;
+  const on = damageBadges.on && Boolean(legendaryTiles), partly = on && Boolean(legendaryTiles.rows) && legendaryPartly(), before = damageBadges.build?.before, rows = [], holders = new Map([...list.querySelectorAll("[data-legendary-damage]")].map((holder) => [holder.dataset.legendaryDamage, holder]));
+  const scroller = legendaryScroller(), scrolled = scroller?.scrollTop; // (read before anything is written: no layout in between)
+  bar.hidden = !on;
+  if (!legendaryTiles?.rows) return;
+  for (const entry of legendaryTiles.sections.flat()) {
+    const row = on ? legendaryTiles.rows.get(entry.id) : null, { waiting, error, sustained } = row ? damageBadges.value(row.id) : {}, change = error ? null : waiting ? undefined : damageChange(before, sustained);
+    writeDamageBadge(holders.get(entry.id), row ? damageBadge({ change, error: Boolean(error) }) : null);
+    rows.push({ id: entry.id, change, group: row ? 0 : 2, asked: Boolean(row) && (!partly || change !== undefined || legendaryTiles.seen.has(row.id)) });
+  }
+  const asked = rows.filter((row) => row.asked), done = asked.filter((row) => row.change !== undefined).length;
+  const sorted = on ? legendarySort() : "game", sort = on ? damageSortMarkup(sorted) : "", buttons = bar.querySelector("[data-legendary-sort-buttons]"), status = bar.querySelector("[data-damage-status]");
+  if (buttons.innerHTML !== sort) buttons.innerHTML = sort;
+  status.textContent = on && done < asked.length ? t("Calculating {done} of {total}", { done, total: asked.length }) : "";
+  const order = legendaryListOrder.arrange({ key: legendaryTiles.key, sort: sorted, rows });
+  if (order.every((id, index) => id === legendaryTiles.shown?.[index])) return;
+  for (const section of legendaryTiles.sections) { const ids = new Set(section.map((entry) => entry.id)); arrangeRows(list, "data-legendary-id", order.filter((id) => ids.has(id))); }
+  legendaryTiles.shown = order;
+  if (scroller && scroller.scrollTop !== scrolled) scroller.scrollTop = scrolled;
+}
+
+// The Craft / Edit Memory and the Craft / Edit Slate dialogs. Queued like the item crafter: after the dialog's own handlers, before the page is painted.
+let dialogDamageQueued = false;
+function queueDialogDamage() {
+  if (dialogDamageQueued) return;
+  dialogDamageQueued = true;
+  queueMicrotask(() => { dialogDamageQueued = false; syncMemoryDamage(); syncMemoryInventoryDamage(); syncSlateDamage(); syncSlateInventoryDamage(); });
+}
+const damageCandidates = (kind, make) => { const idOf = candidateIds(), jobs = new Map(); return { jobs, id: (content) => { const id = idOf(kind, content); if (!jobs.has(id)) jobs.set(id, { id, state: (state) => make(state, content) }); return id; } }; };
+
+// A memory, worn in the slot Equip puts it in (its type's, or the base trait slot where the dialog was opened from it), against that slot as it is. A panel row is the
+// memory after a click on it: written by the dialog's own update (setMemoryRowValue), in the row the click fills, at the tier and roll it picks.
+const memoryListOrder = createListOrder();
+let memoryPanelList = null, memoryCrafted = null; // the shown panel list { key, attribute, rows: [{ id, section, group }] }; the memory being crafted
+const damageMemory = damageBadges.surface({ name: "memory", priority: 2, changed: (ids) => { if (ids) drawMemoryDamage(); else queueDialogDamage(); }, first: () => {
+  const list = document.querySelector("#hero-memory-content [data-affix-panel-list]"), rows = list ? [...list.querySelectorAll("[data-memory-panel-option]")].filter((row) => onScreen(row, list)) : [];
+  return memoryCrafted ? [memoryCrafted.reference, ...rows.map((row) => memoryCrafted.rows.get(row.dataset.memoryPanelOption)?.id)].filter(Boolean) : [];
+} });
+const memorySlotLabel = (tier, type) => tier === "base" ? t("Base Trait Slot") : displayGameText("memory", type);
+const memorySlotWorn = (hero, tier) => Boolean(tier === "base" ? hero.baseTraitMemoryId : hero.equippedMemoryIds?.[tier] || hero.memories?.[tier]);
+/** The slot the crafted memory is compared in: the one it is worn in (its new type's, where the type was changed), else the one Equip would use. */
+function memoryDraftTier() {
+  const hero = plannerState.hero, id = editingMemoryId;
+  if (id && hero.baseTraitMemoryId === id) return "base";
+  return activeHeroMemoryTier === "base" && !(id && Object.values(hero.equippedMemoryIds || {}).includes(id)) ? "base" : heroMemoryTierForType(memoryDraft.type);
+}
+/** The draft with one row set to `value` ("" clears it), as a click in the panel writes it. */
+function memoryDraftWith(key, value) {
+  const held = memoryDraft;
+  memoryDraft = structuredClone(held);
+  try { setMemoryRowValue(key, value); return memoryDraft; } finally { memoryDraft = held; }
+}
+function memoryRefusal(memory, tier) {
+  if (tier === "base") return baseTraitRefusal(memory);
+  if (otherEquippedRevivedMemory(memory)) return t("Only one revived memory can be equipped");
+  const lunar = lunarPhaseMismatch(memory);
+  return lunar ? lunarPhaseRefusal(lunar) : "";
+}
+function syncMemoryDamage() {
+  const dialog = $("#hero-memory-selector"), content = $("#hero-memory-content"), crafter = dialog?.open && memoryDraft ? content.querySelector(".memory-card-crafter") : null, panel = crafter?.querySelector("[data-memory-panel]"), on = Boolean(crafter) && damageBadges.on;
+  syncDamageToggle(dialog?.querySelector(":scope>header"), Boolean(crafter));
+  memoryCrafted = null;
+  if (on) {
+    const tier = memoryDraftTier(), { jobs, id } = damageCandidates("memory", (state, { memory }) => withMemory(state, memory, tier)), candidate = (draft) => { const memory = { ...draft, id: editingMemoryId || "" }; return { memory, id: id({ tier, memory }) }; };
+    const draft = structuredClone(memoryDraft), rows = memoryCraftRows(draft), own = candidate(draft);
+    // (A memory the slot does not take shows no changes: the card says why.)
+    if (tier && withMemory(capturePlannerState(), own.memory, tier)) {
+      const row = rows.find((entry) => entry.key === memoryCraftRow), after = (value) => { const step = memoryPanelToggle({ rows, selectedKey: memoryCraftRow, kind: row.kind, value, draft }); return step?.action === "add" ? { group: 0, ...candidate(memoryDraftWith(step.key, value)) } : { group: 1 }; };
+      memoryCrafted = { ...own, reference: own.id, selected: "selected", refused: (entry) => memoryRefusal(entry.memory, tier), worn: memorySlotWorn(plannerState.hero, tier), label: memorySlotLabel(tier, draft.type), savable: Boolean(draft.rarity && draft.baseStat),
+        rows: new Map((row && memoryPanelList?.rows || []).map(({ id: value }) => [value, after(value)])), lines: new Map(rows.filter((entry) => entry.filled).map((entry) => [entry.key, candidate(memoryDraftWith(entry.key, ""))])) };
+      damageMemory.show([...jobs.values()], { delay: Date.now() - craftRollMoved < 50 ? ROLL_DELAY : EDIT_DELAY });
+    }
+  }
+  if (!memoryCrafted) damageMemory.show(on ? [] : null);
+  crafter?.classList.toggle("with-damage", Boolean(memoryCrafted)); panel?.classList.toggle("with-damage", Boolean(memoryCrafted));
+  const sort = panel?.querySelector("[data-damage-sort-row]"), head = panel?.querySelector(".craft-affix-panel-head small"), html = memoryCrafted ? damageSortMarkup(damageBadges.sort) : "";
+  if (sort) { sort.hidden = !html; if (sort.innerHTML !== html) sort.innerHTML = html; }
+  if (head) head.textContent = memoryPanelList?.tiers ? t(html ? "Damage · Highest tier" : "Highest Tier") : html ? t("Damage") : "";
+  if (crafter) drawMemoryDamage();
+}
+function drawMemoryDamage() {
+  const crafter = $("#hero-memory-content")?.querySelector(".memory-card-crafter"), made = memoryCrafted;
+  if (!crafter) return;
+  drawCraftList(crafter.querySelector("[data-affix-panel-list]"), memoryPanelList, made, memoryListOrder);
+  drawCardDamage(crafter, made);
+  drawDamageCompare(crafter.querySelector(".hero-memory-craft-actions"), made, made?.savable ? { slotLabel: made.worn ? made.label : "" } : null);
+}
+// The memory list: each memory not worn whose Equip button works, in the slot that button puts it in.
+const memoryDamage = new Map(); // memory id → { id, memory, tier, worn: the type of the memory there }
+const damageMemories = damageBadges.surface({ name: "memories", priority: 2, listed: true, changed: () => drawMemoryInventoryDamage(), first: () => [...document.querySelectorAll("#hero-memory-content [data-memory-damage]")].filter((holder) => onScreen(holder.closest(".hero-memory-item"), holder.closest(".hero-memory-list"))).map((holder) => memoryDamage.get(holder.dataset.memoryDamage)?.id).filter(Boolean) });
+function collectMemoryDamage() {
+  const hero = plannerState.hero, base = activeHeroMemoryTier === "base", worn = new Set([...Object.values(hero.equippedMemoryIds || {}), hero.baseTraitMemoryId]), idOf = candidateIds();
+  memoryDamage.clear();
+  if (damageBadges.listed) for (const memory of hero.memoryInventory || []) {
+    const tier = base ? "base" : heroMemoryTierForType(memory.type);
+    if (worn.has(memory.id) || !tier || memoryRefusal(memory, tier)) continue;
+    memoryDamage.set(memory.id, { id: idOf("memory", { tier, memory }), memory, tier, worn: memorySlotWorn(hero, tier) ? memory.type : "" });
+  }
+}
+function syncMemoryInventoryDamage() {
+  const open = Boolean($("#hero-memory-selector")?.open && $("#hero-memory-content .hero-memory-inventory"));
+  if (open) collectMemoryDamage();
+  damageMemories.show(open && damageBadges.listed ? [...memoryDamage.values()].map(({ id, memory, tier }) => ({ id, state: (state) => withMemory(state, memory, tier) })) : null);
+  if (open) drawMemoryInventoryDamage();
+}
+/** What wearing a memory of the list would do: { badge, before, after, label, wornName }, null for one that shows none. */
+function memoryItemDamage(memoryId) {
+  const row = memoryDamage.get(memoryId), before = damageBadges.build?.before;
+  if (!row) return null;
+  const { waiting, error, sustained: after } = damageBadges.value(row.id);
+  return { badge: waiting ? damageBadge() : damageBadge({ change: damageChange(before, after), error: Boolean(error) }), before, after, label: "", wornName: row.worn && displayGameText("memory", row.worn) };
+}
+const memoryDamageHtml = (memory) => { const change = memoryItemDamage(memory.id); return `<span class="hero-memory-item-damage" data-memory-damage="${escapeHtml(memory.id)}">${change ? damageBadgeMarkup(change.badge) : ""}</span>`; };
+const memoryDamageTooltip = (memoryId) => { const change = memoryItemDamage(memoryId); return change ? damageTooltipMarkup([change]) : ""; };
+function drawMemoryInventoryDamage() {
+  for (const holder of document.querySelectorAll("#hero-memory-content [data-memory-damage]")) writeDamageBadge(holder, memoryItemDamage(holder.dataset.memoryDamage)?.badge || null);
+  for (const section of document.querySelectorAll("[data-damage-memory-tooltip]")) { const html = memoryDamageTooltip(section.dataset.damageMemoryTooltip); if (html && section.innerHTML !== html) section.innerHTML = html; }
+}
+
+// A slate on the board, at its place there, as Save Changes would leave it (withSlate); one that is not on the board counted on its own (withSlateOnItsOwn), a copy slate there
+// has nothing to count. The lists hold up to about
+// a thousand talents: one longer than this (a god's Micro Talents are up to 70) starts in the game's order and is then asked for only as far as it was on screen.
+const SLATE_OPTIONS_AT_ONCE = 70;
+const slateListOrder = createListOrder();
+let slateCrafted = null; // { placed: on the board (else on its own), reference, rows: panel option index → { id } or { group: 1 }, lines, ask(index), key, place, sort: the list's, partly: only what was on screen is asked for }
+const slatePlaced = (id) => Boolean(id && equippedSlateIds.has(id) && slatePlacements[id]);
+const slatePanelElement = () => document.querySelector("#slate-crafter-body [data-slate-panel]");
+const shownSlateOptions = () => [...(slatePanelElement()?.querySelectorAll("[data-slate-panel-option]") || [])].filter((option) => !option.hidden);
+const visibleSlateOptions = () => { const list = slatePanelElement()?.querySelector("[data-affix-panel-list]"); return list ? shownSlateOptions().filter((option) => onScreen(option, list)) : []; };
+const damageSlate = damageBadges.surface({ name: "slate", priority: 2, changed: (ids) => { if (ids) drawSlateDamage(); else queueDialogDamage(); }, first: () => slateCrafted ? [slateCrafted.reference, ...visibleSlateOptions().map((option) => slateCrafted.rows.get(option.dataset.slatePanelOption)?.id)].filter(Boolean) : [] });
+function syncSlateDamage() {
+  const crafter = $("#slate-inventory")?.open ? $("#slate-crafter-body")?.querySelector(".slate-card-crafter") : null, panel = crafter?.querySelector("[data-slate-panel]"), on = Boolean(crafter) && damageBadges.on, slateId = editingCraftedSlateId;
+  syncDamageToggle($("#slate-inventory-header"), Boolean(crafter));
+  slateCrafted = null;
+  const controls = on ? slateCrafterControls() : null, chosen = on && !(controls.slate.tab === "legendary" && controls.slate.name === selectedSlateGod), placed = slatePlaced(slateId), copies = chosen && !placed && isCopySlate(slateFromCrafter(slateId, controls));
+  if (chosen && !copies) {
+    const { jobs, id } = placed ? damageCandidates("slate", withSlate) : damageCandidates("slate-own", withSlateOnItsOwn), rows = slateCraftRows(), row = rows.find((entry) => entry.key === slateCraftRow) || null;
+    const reference = id(slateFromCrafter(slateId, controls)), search = panel.querySelector("[data-affix-panel-search]")?.value.trim() || "", place = [activeSlateCrafterTab, selectedLegendarySlateName, selectedNetherSlateType, selectedSlateGod, row?.kind === "slot" ? row.key : row?.kind, slateFilterPick].join("|");
+    slateCrafted = { reference, jobs, placed, selected: "selected", refused: () => t("It would not fit on the board"), rows: new Map(), key: `${place}|${search}`, place,
+      lines: new Map(rows.filter((entry) => entry.filled && entry.removable !== false).map((entry) => [entry.key, { id: id(slateFromCrafter(slateId, controls, [entry.select, ""])) }])),
+      ask(index) {
+        if (this.rows.has(index)) return;
+        const value = slatePanelEntries[Number(index)]?.value, step = value == null ? null : slatePanelToggle({ rows, selectedKey: slateCraftRow, value }), target = step?.action === "add" && rows.find((entry) => entry.key === step.key);
+        this.rows.set(index, target ? { group: 0, id: id(slateFromCrafter(slateId, controls, [target.select, value])) } : { group: 1 });
+      } };
+  }
+  crafter?.classList.toggle("with-damage", Boolean(slateCrafted)); panel?.classList.toggle("with-damage", Boolean(slateCrafted));
+  const bar = panel?.querySelector("[data-slate-damage-row]");
+  if (bar) {
+    const note = bar.querySelector("[data-slate-own-note]"), text = !chosen || placed ? "" : t(copies ? "Its damage depends on where you place it." : "Counted on its own. Links to other slates come once it's placed.");
+    bar.hidden = !on || !copies && !panel.querySelector("[data-slate-panel-option]");
+    note.hidden = !text; if (note.textContent !== text) note.textContent = text;
+    if (!slateCrafted) bar.querySelector("[data-damage-sort-row]").replaceChildren();
+    if (!slateCrafted) bar.querySelector("[data-damage-status]").textContent = "";
+  }
+  if (slateCrafted) askSlateOptions(Date.now() - craftRollMoved < 50 ? ROLL_DELAY : EDIT_DELAY);
+  else { damageSlate.show(on ? [] : null); if (crafter) drawSlateDamage(); }
+}
+function askSlateOptions(delay = EDIT_DELAY) {
+  const made = slateCrafted, shown = shownSlateOptions();
+  const long = shown.length > SLATE_OPTIONS_AT_ONCE;
+  made.sort = slateListOrder.sortOf({ place: made.place, long, sort: damageBadges.sort }); made.partly = long && made.sort === "game";
+  for (const option of made.partly ? visibleSlateOptions() : shown) made.ask(option.dataset.slatePanelOption);
+  const wanted = new Set([made.reference, ...[...made.lines.values()].map((line) => line.id), ...shown.map((option) => made.rows.get(option.dataset.slatePanelOption)?.id)]);
+  damageSlate.show([...made.jobs.values()].filter((job) => wanted.has(job.id)), { delay });
+  const sort = slatePanelElement()?.querySelector("[data-damage-sort-row]"), html = damageSortMarkup(made.sort);
+  if (sort && sort.innerHTML !== html) sort.innerHTML = html;
+  drawSlateDamage();
+}
+function drawSlateDamage() {
+  const crafter = $("#slate-crafter-body")?.querySelector(".slate-card-crafter"), made = slateCrafted, list = crafter?.querySelector("[data-affix-panel-list]");
+  if (!crafter) return;
+  if (list && !made) for (const holder of list.querySelectorAll(".craft-affix-option-damage")) holder.remove();
+  else if (list) {
+    const rows = [];
+    for (const option of shownSlateOptions()) {
+      const id = option.dataset.slatePanelOption, row = made.rows.get(id);
+      if (row || option.querySelector(".craft-affix-option-damage")) rows.push({ id, change: drawCraftRow(option, made, row), group: row?.group || 0, asked: Boolean(row?.id) }); else rows.push({ id, change: undefined, group: 0 });
+    }
+    const asked = rows.filter((row) => row.asked), done = asked.filter((row) => row.change !== undefined).length, status = crafter.querySelector("[data-damage-status]");
+    if (status) status.textContent = done < asked.length ? t("Calculating {done} of {total}", { done, total: asked.length }) : "";
+    arrangeRows(list, "data-slate-panel-option", slateListOrder.arrange({ key: made.key, sort: made.sort, rows: rows.sort((a, b) => a.id - b.id) }));
+  }
+  drawCardDamage(crafter, made);
+  drawDamageCompare(crafter.querySelector(".slate-inventory-actions"), made, made && { text: t(made.placed ? "Compared with the slate on the board" : "This slate on its own") });
+}
+// The skill board's picker (#skill-selector): each row as its Confirm would write it, a support in the clicked socket (withSupport) or a skill or Aura in the clicked slot (withSkill).
+// The one place where a badge is not what the click does (user decision 2026-12-27): a skill is counted with the supports of the one it replaces, Confirm leaves it empty sockets; a note
+// under the search says so. The row being set up has the level, tier and rolls beside it, the others what a click on them opens with.
+const selectorListOrder = createListOrder();
+let selectorDamage = null; // { rows: catalog index → { id, group } (1: in the slot now, 2: Confirm is off for it), jobs: that index → its candidate, seen: indices that were on screen, partly }
+const selectorResults = () => $("#skill-selector-results");
+const shownSelectorRows = () => { const list = selectorResults(); return [...list.querySelectorAll("[data-selector-choice]")].filter((row) => onScreen(row, list)).map((row) => row.dataset.selectorChoice); };
+const damageSelector = damageBadges.surface({ name: "selector", priority: 2, changed: (ids) => { if (ids) drawSelectorDamage(); else queueSelectorDamage(); }, first: () => selectorDamage ? shownSelectorRows().map((index) => selectorDamage.rows.get(index)?.id).filter(Boolean) : [] });
+let selectorDamageQueued = false, selectorRollMoved = 0;
+function queueSelectorDamage() {
+  if (selectorDamageQueued) return;
+  selectorDamageQueued = true;
+  queueMicrotask(() => { selectorDamageQueued = false; syncSelectorDamage(); });
+}
+function syncSelectorDamage() {
+  const dialog = $("#skill-selector"), board = dialog?.open && (selectorKind === "skill" || selectorKind === "support"), on = Boolean(board) && damageBadges.on, before = selectorDamage;
+  syncDamageToggle(dialog?.querySelector(":scope>header"), Boolean(board));
+  selectorDamage = null;
+  if (on) {
+    const entries = selectorEntries(), idOf = candidateIds(), target = selectorTargetSetup(), supporting = selectorKind === "support", tab = activeSkillBoardTab, row = selectorTargetRow, slot = selectorTargetSupportSlot, key = supporting ? setupStateKey(target) : "";
+    const place = [selectorKind, tab, row, key, slot].join("|"), current = supporting ? selectorTargetSupport() : target, usable = !supporting || Boolean(target) && !selectorSocketsFull(target);
+    const candidate = (entry, choice) => ({ id: idOf(selectorKind, { tab, row, key, slot, name: entry.name, ...choice }), state: (state) => {
+      const setups = damageBadges.build.planner.activation.setups;
+      // (The board's row: an item's or a trait's own skill shares its supports' key with the one it stands in for.)
+      return supporting ? withSupport(state, skillBoardRows(setups, state.skills.boardSlots, tab, { traitGrants: true }).find((setup) => setup && setupStateKey(setup) === key), slot, entry, choice) : withSkill(state, setups, { tab, row }, entry, { ...choice, keepSupports: true });
+    } });
+    selectorDamage = { place, carries: !supporting && userInstalledSupports(target).length > 0, key: `${place}|${selectorQuery}`, rows: new Map(), jobs: new Map(), seen: before?.place === place ? before.seen : new Set() };
+    for (const element of selectorResults().querySelectorAll("[data-selector-choice]")) {
+      const index = element.dataset.selectorChoice, entry = entries[index], own = Number(index) === selectorChoiceIndex, installed = current?.name === entry.name;
+      if (!usable || selectorInstalledElsewhere(entry, target, supporting ? current?.name : null)) { selectorDamage.rows.set(index, { group: 2 }); continue; }
+      // (The one in the slot says so, until its level, tier or rolls are changed: then Confirm writes something.)
+      const made = installed && !own ? null : candidate(entry, own ? selectorShownChoice(entry) : selectorOpeningChoice(entry));
+      if (!made || installed && made.id === candidate(entry, selectorInstalledChoice(entry)).id) { selectorDamage.rows.set(index, { group: 1 }); continue; }
+      selectorDamage.rows.set(index, { group: installed ? 1 : 0, id: made.id }); selectorDamage.jobs.set(index, made);
+    }
+    askSelectorRows(Date.now() - selectorRollMoved < 50 ? ROLL_DELAY : EDIT_DELAY);
+  } else { damageSelector.show(null); drawSelectorDamage(); }
+}
+function askSelectorRows(delay = EDIT_DELAY) {
+  const made = selectorDamage, long = made.jobs.size > LONG_LIST;
+  made.sort = selectorListOrder.sortOf({ place: made.place, long, sort: damageBadges.sort }); made.partly = long && made.sort === "game";
+  if (made.partly) for (const index of shownSelectorRows()) made.seen.add(index);
+  damageSelector.show([...made.jobs].filter(([index]) => !made.partly || made.seen.has(index)).map(([, job]) => job), { delay });
+  drawSelectorDamage();
+}
+function drawSelectorDamage() {
+  const list = selectorResults(), bar = $("[data-selector-damage-row]"), made = selectorDamage, rows = [];
+  if (!list || !bar) return;
+  bar.hidden = !made?.jobs.size;
+  const note = bar.querySelector("[data-selector-carries-note]"); note.hidden = !made?.carries;
+  if (made?.carries) note.textContent = t("Counted with your current supports. A new skill starts with empty sockets.");
+  for (const element of list.querySelectorAll("[data-selector-choice]")) {
+    const index = element.dataset.selectorChoice, row = made?.rows.get(index), change = drawCraftRow(element, made && { selected: "selected" }, row);
+    if (made) rows.push({ id: index, change, group: row?.group ?? 2, asked: Boolean(row?.id) && (!made.partly || change !== undefined || made.seen.has(index)) });
+  }
+  if (!made) {
+    if (selectorKind === "skill" || selectorKind === "support") arrangeRows(list, "data-selector-choice", [...list.querySelectorAll("[data-selector-choice]")].map((row) => row.dataset.selectorChoice).sort((a, b) => a - b));
+    return;
+  }
+  const asked = rows.filter((row) => row.asked), done = asked.filter((row) => row.change !== undefined).length, sort = bar.querySelector("[data-damage-sort-row]"), html = damageSortMarkup(made.sort);
+  bar.querySelector("[data-damage-status]").textContent = done < asked.length ? t("Calculating {done} of {total}", { done, total: asked.length }) : "";
+  if (sort.innerHTML !== html) sort.innerHTML = html;
+  arrangeRows(list, "data-selector-choice", selectorListOrder.arrange({ key: made.key, sort: made.sort, rows: rows.sort((a, b) => a.id - b.id) }));
+}
+// What each slate on the board adds, for its hover text: all of them while the Slates view shows, elsewhere only the one looked at.
+// One that is not on the board: what it has on its own, there and in the Slate Inventory.
+const boardSlateJob = (slateId) => ({ id: `board-without:${slateId}`, state: (state) => withoutSlate(state, slateId) });
+const slateDamage = new Map(); // the shown inventory list's slates not on the board: slate id → its candidate, null for a copy slate
+const ownSlateJob = (slate, idOf = candidateIds()) => ({ id: idOf("slate-own", slate), state: (state) => withSlateOnItsOwn(state, slate) });
+const slateRecord = (slateId) => (plannerState.slates?.inventory || []).find((slate) => slate.id === slateId) || slatesForBoard().find((slate) => slate.id === slateId);
+const slateLookJob = (slateId) => { if (slatePlaced(slateId)) return boardSlateJob(slateId); const slate = slateRecord(slateId); return slate && !isCopySlate(slate) ? ownSlateJob(slate) : null; };
+const damageSlates = damageBadges.surface({ name: "slates", priority: 2, listed: true, changed: (ids) => { if (ids) drawSlateInventoryDamage(); else queueDialogDamage(); }, first: () => [...document.querySelectorAll("#slate-crafter-body [data-slate-damage]")].filter((holder) => onScreen(holder.closest(".crafted-slate-item"), holder.closest(".crafted-slate-list"))).map((holder) => slateDamage.get(holder.dataset.slateDamage)?.id).filter(Boolean) });
+function syncSlateInventoryDamage() {
+  const open = Boolean($("#slate-inventory")?.open && $("#slate-crafter-body .crafted-slate-list"));
+  if (open) {
+    const idOf = candidateIds();
+    slateDamage.clear();
+    if (damageBadges.listed) for (const slate of plannerState.slates?.inventory || []) if (!slatePlaced(slate.id)) slateDamage.set(slate.id, isCopySlate(slate) ? null : ownSlateJob(slate, idOf));
+  }
+  damageSlates.show(open && damageBadges.listed ? [...slateDamage.values()].filter(Boolean) : null);
+  if (open) drawSlateInventoryDamage();
+}
+/** What a candidate slate has over the build: { badge, before, after }. */
+function ownSlateDamage(job) {
+  const before = damageBadges.build?.before, { waiting, error, sustained: after } = damageBadges.value(job.id);
+  return { badge: waiting ? damageBadge() : damageBadge({ change: damageChange(before, after), error: Boolean(error) }), before, after };
+}
+function drawSlateInventoryDamage() {
+  for (const holder of document.querySelectorAll("#slate-crafter-body [data-slate-damage]")) {
+    const job = slateDamage.get(holder.dataset.slateDamage), note = job === null ? `<small>${escapeHtml(t("Its damage depends on where you place it."))}</small>` : "";
+    if (note) { if (holder.innerHTML !== note) holder.innerHTML = note; } else writeDamageBadge(holder, job ? ownSlateDamage(job).badge : null);
+  }
+  drawBoardDamage();
+}
+const lookedAtSlate = () => document.querySelector(":is(#planner-tooltip.visible,.touch-sheet[open]) [data-damage-slate-tooltip]")?.dataset.damageSlateTooltip || "";
+const damageBoard = damageBadges.surface({ name: "board", priority: 1, listed: true, changed: () => drawBoardDamage(), first: () => { const id = lookedAtSlate(); return [id && slateLookJob(id)?.id].filter(Boolean); } });
+function syncBoardDamage() {
+  const looked = lookedAtSlate(), ids = !damageBadges.listed ? [] : talentSlateMode && activeSectionTab === "talents" ? [...equippedSlateIds].filter(slatePlaced) : looked ? [looked] : [];
+  if (damageBadges.listed && looked && !ids.includes(looked)) ids.unshift(looked);
+  const jobs = ids.map(slateLookJob).filter(Boolean);
+  damageBoard.show(jobs.length ? jobs : null);
+  damageBoard.prioritize();
+}
+function slateDamageTooltip(slateId) {
+  if (!slatePlaced(slateId)) { const job = slateLookJob(slateId); return job ? slateOwnMarkup(ownSlateDamage(job)) : slatePlaceNoteMarkup(); }
+  const { waiting, error, sustained } = damageBadges.value(boardSlateJob(slateId).id);
+  return slateAddsMarkup(waiting ? damageBadge() : damageBadge({ change: damageChange(sustained, damageBadges.build?.before), error: Boolean(error) }));
+}
+/** The section at the end of a slate's hover text; "" for the search's own reading of the text. */
+function slateDamageSection(element, slateId) {
+  if (!damageBadges.listed || element.nodeType !== 1) return "";
+  queueMicrotask(syncBoardDamage);
+  return `<div class="damage-tooltip" data-damage-slate-tooltip="${escapeHtml(slateId)}">${slateDamageTooltip(slateId)}</div>`;
+}
+function drawBoardDamage() {
+  for (const section of document.querySelectorAll("[data-damage-slate-tooltip]")) { const html = slateDamageTooltip(section.dataset.damageSlateTooltip); if (section.innerHTML !== html) section.innerHTML = html; }
+}
+
+// The core talent picker: each core as a click on it leaves the build, in the clicked slot in place of the one there.
+const coreListOrder = createListOrder();
+let coreDamage = null; // { key, rows: core name → { id, group } (1: in the slot now, 2: the slot is locked) }
+const damageCores = damageBadges.surface({ name: "cores", priority: 2, changed: (ids) => { if (ids) drawCoreDamage(); else queueCoreDamage(); } });
+let coreDamageQueued = false;
+function queueCoreDamage() {
+  if (coreDamageQueued) return;
+  coreDamageQueued = true;
+  queueMicrotask(() => { coreDamageQueued = false; syncCoreDamage(); });
+}
+function syncCoreDamage() {
+  const dialog = $("#core-talent-picker"), panel = activeTalentPanel, threshold = activeCoreThreshold;
+  syncDamageToggle(dialog.querySelector(".talent-picker-heading"), dialog.open);
+  coreDamage = null;
+  if (dialog.open && damageBadges.on) {
+    const key = `${panel}:${threshold}`, now = plannerState.talents.coreSelections[key], jobs = [];
+    coreDamage = { key, rows: new Map() };
+    for (const option of dialog.querySelectorAll("[data-core-option]")) {
+      const name = option.dataset.coreOption, row = option.disabled ? { group: 2 } : name === now ? { group: 1 } : { group: 0, id: `core:${key}:${name}` };
+      coreDamage.rows.set(name, row);
+      if (row.id) jobs.push({ id: row.id, state: (state) => withCoreTalent(state, panel, threshold, name) });
+    }
+    damageCores.show(jobs);
+  } else damageCores.show(null);
+  drawCoreDamage();
+}
+function drawCoreDamage() {
+  const dialog = $("#core-talent-picker"), list = dialog.querySelector(".core-talent-picker-grid"), bar = dialog.querySelector("[data-core-damage-row]"), made = coreDamage, rows = [];
+  bar.hidden = ![...made?.rows.values() || []].some((row) => row.id);
+  for (const option of list.querySelectorAll("[data-core-option]")) {
+    const name = option.dataset.coreOption, row = made?.rows.get(name), change = drawCraftRow(option, made && { selected: "selected" }, row);
+    rows.push({ id: name, change, group: row?.group ?? 0, at: Number(option.dataset.coreAt) });
+  }
+  rows.sort((a, b) => a.at - b.at);
+  if (!made) { arrangeRows(list, "data-core-option", rows.map((row) => row.id)); return; }
+  const asked = rows.filter((row) => row.group === 0), done = asked.filter((row) => row.change !== undefined).length, sort = bar.querySelector("[data-damage-sort-row]"), html = damageSortMarkup(damageBadges.sort);
+  bar.querySelector("[data-damage-status]").textContent = done < asked.length ? t("Calculating {done} of {total}", { done, total: asked.length }) : "";
+  if (sort.innerHTML !== html) sort.innerHTML = html;
+  arrangeRows(list, "data-core-option", coreListOrder.arrange({ key: made.key, sort: damageBadges.sort, rows }));
+}
+
+// The hover text of a hero trait (Hero tab, Overview) and of a talent in its tree: what a click on it would change, and what it gives as it is. The section names what it is about
+// ("trait|<name>", "talent|<tree>|<column,row>"); its rows are read from the state as it is, the figures against the finished build. Asked for once the pointer rests there (HOVER_DELAY).
+const damageHover = damageBadges.surface({ name: "hover", priority: 3, listed: true, changed: () => drawHoverDamage() });
+const hoverDamageSubject = (element) => !damageBadges.listed ? "" : element.matches("[data-hero-trait-tooltip]") ? `trait|${element.dataset.heroTraitTooltip}` : element.matches("#talent-stage .talent-node[data-coordinate]") ? `talent|${activeTalentPanel}|${element.dataset.coordinate}` : "";
+function hoverDamageRows(subject) {
+  const [kind, name, coordinate] = subject.split("|"), live = capturePlannerState();
+  const row = (label, make, gives = false) => (make(live) ? [{ label, gives, id: `${subject}|${label}`, state: make }] : []);
+  return kind === "trait"
+    ? [...row("If you pick it", (state) => withHeroTrait(state, name)), ...row("This trait gives", (state) => withoutHeroTrait(state, name), true)]
+    : [...row("One more point", (state) => withTalentPoint(state, name, coordinate)), ...row("Its points give", (state) => withoutTalentNode(state, name, coordinate), true)];
+}
+function hoverDamageHtml(subject) {
+  const before = damageBadges.build?.before;
+  return hoverChangeMarkup(hoverDamageRows(subject).map(({ label, gives, id }) => {
+    const { waiting, error, sustained: after } = damageBadges.value(id);
+    return { label, gives, before, after, badge: waiting ? damageBadge() : damageBadge({ change: gives ? damageChange(after, before) : damageChange(before, after), error: Boolean(error) }) };
+  }));
+}
+/** A tooltip's content with its damage section: at the end of a trait's, above the last line of a talent's. */
+function withHoverDamage(element, content) {
+  const subject = content?.traitHtml || content?.basicTalentHtml ? hoverDamageSubject(element) : "", html = subject && hoverDamageHtml(subject);
+  if (!html) return content;
+  queueMicrotask(syncHoverDamage);
+  const section = `<div class="damage-tooltip" data-damage-hover="${escapeHtml(subject)}">${html}</div>`;
+  if (content.traitHtml) return { ...content, traitHtml: content.traitHtml + section };
+  const foot = content.basicTalentHtml.lastIndexOf("<footer>");
+  return { ...content, basicTalentHtml: content.basicTalentHtml.slice(0, foot) + section + content.basicTalentHtml.slice(foot) };
+}
+/** Asks for the shown section's figures, and for none without one. */
+function syncHoverDamage() {
+  const subject = document.querySelector(":is(#planner-tooltip.visible,.touch-sheet[open]) [data-damage-hover]")?.dataset.damageHover || "";
+  damageHover.show(subject && damageBadges.listed ? hoverDamageRows(subject).map(({ id, state }) => ({ id, state })) : null, { delay: HOVER_DELAY });
+}
+function drawHoverDamage() {
+  for (const section of document.querySelectorAll("[data-damage-hover]")) { const html = hoverDamageHtml(section.dataset.damageHover); if (section.innerHTML !== html) section.innerHTML = html; }
+}
+
 // Coalesced recalculation (planner performance 2026-11-08). An edit schedules one render task (persistPlannerState); a view render
 // that would have to calculate (no render pass running, no kept result for the current state) is deferred to that task instead of
 // calculating inside the handler, so k quick edits cost one calculation on the latest state, and edits queued during a long
@@ -1612,6 +2284,7 @@ function renderCandidateViewsOnce() {
   try {
     renderPassPlanner = cachedPlanner(capturePlannerState());
     shownPlanner = renderPassPlanner;
+    takeDamageBuild(renderPassPlanner);
     render();
     renderStatsSidebar();
     if (focusedViews.has(activeWorkspaceView)) {
@@ -1694,6 +2367,7 @@ function activateWorkspaceView(viewName, { scroll = true, remember = true, tab }
   }
   // After the render: it measures the tab row, which would otherwise lay out the panel's old content first.
   keepActiveSectionTabInView();
+  showInventoryDamage(); syncBoardDamage();
   if (scroll && previousTab !== activeSectionTab) window.scrollTo({ top: tabScrollTop({ phone: phoneLayout(), scrollY: previousScroll, headerHeight: document.querySelector(".site-header").offsetHeight, builds: activeSectionTab === "notes" }), behavior: "auto" });
   if (remember) { saveWorkspaceLocation(); try { localStorage.setItem(SECTION_TAB_KEY, activeSectionTab); } catch {} }
   document.querySelectorAll('.site-header [data-view="builds"]').forEach((button) => { const on = activeSectionTab === "notes"; button.classList.toggle("active", on); if (on) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current"); });
@@ -2107,17 +2781,11 @@ function setTalentSlateMode(enabled) {
   talentView.classList.toggle("showing-slates",enabled);
   if(enabled){ treePanel.hidden=true; if(slateLayout.parentElement!==talentLayout) talentLayout.append(slateLayout); }
   else { talentLayout.style.removeProperty("--slate-panel-height"); treePanel.hidden=false; const slateView=$("#slates-view"); if(slateLayout.parentElement!==slateView) slateView.insertBefore(slateLayout,slateView.querySelector(".slate-audit")); }
+  syncBoardDamage();
 }
 
 function activeTalentLayouts() {
-  const layouts={...professionTreeLayoutsAllSs13};
-  for(const [name,id] of Object.entries(plannerState.talents.installedPrisms||{})) {
-    const graph=layouts[name],coordinate=plannerState.talents.installedPrismNodes?.[name];
-    const prism=(plannerState.talents.prismInventory||[]).find((item)=>item.id===id);
-    if(!graph||!coordinate||!prism)continue;
-    layouts[name]={...graph,nodes:prismTalentNodes(graph.nodes,prism,coordinate)};
-  }
-  return layouts;
+  return talentLayouts(plannerState.talents);
 }
 
 function talentDisplayNodes(panel = currentTalentPanel()) {
@@ -2487,7 +3155,7 @@ function renderCoreTalentPicker(threshold) {
   const locked=points<threshold;
   $("#core-picker-title").textContent=t("Select {threshold}-point core talent", { threshold });
   $("#core-picker-status").textContent=locked ? t("{points}/{threshold} points in {name}. These choices unlock at {threshold} points.",{points,threshold,name:displayGameText("talent",panel.name)}) : t("Choose one core talent for {name}.",{name:displayGameText("talent",panel.name)});
-  $("#core-talent-picker-grid").innerHTML=options.map((core)=>`<button type="button" class="core-picker-option ${plannerState.talents.coreSelections[`${panel.name}:${threshold}`]===core.name ? "selected" : ""}" data-core-option="${core.name}" ${locked ? "disabled" : ""}>${artwork(tliArt.coreTalents[core.name] || core.icon,core.name,"core-picker-art")}<span><strong>${gameName("core",core.name)}</strong><small>${gameLineHtml("core",core.description)}</small></span></button>`).join("");
+  $("#core-talent-picker-grid").innerHTML=options.map((core,index)=>`<button type="button" class="core-picker-option ${plannerState.talents.coreSelections[`${panel.name}:${threshold}`]===core.name ? "selected" : ""}" data-core-option="${core.name}" data-core-at="${index}" ${locked ? "disabled" : ""}>${artwork(tliArt.coreTalents[core.name] || core.icon,core.name,"core-picker-art")}<span><strong>${gameName("core",core.name)}</strong><small>${gameLineHtml("core",core.description)}</small></span></button>`).join("");
 }
 
 // Sage's Special Scent Bottle (Licorice Tincture Blend) uses the Basic bottle's Elixir (user statement 2026-11-02): that choice, else Active slot 2's; no picker of its own.
@@ -2726,8 +3394,7 @@ function renderHeroTraitTree() {
   const stateKey=(level)=>selectedHero.id==="selena-sing-with-the-tide"?`level${level}`:`${selectedHero.id}:level${level}`;
   const tierRows=[45,60,75].map((level)=>[stateKey(level),level,traits.filter((trait)=>trait.level===level)]);
   const baseTrait=traits.find((trait)=>trait.level===1);
-  const dualTraitHero=selectedHero.id==="bing-creative-genius";
-  const creativeGeniusUpper={45:["Inspiration Overflow"],60:["Mind Domain","Trouble Maker"],75:["Brainstorm","Flash of Brilliance"]};
+  const dualTraitHero=selectedHero.id===DUAL_TRAIT_HERO_ID;
   const memoryIcon = (name) => selectedHero.id==="selena-sing-with-the-tide"&&name === "Ceaseless Tide" ? tliArt.hero.memories["Ceaseless Tide"] : baseTrait?.icon;
   const danceSelections=treeHero?heroTreeSelections(plannerState.hero,selectedHero.id):[];
   // Youga – The Ultimate One with "+1 Max Youga Count in the Universe": a fourth tree column after Lv75 (src/hero-trait-tree.js).
@@ -2770,7 +3437,7 @@ function renderHeroTraitTree() {
     };
     let choiceMarkup=choiceButtons(choices,key);
     if(dualTraitHero){
-      const upperNames=new Set(creativeGeniusUpper[level]||[]), upper=choices.filter((choice)=>upperNames.has(choice.name)), lower=choices.filter((choice)=>!upperNames.has(choice.name));
+      const upperNames=new Set(DUAL_TRAIT_UPPER[level]||[]), upper=choices.filter((choice)=>upperNames.has(choice.name)), lower=choices.filter((choice)=>!upperNames.has(choice.name));
       choiceMarkup=`<div class="hero-trait-choice-group upper" aria-label="${t("Level {level} upper trait choice", { level })}">${choiceButtons(upper,`${key}:upper`)}</div><div class="hero-trait-choice-group lower" aria-label="${t("Level {level} lower trait choice", { level })}">${choiceButtons(lower,`${key}:lower`)}</div>`;
     }
     return column(`LV${level}`,choiceMarkup,foot,{className:dualTraitHero?"dual-trait-tier":""});
@@ -2932,11 +3599,12 @@ function heroMemoryBaseBar(){
   return slot?baseTraitBarMarkup({slot,memory:baseTraitMemory(),flag:baseTraitKeptFlag(),helpers:{t,escapeHtml,gameName,displayGameText,icon:heroMemoryIcon,rarityLabel:memoryRarityLabel,touch:touchDevice()}}):"";
 }
 function renderHeroMemoryInventory(){
+  collectMemoryDamage(); queueDialogDamage();
   const inventory=plannerState.hero.memoryInventory||[];
   const equipped=plannerState.hero.equippedMemoryIds||{};
   const baseMode=activeHeroMemoryTier==="base",requiredType=equippedBaseTraitSlot(plannerState.hero)?.memoryType?.replace(/^Memory of /,"")||"";
   $("#hero-memory-title").textContent=baseMode?t("Hero Memories · Base Trait Slot"):t("Hero Memories"); $("#hero-memory-selector")?.classList.remove("memory-crafting"); setDialogHelp("#hero-memory-selector",null);
-  liveView("#hero-memory-content").html=`<div class="hero-memory-inventory"><div class="hero-memory-list">${baseMode?`<p class="hero-memory-slot-hint">${escapeHtml(t(touchDevice()?"This slot accepts {type}. Press and hold any memory to equip it in an open compatible slot.":"This slot accepts {type}. Right-click any memory to equip it in an open compatible slot.",{type:displayGameText("memory",`Memory of ${requiredType}`)}))}</p>`:""}${inventory.length?inventory.map((memory)=>{const tier=Object.keys(equipped).find((key)=>equipped[key]===memory.id),baseEquipped=plannerState.hero.baseTraitMemoryId===memory.id,compatible=canEquipBaseTraitMemory(memory),disabled=baseMode?!compatible&&!baseEquipped:!tier&&!baseEquipped&&otherEquippedRevivedMemory(memory),available=tier||baseEquipped||openHeroMemorySlot(memory,baseMode),lunar=!tier&&!baseMode&&!baseEquipped&&lunarPhaseMismatch(memory),kept=baseEquipped?baseTraitKeptFlag():"";return `<article class="hero-memory-item memory-rarity-${escapeHtml(memory.rarity)} ${available&&!lunar?"":"incompatible"}${tier||baseEquipped?" is-equipped":""}" data-memory-inventory-id="${escapeHtml(memory.id)}" draggable="${touchDevice()?"false":"true"}"><img src="${heroMemoryIcon(memory.type)}" alt="" draggable="false"><div><strong>${gameName("memory",memory.name)}</strong><small>${gameName("memory",memory.type)} · ${escapeHtml(memoryRarityLabel(memory.rarity))}${tier?` · ${t("Equipped at Lv.{level}",{level:tier.match(/level(\d+)$/)?.[1]})}`:""}${baseEquipped?` · ${t("Equipped in base trait slot")}`:""}${kept?` · <span class="affix-level-warning" data-base-trait-kept>${escapeHtml(kept)}</span>`:""}</small></div><button type="button" ${baseMode?`data-equip-base-memory="${escapeHtml(memory.id)}" ${disabled?`disabled title="${escapeHtml(baseTraitRefusal(memory))}"`:""}`:`data-equip-crafted-memory="${escapeHtml(memory.id)}" ${lunar?`title="${escapeHtml(lunarPhaseRefusal(lunar))}" `:""}${disabled?`disabled title="${escapeHtml(t("Only one revived memory can be equipped"))}"`:""}`}>${t(baseMode?baseEquipped?"Unequip":compatible?"Equip":"Unavailable":tier||baseEquipped?"Unequip":"Equip")}</button><button type="button" data-copy-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Copy"))} ${gameName("memory",memory.name)}">${t("Copy")}</button><button type="button" data-edit-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Edit"))} ${gameName("memory",memory.name)}">✎</button><button type="button" data-delete-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Delete"))} ${gameName("memory",memory.name)}">×</button></article>`;}).join(""):`<div class="hero-memory-empty">${t("No memories crafted yet")}<br><button type="button" class="button" data-craft-hero-memory>${t("Craft your first Memory")}</button></div>`}</div>${heroMemoryBaseBar()}<div class="hero-memory-inventory-footer">${baseMode?plannerState.hero.baseTraitMemoryId?`<button type="button" class="button button-secondary" data-clear-base-memory>${t("Unequip slot")}</button>`:"":plannerState.hero.memories?.[activeHeroMemoryTier]?`<button type="button" class="button button-secondary" data-clear-hero-memory>${t("Unequip slot")}</button>`:""}<button type="button" class="button" data-craft-hero-memory>${t("Craft Memory")}</button></div></div>`;
+  liveView("#hero-memory-content").html=`<div class="hero-memory-inventory"><div class="hero-memory-list">${baseMode?`<p class="hero-memory-slot-hint">${escapeHtml(t(touchDevice()?"This slot accepts {type}. Press and hold any memory to equip it in an open compatible slot.":"This slot accepts {type}. Right-click any memory to equip it in an open compatible slot.",{type:displayGameText("memory",`Memory of ${requiredType}`)}))}</p>`:""}${inventory.length?inventory.map((memory)=>{const tier=Object.keys(equipped).find((key)=>equipped[key]===memory.id),baseEquipped=plannerState.hero.baseTraitMemoryId===memory.id,compatible=canEquipBaseTraitMemory(memory),disabled=baseMode?!compatible&&!baseEquipped:!tier&&!baseEquipped&&otherEquippedRevivedMemory(memory),available=tier||baseEquipped||openHeroMemorySlot(memory,baseMode),lunar=!tier&&!baseMode&&!baseEquipped&&lunarPhaseMismatch(memory),kept=baseEquipped?baseTraitKeptFlag():"";return `<article class="hero-memory-item memory-rarity-${escapeHtml(memory.rarity)} ${available&&!lunar?"":"incompatible"}${tier||baseEquipped?" is-equipped":""}" data-memory-inventory-id="${escapeHtml(memory.id)}" draggable="${touchDevice()?"false":"true"}"><img src="${heroMemoryIcon(memory.type)}" alt="" draggable="false"><div><strong>${gameName("memory",memory.name)}</strong><small>${gameName("memory",memory.type)} · ${escapeHtml(memoryRarityLabel(memory.rarity))}${tier?` · ${t("Equipped at Lv.{level}",{level:tier.match(/level(\d+)$/)?.[1]})}`:""}${baseEquipped?` · ${t("Equipped in base trait slot")}`:""}${kept?` · <span class="affix-level-warning" data-base-trait-kept>${escapeHtml(kept)}</span>`:""}</small></div>${memoryDamageHtml(memory)}<button type="button" ${baseMode?`data-equip-base-memory="${escapeHtml(memory.id)}" ${disabled?`disabled title="${escapeHtml(baseTraitRefusal(memory))}"`:""}`:`data-equip-crafted-memory="${escapeHtml(memory.id)}" ${lunar?`title="${escapeHtml(lunarPhaseRefusal(lunar))}" `:""}${disabled?`disabled title="${escapeHtml(t("Only one revived memory can be equipped"))}"`:""}`}>${t(baseMode?baseEquipped?"Unequip":compatible?"Equip":"Unavailable":tier||baseEquipped?"Unequip":"Equip")}</button><button type="button" data-copy-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Copy"))} ${gameName("memory",memory.name)}">${t("Copy")}</button><button type="button" data-edit-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Edit"))} ${gameName("memory",memory.name)}">✎</button><button type="button" data-delete-crafted-memory="${escapeHtml(memory.id)}" aria-label="${escapeHtml(t("Delete"))} ${gameName("memory",memory.name)}">×</button></article>`;}).join(""):`<div class="hero-memory-empty">${t("No memories crafted yet")}<br><button type="button" class="button" data-craft-hero-memory>${t("Craft your first Memory")}</button></div>`}</div>${heroMemoryBaseBar()}<div class="hero-memory-inventory-footer">${baseMode?plannerState.hero.baseTraitMemoryId?`<button type="button" class="button button-secondary" data-clear-base-memory>${t("Unequip slot")}</button>`:"":plannerState.hero.memories?.[activeHeroMemoryTier]?`<button type="button" class="button button-secondary" data-clear-hero-memory>${t("Unequip slot")}</button>`:""}<button type="button" class="button" data-craft-hero-memory>${t("Craft Memory")}</button></div></div>`;
 }
 function startHeroMemoryCraft(memory=null){
   editingMemoryId=memory?.id||null; memoryCraftRow=null; memoryPanelQuery="";
@@ -3090,7 +3758,7 @@ function memoryCardRowMarkup(row,draft,selected){
   const spec=row.filled&&row.kind!=="base"?memoryCardValueSpec(row,draft):null, flag=row.kind==="base"?"":row.kind==="revived"?(row.filled?memoryLunarHeroFlag(draft):""):memoryAffixSlotFlag(row.group,row.index,draft.rarity)||memoryStoredTierFlag(row,draft);
   const summary=!row.filled?`<span class="craft-card-empty">${escapeHtml(t(row.kind==="fixed"?"+ Add fixed affix":row.kind==="random"?"+ Add random affix":row.kind==="base"?"+ Add base stat":"+ Add revived affix"))}</span>`:row.kind==="base"?`<i class="craft-card-chip-space" aria-hidden="true"></i><span class="craft-card-text memory-implicit ${draft.waxAndWane?"wax-applied":""}">${draftImplicitHtml()}</span>`:row.kind==="revived"?memoryRevivedAffixMarkup(draft,memoryRolledPlaces(row,draft)):draftAffixRowHtml(row.group,row.index);
   const value=spec?`<input type="number" class="craft-card-value-input" inputmode="decimal" data-memory-card-value="${row.key}" data-min="${spec.min}" data-max="${spec.max}" data-committed="${spec.value}" value="${spec.value}" aria-label="${escapeHtml(memoryRowLabel(row))}">`:"";
-  return `<div class="craft-card-row${selected?" open":""}" data-card-row="${row.key}"><div class="craft-card-row-head"><button type="button" class="craft-card-row-button" data-memory-row="${row.key}" aria-pressed="${selected}" aria-label="${escapeHtml(memoryRowLabel(row))}"${row.filled?` title="${escapeHtml(t("Right-click to remove"))}"`:""}><span class="craft-card-row-summary"${row.filled&&row.kind!=="revived"?` data-memory-preview-affix="${row.group}.${row.index}"`:""}>${summary}</span></button><span class="craft-card-values">${value}</span></div>${flag?`<small class="affix-level-warning" data-memory-slot-flag="${row.group}.${row.index}">${escapeHtml(t("Kept as saved: {flag}",{flag:memoryFlagText(flag)}))}</small>`:""}</div>`;
+  return `<div class="craft-card-row${selected?" open":""}" data-card-row="${row.key}"><div class="craft-card-row-head"><button type="button" class="craft-card-row-button" data-memory-row="${row.key}" aria-pressed="${selected}" aria-label="${escapeHtml(memoryRowLabel(row))}"${row.filled?` title="${escapeHtml(t("Right-click to remove"))}"`:""}><span class="craft-card-row-summary"${row.filled&&row.kind!=="revived"?` data-memory-preview-affix="${row.group}.${row.index}"`:""}>${summary}</span></button><span class="craft-card-damage" data-card-damage="${row.key}"></span><span class="craft-card-values">${value}</span></div>${flag?`<small class="affix-level-warning" data-memory-slot-flag="${row.group}.${row.index}">${escapeHtml(t("Kept as saved: {flag}",{flag:memoryFlagText(flag)}))}</small>`:""}</div>`;
 }
 // The planner's selected hero loadout (heroCatalogSs13 entry), or null.
 function memorySelectedHero(){ return heroCatalogSs13.find((hero)=>hero.id===plannerState.hero?.selectedHeroId)||null; }
@@ -3131,11 +3799,12 @@ function memoryPanelMarkup(row,rows,draft){
   if(memoryRevivedTabRow!==row?.key){ memoryRevivedTab=null; memoryRevivedTabRow=row?.key??null; }
   const options=memoryPanelOptions(row,rows,draft); let lastGroup=null;
   const revivedTab=row?.kind==="revived"?memoryRevivedPanelTab(draft):null, hero=memorySelectedHero();
+  memoryPanelList={key:[draft.type,draft.rarity,row?.kind,revivedTab].join("|"),attribute:"data-memory-panel-option",tiers:row?.kind!=="base",rows:options.map((option)=>({id:option.value,section:option.group}))};
   const tabs=revivedTab?`<div class="craft-affix-panel-tabs" role="tablist">${[["regular","Revived Affix"],...(memoryLunarTabShown(draft)?[["lunar","Lunar Phase"]]:[])].map(([key,label])=>`<button type="button" role="tab" class="craft-affix-panel-tab" data-memory-panel-tab="${key}" aria-selected="${revivedTab===key}">${t(label)}</button>`).join("")}</div>`:"";
   const note=revivedTab==="lunar"?`<p class="craft-affix-panel-note">${escapeHtml(hero?t("Lunar Phases for {hero}",{hero:`${hero.name} – ${hero.trait}`}):t("All heroes"))}</p>`:"";
   const list=options.map((option)=>{ const heading=option.group&&option.group!==lastGroup?`<p class="craft-affix-panel-group">${escapeHtml(option.group)}</p>`:""; lastGroup=option.group; return `${heading}<button type="button" class="craft-affix-option${option.checked?" checked":""}" data-memory-panel-option="${escapeHtml(option.value)}" data-search-text="${escapeHtml(option.search)}" aria-pressed="${option.checked}"><span class="craft-affix-option-text">${option.text}</span>${option.tier!=null?affixTierBadge(`T${option.tier}`):`<i class="craft-card-chip-space" aria-hidden="true"></i>`}<i class="craft-affix-option-check" aria-hidden="true"></i></button>`; }).join("");
   const filled=Boolean(row?.filled), host=!row||row.kind==="base"?"":row.kind==="revived"?(filled?`${memoryRevivedSlotControls(draft)}${draft.revivedAffix?memoryRevivalFlagHtml(draft,revivedAffixRevivalOption(draft.revivedAffix,lunarPhaseRevivedAffixesSs13.includes(draft.revivedAffix)),revivedAffixRevivalOption(draft.revivedAffix,lunarPhaseRevivedAffixesSs13.includes(draft.revivedAffix))==="revivedAffix"?"Revived Affix":draft.revivedAffix):""}`:""):(filled?memoryAffixControl(row.group,row.index,draft[row.group][row.index],memoryRowLabel(row)):"");
-  return `<aside class="craft-affix-panel memory-affix-panel" data-memory-panel data-slot-empty="${!filled}" aria-label="${escapeHtml(t("Possible Affixes"))}">${tabs}<label class="craft-affix-panel-search"><span aria-hidden="true">⌕</span><input type="search" data-affix-panel-search tabindex="-1" value="${escapeHtml(memoryPanelQuery)}" placeholder="${escapeHtml(t("Search affixes…"))}" aria-label="${escapeHtml(t("Search affixes…"))}" autocomplete="off" spellcheck="false"></label><div class="craft-affix-panel-head"><span>${t(row?.kind==="revived"?(revivedTab==="lunar"?"Lunar Phase":"Revived Affix"):row?.kind==="base"?"Base Stat":"Possible Affixes")}</span><small>${row?.kind==="base"?"":t("Highest Tier")}</small></div><div class="craft-affix-panel-list" data-affix-panel-list>${note}${list||`<p class="craft-affix-panel-none">${escapeHtml(t(row?"No affixes of this kind for this memory.":"Normal memories have no Fixed or Random affixes"))}</p>`}</div><p class="craft-affix-panel-none" data-affix-panel-nomatch hidden>${t("No matching affixes")}</p><section class="craft-affix-panel-slot">${row?`<h4>${escapeHtml(t("Selected slot: {slot}",{slot:memoryRowLabel(row)}))}</h4>`:""}<p class="craft-affix-panel-empty">${t("Pick an affix above for this slot.")}</p>${host}${filled?`<div class="craft-card-picker-actions"><button type="button" class="craft-card-clear" data-memory-row-clear="${row.key}">${t("Remove")}</button></div>`:""}</section></aside>`;
+  return `<aside class="craft-affix-panel memory-affix-panel" data-memory-panel data-slot-empty="${!filled}" aria-label="${escapeHtml(t("Possible Affixes"))}">${tabs}<label class="craft-affix-panel-search"><span aria-hidden="true">⌕</span><input type="search" data-affix-panel-search tabindex="-1" value="${escapeHtml(memoryPanelQuery)}" placeholder="${escapeHtml(t("Search affixes…"))}" aria-label="${escapeHtml(t("Search affixes…"))}" autocomplete="off" spellcheck="false"></label><div class="damage-sort" data-damage-sort-row role="group" hidden></div><div class="craft-affix-panel-head"><span>${t(row?.kind==="revived"?(revivedTab==="lunar"?"Lunar Phase":"Revived Affix"):row?.kind==="base"?"Base Stat":"Possible Affixes")}</span><small>${row?.kind==="base"?"":t("Highest Tier")}</small></div><div class="craft-affix-panel-list" data-affix-panel-list>${note}${list||`<p class="craft-affix-panel-none">${escapeHtml(t(row?"No affixes of this kind for this memory.":"Normal memories have no Fixed or Random affixes"))}</p>`}</div><p class="craft-affix-panel-none" data-affix-panel-nomatch hidden>${t("No matching affixes")}</p><section class="craft-affix-panel-slot">${row?`<h4>${escapeHtml(t("Selected slot: {slot}",{slot:memoryRowLabel(row)}))}</h4>`:""}<p class="craft-affix-panel-empty">${t("Pick an affix above for this slot.")}</p>${host}${filled?`<div class="craft-card-picker-actions"><button type="button" class="craft-card-clear" data-memory-row-clear="${row.key}">${t("Remove")}</button></div>`:""}</section></aside>`;
 }
 // A re-render removes a focused box, whose blur can fire its change (and so another render) while innerHTML is being replaced: skip that one.
 let memoryCraftRendering=false;
@@ -3159,7 +3828,7 @@ function renderHeroMemoryCraftNow(){
   const card=`<div class="craft-card-wrap"><article class="craft-item-card hero-memory-preview memory-craft-card memory-rarity-${escapeHtml(draft.rarity||"normal")}" data-memory-card><header class="craft-card-head memory-card-head"><img src="${heroMemoryIcon(draft.type)}" alt=""><div><strong>${gameName("memory",draft.type)}</strong><small>${escapeHtml(t(memoryRarityLabel(draft.rarity||"normal")))} · ${escapeHtml(t("HERO MEMORY"))}</small></div>${memoryRevivalBadge(draft)}</header><div class="craft-card-body item-mod-sections" data-memory-card-scroll>${enhancement}<p class="memory-card-levels"><span data-memory-trait-preview>${t("Trait Level")} <b class="memory-trait-bonus">${draftMemoryTraitLevelText()}</b></span>${baseContext?`<br>${baseTraitSlotNoteHtml(baseContext.fit,baseContext.slotReduction)}`:""}</p>${section("base",t("Base Stat"),"",`${memoryHeadingChipFlag(draft,"waxAndWane","Wax and Wane")}${affixRows("base")}`,memoryHeadingChip(draft,"waxAndWane"))}${revivalSection?section("revival",t("Memory Revival"),"",affixRows("revived")):""}${slots.fixed||draft.fixedAffixes.some(Boolean)||draft.risingMoon?section("fixed",t("Fixed Affixes"),`${draft.fixedAffixes.filter(Boolean).length}/${slots.fixed}`,`${memoryHeadingChipFlag(draft,"risingMoon","Rising Moon")}${affixRows("fixed")}`,memoryHeadingChip(draft,"risingMoon")):""}${slots.random||draft.randomAffixes.some(Boolean)?section("random",t("Random Affixes"),`${draft.randomAffixes.filter(Boolean).length}/${slots.random}`,affixRows("random")):""}${!slots.fixed&&!slots.random?`<p class="muted memory-no-affix-slots">${escapeHtml(t("Normal memories have no Fixed or Random affixes"))}</p>`:""}</div></article></div>`;
   content.innerHTML=`<div class="hero-memory-craft item-card-crafter craft-affix-panel-open memory-card-crafter">${strip}<div class="craft-card-stage">${card}${memoryPanelMarkup(row,rows,draft)}</div><div class="hero-memory-craft-actions"><button type="button" class="button button-secondary" data-back-hero-memory>${t("Cancel")}</button><button type="button" class="button" data-save-crafted-memory ${draft.rarity&&draft.baseStat?"":"disabled"}>${t(editingMemoryId?"Save Changes":"Craft")}</button></div></div>`;
   ["[data-memory-card-scroll]","[data-affix-panel-list]"].forEach((selector,index)=>{ const element=content.querySelector(`.memory-card-crafter ${selector}`); if(element)element.scrollTop=scrolls[index]; });
-  applyPanelSearch(content.querySelector("[data-memory-panel]"));
+  applyPanelSearch(content.querySelector("[data-memory-panel]")); queueDialogDamage();
 }
 // A row's value through the form's own update (the select change the old form made): an affix (its default tier and roll) or the revived
 // affix; "" clears it.
@@ -3219,6 +3888,8 @@ function updateMemoryDraftField(input){
   if(field==="risingMoon"&&!value){memoryDraft.fixedAffixes=memoryDraft.fixedAffixes.map((effect)=>effect&&!heroMemoryTierAffixesSs13.some((entry)=>entry.type===memoryDraft.type&&entry.kind==="Fixed Affix"&&memoryAffixKey(entry.effect)===memoryAffixKey(effect))?"":effect);memoryDraft.fixedTiers=memoryDraft.fixedTiers.map((tier)=>tier===0?1:tier);}
   if(field==="enhancementLevel")memoryDraft.traitLevelBonus=traitLevelBonusForEnhancement(memoryDraft.enhancementLevel);
 }
+// A slider or a number moves the draft without drawing the dialog again: its damage changes follow it.
+$("#hero-memory-content")?.addEventListener("input",(event)=>{ if(memoryDraft&&event.target.matches?.("[data-memory-field],[data-memory-tier-slider]")){ craftRollMoved=Date.now(); setTimeout(queueDialogDamage,0); } });
 function updateMemoryAffixPreview(group,index){
   const preview=$("#hero-memory-content .hero-memory-preview")?.querySelector(`[data-memory-preview-affix="${group}.${index}"]`);
   if(preview)preview.innerHTML=draftAffixRowHtml(group,index);
@@ -3371,7 +4042,9 @@ function renderEquipment() {
   liveView("#equipment-grid").html = equipmentSlots.map(([slot,label]) => { if(slot==="secondaryHand"&&blocked)return blockedOffHandTile(label,blocked); const item=items.find((entry)=>entry.slot===slot); const empty=!item||disabledEquipmentSlots.has(slot); return `<button type="button" class="equipment-item ${slot===selectedEquipmentSlot?"selected":""}${!empty&&curseItemOffReason(item)?" curse-limit-item":""} ${empty?"disabled":`rarity-${itemCardRarity(itemDisplayRarity(item),item)}${sixAffixClass(item)}${pricelessClass(item)}${itemLevel100Class(item)}${/scepter/i.test(item.base||"")?" scepter-icon":""}${/\bwand\b/i.test(item.base||"")?" wand-icon":""}`}" data-equipment-slot="${slot}" title="${t(empty?"Select this slot, then choose an Inventory item":"Right-click to unequip")}">${!empty&&curseItemOffReason(item)?curseOffBadge(curseItemOffReason(item)):""}<span>${t(label)}</span><b>${empty?"+":`<img src="${gearIcon(item)}" alt="">`}</b><strong>${empty?t("Empty"):gameName("item",item.name)}</strong><small>${empty?t("Select slot"):`Lv.${item.level||100}`}</small></button>`; }).join("");
   const inventory=inventoryItems();
   const inventoryCount=document.querySelector("#inventory-count"); if(inventoryCount)inventoryCount.textContent=`(${inventory.length})`; /* not shown since 2026-10-29 */
-  liveView("#equipment-inventory").html=inventory.length ? `<div class="gear-inventory-grid">${inventory.map((item)=>{ const curse=isItemEquipped(item)?curseItemOffReason(item):""; /* the equipped copy's curse past the limit: the Gear tile's outline and badge (user request 2026-12-01) */ return `<article class="inventory-item rarity-${itemCardRarity(itemDisplayRarity(item),item)}${sixAffixClass(item)}${pricelessClass(item)}${itemLevel100Class(item)}${curse?" curse-limit-item":""}" data-equip-inventory="${escapeHtml(item.id)}"><button type="button" class="inventory-item-main" data-equip-inventory="${escapeHtml(item.id)}"><span class="inventory-item-icon"><img src="${gearIcon(item)}" alt=""></span><strong>${gameName("item",item.name)}</strong><small>${escapeHtml(item.base||titleCase(item.slot))} · Lv.${item.level||100}</small></button>${isItemEquipped(item)?`<em class="equipment-status">${t("Equipped")}</em>`:""}${curse?curseOffBadge(curse):""}<span class="inventory-item-tools"><button type="button" data-quick-edit-item="${escapeHtml(item.id)}" title="${t("Edit item")}">✎</button><button type="button" data-duplicate-item="${escapeHtml(item.id)}" title="${t("Duplicate item")}">◉</button></span></article>`; }).join("")}</div>`:`<div class="gear-empty"><strong>${t("No items crafted yet")}</strong><span>${t("Use a crafting button above to add an item.")}</span></div>`;
+  collectInventoryDamage(inventory,items);
+  liveView("#equipment-inventory").html=inventory.length ? `<div class="gear-inventory-grid">${inventory.map((item)=>{ const curse=isItemEquipped(item)?curseItemOffReason(item):""; /* the equipped copy's curse past the limit: the Gear tile's outline and badge (user request 2026-12-01) */ return `<article class="inventory-item rarity-${itemCardRarity(itemDisplayRarity(item),item)}${sixAffixClass(item)}${pricelessClass(item)}${itemLevel100Class(item)}${curse?" curse-limit-item":""}" data-equip-inventory="${escapeHtml(item.id)}"><button type="button" class="inventory-item-main" data-equip-inventory="${escapeHtml(item.id)}"><span class="inventory-item-icon"><img src="${gearIcon(item)}" alt=""></span><strong>${gameName("item",item.name)}</strong><small>${escapeHtml(item.base||titleCase(item.slot))} · Lv.${item.level||100}</small></button>${isItemEquipped(item)?`<em class="equipment-status">${t("Equipped")}</em>`:inventoryDamageHtml(item)}${curse?curseOffBadge(curse):""}<span class="inventory-item-tools"><button type="button" data-quick-edit-item="${escapeHtml(item.id)}" title="${t("Edit item")}">✎</button><button type="button" data-duplicate-item="${escapeHtml(item.id)}" title="${t("Duplicate item")}">◉</button></span></article>`; }).join("")}</div>`:`<div class="gear-empty"><strong>${t("No items crafted yet")}</strong><span>${t("Use a crafting button above to add an item.")}</span></div>`;
+  showInventoryDamage();
   if(instantPass)return; // the inspector and the comparison are not on the page's tabs
   const item=items.find((entry)=>entry.slot===selectedEquipmentSlot);
   if(!item||disabledEquipmentSlots.has(selectedEquipmentSlot)){ $("#equipment-inspector").innerHTML=`<div class="comparison-empty"><strong>${t("{slot} is empty",{slot:t(equipmentSlots.find(([slot])=>slot===selectedEquipmentSlot)?.[1]||"Slot")})}</strong><span>${t("Select a compatible item in Inventory to equip it here.")}</span></div>`; renderEquipmentComparison(); return; }
@@ -3545,7 +4218,7 @@ function modifierTextMarkup(text,lineStatus=null,rolled=null){ const clean=Strin
 // roll range. Empty for every other line, and while the line is corroded (the corroded form has its own range).
 function legendaryTierControl(sourceId,index,chosen,corroded,attribute){ const tiers=legendaryLineTiers(sourceId,index); if(!tiers||corroded)return ""; const current=tiers.some((entry)=>entry.tier===Number(chosen))?Number(chosen):tiers[0].tier; return `<label class="legendary-ring-choice">${t("Tier")}<select ${attribute}="${index}">${tiers.map((entry)=>`<option value="${entry.tier}" ${entry.tier===current?"selected":""}>T${entry.tier} · ${gameLineHtml("affix",entry.text.replace(/(\d|\))\s+%/g,"$1%"))}</option>`).join("")}</select></label>`; }
 function placeholderChoiceControl(sourceId,index,chosen,attribute){ const pool=placeholderPool(sourceId,index); if(!pool)return ""; return `<label class="legendary-ring-choice">${t("Random roll")}<select ${attribute}="${index}"><option value="">${t("Not chosen · {name}", { name: escapeHtml(pool.placeholder) })}</option>${pool.options.map((option)=>`<option value="${escapeHtml(option.id)}" ${option.id===chosen?"selected":""}>${gameLineHtml("affix",option.label)}</option>`).join("")}</select></label>`; }
-function legendaryModifierControl(item,index,kept){ const corroded=selectedLegendaryCorrodedModifiers.has(index), template=legendaryModifierTemplate(item,index,corroded), ranges=modifierRollRanges(template), values=kept&&kept.length===ranges.length?kept.map(Number):ranges.map(preferredModifierRoll), resolved=ranges.length?resolveModifierRolls(template,values):normalizePercentageText(template); const ringChoice=item.id==="Folklore_of_Locking_Fingers"&&index===2?`<label class="legendary-ring-choice">${t("Ring effect")}<select data-legendary-ring-option><option value="left" ${selectedFolkloreRingOption==="left"?"selected":""}>${t("Left Ring · regain Blur")}</option><option value="right" ${selectedFolkloreRingOption==="right"?"selected":""}>${t("Right Ring · gain Blur Rating")}</option></select></label>`:""; const variants=index===0?legendaryVariants(legendaryGearSs13,item):[], variantChoice=variants.length?`<label class="legendary-ring-choice">${t("Blessing")}<select data-legendary-variant>${legendaryVariantUnpicked?`<option value="" selected>${escapeHtml(t("<Random Blessing affix>"))}</option>`:""}${variants.map((entry)=>`<option value="${escapeHtml(entry.id)}" ${entry.id===item.id&&!legendaryVariantUnpicked?"selected":""}>${escapeHtml(t(entry.variant))}</option>`).join("")}</select></label>`:""; return `<div class="legendary-mod-control ${corroded?"corrosion-affix":""}"><span><button type="button" data-toggle-legendary-corrosion="${index}" ${corrodedLinesFor(item)[index]?"":"disabled"}>${t(corroded?"Corroded":"Normal")}</button><span data-legendary-mod="${index}">${modifierTextMarkup(resolved,null,rolledNumberIndexes(template))}</span></span>${variantChoice}${ringChoice}${placeholderChoiceControl(item.id,index,selectedLegendaryPlaceholderChoices.get(index),"data-legendary-placeholder")}${legendaryTierControl(item.id,index,selectedLegendaryTierChoices.get(index),corroded,"data-legendary-tier")}${(()=>{ const leaders=linkedRollLeaders(template); return ranges.map((range,rangeIndex)=>`<label>${affixRollInputs(range,`data-legendary-roll="${index}" data-range-index="${rangeIndex}"`,values[rangeIndex],rollFollows(leaders,rangeIndex))}</label>`).join(""); })()}</div>`; }
+function legendaryModifierControl(item,index,kept){ const corroded=selectedLegendaryCorrodedModifiers.has(index), template=legendaryModifierTemplate(item,index,corroded), ranges=modifierRollRanges(template), values=kept&&kept.length===ranges.length?kept.map(Number):ranges.map(preferredModifierRoll), resolved=ranges.length?resolveModifierRolls(template,values):normalizePercentageText(template); const ringChoice=item.id==="Folklore_of_Locking_Fingers"&&index===2?`<label class="legendary-ring-choice">${t("Ring effect")}<select data-legendary-ring-option><option value="left" ${selectedFolkloreRingOption==="left"?"selected":""}>${t("Left Ring · regain Blur")}</option><option value="right" ${selectedFolkloreRingOption==="right"?"selected":""}>${t("Right Ring · gain Blur Rating")}</option></select></label>`:""; const variants=index===0?legendaryVariants(legendaryGearSs13,item):[], variantChoice=variants.length?`<label class="legendary-ring-choice">${t("Blessing")}<select data-legendary-variant>${legendaryVariantUnpicked?`<option value="" selected>${escapeHtml(t("<Random Blessing affix>"))}</option>`:""}${variants.map((entry)=>`<option value="${escapeHtml(entry.id)}" ${entry.id===item.id&&!legendaryVariantUnpicked?"selected":""}>${escapeHtml(t(entry.variant))}</option>`).join("")}</select></label>`:""; return `<div class="legendary-mod-control ${corroded?"corrosion-affix":""}"><span><button type="button" data-toggle-legendary-corrosion="${index}" ${corrodedLinesFor(item)[index]?"":"disabled"}>${t(corroded?"Corroded":"Normal")}</button><span data-legendary-mod="${index}">${modifierTextMarkup(resolved,null,rolledNumberIndexes(template))}</span></span><span class="craft-card-damage" data-card-damage="lmod-${index}"></span>${variantChoice}${ringChoice}${placeholderChoiceControl(item.id,index,selectedLegendaryPlaceholderChoices.get(index),"data-legendary-placeholder")}${legendaryTierControl(item.id,index,selectedLegendaryTierChoices.get(index),corroded,"data-legendary-tier")}${(()=>{ const leaders=linkedRollLeaders(template); return ranges.map((range,rangeIndex)=>`<label>${affixRollInputs(range,`data-legendary-roll="${index}" data-range-index="${rangeIndex}"`,values[rangeIndex],rollFollows(leaders,rangeIndex))}</label>`).join(""); })()}</div>`; }
 function interpolateCorrosionRoll(entry,percent=100){ if(entry.min===entry.max)return entry.min; const lows=[...entry.min.matchAll(/-?\d+(?:\.\d+)?/g)].map(m=>Number(m[0])), highs=[...entry.max.matchAll(/-?\d+(?:\.\d+)?/g)].map(m=>Number(m[0])); let i=0; return entry.min.replace(/-?\d+(?:\.\d+)?/g,(raw)=>{const lo=Number(raw),hi=highs[i]??lo;i+=1;const value=lo+(hi-lo)*(Number(percent)/100);return Number.isInteger(lo)&&Number.isInteger(hi)?String(Math.round(value)):String(Math.round(value*10)/10);}); }
 function configuredCorrosionModifier(){ const entry=corrosionImplicitsForBase(selectedLegendaryBase)[selectedCorrosionIndex]; if(!entry)return ""; return interpolateCorrosionRoll(entry,$("[data-corrosion-roll]")?.value??100); }
 // Rare / Vorax crafter: the item type's corrosion base pool (src/corrosion-implicit-options.js; Vorax gear has none), as in the
@@ -3566,7 +4239,7 @@ function editCorrosionRows(item){ const entry=editCorrosionEntry(item); return e
 // pool, no line twice; the Desecration row switches the dialog to one of the 18 other Matchless gloves (kept: Aember lines, item
 // level, Energy), "Revert to First Aember" switches back, and Add to Inventory creates the item shown.
 function aemberEditingTexts(){ return editingAemberLines.map((line)=>line.text).filter(Boolean); }
-function aemberLineRow(line,position){ const entry=aemberPool()[line.index], ranges=entry?corrosionEntryRanges(entry):[], values=entry?corrosionEntryValues(entry,line.text)||[]:[]; return `<div class="legendary-mod-control corrosion-affix aember-line-row" data-aember-row="${position}" title="${escapeHtml(t("Right-click to remove"))}"><span><span data-aember-text>${modifierTextMarkup(line.text,null,rolledNumberIndexes(entry?.label))}</span></span>${ranges.map((range,rangeIndex)=>`<label>${affixRollInputs(range,`data-aember-roll="${position}" data-range-index="${rangeIndex}"`,values[rangeIndex])}</label>`).join("")}<button type="button" class="craft-card-clear" data-remove-aember="${position}">${t("Remove")}</button></div>`; }
+function aemberLineRow(line,position){ const entry=aemberPool()[line.index], ranges=entry?corrosionEntryRanges(entry):[], values=entry?corrosionEntryValues(entry,line.text)||[]:[]; return `<div class="legendary-mod-control corrosion-affix aember-line-row" data-aember-row="${position}" title="${escapeHtml(t("Right-click to remove"))}"><span><span data-aember-text>${modifierTextMarkup(line.text,null,rolledNumberIndexes(entry?.label))}</span></span><span class="craft-card-damage" data-card-damage="aember-${position}"></span>${ranges.map((range,rangeIndex)=>`<label>${affixRollInputs(range,`data-aember-roll="${position}" data-range-index="${rangeIndex}"`,values[rangeIndex])}</label>`).join("")}<button type="button" class="craft-card-clear" data-remove-aember="${position}">${t("Remove")}</button></div>`; }
 // The card's First Aember rows (user request 2026-12-08, "update First Aember to use our new style"): the chosen lines as card lines with
 // their rolls and Remove, an "+ Add Aember affix" row and a Desecration Corrosion row (First Aember only) with its Transform action, both
 // opening the side panel (keys "aember" and "aembertarget"). Their selects stay as the hidden state the handlers read.
@@ -3602,6 +4275,29 @@ function legendaryCraftItem(modifiers=configuredLegendaryModifiersWithSpecials()
   if(aember&&isTransformedAember(aember))return craftTransformedAember(legendaryGearSs13.find((entry)=>entry.id===FIRST_AEMBER_ID),selected,{lines:aemberEditingTexts(),energy:craftLegendaryEnergy(selected.slot),itemLevel:100,legendaryModifiers:modifiers,corrodedModifierIndices:[...selectedLegendaryCorrodedModifiers]});
   const implicitModifiers=legendaryVariantUnpicked?[t("<Random Resistance>")]:legendaryGameBaseLines({...selected,modifiers})?.lines||[];
   return {...selected,base:selectedLegendaryBase,corrodedModifierIndices:[...selectedLegendaryCorrodedModifiers],implicitModifiers,modifiers:[...modifiers,...implicitModifiers],corrosionModifiers:aember?aemberEditingTexts():corrosion?[corrosion]:[]};
+}
+// A line at the roll its card opens on; and the item Add to Inventory adds or Save Changes writes as the card stands: null without one (Unholy
+// Prayer before its Blessing is picked).
+function legendaryLineRolled(template){ return modifierRollRanges(template).length?bestRolled(template):normalizePercentageText(template); }
+function legendaryCardItem(){
+  const selected=legendaryGearSs13[selectedLegendaryIndex]; if(!selected||legendaryVariantUnpicked)return null;
+  if(legendaryCardEditActive())return legendaryCardEditItem();
+  const aember=craftAemberItem(selected), drop=({id,remoteIcon,...item})=>item;
+  if(aember&&isTransformedAember(aember))return drop(legendaryCraftItem(configuredLegendaryModifiers()));
+  return drop(craftedLegendaryItem({entry:selected,base:selectedLegendaryBase||defaultBaseForItem(selected),lines:configuredLegendaryModifiers(),energy:craftLegendaryEnergy(selected.slot),corroded:selectedLegendaryCorrodedModifiers,blend:beltBlendById(selectedLegendaryBeltBlendId),sequence:towerSequenceById(selectedLegendaryTowerSequenceId),corrosion:aember?aemberEditingTexts():[configuredCorrosionModifier()].filter(Boolean)}));
+}
+// A catalog line as that item carries it, "" for a line an edited item lacks.
+function legendaryLineText(index){ if(!legendaryCardEditActive())return configuredLegendaryModifiers()[index]||""; const changed=legendaryCardEditLines().get(index)?.text; return changed&&!/^<[^>]+>$/.test(changed)?changed:legendaryCardEdit.state.lines.get(index)?.text||""; }
+// The line after another roll, tier or ring option is picked for it (`choice`): at the opening roll, or as stored where that is the stored one.
+function legendaryChoiceText(selected,index,choice){
+  const template=legendaryLineTemplate(selected,index,{corroded:selectedLegendaryCorrodedModifiers.has(index),placeholderId:selectedLegendaryPlaceholderChoices.get(index),tier:selectedLegendaryTierChoices.get(index),ring:selectedFolkloreRingOption,...choice});
+  const stored=legendaryCardEditActive()?legendaryCardEdit.state.lines.get(index):null; return stored?.values&&stored.template===template?stored.text:legendaryLineRolled(template);
+}
+// The item after another variant is picked (the [data-legendary-variant] handler): its own lines and base, the rolls of a line both share; the rest stays.
+function legendaryVariantItem(entry){
+  const selected=legendaryGearSs13[selectedLegendaryIndex], base=defaultBaseForItem(entry), corrosion=corrosionImplicitsForBase(base)[selectedCorrosionIndex], now=configuredLegendaryModifiers();
+  const lines=entry.modifiers.map((_,index)=>{ const template=legendaryModifierTemplate(entry,index,undefined,false); return template===legendaryModifierTemplate(selected,index)?now[index]:legendaryLineRolled(template); });
+  const {id,...item}=craftedLegendaryItem({entry,base,lines,energy:craftLegendaryEnergy(entry.slot),corroded:selectedLegendaryCorrodedModifiers,corrosion:corrosion?[interpolateCorrosionRoll(corrosion,100)]:[]}); return editingCraftItemId?{...item,id:editingCraftItemId}:item;
 }
 function refreshLegendaryCraftPreview(){ const body=$("#equipment-crafter-body"), card=body?.querySelector("[data-legendary-card]"), item=legendaryCraftItem(); if(card&&item)refreshLegendaryCard(body,card,item); }
 // Add / Remove re-render the Aember section only, so the legendary lines' rolls and Energy stay as set.
@@ -3722,28 +4418,26 @@ function baseAffixRollControls(index,template){
   const ranges=modifierRollRanges(template);
   const leaders=linkedRollLeaders(template); return ranges.map((range,rangeIndex)=>`<label class="base-affix-roll">${affixRollInputs(range,`data-base-affix-roll="${index}" data-range-index="${rangeIndex}"`,undefined,rollFollows(leaders,rangeIndex))}</label>`).join("");
 }
-function configuredBaseAffixes(body){
-  return [0,1].map((index)=>body.querySelector(`[data-craft-base-affix="${index}"]`)).filter(Boolean).map((select)=>{ const index=Number(select.dataset.craftBaseAffix);
+function configuredBaseAffixes(body,indices=[0,1]){
+  return indices.map((index)=>body.querySelector(`[data-craft-base-affix="${index}"]`)).filter(Boolean).map((select)=>{ const index=Number(select.dataset.craftBaseAffix);
     const template=select.value.trim(); if(!template) return "";
     const sliders=[...body.querySelectorAll(`[data-base-affix-roll="${index}"]`)];
     return sliders.length?resolveModifierRolls(template,sliders.map((slider)=>slider.value)):template;
   }).filter(Boolean);
 }
 function definedItemFields(item){ return Object.fromEntries(Object.entries(item).filter(([,value])=>value!==undefined)); }
-function currentCraftPreview(){
-  const body=$("#equipment-crafter-body"), type=body?.querySelector("[data-craft-type]"); if(!type) return null;
-  const selected=type.selectedOptions[0], baseAffixModifiers=configuredBaseAffixes(body), prefixModifiers=configuredCraftAffixes(body,[0,1,2]), suffixModifiers=configuredCraftAffixes(body,[3,4,5]), modifiers=[...baseAffixModifiers,...prefixModifiers,...suffixModifiers];
-  const baseAffixTierIds=[0,1].map((index)=>body.querySelector(`[data-craft-base-affix="${index}"]`)).filter(Boolean).map((select)=>select.value?select.selectedOptions[0]?.dataset.tier||"":"");
-  const craftAffixFamilyIds=[0,1,2,3,4,5].map((index)=>body.querySelector(`[data-craft-affix-family="${index}"]`)?.value||"");
-  const craftAffixTierIds=[0,1,2,3,4,5].map((index)=>body.querySelector(`[data-craft-affix-tier="${index}"]`)?.value||(isVoraxLegendaryAffix(body,index)?"L":""));
-  const craftAffixLegendary=[0,1,2,3,4,5].map((index)=>isVoraxLegendaryAffix(body,index));
-  const baseEntry=equipmentCraftMode==="rare"?rareBaseItemsSs13.find((entry)=>entry.id===body.querySelector("[data-craft-base]")?.value):equipmentCraftMode==="vorax"?voraxCraftingSs13.bases.find((entry)=>entry.name===type.value):null;
-  const slot=baseEntry?.slot||selected.dataset.slot;
-  const blend=slot==="belt"?selectedBeltBlend(body):null; if(blend)modifiers.push(blend.modifier);
-  const sequence=towerSequenceById(body.querySelector("[data-craft-sequence]")?.value); if(sequence)modifiers.push(sequence.modifier);
-  const corrosionModifiers=configuredCraftCorrosion(body);
-  return definedItemFields({corrosionModifiers:corrosionModifiers.length?corrosionModifiers:undefined,name:baseEntry?.name||rareBaseById(body.querySelector("[data-craft-base]")?.value)?.name||`${equipmentCraftMode==="vorax"?"Crafted":"Rare"} ${type.value}`,base:type.value,baseId:baseEntry?.id,beltBlendId:blend?.id,towerSequenceId:sequence?.id,implicitModifiers:[...(baseEntry?.modifiers||[])],baseAffixModifiers,baseAffixTierIds,prefixModifiers,suffixModifiers,craftAffixFamilyIds,craftAffixTierIds,craftAffixLegendary,slot,level:baseEntry?.level||Number(body.querySelector("[data-craft-level]")?.value)||100,itemLevel:Number(body.querySelector("[data-craft-level]")?.value)||100,energy:equipmentEnergyAllowed(slot)?Number(body.querySelector("[data-craft-energy]")?.value)||0:0,icon:baseEntry?.icon,source:baseEntry?.source,modifiers:[...(baseEntry?.modifiers||[]),...modifiers],affixCount:modifiers.length,defenses:{},rarity:equipmentCraftMode});
+// The dialog's controls as the item's parts (src/craft-item-parts.js); null without them.
+function craftItemParts(body=$("#equipment-crafter-body")){
+  const type=body?.querySelector("[data-craft-type]"); if(!type) return null;
+  const itemLevel=Number(body.querySelector("[data-craft-level]")?.value)||100, baseId=body.querySelector("[data-craft-base]")?.value;
+  const baseEntry=equipmentCraftMode==="rare"?rareBaseItemsSs13.find((entry)=>entry.id===baseId):equipmentCraftMode==="vorax"?voraxCraftingSs13.bases.find((entry)=>entry.name===type.value):null, slot=baseEntry?.slot||type.selectedOptions[0].dataset.slot;
+  const affixes=[0,1,2,3,4,5].map((index)=>{ const legendary=isVoraxLegendaryAffix(body,index); return {familyId:body.querySelector(`[data-craft-affix-family="${index}"]`)?.value||"",tier:body.querySelector(`[data-craft-affix-tier="${index}"]`)?.value||(legendary?"L":""),legendary,text:configuredCraftAffixes(body,[index])[0]||""}; });
+  const baseAffixes=[0,1].map((index)=>{ const select=body.querySelector(`[data-craft-base-affix="${index}"]`); return select?{text:configuredBaseAffixes(body,[index])[0]||"",tier:select.selectedOptions[0]?.dataset.tier||""}:null; }).filter(Boolean);
+  return {rarity:equipmentCraftMode,base:type.value,baseId:baseEntry?.id,name:baseEntry?.name||rareBaseById(baseId)?.name||`${equipmentCraftMode==="vorax"?"Crafted":"Rare"} ${type.value}`,slot,level:baseEntry?.level||itemLevel,itemLevel,
+    energy:equipmentEnergyAllowed(slot)?Number(body.querySelector("[data-craft-energy]")?.value)||0:0,icon:baseEntry?.icon,source:baseEntry?.source,implicit:baseEntry?.modifiers||[],
+    baseAffixes,affixes,blend:(slot==="belt"&&selectedBeltBlend(body))||null,sequence:towerSequenceById(body.querySelector("[data-craft-sequence]")?.value)||null,corrosion:configuredCraftCorrosion(body)};
 }
+function currentCraftPreview(){ const parts=craftItemParts(); return parts&&craftItemFromParts(parts); }
 // The rare dialog's Item type / Base item buttons say what the hidden selects hold (src/craft-item-picker.js; the Vorax strip has none).
 function syncCraftStripPickers(body){
   const type=body?.querySelector("[data-craft-type]")?.value||"", base=rareBaseById(body?.querySelector("[data-craft-base]")?.value);
@@ -3892,7 +4586,7 @@ const RARE_PANEL_KEYS=["affix-0","affix-1","affix-2","affix-3","affix-4","affix-
 // The Vorax crafter takes the same panel (user request 2026-12-03, "apply the panel to legendary and vorax too").
 function rarePanelKind(key){ const text=String(key??""); if(equipmentCraftMode==="legendary")return ["lcorrosion","lblend","ltower"].includes(text)?text:/^lmod-\d+$/.test(text)?"lmod":text==="aember"||text==="aembertarget"?text:null; if(equipmentCraftMode!=="rare"&&equipmentCraftMode!=="vorax")return null; return /^affix-[0-5]$/.test(text)?"affix":/^base-[01]$/.test(text)?"base":["corrosion","blend","tower"].includes(text)?text:null; }
 const isRarePanelKey=(key)=>Boolean(rarePanelKind(key));
-function affixPanelMarkup(){ return `<aside class="craft-affix-panel" data-craft-affix-panel hidden aria-label="${escapeHtml(t("Possible Affixes"))}"><div class="craft-affix-panel-tabs" role="tablist" data-affix-panel-tabs></div><label class="craft-affix-panel-search"><span aria-hidden="true">⌕</span><input type="search" data-affix-panel-search tabindex="-1" placeholder="${escapeHtml(t("Search affixes…"))}" aria-label="${escapeHtml(t("Search affixes…"))}" autocomplete="off" spellcheck="false"></label><div class="craft-affix-panel-head"><span>${t("Possible Affixes")}</span><small>${t("Highest Tier")}</small></div><div class="craft-affix-panel-list" data-affix-panel-list></div><p class="craft-affix-panel-none" data-affix-panel-nomatch hidden>${t("No matching affixes")}</p><section class="craft-affix-panel-slot"><h4 data-affix-panel-slot-label></h4><p class="craft-affix-panel-empty">${t("Pick an affix above for this slot.")}</p><div data-affix-panel-host></div></section></aside>`; }
+function affixPanelMarkup(){ return `<aside class="craft-affix-panel" data-craft-affix-panel hidden aria-label="${escapeHtml(t("Possible Affixes"))}"><div class="craft-affix-panel-tabs" role="tablist" data-affix-panel-tabs></div><label class="craft-affix-panel-search"><span aria-hidden="true">⌕</span><input type="search" data-affix-panel-search tabindex="-1" placeholder="${escapeHtml(t("Search affixes…"))}" aria-label="${escapeHtml(t("Search affixes…"))}" autocomplete="off" spellcheck="false"></label><div class="damage-sort" data-damage-sort-row role="group" hidden></div><div class="craft-affix-panel-head"><span>${t("Possible Affixes")}</span><small>${t("Highest Tier")}</small></div><div class="craft-affix-panel-list" data-affix-panel-list></div><p class="craft-affix-panel-none" data-affix-panel-nomatch hidden>${t("No matching affixes")}</p><section class="craft-affix-panel-slot"><h4 data-affix-panel-slot-label></h4><p class="craft-affix-panel-empty">${t("Pick an affix above for this slot.")}</p><div data-affix-panel-host></div></section></aside>`; }
 // A Vorax slot's Legendary graft line is its own affix type (a donor's line, not a craft family): only the same line clashes.
 // A Vorax slot's Legendary graft line is its own affix type (a donor's line, not a craft family). The rolls of one donor line (a rolled
 // slot or placeholder: the graft data's slotIndex, src/vorax-legendary-pool.js) are one type (user rule 2026-12-04, "block it"): once
@@ -3933,14 +4627,14 @@ function applyPanelSearch(panel){
   // any order, each a substring (a number a whole number of the row, ranges' ends included), "%" and "+" ignored; the row's English text
   // joins its shown text (searchableText), so a Chinese view finds English words too.
   const query=input.value.trim(), tokens=affixSearchTokens(query), rows=[...list.querySelectorAll(".craft-affix-option")]; let shown=0;
-  for(const row of rows){ const match=!tokens.length||affixSearchMatches(tokens,searchableText(`${row.dataset.searchText||""} ${row.textContent}`)); row.hidden=!match||row.dataset.filteredOut==="true"; if(!row.hidden)shown+=1; }
+  for(const row of rows){ const match=!tokens.length||affixSearchMatches(tokens,searchableText(`${row.dataset.searchText||""} ${[...row.children].filter((part)=>!part.matches(".craft-affix-option-damage")).map((part)=>part.textContent).join("")}`)); row.hidden=!match||row.dataset.filteredOut==="true"; if(!row.hidden)shown+=1; }
   for(const heading of list.querySelectorAll(".craft-affix-panel-group")){ let next=heading.nextElementSibling, any=false; while(next&&!next.matches(".craft-affix-panel-group")){ if(next.matches(".craft-affix-option")&&!next.hidden)any=true; next=next.nextElementSibling; } heading.hidden=!any; }
   const none=panel.querySelector("[data-affix-panel-nomatch]"); if(none)none.hidden=!(rows.length&&!shown);
 }
 function renderAffixPanel(body,key=openCardPicker){
   const panel=body?.querySelector("[data-craft-affix-panel]"), input=panel?.querySelector("[data-affix-panel-search]");
   if(input&&String(key??"")!==String(panelSearchKey??"")){ if(document.activeElement!==input)input.value=""; panelSearchKey=key??null; panelCategory=null; }
-  renderAffixPanelList(body,key); applyPanelSearch(panel);
+  craftList=null; renderAffixPanelList(body,key); applyPanelSearch(panel); queueCrafterDamage();
 }
 function renderAffixPanelList(body,key=openCardPicker){
   const panel=body?.querySelector("[data-craft-affix-panel]"); if(!panel||panel.hidden||!isRarePanelKey(key))return;
@@ -3960,6 +4654,7 @@ function renderAffixPanelList(body,key=openCardPicker){
   const families=panelPool(body,index).filter((family)=>!donorsOnItem.length||donorsOnItem.includes(family?.donor));
   // A graft list belongs to its own slot (the Legendary toggle is per slot): a tick fills or replaces that slot, never another one.
   const rows=affixPanelRows({families,slots,selectedSlot:index,library:legendaryGraft?null:affixPanelLibrary,itemLevel:level,mode:equipmentCraftMode,fillSelected:legendaryGraft});
+  craftList=craftFamilyList(body,index,rows,legendaryGraft?`graft|${donorsOnItem.join()}`:affixPanelLibrary);
   const donorNames=donorsOnItem.map((name)=>displayGameText("legendary",graftDonor(name)?.name||name));
   const donorNote=donorNames.length?`<p class="craft-affix-panel-note" data-graft-donor-note>${escapeHtml(donorNames.length>1?t("Showing lines from {donors} (the item's graft legendaries).",{donors:donorNames.join(t(" and "))}):t("Showing lines from {donor} (the item's graft legendary).",{donor:donorNames[0]}))}</p>`:"";
   panel.querySelector("[data-affix-panel-list]").innerHTML=donorNote+(rows.length?rows.map((row)=>{ const reason=reasonText(row), donor=legendaryGraft?graftDonor(row.family?.donor):null, donorName=donor?displayGameText("legendary",donor.name):""; return `<button type="button" class="craft-affix-option${row.checked?" checked":""}${legendaryGraft?" with-donor-icon":""}${RED_GRAFT_DONORS.has(donor?.id)?" red-donor":""}" data-affix-panel-family="${escapeHtml(row.id)}" data-search-text="${escapeHtml(`${row.rangeText} ${row.family?.searchText||row.family?.label||""}`)}" aria-pressed="${row.checked}"${donorName?` title="${escapeHtml(donorName)}"`:""}${row.disabled?` disabled aria-disabled="true"`:""}>${legendaryGraft?(donor?.icon?`<img class="craft-affix-option-icon" src="${escapeHtml(donor.icon)}" alt="" loading="lazy" decoding="async" title="${escapeHtml(donorName)}">`:`<i class="craft-affix-option-icon" aria-hidden="true"></i>`):""}<span class="craft-affix-option-text">${modifierTextMarkup(row.rangeText)}${reason?`<small>${escapeHtml(reason)}</small>`:""}</span>${row.tier?affixTierBadge(isGraftTier(row.tier)?"L":`T${row.tier}`):`<i class="craft-card-chip-space" aria-hidden="true"></i>`}<i class="craft-affix-option-check" aria-hidden="true"></i></button>`; }).join(""):`<p class="craft-affix-panel-none">${t("No affixes of this kind for this item.")}</p>`);
@@ -4017,6 +4712,7 @@ function renderOptionPanel(body,panel,key){
   if(categories&&!categories.includes(panelCategory))panelCategory=categories.includes(group.categoryOf(values[group.selected]))?group.categoryOf(values[group.selected]):categories[0];
   panel.querySelector("[data-affix-panel-tabs]").innerHTML=categories?.length?categories.map((category)=>`<button type="button" role="tab" class="craft-affix-panel-tab" data-affix-panel-category-tab="${escapeHtml(category)}" aria-selected="${category===panelCategory}">${escapeHtml(t(group.tabLabels?.[category]||category))}</button>`).join(""):`<button type="button" role="tab" class="craft-affix-panel-tab" aria-selected="true" tabindex="-1">${escapeHtml(group.tab)}</button>`;
   const inTab=(row)=>!categories?.length||group.categoryOf(row.value)===panelCategory;
+  craftList=craftOptionList(body,group,rows.map((row,index)=>({...row,index})).filter(inTab),categories?.length?panelCategory:"");
   panel.querySelector("[data-affix-panel-list]").innerHTML=rows.length?rows.map((row,index)=>!inTab(row)?"":`<button type="button" class="craft-affix-option${row.checked?" checked":""}" data-affix-panel-option="${index}" data-search-text="${escapeHtml(`${row.text} ${row.note||""}`)}" aria-pressed="${row.checked}"><span class="craft-affix-option-text">${modifierTextMarkup(row.text)}${row.note?`<small>${escapeHtml(row.note)}</small>`:""}</span>${row.tier?affixTierBadge(`T${row.tier}`):`<i class="craft-card-chip-space" aria-hidden="true"></i>`}<i class="craft-affix-option-check" aria-hidden="true"></i></button>`).join(""):`<p class="craft-affix-panel-none">${t("No affixes of this kind for this item.")}</p>`;
   panel.querySelector("[data-affix-panel-slot-label]").textContent=t("Selected slot: {slot}",{slot:group.label(group.selected)});
   panel.dataset.slotEmpty=String(!values[group.selected]);
@@ -4066,7 +4762,7 @@ function dockLegendaryLine(body,key){
   body.querySelectorAll("[data-lmod-summary]").forEach((summary)=>summary.remove());
   const match=/^lmod-(\d+)$/.exec(String(key??"")); if(!match)return;
   const row=legendaryLineRow(body,match[1]); if(!row||host.contains(row))return;
-  row.insertAdjacentHTML("beforebegin",`<div class="craft-card-row open legendary-line-summary" data-lmod-summary="${match[1]}"><div class="craft-card-row-head"><button type="button" class="craft-card-row-button" data-lmod-select="${match[1]}"><span class="craft-card-text" data-lmod-summary-text></span></button><span class="craft-card-values" data-card-values="lmod-${match[1]}"></span></div></div>`);
+  row.insertAdjacentHTML("beforebegin",`<div class="craft-card-row open legendary-line-summary" data-lmod-summary="${match[1]}"><div class="craft-card-row-head"><button type="button" class="craft-card-row-button" data-lmod-select="${match[1]}"><span class="craft-card-text" data-lmod-summary-text></span></button><span class="craft-card-damage" data-card-damage="lmod-${match[1]}"></span><span class="craft-card-values" data-card-values="lmod-${match[1]}"></span></div></div>`);
   host.appendChild(row);
 }
 function renderLegendaryPanel(body,panel,key){
@@ -4080,12 +4776,12 @@ function renderLegendaryPanel(body,panel,key){
     label.textContent=t("Selected slot: {slot}",{slot:t("Desecration Corrosion")}); panel.dataset.slotEmpty="false"; panel.dataset.noList="false"; return;
   }
   if(key==="aember"){
-    const texts=aemberEditingTexts(), full=texts.length>=AEMBER_MAX_LINES;
+    const texts=aemberEditingTexts(), full=texts.length>=AEMBER_MAX_LINES; craftList=legendaryAemberList(texts);
     tabs.innerHTML=`<button type="button" role="tab" class="craft-affix-panel-tab" aria-selected="true" tabindex="-1">${t("Aember base affixes")}</button>`;
     list.innerHTML=aemberPool().map((entry,index)=>{ const checked=editingAemberLines.some((line)=>line.index===index), disabled=!checked&&!canAddAemberLine(texts,index), reason=disabled?t(full?"(At most 4 Aember affixes)":"(The same type of affix already exists)"):""; return `<button type="button" class="craft-affix-option${checked?" checked":""}" data-affix-panel-choice="aember:${index}" data-search-text="${escapeHtml(entry.label)}" aria-pressed="${checked}"${disabled?` disabled aria-disabled="true"`:""}><span class="craft-affix-option-text">${modifierTextMarkup(entry.label)}${reason?`<small>${escapeHtml(reason)}</small>`:""}</span><i class="craft-card-chip-space" aria-hidden="true"></i><i class="craft-affix-option-check" aria-hidden="true"></i></button>`; }).join("");
     label.textContent=t("Selected slot: {slot}",{slot:t("Aember base affixes")}); panel.dataset.slotEmpty="true"; panel.dataset.noList="false"; return;
   }
-  const index=Number(String(key).slice(5)), groups=legendaryLineChoices(item,index);
+  const index=Number(String(key).slice(5)), groups=legendaryLineChoices(item,index); craftList=legendaryChoiceList(item,index,groups);
   tabs.innerHTML=`<button type="button" role="tab" class="craft-affix-panel-tab" aria-selected="true" tabindex="-1">${t("Legendary Mod {number}",{number:index+1})}</button>`;
   list.innerHTML=groups.map((group)=>`${groups.length>1?`<p class="craft-affix-panel-group">${escapeHtml(group.label)}</p>`:""}${group.rows.map((row)=>`<button type="button" class="craft-affix-option${row.checked?" checked":""}" data-affix-panel-choice="${group.key}:${escapeHtml(row.value)}" data-search-text="${escapeHtml(`${row.label||""} ${row.text}`)}" aria-pressed="${row.checked}"><span class="craft-affix-option-text">${row.label?`<b>${escapeHtml(row.label)}</b> `:""}${modifierTextMarkup(row.text)}</span>${row.tier?affixTierBadge(`T${row.tier}`):`<i class="craft-card-chip-space" aria-hidden="true"></i>`}<i class="craft-affix-option-check" aria-hidden="true"></i></button>`).join("")}`).join("");
   label.textContent=t("Selected slot: {slot}",{slot:t("Legendary Mod {number}",{number:index+1})});
@@ -4115,7 +4811,9 @@ const legendaryScroller=()=>$(phoneQuery?.matches?"#equipment-crafter-body":"#eq
 const legendaryTypeName=(type)=>{ const shown=displayGameText("itemType",type); return escapeHtml(shown===type?t(type):shown); };
 const legendaryCardName=(group)=>escapeHtml(group.key==="armor"?t("Armor (gear)").replace(" (gear)",""):t(group.name));
 const legendaryTypeCards=()=>legendaryTypeGroups(legendariesListed(legendaryGearSs13),craftItemTypes,TWO_HANDED_WEAPON_TYPES);
-function legendaryTile(entry){ return `<button type="button" class="legendary-choice${usesVoraxCard(entry)?" graft-legendary":""}" data-legendary-id="${entry.id}"><img src="${entry.icon}" alt=""><span><strong>${gameName("legendary",entry.name)}</strong><small>${gameName("itemType",legendaryItemType(entry))} · Lv.${entry.level}</small></span></button>`; }
+// Whether its card opens without an item yet: a legendary with variants (Unholy Prayer's Blessing), unless the search has picked one.
+function legendaryOpensUnpicked(entry){ const variants=legendaryVariants(legendaryGearSs13,entry); return variants.length>0&&variants.every((other)=>legendaryMatchesSearch(other,equipmentSearch,legendarySearchDeps)); }
+function legendaryTile(entry){ return `<button type="button" class="legendary-choice${usesVoraxCard(entry)?" graft-legendary":""}" data-legendary-id="${entry.id}"><span class="legendary-choice-damage" data-legendary-damage="${entry.id}">${damageBadges.on&&!legendaryOpensUnpicked(entry)?damageBadgeMarkup(damageBadge()):""}</span><img src="${entry.icon}" alt=""><span><strong>${gameName("legendary",entry.name)}</strong><small>${gameName("itemType",legendaryItemType(entry))} · Lv.${entry.level}</small></span></button>`; }
 const legendaryStatCards=()=>legendaryStatTypes(legendariesListed(legendaryGearSs13),legendaryListType);
 const legendaryView=()=>legendaryListView(equipmentSearch,legendaryListType,legendaryStatCards());
 function legendaryTypeTile({type,count}){ return `<button type="button" class="hero-loadout-tile" data-legendary-type="${escapeHtml(type)}"><img src="${escapeHtml(legendaryTypePicture(legendaryGearSs13,type)?.icon||"")}" alt=""><small>${legendaryTypeName(type)}</small><b>${count}</b></button>`; }
@@ -4124,13 +4822,15 @@ function renderLegendaryList(scroll=0){
   const groups=legendaryTypeCards(), view=legendaryView(), shown=legendariesListed(view==="search"?legendaryGearSs13.filter((entry)=>legendaryMatchesSearch(entry,equipmentSearch,legendarySearchDeps)):view==="type"||view==="stats"?legendaryGearSs13.filter((entry)=>legendaryOfType(entry,legendaryListType)):legendaryGearSs13);
   const heading=(type,count,back="")=>`<h3 class="legendary-type-heading">${back}<span>${legendaryTypeName(type)}</span><small>${count}</small></h3>`;
   const above=legendaryTypeAbove(), back=`<button type="button" data-legendary-types><span aria-hidden="true">‹</span> ${above?legendaryTypeName(above):t("All types")}</button>`;
-  list.dataset.legendaryList=view;
+  const sections=view==="search"?legendariesByType(shown,groups):[];
+  list.dataset.legendaryList=view; legendaryTiles=(view==="type"||view==="search")&&shown.length?{key:`${view}|${view==="search"?equipmentSearch.trim():legendaryListType}`,place:view==="search"?view:`${view}|${legendaryListType}`,sections:view==="search"?sections.map((section)=>section.entries):[shown],seen:new Set(),shown:(view==="search"?sections.flatMap((section)=>section.entries):shown).map((entry)=>entry.id),rows:null}:null; legendaryListOrder.resort();
   list.innerHTML=view==="types"?`<div class="legendary-type-view"><div class="hero-selector-grid">${groups.map((group)=>`<section class="hero-select-group" data-type-group="${group.key}" role="group" aria-label="${legendaryCardName(group)}"><h3 class="hero-select-group-name">${legendaryCardName(group)}</h3><div class="hero-select-loadouts">${group.types.map(legendaryTypeTile).join("")}</div></section>`).join("")}</div></div>`
     :view==="stats"?`${heading(legendaryListType,shown.length,back)}<div class="legendary-type-view"><div class="hero-selector-grid"><section class="hero-select-group" data-type-group="stats"><div class="hero-select-loadouts">${legendaryStatCards().map(legendaryTypeTile).join("")}</div></section></div></div>`
     :view==="type"?`${heading(legendaryListType,shown.length,back)}<div class="legendary-results">${shown.map(legendaryTile).join("")}</div>`
-    :shown.length?`<div class="legendary-results">${legendariesByType(shown,groups).map((section)=>heading(section.type,section.entries.length)+section.entries.map(legendaryTile).join("")).join("")}</div>`:`<p class="hero-selector-empty">${t("No legendaries match that search.")}</p>`;
+    :shown.length?`<div class="legendary-results">${sections.map((section)=>heading(section.type,section.entries.length)+section.entries.map(legendaryTile).join("")).join("")}</div>`:`<p class="hero-selector-empty">${t("No legendaries match that search.")}</p>`;
   $("#equipment-crafter-body [data-legendary-count]").textContent=t("{count} legendary gear available",{count:shown.length});
   const scroller=legendaryScroller(); if(scroller)scroller.scrollTop=scroll;
+  queueCrafterDamage();
 }
 // The step above the shown one (user request 2026-12-23): a stat's list ("STR Helmet") goes back to its type's STR / DEX / INT cards.
 const legendaryTypeAbove=()=>{ const kind=legendaryListType.replace(/^(?:STR|DEX|INT) /,""); return kind===legendaryListType?"":kind; };
@@ -4151,7 +4851,7 @@ function renderEquipmentCrafter(){
     const aember=craftAemberItem(selected), transformed=Boolean(aember&&isTransformedAember(aember));
     const legendaryStrip=`<div class="craft-card-strip"><button type="button" class="craft-strip-change" data-change-legendary>${t("Change")}</button>${equipmentEnergyAllowed(selected?.slot)?`<label class="craft-strip-field craft-strip-number"><span>${t("Energy")}</span><input data-legendary-energy type="number" min="0" value="${legendaryCardEditActive()?(legendaryCardEdit.item.energy||0):maxEquipmentEnergy(100,selected?.slot,selectedLegendaryBase)}"></label>`:""}${transformed?`<button type="button" class="aember-revert" data-aember-revert>${t("Revert to First Aember")}</button>`:""}</div>`;
     const legendaryCorrosionRow=aember?"":cardRowMarkup({key:"lcorrosion",clearLabel:t("Remove"),controls:`${craftCardRowControlLabel(t("Corrosion Implicit"),`<select data-legendary-corrosion><option value="-1">${t("None")}</option>${corrosionPool.map((entry,index)=>`<option value="${index}" ${index===selectedCorrosionIndex&&!keptCorrosion?"selected":""}>${gameLineHtml("affix",entry.label)}</option>`).join("")}${keptCorrosion?`<option value="current" selected>${gameLineHtml("affix",keptCorrosion.join(" · "))}</option>`:""}</select>`)}${corrosion?`<div class="fixed-mod corrosion-affix"><b>${t("Corroded")}</b><span data-corrosion-text>${gameLineHtml("affix",corrosionText)}</span>${corrosion.min!==corrosion.max?`<input type="range" min="0" max="100" value="${corrosionPercent}" data-corrosion-roll>`:""}</div>`:keptCorrosion?`<div class="fixed-mod corrosion-affix"><b>${t("Corroded")}</b><span data-corrosion-kept>${gameLineHtml("affix",keptCorrosion.join(" · "))}</span></div>`:""}`});
-    body.innerHTML=selected?`<div class="legendary-config-layout item-card-crafter" data-craft-mode="legendary" data-legendary-item-id="${escapeHtml(selected.id)}" data-legendary-item-base="${escapeHtml(selectedLegendaryBase||"")}" data-legendary-item-level="${legendaryCardEditActive()?(legendaryCardEdit.item.itemLevel||100):100}"${aember?` data-legendary-aember="true"`:""}>${legendaryStrip}<div class="craft-card-stage"><div class="craft-card-wrap" id="legendary-config-preview"><article class="craft-item-card equipment-preview rarity-${itemCardRarity("legendary",selected)}" data-craft-item-card data-legendary-card><header class="craft-card-head" data-card-head></header><div class="craft-card-body item-mod-sections" data-card-scroll>${cardSectionMarkup({key:"implicit",label:t("Implicit"),rows:`<div class="craft-card-fixed-lines" data-card-implicit></div>${legendaryCorrosionRow}`})}${aember?`<section class="item-mod-section craft-card-section craft-card-aember" data-card-section="aember" data-aember-section>${aemberEditorHtml(aember)}</section>`:""}${selected.slot==="belt"?cardSectionMarkup({key:"lblend",label:t("Belt Blend"),rows:cardRowMarkup({key:"lblend",clearLabel:t("Remove"),controls:craftCardRowControlLabel(t("Belt Blend"),`<select data-legendary-belt-blend>${beltBlendOptions(selectedLegendaryBeltBlendId)}</select>`)})}):""}${towerSequenceAllowed(selectedLegendaryBase)?cardSectionMarkup({key:"ltower",label:t("TOWER Sequence"),rows:cardRowMarkup({key:"ltower",clearLabel:t("Remove"),controls:craftCardRowControlLabel(t("TOWER Sequence"),`<select data-legendary-tower-sequence>${towerSequenceOptions(selectedLegendaryBase,selectedLegendaryTowerSequenceId)}</select>`)})}):""}${cardSectionMarkup({key:"lmods",label:t("Legendary Mod"),count:String(legendaryCardLineIndexes(selected).length),rows:`<div class="gear-mod-editor craft-card-legendary-mods">${legendaryCardLineIndexes(selected).map((index)=>legendaryModifierControl(selected,index,legendaryCardKeptValues(selected,index))).join("")}</div>`})}</div></article></div>${affixPanelMarkup()}</div></div>`:`<div class="legendary-craft-layout"><section><label class="gear-search">⌕<input type="search" data-legendary-search value="${escapeHtml(equipmentSearch)}" placeholder="${t("Search legendaries…")}"></label><div class="legendary-list" data-legendary-list></div><small data-legendary-count></small></section></div>`;
+    body.innerHTML=selected?`<div class="legendary-config-layout item-card-crafter" data-craft-mode="legendary" data-legendary-item-id="${escapeHtml(selected.id)}" data-legendary-item-base="${escapeHtml(selectedLegendaryBase||"")}" data-legendary-item-level="${legendaryCardEditActive()?(legendaryCardEdit.item.itemLevel||100):100}"${aember?` data-legendary-aember="true"`:""}>${legendaryStrip}<div class="craft-card-stage"><div class="craft-card-wrap" id="legendary-config-preview"><article class="craft-item-card equipment-preview rarity-${itemCardRarity("legendary",selected)}" data-craft-item-card data-legendary-card><header class="craft-card-head" data-card-head></header><div class="craft-card-body item-mod-sections" data-card-scroll>${cardSectionMarkup({key:"implicit",label:t("Implicit"),rows:`<div class="craft-card-fixed-lines" data-card-implicit></div>${legendaryCorrosionRow}`})}${aember?`<section class="item-mod-section craft-card-section craft-card-aember" data-card-section="aember" data-aember-section>${aemberEditorHtml(aember)}</section>`:""}${selected.slot==="belt"?cardSectionMarkup({key:"lblend",label:t("Belt Blend"),rows:cardRowMarkup({key:"lblend",clearLabel:t("Remove"),controls:craftCardRowControlLabel(t("Belt Blend"),`<select data-legendary-belt-blend>${beltBlendOptions(selectedLegendaryBeltBlendId)}</select>`)})}):""}${towerSequenceAllowed(selectedLegendaryBase)?cardSectionMarkup({key:"ltower",label:t("TOWER Sequence"),rows:cardRowMarkup({key:"ltower",clearLabel:t("Remove"),controls:craftCardRowControlLabel(t("TOWER Sequence"),`<select data-legendary-tower-sequence>${towerSequenceOptions(selectedLegendaryBase,selectedLegendaryTowerSequenceId)}</select>`)})}):""}${cardSectionMarkup({key:"lmods",label:t("Legendary Mod"),count:String(legendaryCardLineIndexes(selected).length),rows:`<div class="gear-mod-editor craft-card-legendary-mods">${legendaryCardLineIndexes(selected).map((index)=>legendaryModifierControl(selected,index,legendaryCardKeptValues(selected,index))).join("")}</div>`})}</div></article></div>${affixPanelMarkup()}</div></div>`:`<div class="legendary-craft-layout"><section><label class="gear-search">⌕<input type="search" data-legendary-search value="${escapeHtml(equipmentSearch)}" placeholder="${t("Search legendaries…")}"></label><div class="legendary-sort" data-legendary-sort hidden><small data-damage-status></small><div class="damage-sort" data-legendary-sort-buttons role="group"></div></div><div class="legendary-list" data-legendary-list></div><small data-legendary-count></small></section></div>`;
     if(selected){ openCardPicker=setCardPicker(body,openCardPicker); refreshLegendaryCraftPreview(); } else renderLegendaryList();
   } else {
     const types=equipmentCraftMode==="vorax"?voraxItemTypes.filter(([name])=>name===selectedVoraxBaseName):craftItemTypes;
@@ -4230,9 +4930,13 @@ function legendaryCardLineIndexes(selected){ return legendaryCardEditActive()?le
 // A line's stored roll while it shows its stored template (opening the card, a form toggled back); else the default roll.
 function legendaryCardKeptValues(selected,index){ if(!legendaryCardEditActive())return undefined; const line=legendaryCardEdit.state.lines.get(index); return line?.values&&line.template===legendaryModifierTemplate(selected,index)?line.values:undefined; }
 // The edited item as the card now shows it (the preview and Save Changes).
-function legendaryCardEditItem(){
-  const edit=legendaryCardEdit, selected=legendaryGearSs13[selectedLegendaryIndex], body=$("#equipment-crafter-body"), item=edit.item, lines=new Map();
+function legendaryCardEditLines(){
+  const edit=legendaryCardEdit, selected=legendaryGearSs13[selectedLegendaryIndex], body=$("#equipment-crafter-body"), lines=new Map();
   for(const index of edit.touched){ const changed=legendaryCardLineEdit(edit.state.lines.get(index),{template:legendaryModifierTemplate(selected,index),corroded:selectedLegendaryCorrodedModifiers.has(index),values:[...(body?.querySelectorAll(`[data-legendary-roll="${index}"]`)||[])].map((slider)=>Number(slider.value))}); if(changed)lines.set(index,changed); }
+  return lines;
+}
+function legendaryCardEditItem(){
+  const edit=legendaryCardEdit, selected=legendaryGearSs13[selectedLegendaryIndex], item=edit.item, lines=legendaryCardEditLines();
   const blendChanged=selectedLegendaryBeltBlendId!==(item.beltBlendId||""), towerChanged=selectedLegendaryTowerSequenceId!==(item.towerSequenceId||""), aember=craftAemberItem(selected);
   return legendaryItemFromCardEdit(item,edit.state,{lines,
     energy:edit.energyTouched&&equipmentEnergyAllowed(selected.slot)?craftLegendaryEnergy(selected.slot):undefined,
@@ -4579,7 +5283,8 @@ function renderSlateInventory(){
   const inventory=plannerState.slates?.inventory||[];
   $("#slate-inventory").classList.remove("slate-crafting");
   $("#slate-inventory-header").innerHTML=`<strong id="slate-inventory-title">${t("Slate Inventory")}</strong><button type="button" class="picker-close" data-close-slate-inventory aria-label="${t("Close slate inventory")}">×</button>`;
-  liveView("#slate-crafter-body").html=`<div class="crafted-slate-inventory"><div class="crafted-slate-list">${inventory.length?inventory.map((slate)=>{const equipped=equippedSlateIds.has(slate.id),staged=!!parkedSlates[slate.id];return `<article class="crafted-slate-item ${equipped?"equipped":staged?"staged":""}" data-crafted-slate-inventory="${escapeHtml(slate.id)}"><span class="crafted-slate-icon">${slateListArtMarkup(slate)}</span><span><strong>${gameName("slate",slate.name)}${equipped?('<em class="crafted-slate-equipped-badge">' + t("Equipped") + '</em>'):staged?('<em class="crafted-slate-equipped-badge">' + t("Workspace") + '</em>'):""}</strong><small>${t(slate.affixes.filter(Boolean).length===1 ? "{count} affix · {god}" : "{count} affixes · {god}", { count: slate.affixes.filter(Boolean).length, god: gameName("talent",slate.god) })}</small></span><span class="crafted-slate-tools"><button type="button" data-duplicate-crafted-slate="${escapeHtml(slate.id)}" title="${t("Duplicate")}">▢</button><button type="button" data-edit-crafted-slate="${escapeHtml(slate.id)}" title="${t("Edit")}">✎</button><button type="button" data-remove-crafted-slate="${escapeHtml(slate.id)}" title="${t("Remove from grid")}" ${equipped||staged?"":"disabled"}>⊘</button><button type="button" data-delete-crafted-slate="${escapeHtml(slate.id)}" title="${t("Delete")}">×</button></span></article>`;}).join(""):`<div class="crafted-slate-empty"><strong>${t("No crafted slates yet")}</strong><span>${t("Craft a slate to add it to this build's inventory.")}</span></div>`}</div><button type="button" class="button crafted-slate-create" data-open-slate-crafter>${t("Craft Slate")}</button></div>`;
+  liveView("#slate-crafter-body").html=`<div class="crafted-slate-inventory"><div class="crafted-slate-list">${inventory.length?inventory.map((slate)=>{const equipped=equippedSlateIds.has(slate.id),staged=!!parkedSlates[slate.id];return `<article class="crafted-slate-item ${equipped?"equipped":staged?"staged":""}" data-crafted-slate-inventory="${escapeHtml(slate.id)}"><span class="crafted-slate-icon">${slateListArtMarkup(slate)}</span><span><strong>${gameName("slate",slate.name)}${equipped?('<em class="crafted-slate-equipped-badge">' + t("Equipped") + '</em>'):staged?('<em class="crafted-slate-equipped-badge">' + t("Workspace") + '</em>'):""}</strong><small>${t(slate.affixes.filter(Boolean).length===1 ? "{count} affix · {god}" : "{count} affixes · {god}", { count: slate.affixes.filter(Boolean).length, god: gameName("talent",slate.god) })}</small></span><span class="crafted-slate-item-damage" data-slate-damage="${escapeHtml(slate.id)}"></span><span class="crafted-slate-tools"><button type="button" data-duplicate-crafted-slate="${escapeHtml(slate.id)}" title="${t("Duplicate")}">▢</button><button type="button" data-edit-crafted-slate="${escapeHtml(slate.id)}" title="${t("Edit")}">✎</button><button type="button" data-remove-crafted-slate="${escapeHtml(slate.id)}" title="${t("Remove from grid")}" ${equipped||staged?"":"disabled"}>⊘</button><button type="button" data-delete-crafted-slate="${escapeHtml(slate.id)}" title="${t("Delete")}">×</button></span></article>`;}).join(""):`<div class="crafted-slate-empty"><strong>${t("No crafted slates yet")}</strong><span>${t("Craft a slate to add it to this build's inventory.")}</span></div>`}</div><button type="button" class="button crafted-slate-create" data-open-slate-crafter>${t("Craft Slate")}</button></div>`;
+  queueDialogDamage();
 }
 // The Divinity Slate crafter on the gear item card's layout (user request 2026-12-04, "now update the slate crafting"): a strip on top
 // (the gods, the Nether King types or the legendary templates as picture tiles; the shape tiles with Rotate / Flip), the slate card on
@@ -4692,7 +5397,7 @@ function slateCardRowMarkup(row,selected){
   const empty=row.kind==="fixed"?"+ Add fixed affix":row.kind==="random"?"+ Add random affix":row.kind==="brand"?"+ Add Brand talent node":row.kind==="bonus"?"+ Add Bonus Effect":"+ Add talent affix";
   const types=row.kind==="slot"?(legendaryTalentSlotTypes[selectedLegendarySlateName]||[])[Number(row.key.slice(5))]||[]:[];
   const summary=row.filled?`<span class="craft-card-text slate-card-affix">${slateRowChoiceHtml(row,row.value)}</span>`:`<span class="craft-card-empty">${escapeHtml(t(empty))}${types.length?` <small>${escapeHtml(types.map((type)=>displayGameText("talent",type)).join(" / "))}</small>`:""}</span>`;
-  return `<div class="craft-card-row${selected?" open":""}" data-card-row="${row.key}"><div class="craft-card-row-head"><button type="button" class="craft-card-row-button" data-slate-row="${row.key}" aria-pressed="${selected}" aria-label="${escapeHtml(row.label)}"${row.filled&&row.removable!==false?` title="${escapeHtml(t("Right-click to remove"))}"`:""}><span class="craft-card-row-summary slate-card-row-summary">${summary}</span></button><span class="craft-card-values"></span></div></div>`;
+  return `<div class="craft-card-row${selected?" open":""}" data-card-row="${row.key}"><div class="craft-card-row-head"><button type="button" class="craft-card-row-button" data-slate-row="${row.key}" aria-pressed="${selected}" aria-label="${escapeHtml(row.label)}"${row.filled&&row.removable!==false?` title="${escapeHtml(t("Right-click to remove"))}"`:""}><span class="craft-card-row-summary slate-card-row-summary">${summary}</span></button><span class="craft-card-damage" data-card-damage="${row.key}"></span><span class="craft-card-values"></span></div></div>`;
 }
 // The panel's choices for a row: [{ value, html, search }] in the select's own order (the pool's, or its options').
 function slatePanelOptions(row){
@@ -4724,13 +5429,14 @@ function applySlatePanelFilter(panel){
   panel.querySelectorAll("[data-slate-filter]").forEach((button)=>button.setAttribute("aria-pressed",String(button.dataset.slateFilter===(pick??(!searching&&filters.length===1?filters[0]:null)))));
   applyPanelSearch(panel);
   const count=panel.querySelector("[data-slate-panel-count]"), shown=options.filter((option)=>!option.hidden).length; if(count)count.textContent=options.length?(shown===options.length?`${shown}`:`${shown} / ${options.length}`):"";
+  queueDialogDamage();
 }
 function slatePanelMarkup(row){
   slatePanelEntries=slatePanelOptions(row);
   const list=slatePanelEntries.map((option,index)=>`<button type="button" class="craft-affix-option slate-affix-option" data-slate-panel-option="${index}" data-affix-filter="${option.filter||""}" data-search-text="${escapeHtml(option.search)}" aria-pressed="false"><span class="craft-affix-option-text">${option.html}</span><i class="craft-card-chip-space" aria-hidden="true"></i><i class="craft-affix-option-check" aria-hidden="true"></i></button>`).join("");
   const head=row?.kind==="copy"?"Copy direction":row?.kind==="bonus"?"Bonus Effect":"Possible Affixes";
   const note=!row?`<p class="craft-affix-panel-none">${escapeHtml(t(activeSlateCrafterTab==="legendary"&&!slateCraftRows().length&&!$("#slate-crafter-body [data-craft-shape]")?"Choose a legendary slate above.":"This slate has no choices to make."))}</p>`:"";
-  return `${slateFilterMarkup(row)}<label class="craft-affix-panel-search"><span aria-hidden="true">⌕</span><input type="search" data-affix-panel-search tabindex="-1" value="${escapeHtml(slateCraftQuery)}" placeholder="${escapeHtml(t("Search affixes…"))}" aria-label="${escapeHtml(t("Search affixes…"))}" autocomplete="off" spellcheck="false"></label><div class="craft-affix-panel-head"><span>${t(head)}</span><small data-slate-panel-count>${row?`${slatePanelEntries.length}`:""}</small></div><div class="craft-affix-panel-list" data-affix-panel-list>${note}${list}</div><p class="craft-affix-panel-none" data-affix-panel-nomatch hidden>${t("No matching affixes")}</p><section class="craft-affix-panel-slot" data-slate-panel-slot></section>`;
+  return `${slateFilterMarkup(row)}<label class="craft-affix-panel-search"><span aria-hidden="true">⌕</span><input type="search" data-affix-panel-search tabindex="-1" value="${escapeHtml(slateCraftQuery)}" placeholder="${escapeHtml(t("Search affixes…"))}" aria-label="${escapeHtml(t("Search affixes…"))}" autocomplete="off" spellcheck="false"></label><div class="slate-damage-row" data-slate-damage-row hidden><small data-slate-own-note hidden></small><small data-damage-status role="status"></small><div class="damage-sort" data-damage-sort-row role="group"></div></div><div class="craft-affix-panel-head"><span>${t(head)}</span><small data-slate-panel-count>${row?`${slatePanelEntries.length}`:""}</small></div><div class="craft-affix-panel-list" data-affix-panel-list>${note}${list}</div><p class="craft-affix-panel-none" data-affix-panel-nomatch hidden>${t("No matching affixes")}</p><section class="craft-affix-panel-slot" data-slate-panel-slot></section>`;
 }
 function slatePanelSlotMarkup(row){
   if(!row)return "";
@@ -4775,6 +5481,24 @@ function updateSlateCraftPreview(){
   panel.querySelectorAll("[data-slate-panel-option]").forEach((option)=>{ const checked=held.has(slatePanelEntries[Number(option.dataset.slatePanelOption)]?.value); if(option.classList.contains("checked")!==checked){ option.classList.toggle("checked",checked); option.setAttribute("aria-pressed",String(checked)); } });
   panel.dataset.slotEmpty=String(!row?.filled);
   const slot=panel.querySelector("[data-slate-panel-slot]"); if(slot)slot.innerHTML=slatePanelSlotMarkup(row);
+  queueDialogDamage();
+}
+// The dialog's controls as Add to Inventory and Save Changes read them, and the slate they give (src/slate-craft-item.js); `swap`: [select, value], one select read
+// with another value.
+function slateCrafterControls(){
+  const activeShape=$("[data-craft-shape].active"), preview=$(".slate-shape-preview"), template=$("[data-slate-template].active");
+  const name=activeSlateCrafterTab==="judgment"?`Nether King's Divinity: ${selectedNetherSlateType}`:template?.dataset.slateTemplate||selectedSlateGod;
+  const previewImage=preview?.querySelector("img")||template?.querySelector("img")||$(".slate-craft-card img");
+  return {
+    slate:{ tab:activeSlateCrafterTab, name, god:selectedSlateGod, netherType:selectedNetherSlateType, shape:activeShape?.dataset.craftShape||"single", rotation:Number(preview?.dataset.rotation||0), flipX:Number(preview?.dataset.flipX||1), flipY:Number(preview?.dataset.flipY||1), icon:previewImage?.getAttribute("src")||"" },
+    copy:$("[data-sparks-copy-rule],[data-legendary-copy-rule]"), bonus:$("[data-banishment-effect]"),
+    slots:[...document.querySelectorAll("[data-legendary-affix]")], values:[...document.querySelectorAll("#slate-crafter-body .slate-affix-row select:not([data-banishment-effect])")]
+  };
+}
+function slateFromCrafter(id,{slate,copy,bonus,slots,values}=slateCrafterControls(),swap=null){
+  const read=(select)=>!select?"":swap?.[0]===select?swap[1]:select.value, name=slate.name;
+  const copyRule=slate.tab!=="legendary"?"":name==="Sparks of Moth Fire"?read(copy)||sparksOfMothFireCopyRules[0]:name==="Residence of Stars"?residenceOfStarsCopyRule:name==="When Sparks Set the Prairie Ablaze"?prairieAblazeCopyRule:name==="Space Rift"?read(copy)||spaceRiftCopyRules[0]:"";
+  return craftedSlateItem({...slate,id,copyRule,slots:slots.map(read),values:values.map(read),bonusEffect:read(bonus)});
 }
 // Writes a row's choice into its select as the searchable select did (src: chooseSearchableOption): a pool option carrying the choice's
 // dataset, or the select's own option; "" empties it. Then the input and change events, which refresh the card.
@@ -4796,7 +5520,7 @@ function toggleSlatePanelOption(index){
 }
 function clearSlateRow(key){ const row=slateCraftRows().find((entry)=>entry.key===key); if(!row?.filled||row.removable===false)return; slateCraftRow=key; writeSlateRowValue(row,""); $(`#slate-crafter-body [data-slate-row="${key}"]`)?.focus({preventScroll:true}); }
 $("#slate-crafter-body")?.addEventListener("contextmenu",(event)=>{ const key=event.target.closest?.("[data-slate-card] [data-card-row]")?.dataset.cardRow; if(!key)return; const row=slateCraftRows().find((entry)=>entry.key===key); if(!row?.filled||row.removable===false)return; event.preventDefault(); clearSlateRow(key); });
-$("#slate-crafter-body")?.addEventListener("input",(event)=>{ if(event.target.matches?.("[data-slate-panel] [data-affix-panel-search]")){ slateCraftQuery=event.target.value; applySlatePanelFilter(event.target.closest("[data-slate-panel]")); } });
+$("#slate-crafter-body")?.addEventListener("input",(event)=>{ if(event.target.matches?.("[data-slate-panel] [data-affix-panel-search]")){ slateCraftQuery=event.target.value; craftRollMoved=Date.now(); applySlatePanelFilter(event.target.closest("[data-slate-panel]")); } });
 document.addEventListener("change",(event)=>{if(event.target.matches("#slate-crafter-body .slate-affix-row select"))updateSlateCraftPreview();});
 function openCraftedSlateEditor(slate){
   const pose=slateCurrentPose(slate);
@@ -4885,7 +5609,7 @@ function renderSlates() {
   } };
   markExteriorEdges("#slate-board .slate-piece.judgment-affected","judgment","6px","2px");
   markExteriorEdges("#slate-board .slate-piece.max-active-limited","max-active","0px","3px");
-  refreshSlateListArt();
+  refreshSlateListArt(); syncBoardDamage();
   if(instantPass)return; // the inspector and the audit are not on the page's tabs
   const slate = slates.find((item) => item.id === selectedSlateId) || slates[0];
   const equipped = equippedSlateIds.has(slate.id);
@@ -5107,6 +5831,34 @@ function renderHeroSelector(){
   }).join("");
   $("#hero-selector-grid").innerHTML=markup || ('<p class="hero-selector-empty">' + t("No heroes match that search.") + '</p>');
 }
+// What the picker writes for a row: { level, config } for a support, { level, moduleAffixes } for a skill. A click on it opens with selectorOpeningChoice; what stands beside the list is
+// selectorShownChoice, which Confirm writes; selectorInstalledChoice is what the slot has. The damage changes (syncSelectorDamage) read the same ones.
+function selectorOpeningChoice(entry) {
+  const current=selectorTargetSupport(), level=current?.name===entry?.name ? current.level : entry?.level || 20, targetSetup=selectorTargetSetup();
+  if(selectorKind==="skill")return { level, moduleAffixes:savedSelectorModuleAffixes(targetSetup, entry?.name) };
+  const saved=selectorKind==="hero-support" ? (current?.name===entry?.name?plannerState.hero.heroTraitSupportConfigs?.[activeHeroTraitSupportId]:null) : targetSetup ? plannerState.skills.specialSupportConfigs[supportStateKey(setupStateKey(targetSetup),entry?.name)] : null;
+  return { level, config:selectorTierConfig(entry,{ ...defaultConfigurableSupportConfig(entry?.name, current?.name===entry?.name?current.effects:entry?.effects), ...(saved || {}) }) };
+}
+/** A tiered support's config as the picker shows and saves it: every value set. */
+function selectorTierConfig(entry,config) {
+  return entry&&(configurableSupportTierData(entry.name)||progressionSupportTierData(entry.name)) ? { ...defaultConfigurableSupportConfig(entry.name, selectorTargetSupport()?.effects || entry.effects), ...(normalizeProgressionSupportConfig(entry.name, config) || {}) } : config;
+}
+const selectorShownChoice=(entry)=>selectorKind==="skill" ? { level:selectorLevel, moduleAffixes:moduleCrafterApplies(entry.name)?selectorModuleAffixes:[] } : { level:selectorLevel, config:selectorTierConfig(entry,selectorSpecialConfig||{}) };
+function selectorInstalledChoice(entry) {
+  if(selectorKind==="skill"){ const target=selectorTargetSetup(); return { level:selectorBaseLevel(target), moduleAffixes:savedSelectorModuleAffixes(target, entry.name) }; }
+  const installed=selectorTargetSupport(); return { level:installed.level, config:selectorTierConfig(entry,installedSupportConfig(installed)) };
+}
+const installedSupportConfig=(installed)=>({ ...defaultConfigurableSupportConfig(installed.name, installed.effects), ...(normalizeProgressionSupportConfig(installed.name, installed.specialConfig) || {}) });
+/** Confirm is off for a support the skill has in another socket (or from an item), and for an Aura or Spirit Magus on another slot of the board. */
+function selectorInstalledElsewhere(entry,setup,currentSupportName) {
+  if(selectorKind==="support")return Boolean(setup?.supports.some((support) => support.enabled && support.name === entry.name && support.name !== currentSupportName));
+  return selectorKind!=="hero-support" && (activeSkillBoardTab === "auras" || isSpiritMagusSkill(entry)) && currentEditedSetups().some((other) => (other.enabled || other.slotInactive) && other.role === "aura" && setupStateKey(other) !== setupStateKey(setup) && auraFamilyName(other.name) === auraFamilyName(entry.name));
+}
+/** Five supports in, and the clicked socket not one of them. */
+function selectorSocketsFull(setup) {
+  const activeSupportCount = setup?.supports.filter((support)=>support.enabled).length || 0;
+  return !setup || activeSupportCount >= 5 && !(plannerState.skills.supportOrder[setupStateKey(setup)] || [])[selectorTargetSupportSlot] && !(selectorTargetSupportSlot < activeSupportCount);
+}
 function selectorBoardSetups(traitGrants=false) { return skillBoardRows(currentEditedSetups(),plannerState.skills.boardSlots,activeSkillBoardTab,{traitGrants}); }
 function auraFamilyName(name) { return String(name || "").replace(/^Precise:\s*/i, "").trim().toLowerCase(); }
 // The skill board's picker (#skill-selector) for one board row (a skill, or one of its support sockets). Used by the board's
@@ -5132,10 +5884,10 @@ function openCatalogSelector(kind, row, supportSlot = null) {
     if (installed) {
       selectorChoiceIndex = selectorEntries().findIndex((entry) => entry.name === installed.name);
       selectorLevel = installed.level;
-      selectorSpecialConfig = { ...defaultConfigurableSupportConfig(installed.name, installed.effects), ...(normalizeProgressionSupportConfig(installed.name, installed.specialConfig) || {}) };
+      selectorSpecialConfig = installedSupportConfig(installed);
     }
   }
-  $("#skill-selector-search").value = ""; renderSkillSelector(); $("#skill-selector").showModal(); if (!(supportCrafterFor && focusPanelSearch($("#skill-selector-detail")))) $("#skill-selector-search").focus();
+  selectorListOrder.leave(); $("#skill-selector-search").value = ""; renderSkillSelector(); $("#skill-selector").showModal(); if (!(supportCrafterFor && focusPanelSearch($("#skill-selector-detail")))) $("#skill-selector-search").focus();
 }
 function selectorTargetSetup() { const board=selectorBoardSetups(selectorKind==="support"); return (selectorTargetSetupName&&board.find((setup)=>setupStateKey(setup)===selectorTargetSetupName))||board[selectorTargetRow]||null; }
 function selectorTargetSupport() {
@@ -5257,23 +6009,20 @@ function renderSkillSelector() {
   const selectorLabel = selectorKind === "skill"
     ? t(activeSkillBoardTab === "auras" ? "Passive Skill / Aura" : "Active Skill")
     : t("Support for {skill}", { skill: selectorKind==="hero-support" ? (heroTraitSupportConfig[activeHeroTraitSupportId]?.skill||t("trait skill")) : (selectedSetup?.name || t("active skill")) });
+  queueSelectorDamage();
   $("#skill-selector-title").textContent = t("Select {label} · {count} available", { label: selectorLabel, count: entries.length }); setDialogHelp("#skill-selector",null);
   $("#skill-selector-search").placeholder = t(selectorKind === "skill" ? "Search skills…" : "Search supports…");
   $("#skill-selector-results").innerHTML = matches.map(({entry,index}) => `<button type="button" class="selector-result ${index === selectorChoiceIndex ? "selected" : ""}" data-selector-choice="${index}">${artwork(entry.icon,entry.name,"support-art")}<span><strong>${gameName((selectorKind==="support"?"support":"skill"),entry.name)}</strong><small>${(entry.tags || ["Support"]).map((tag) => `<em>${gameName("tag",tag)}</em>`).join("")}</small></span></button>`).join("") || `<p class="muted">${t("No matching entries.")}</p>`;
   const entry = entries[selectorChoiceIndex];
   if (!entry) { $("#skill-selector-detail").innerHTML = `<p>${t(`Select a ${selectorKind} to configure`)}</p>`; $("[data-confirm-skill-selector]").disabled = true; return; }
   const currentSupportName = supportSelector ? selectorTargetSupport()?.name : null;
-  const installed = selectorKind === "support"
-    ? selectedSetup?.supports.some((support) => support.enabled && support.name === entry.name && support.name !== currentSupportName)
-    : selectorKind === "hero-support" ? false : (activeSkillBoardTab === "auras" || isSpiritMagusSkill(entry)) && currentEditedSetups().some((setup) => (setup.enabled || setup.slotInactive) && setup.role === "aura" && setupStateKey(setup) !== setupStateKey(selectedSetup) && auraFamilyName(setup.name) === auraFamilyName(entry.name));
-  const activeSupportCount = selectedSetup?.supports.filter((support)=>support.enabled).length || 0;
-  const replacingSupport = selectorKind === "support" && Boolean((plannerState.skills.supportOrder[setupStateKey(selectedSetup)] || [])[selectorTargetSupportSlot]) || selectorKind === "support" && selectorTargetSupportSlot < activeSupportCount;
-  const full = selectorKind === "support" && (!selectedSetup || (activeSupportCount >= 5 && !replacingSupport));
+  const installed = selectorInstalledElsewhere(entry, selectedSetup, currentSupportName);
+  const full = selectorKind === "support" && selectorSocketsFull(selectedSetup);
   const tags = entry.tags || ["Spell", "Support"];
   const specialTiers = supportSelector ? configurableSupportTierData(entry.name) : null;
   const progressionTiers = supportSelector ? progressionSupportTierData(entry.name) : null;
   const starSupport = Boolean(specialSupportTierData(entry.name));
-  if (specialTiers || progressionTiers) selectorSpecialConfig = { ...defaultConfigurableSupportConfig(entry.name, selectorTargetSupport()?.effects || entry.effects), ...(normalizeProgressionSupportConfig(entry.name, selectorSpecialConfig) || {}) };
+  if (supportSelector) selectorSpecialConfig = selectorTierConfig(entry, selectorSpecialConfig);
   const selectedTier = specialTiers?.find((tier) => tier.tier === selectorSpecialConfig?.tier) || specialTiers?.[0];
   const progressionTier = progressionTiers?.find((tier) => tier.tier === selectorSpecialConfig?.tier) || progressionTiers?.[0];
   const skillDisplay = selectorKind === "skill" ? skillDisplaySs13(entry, selectorLevel) : null;
@@ -5544,7 +6293,7 @@ function heroMemoryTooltipContent(element){
   const implicitText=memoryScaledBaseStat(memory.baseStat,memory.type,memory.enhancementLevel,memory.waxAndWane,memory.rarity);
   const implicitLine=baseTraitReducedLine(implicitText,reduction),implicit=reduction===null?implicitText:{plain:true,effect:implicitLine.text,tagHtml:implicitLine.tagHtml};
   const revival=[memory.waxAndWane?`${t("Wax and Wane")} · ${waxAndWaneLabel(memory.rarity,memory.enhancementLevel)}`:"",memory.risingMoon?t("Rising Moon · fixed affix tier increased"):""].filter(Boolean);
-  return {memoryHtml:`<div class="memory-tooltip-head"><img src="${heroMemoryIcon(memory.type)}" alt=""><div><strong>${gameName("memory",memory.name||memory.type)}</strong><small>${escapeHtml(t(memoryRarityLabel(memory.rarity||"normal"))).toUpperCase()} · ${escapeHtml(t("HERO MEMORY"))}</small></div></div>${memoryRevivalBadge(memory)}<div class="memory-tooltip-body">${lunar?`<p class="affix-level-warning memory-lunar-refusal">${escapeHtml(lunarPhaseRefusal(lunar))}</p>`:""}${baseSlotted&&reduction===null?`<p class="affix-level-warning" data-base-trait-kept>${escapeHtml(baseTraitKeptFlag())}</p>`:""}<p>${t("Enhancement Level")} <b>${memory.enhancementLevel}/${memoryMaxEnhancementForRarity(memory.rarity)}</b></p><p>${t("Trait Level")} <b>${memoryTraitLevelText(memory,!baseSlotted&&Object.values(plannerState.hero.equippedMemoryIds||{}).includes(id))}</b></p>${reduction===null?"":`<p>${t("Base Trait Slot")} <b>${t("{percent} to base stats and random affixes",{percent:baseTraitReductionLabel(reduction)})}</b></p>`}${section("Implicit",[implicit])}${section("Memory Revival",revival.map(effect=>({effect,status:equipped?"Applied to rolls":"Not equipped"})))}${memory.revivedAffix?`<section><h4>${t("Revived Affix")}${lunarPhaseRevivedAffixesSs13.includes(normalizeRevivedAffix(memory.revivedAffix))?` · ${t("Lunar Phase")}`:""}</h4>${memoryRevivedAffixMarkup(memory)}${memory.revivedAffix==="Ceaseless Tide"?`<p>${t("When equipped on Sing with the Tide: +80% additional Tide Effect and ×0.8 cast speed while in Bard. Movement is not simulated.")}</p>`:""}${coverageBadge(!equipped?"Not equipped":memory.revivedAffix==="Ceaseless Tide"&&memoryModel.ceaselessTide?"In calc":equippedBaseTraitSlot(plannerState.hero)?.source.id===memory.id?"Enables base slot":(catsNightSafariStatus(currentPlanner(),memory)||revivedAffixCoverage(currentPlanner(),memory))?.status||"Not modeled",(catsNightSafariStatus(currentPlanner(),memory)||revivedAffixCoverage(currentPlanner(),memory))?.reason||"")}</section>`:""}${section("Fixed Affixes",fixed)}${section("Random Affixes",random)}</div><small>${element.dataset.memoryInventoryId?t("Right-click to equip or unequip"):t("Right-click to unequip")}</small>`,rarity:memory.rarity||"normal"};
+  return {memoryHtml:`<div class="memory-tooltip-head"><img src="${heroMemoryIcon(memory.type)}" alt=""><div><strong>${gameName("memory",memory.name||memory.type)}</strong><small>${escapeHtml(t(memoryRarityLabel(memory.rarity||"normal"))).toUpperCase()} · ${escapeHtml(t("HERO MEMORY"))}</small></div></div>${memoryRevivalBadge(memory)}<div class="memory-tooltip-body">${lunar?`<p class="affix-level-warning memory-lunar-refusal">${escapeHtml(lunarPhaseRefusal(lunar))}</p>`:""}${baseSlotted&&reduction===null?`<p class="affix-level-warning" data-base-trait-kept>${escapeHtml(baseTraitKeptFlag())}</p>`:""}<p>${t("Enhancement Level")} <b>${memory.enhancementLevel}/${memoryMaxEnhancementForRarity(memory.rarity)}</b></p><p>${t("Trait Level")} <b>${memoryTraitLevelText(memory,!baseSlotted&&Object.values(plannerState.hero.equippedMemoryIds||{}).includes(id))}</b></p>${reduction===null?"":`<p>${t("Base Trait Slot")} <b>${t("{percent} to base stats and random affixes",{percent:baseTraitReductionLabel(reduction)})}</b></p>`}${section("Implicit",[implicit])}${section("Memory Revival",revival.map(effect=>({effect,status:equipped?"Applied to rolls":"Not equipped"})))}${memory.revivedAffix?`<section><h4>${t("Revived Affix")}${lunarPhaseRevivedAffixesSs13.includes(normalizeRevivedAffix(memory.revivedAffix))?` · ${t("Lunar Phase")}`:""}</h4>${memoryRevivedAffixMarkup(memory)}${memory.revivedAffix==="Ceaseless Tide"?`<p>${t("When equipped on Sing with the Tide: +80% additional Tide Effect and ×0.8 cast speed while in Bard. Movement is not simulated.")}</p>`:""}${coverageBadge(!equipped?"Not equipped":memory.revivedAffix==="Ceaseless Tide"&&memoryModel.ceaselessTide?"In calc":equippedBaseTraitSlot(plannerState.hero)?.source.id===memory.id?"Enables base slot":(catsNightSafariStatus(currentPlanner(),memory)||revivedAffixCoverage(currentPlanner(),memory))?.status||"Not modeled",(catsNightSafariStatus(currentPlanner(),memory)||revivedAffixCoverage(currentPlanner(),memory))?.reason||"")}</section>`:""}${section("Fixed Affixes",fixed)}${section("Random Affixes",random)}</div>${element.nodeType===1&&element.dataset.memoryInventoryId&&memoryDamage.has(id)?`<div class="damage-tooltip" data-damage-memory-tooltip="${escapeHtml(id)}">${memoryDamageTooltip(id)}</div>`:""}<small>${element.dataset.memoryInventoryId?t("Right-click to equip or unequip"):t("Right-click to unequip")}</small>`,rarity:memory.rarity||"normal"};
 }
 // A linked slate's Judgment boost as the calc reads it (40 + its Effect Increase Multipliers; src/nether-king-authority.js).
 function judgmentLinkPercentOf(id){return currentPlanner()?.resolvedSlates?.find((item)=>item.id===id)?.judgmentLinkPercent??JUDGMENT_LINK_EFFECT_PERCENT;}
@@ -5590,7 +6339,7 @@ function slateTooltipContent(element){
   // Projected or copied Max Active copies the calculation left out (resolvedSlates drops them from the sources): listed, NOT COUNTED.
   const lostShared=(maxOff?.lost||[]).filter((entry)=>entry.field==="projectedTalents"||entry.field==="copiedTalents").map((entry,index)=>`<section class="slate-copied-affixes slate-projected-affixes max-active-off"><ul><li><div class="copied-affix-meta"><small>${escapeHtml(entry.field==="projectedTalents"?"Projected from Contamination":t("Copied"))}</small></div><span>${slateAffixMarkup(entry.affix)}</span>${maxActiveOffBadge(maxOffNotes[maxOff.lost.indexOf(entry)]||"")}</li></ul></section>`).join("");
   const copiedSection=copySlate?`<section class="slate-copied-affixes"><h3>${t("Copied affixes")}</h3>${copied.length?`<ul>${copied.map(({source,affix})=>`<li><div class="copied-affix-meta"><small>${gameName("slate",source)}</small><strong class="copied-affix-badge">${t("Copied")}</strong></div><span>${slateAffixMarkup(affix,(line)=>slateLineCoverage(line,placed))}</span>${coverageBadge(slateLineCoverage(affix,placed))}</li>`).join("")}</ul>`:`<p>${placed?t("No eligible adjacent affixes to copy."):t("Place on the grid to see copied affixes.")}</p>`}</section>`:"";
-  return {slateHtml:`<div class="slate-tooltip-head ${slateGodFamilyClass(slate.god)}">${icon?`<img src="${escapeHtml(icon)}" alt="" style="transform:scale(${flipX},${flipY}) rotate(${rotation}deg)">`:""}<div><strong>${gameName("slate",slate.name)}</strong><small>${escapeHtml(t("DIVINITY SLATE"))} · ${escapeHtml(t(String(slate.rarity||"magic").toUpperCase()))}</small></div></div>${affected?`<div class="slate-judgment-badge">${escapeHtml(t("Judgment · Affix effect +{percent}%",{percent:linkPercent}))}</div>`:""}${authorityMark?`<div class="slate-judgment-badge">${escapeHtml(t(authorityMark.label))}</div>`:""}${curseLimitNoteHtml(placed?slateCurseOffReason(slate):"")}${maxOffNotes.map(curseLimitNoteHtml).join("")}<div class="slate-craft-affix-preview">${authoritySection}${affixSections||`<p>${copySlate?t("Copy effect"):t("No affixes selected.")}</p>`}${projectedSection}${copiedSection}${lostShared}</div>`};
+  return {slateHtml:`<div class="slate-tooltip-head ${slateGodFamilyClass(slate.god)}">${icon?`<img src="${escapeHtml(icon)}" alt="" style="transform:scale(${flipX},${flipY}) rotate(${rotation}deg)">`:""}<div><strong>${gameName("slate",slate.name)}</strong><small>${escapeHtml(t("DIVINITY SLATE"))} · ${escapeHtml(t(String(slate.rarity||"magic").toUpperCase()))}</small></div></div>${affected?`<div class="slate-judgment-badge">${escapeHtml(t("Judgment · Affix effect +{percent}%",{percent:linkPercent}))}</div>`:""}${authorityMark?`<div class="slate-judgment-badge">${escapeHtml(t(authorityMark.label))}</div>`:""}${curseLimitNoteHtml(placed?slateCurseOffReason(slate):"")}${maxOffNotes.map(curseLimitNoteHtml).join("")}<div class="slate-craft-affix-preview">${authoritySection}${affixSections||`<p>${copySlate?t("Copy effect"):t("No affixes selected.")}</p>`}${projectedSection}${copiedSection}${lostShared}</div>${slateDamageSection(element,slate.id)}`};
 }
 // A summon's own Minion skills (src/minion-skill-owners.js: a Spirit Magus's Base, Empower, Enhanced and Ultimate; a Synthetic
 // Troop's or a module's skills; the Minion casts them, so they are not board skills): a heading and one line per skill (name,
@@ -5653,7 +6402,7 @@ function gearTooltipContent(element) {
   const impact=currentEquipmentImpact();
   const kindCodes={Implicit:"I","Implicit · Corroded":"I","Base Affix":"BA","Belt Blend":"BL","TOWER Sequence":"TS",Prefix:"P",Suffix:"S","Legendary Mod":"L","Corrosion Implicit":"C",Affix:"A"};
   const sections=itemModifierSections(item).map((section)=>({...section,entries:section.entries.map((entry)=>{ const corroded=isCorrodedLine(item,entry), legendary=entry.tone==="legendary"||entry.badge==="L"; const status=gearLineCoverage(item,entry.text,active,currentPlanner().block,currentPlanner().lowResources,currentPlanner().blurEffects), curseReason=active?curseLineLeftOutReason(entry.text,item):"", coreReason=active&&(status==="Inactive"||status==="No DPS effect")?gearLineCoverageReason(item,entry.text):(active?gearCopyReason(item,entry.text):"");const parts=keywordRollParts(String(entry.text??"").replace(/(\d)\s+%/g,"$1%"))?null:gearJoinedLineParts(item,entry.text,active,currentPlanner().block,currentPlanner().lowResources,currentPlanner().blurEffects);return {...entry,legendary,status,parts,curseReason,coreReason,tone:corroded?"corrosion":status==="In calc"?"calculated":"pending",kind:corroded?"C":kindCodes[section.label]||"A"}; })}));
-  return {title:item.name,rarity:itemCardRarity(rarity.toLowerCase(),item).split(" ")[0],sixAffix:hasSixCraftAffixes(item),priceless:Boolean(pricelessClass(item)),itemLevel100:Boolean(itemLevel100Class(item)),html:`${aemberOriginBadge(item)}<div class="gear-tooltip-head"><img src="${gearIcon(item)}" alt=""><strong>${gameName("item",item.name)}</strong><div><span>${gameName("itemType",item.base||titleCase(item.slot))}</span><em class="${rarity.toLowerCase()}">${escapeHtml(t(rarity))}</em></div>${saintsLevelsHtml(item)}</div><div class="gear-tooltip-body">${curseLimitNoteHtml(sections.flatMap((section)=>section.entries).find((row)=>row.curseReason)?.curseReason)}<span class="gear-level">${escapeHtml(t("Require Lv {level}",{level:item.level||1}))}</span>${item.energy&&equipmentEnergyAllowed(item.slot)?`<span class="gear-energy">${item.energy} ${escapeHtml(t("Equipment Energy"))}</span>`:""}<div class="tooltip-mod-sections">${sections.map((section)=>`<section><h4>${escapeHtml(t(section.label))}${section.detail?`<small>${gameLineHtml("item",section.detail)}</small>`:""}</h4>${section.entries.length?`<ul>${section.entries.map((row)=>`<li class="${row.legendary?"legendary-affix ":""}${row.tone==="corrosion"?"corrosion-affix":""}">${row.badge?itemLineBadge(row):`<i>${row.kind}</i>`}${row.parts?`<span>${gearJoinedPartsMarkup(row.parts)}</span>`:`<span>${modifierTextMarkup(row.text,(line)=>gearLineCoverage(item,line,active,currentPlanner().block,currentPlanner().lowResources,currentPlanner().blurEffects))}</span><b class="${row.status==="In calc"?"calculated":neutralStatuses.has(row.status)?"neutral":"pending"}"${row.curseReason||row.coreReason?` title="${escapeHtml(`${t(row.status)}: ${row.curseReason||row.coreReason}`)}"`:""}>${escapeHtml(t(row.status))}</b>`}</li>`).join("")}</ul>`:""}</section>`).join("")||`<p>${t("No modifiers configured")}</p>`}</div></div><small>${t(inventoryId?"Click to manage · Right-click to equip":"Click to inspect · Right-click to unequip")}</small>`};
+  return {title:item.name,rarity:itemCardRarity(rarity.toLowerCase(),item).split(" ")[0],sixAffix:hasSixCraftAffixes(item),priceless:Boolean(pricelessClass(item)),itemLevel100:Boolean(itemLevel100Class(item)),html:`${aemberOriginBadge(item)}<div class="gear-tooltip-head"><img src="${gearIcon(item)}" alt=""><strong>${gameName("item",item.name)}</strong><div><span>${gameName("itemType",item.base||titleCase(item.slot))}</span><em class="${rarity.toLowerCase()}">${escapeHtml(t(rarity))}</em></div>${saintsLevelsHtml(item)}</div><div class="gear-tooltip-body">${curseLimitNoteHtml(sections.flatMap((section)=>section.entries).find((row)=>row.curseReason)?.curseReason)}<span class="gear-level">${escapeHtml(t("Require Lv {level}",{level:item.level||1}))}</span>${item.energy&&equipmentEnergyAllowed(item.slot)?`<span class="gear-energy">${item.energy} ${escapeHtml(t("Equipment Energy"))}</span>`:""}<div class="tooltip-mod-sections">${sections.map((section)=>`<section><h4>${escapeHtml(t(section.label))}${section.detail?`<small>${gameLineHtml("item",section.detail)}</small>`:""}</h4>${section.entries.length?`<ul>${section.entries.map((row)=>`<li class="${row.legendary?"legendary-affix ":""}${row.tone==="corrosion"?"corrosion-affix":""}">${row.badge?itemLineBadge(row):`<i>${row.kind}</i>`}${row.parts?`<span>${gearJoinedPartsMarkup(row.parts)}</span>`:`<span>${modifierTextMarkup(row.text,(line)=>gearLineCoverage(item,line,active,currentPlanner().block,currentPlanner().lowResources,currentPlanner().blurEffects))}</span><b class="${row.status==="In calc"?"calculated":neutralStatuses.has(row.status)?"neutral":"pending"}"${row.curseReason||row.coreReason?` title="${escapeHtml(`${t(row.status)}: ${row.curseReason||row.coreReason}`)}"`:""}>${escapeHtml(t(row.status))}</b>`}</li>`).join("")}</ul>`:""}</section>`).join("")||`<p>${t("No modifiers configured")}</p>`}</div>${/* not the planner search's reading of the tooltip */inventoryId&&element.nodeType===1&&inventoryDamage.has(inventoryId)?`<section class="damage-tooltip" data-damage-tooltip="${escapeHtml(inventoryId)}">${itemDamageTooltip(inventoryId)}</section>`:""}</div><small>${t(inventoryId?"Click to manage · Right-click to equip":"Click to inspect · Right-click to unequip")}</small>`};
 }
 function sageScentTooltipContent(element){
   const kind=element.dataset.sageScentTooltip, isElixir=kind==="elixir"||kind==="specialElixir";
@@ -5931,7 +6680,7 @@ function positionPlannerTooltip(x, y) {
     tooltip.style.top=top+"px";
     return;
   }
-  const left = Math.min(toPagePx(window.innerWidth) - 370, toPagePx(x) + 18);
+  const left = Math.min(toPagePx(window.innerWidth) - Math.max(370, tooltip.offsetWidth + 10), toPagePx(x) + 18);
   const top = Math.min(toPagePx(window.innerHeight) - tooltip.offsetHeight - 12, toPagePx(y) + 18);
   tooltip.style.left = Math.max(10, left) + "px";
   tooltip.style.top = Math.max(10, top) + "px";
@@ -5952,7 +6701,7 @@ function tooltipContentInView(element) {
   if (!document.body.classList.contains("unified-planner") && !element.matches("[data-damage-source],[data-qol-help]") && !element.matches("[data-damage-limit],[data-kill-time]")) return undefined;
   const previousRenderPass = renderPassPlanner;
   renderPassPlanner = currentPlanner();
-  try { return withoutPendingBadges(element, plannerTooltipContent(element)); }
+  try { return withHoverDamage(element, withoutPendingBadges(element, plannerTooltipContent(element))); }
   finally { renderPassPlanner = previousRenderPass; }
 }
 // What the user changed since the last result has no calculated status yet: its badges stay blank, their place kept, until the result.
@@ -6022,6 +6771,7 @@ function hidePlannerTooltip() {
   tooltipAnchorElement=null;
   $("#planner-tooltip").classList.remove("visible");
   $("#planner-tooltip").setAttribute("aria-hidden", "true");
+  if (damageHover.shown) syncHoverDamage();
 }
 // A re-render that removes the hovered element fires no pointerout: hide the tooltip once its anchor is gone
 // (src/tooltip-anchor-watch.js; e.g. equipping a slate from the open Slate Inventory).
@@ -6211,7 +6961,7 @@ const touchSheet = createTouchSheet({
   t,
   // The toast goes into the sheet with it: the page's own sits under the modal layer.
   onOpen: (dialog) => { hidePlannerTooltip(); setRevivalAltDetails(false); dialog.append($("#toast")); },
-  onClose: () => { document.body.append($("#toast")); setRevivalAltDetails(false); },
+  onClose: () => { document.body.append($("#toast")); setRevivalAltDetails(false); syncHoverDamage(); },
 });
 // What TOUCH_ACTIONS asks of the build: the state the right-click handlers read themselves.
 const touchActionContext = {
@@ -6560,11 +7310,7 @@ function changeTalentRank(coordinate, delta, max=false) {
   const displayNodes=talentDisplayNodes(panel);
   const node = displayNodes.find((item) => item.coordinate.join(",") === coordinate);
   if (!node) return;
-  const prismCoordinate=plannerState.talents.installedPrisms?.[panel.name]?plannerState.talents.installedPrismNodes?.[panel.name]:null;
-  const prism=(plannerState.talents.prismInventory||[]).find((item)=>item.id===plannerState.talents.installedPrisms?.[panel.name]);
-  const prerequisiteFreeCoordinates=inverseImageReflectedCoordinates(prism,prismCoordinate);
-  const layouts=activeTalentLayouts();
-  const args = { panel:panel.name,node,graph:layouts[panel.name],layouts,ranks:Object.fromEntries(talentRanks),prismCoordinate,prerequisiteFreeCoordinates };
+  const args = { ...talentRuleArgs(plannerState.talents,panel.name),node,ranks:Object.fromEntries(talentRanks) };
   if (delta > 0) {
     const allocation=max?allocateTalentToMaxWithPrerequisites(args):allocateTalentWithPrerequisites(args);
     if (!allocation.allowed) { showToast(talentReasonText(allocation.reason)); return; }
@@ -7122,7 +7868,7 @@ document.addEventListener("click", (event) => {
   if (nodeButton) { hidePlannerTooltip(); if(pendingPrismPlacement){placeCraftedPrism(nodeButton.dataset.coordinate);return;} if(plannerState.talents.installedPrismNodes?.[activeTalentPanel]===nodeButton.dataset.coordinate&&plannerState.talents.installedPrisms?.[activeTalentPanel]){openPrismInventory();return;} changeTalentRank(nodeButton.dataset.coordinate, 1); showHoveredTalentTooltip(nodeButton,event); }
   const equipmentButton = event.target.closest("[data-equipment-slot]");
   if (equipmentButton) {
-    selectedEquipmentSlot=equipmentButton.dataset.equipmentSlot;
+    selectedEquipmentSlot=equipmentButton.dataset.equipmentSlot; syncInventoryDamage();
     const equippedItem=editEquipmentItems().find((entry)=>entry.slot===selectedEquipmentSlot);
     if(equippedItem&&!disabledEquipmentSlots.has(selectedEquipmentSlot)){
       const sourceId=plannerState.equipmentOverrides?.[selectedEquipmentSlot]?.sourceInventoryId;
@@ -7150,7 +7896,7 @@ document.addEventListener("click", (event) => {
   const legendaryType=event.target.closest("[data-legendary-type]"); if(legendaryType){ openLegendaryType(legendaryType.dataset.legendaryType); return; }
   if(event.target.closest("[data-legendary-types]")){ openLegendaryType(legendaryTypeAbove()); return; }
   const legendaryChoice=event.target.closest("[data-legendary-id]");
-  if(legendaryChoice){ selectedLegendaryIndex=legendaryGearSs13.findIndex((entry)=>entry.id===legendaryChoice.dataset.legendaryId); const variants=legendaryVariants(legendaryGearSs13,legendaryGearSs13[selectedLegendaryIndex]); /* a search for its Blessing has picked it */ legendaryVariantUnpicked=variants.length>0&&variants.every((entry)=>legendaryMatchesSearch(entry,equipmentSearch,legendarySearchDeps)); selectedLegendaryBase=defaultBaseForItem(legendaryGearSs13[selectedLegendaryIndex]); selectedLegendaryBeltBlendId=""; selectedLegendaryTowerSequenceId=""; selectedCorrosionIndex=-1; selectedLegendaryCorrodedModifiers=new Set(); selectedLegendaryPlaceholderChoices=new Map(); selectedLegendaryTierChoices=new Map(); selectedFolkloreRingOption="left"; craftAemberTargetId=""; editingAemberLines=[]; openCardPicker=null; renderEquipmentCrafter(); }
+  if(legendaryChoice){ selectedLegendaryIndex=legendaryGearSs13.findIndex((entry)=>entry.id===legendaryChoice.dataset.legendaryId); /* a search for its Blessing has picked it */ legendaryVariantUnpicked=legendaryOpensUnpicked(legendaryGearSs13[selectedLegendaryIndex]); selectedLegendaryBase=defaultBaseForItem(legendaryGearSs13[selectedLegendaryIndex]); selectedLegendaryBeltBlendId=""; selectedLegendaryTowerSequenceId=""; selectedCorrosionIndex=-1; selectedLegendaryCorrodedModifiers=new Set(); selectedLegendaryPlaceholderChoices=new Map(); selectedLegendaryTierChoices=new Map(); selectedFolkloreRingOption="left"; craftAemberTargetId=""; editingAemberLines=[]; openCardPicker=null; renderEquipmentCrafter(); }
   if(event.target.closest("[data-change-legendary]")){ legendaryVariantUnpicked=false; legendaryCardEdit=null; craftAemberTargetId=""; editingAemberLines=[]; selectedLegendaryIndex=-1; selectedLegendaryBase=""; selectedLegendaryBeltBlendId=""; selectedLegendaryTowerSequenceId=""; selectedCorrosionIndex=-1; selectedLegendaryCorrodedModifiers=new Set(); selectedLegendaryPlaceholderChoices=new Map(); selectedLegendaryTierChoices=new Map(); openCardPicker=null; renderEquipmentCrafter(); focusLegendarySearch(); }
   const toggleLegendaryCorrosion=event.target.closest("[data-toggle-legendary-corrosion]");
   if(toggleLegendaryCorrosion){ const index=Number(toggleLegendaryCorrosion.dataset.toggleLegendaryCorrosion); if(selectedLegendaryCorrodedModifiers.has(index)) selectedLegendaryCorrodedModifiers.delete(index); else selectedLegendaryCorrodedModifiers.add(index); refreshLegendaryModRow(index,`#equipment-crafter-body [data-toggle-legendary-corrosion="${index}"]`); }
@@ -7158,7 +7904,7 @@ document.addEventListener("click", (event) => {
   if(addCraftedEquipment){
     let item;
     if(equipmentCraftMode==="legendary"&&legendaryCardEditActive()){ const stored=plannerState.equipmentInventory.find((entry)=>entry.id===legendaryCardEdit.itemId); item=legendaryCardEditItem(); if(stored&&sameItemJson(stored,item)){ editingCraftItemId=null; legendaryCardEdit=null; $("#equipment-crafter").close(); showToast(t("No changes")); return; } }
-    else if(equipmentCraftMode==="legendary") { const selected=legendaryGearSs13[selectedLegendaryIndex]; if(!selected){ showToast("Select a legendary item first"); return; } if(legendaryVariantUnpicked){ showToast(t("Pick a Blessing first")); /* after this click, which closes an open panel */ setTimeout(()=>{ openCardPicker=setCardPicker($("#equipment-crafter-body"),"lmod-0"); }); return; } const aemberCraft=craftAemberItem(selected); if(aemberCraft&&isTransformedAember(aemberCraft)){ const {id:ignoredId,remoteIcon:ignoredIcon,...crafted}=legendaryCraftItem(configuredLegendaryModifiers()); item=crafted; } else { const {remoteIcon,variant:catalogVariant,...localItem}=structuredClone(selected), blend=beltBlendById(selectedLegendaryBeltBlendId), sequence=towerSequenceById(selectedLegendaryTowerSequenceId), legendaryModifiers=configuredLegendaryModifiers(), implicitModifiers=legendaryGameBaseLines({...selected,modifiers:legendaryModifiers})?.lines||[]; item={...localItem,...(blend?{beltBlendId:blend.id}:{}),...(sequence?{towerSequenceId:sequence.id}:{}),legendaryModifiers,...(implicitModifiers.length?{implicitModifiers}:{}),itemLevel:100,energy:equipmentEnergyAllowed(selected.slot)?Number($("#equipment-crafter-body [data-legendary-energy]")?.value)||0:0,modifiers:[...legendaryModifiers,...implicitModifiers,...(blend?[blend.modifier]:[]),...(sequence?[sequence.modifier]:[])],corrodedModifierIndices:[...selectedLegendaryCorrodedModifiers],base:selectedLegendaryBase||defaultBaseForItem(selected),rarity:"legendary"}; const corrosion=aemberCraft?"":configuredCorrosionModifier(), aemberLines=aemberCraft?aemberEditingTexts():[]; if(corrosion) item.corrosionModifiers=[corrosion]; if(aemberLines.length) item.corrosionModifiers=aemberLines; } }
+    else if(equipmentCraftMode==="legendary") { const selected=legendaryGearSs13[selectedLegendaryIndex]; if(!selected){ showToast("Select a legendary item first"); return; } if(legendaryVariantUnpicked){ showToast(t("Pick a Blessing first")); /* after this click, which closes an open panel */ setTimeout(()=>{ openCardPicker=setCardPicker($("#equipment-crafter-body"),"lmod-0"); }); return; } item=legendaryCardItem(); }
     else item=currentCraftPreview();
     item=definedItemFields(item);
     const editingItem=editingCraftItemId?plannerState.equipmentInventory.find((entry)=>entry.id===editingCraftItemId):null, editedBefore=editingItem?structuredClone(editingItem):null, overridesBefore=structuredClone(plannerState.equipmentOverrides||{});
@@ -7238,15 +7984,7 @@ document.addEventListener("click", (event) => {
   const craftTransform=event.target.closest("[data-craft-transform]");
   if(craftTransform){ const rules=slateTransformRules(activeSlateCrafterTab==="legendary"?selectedLegendarySlateName:""),operation=craftTransform.dataset.craftTransform; if((operation==="rotate"&&!rules.rotate)||(operation!=="rotate"&&!rules.flip))return; const preview=document.querySelector(".slate-shape-preview"), art=preview?.querySelector("img,.god-slate-shape"); if(preview&&art){ let rotation=Number.parseInt(preview.dataset.rotation||"0",10), flipX=Number.parseInt(preview.dataset.flipX||"1",10), flipY=Number.parseInt(preview.dataset.flipY||"1",10); if(operation==="rotate") rotation=(rotation+90)%360; if(operation==="flip-h") flipX*=-1; if(operation==="flip-v") flipY*=-1; preview.dataset.rotation=String(rotation); preview.dataset.flipX=String(flipX); preview.dataset.flipY=String(flipY); art.style.transform=slateArtCss(slateArtTransform(activeSlateCrafterTab==="legendary"?selectedLegendarySlateName:"",rotation,flipX,flipY)); updateSlateCraftPreview(); } }
   if(event.target.closest("[data-add-crafted-slate]")){
-    const activeShape=$("[data-craft-shape].active"), preview=$(".slate-shape-preview"), template=$("[data-slate-template].active");
-    const fallbackName=activeSlateCrafterTab==="judgment"?`Nether King's Divinity: ${selectedNetherSlateType}`:template?.dataset.slateTemplate||selectedSlateGod;
-    const previewImage=preview?.querySelector("img")||template?.querySelector("img")||$(".slate-craft-card img");
-    const legendaryCopyRule=activeSlateCrafterTab!=="legendary"?"":fallbackName==="Sparks of Moth Fire"?$("[data-sparks-copy-rule]")?.value||sparksOfMothFireCopyRules[0]:fallbackName==="Residence of Stars"?residenceOfStarsCopyRule:fallbackName==="When Sparks Set the Prairie Ablaze"?prairieAblazeCopyRule:fallbackName==="Space Rift"?$("[data-legendary-copy-rule]")?.value||spaceRiftCopyRules[0]:"";
-    const legendaryAffixSelects=[...document.querySelectorAll("[data-legendary-affix]")];
-    const standardAffixSelects=[...document.querySelectorAll("#slate-crafter-body .slate-affix-row select:not([data-banishment-effect])")];
-    const affixGroups=activeSlateCrafterTab==="legendary"?null:{fixed:standardAffixSelects.slice(0,2).map((select)=>select.value),[activeSlateCrafterTab==="judgment"?"brand":"random"]:standardAffixSelects.slice(2).map((select)=>select.value)};
-    const affixes=legendaryCopyRule?[legendaryCopyRule]:legendaryAffixSelects.length?legendaryAffixSelects.map((select)=>select.value):standardAffixSelects.map((select)=>select.value).filter(Boolean);
-    const crafted={ id:globalThis.crypto?.randomUUID?.()||`slate-${Date.now()}`, name:fallbackName, ...(activeSlateCrafterTab==="legendary"?{template:fallbackName}:{}), god:activeSlateCrafterTab==="judgment"?"Nether King":selectedSlateGod, shape:activeShape?.dataset.craftShape||"single", rotation:Number(preview?.dataset.rotation||0), flipX:Number(preview?.dataset.flipX||1), flipY:Number(preview?.dataset.flipY||1), affixes, ...(affixGroups?{affixGroups}:{}), ...(legendaryCopyRule?{copyRule:legendaryCopyRule}:{}), ...(activeSlateCrafterTab==="judgment"&&selectedNetherSlateType==="Offspring"&&$("[data-banishment-effect]")?.value?{authorityEffect:$("[data-banishment-effect]").value}:{}), rarity:activeSlateCrafterTab==="craft"?"magic":"legendary", icon:previewImage?.getAttribute("src")||"" };
+    const crafted=slateFromCrafter(globalThis.crypto?.randomUUID?.()||`slate-${Date.now()}`);
     plannerState.slates.inventory ||= [];
     const editedIndex=editingCraftedSlateId?plannerState.slates.inventory.findIndex((slate)=>slate.id===editingCraftedSlateId):-1;
     let removedFromGrid=false;
@@ -7256,14 +7994,9 @@ document.addEventListener("click", (event) => {
       if(parkedSlates[crafted.id])parkedSlates={...parkedSlates,[crafted.id]:{...parkedSlates[crafted.id],rotation:crafted.rotation||0,flipX:crafted.flipX||1,flipY:crafted.flipY||1}};
       if(equippedSlateIds.has(crafted.id)){
         // The board piece takes the turn and flips it was saved with, at its place where they fit, else at the first place that takes them.
-        const boardSlate=craftedSlateForBoard(crafted),placed=slatePlacements[crafted.id],current=placed&&{...placed,rotation:crafted.rotation||0,flipX:crafted.flipX||1,flipY:crafted.flipY||1};
-        if(current&&canPlaceSlate(boardSlate,current,slatePlacements,slatesForBoard()))slatePlacements={...slatePlacements,[crafted.id]:current};
-        else if(current){
-          let placement=null;
-          for(let row=1;row<=6&&!placement;row+=1)for(let column=1;column<=6&&!placement;column+=1){
-            const candidate={...current,row,column};
-            if(canPlaceSlate(boardSlate,candidate,slatePlacements,slatesForBoard()))placement=candidate;
-          }
+        const boardSlate=craftedSlateForBoard(crafted),placed=slatePlacements[crafted.id];
+        if(placed){
+          const placement=editedSlatePlace(boardSlate,placed,slatePlacements,slatesForBoard());
           if(placement)slatePlacements={...slatePlacements,[crafted.id]:placement};
           else { equippedSlateIds.delete(crafted.id); const placements={...slatePlacements}; delete placements[crafted.id]; slatePlacements=placements; parkSlateBesideGrid(boardSlate,crafted.rotation||0,crafted.flipX||1,crafted.flipY||1); removedFromGrid=true; }
         }
@@ -7355,7 +8088,7 @@ document.addEventListener("click", (event) => {
     $("#skill-selector").close(); selectedSkillIndex=0; persistPlannerState(); renderCandidateViews(); showToast("Slot cleared");
   }
   const selectorChoice = event.target.closest("[data-selector-choice]");
-  if (selectorChoice) { selectorChoiceIndex = Number(selectorChoice.dataset.selectorChoice); const choice=selectorEntries()[selectorChoiceIndex]; const current=selectorTargetSupport(); selectorLevel = current?.name===choice?.name ? current.level : choice?.level || 20; const targetSetup=selectorTargetSetup(), saved=selectorKind==="hero-support" ? (current?.name===choice?.name?plannerState.hero.heroTraitSupportConfigs?.[activeHeroTraitSupportId]:null) : targetSetup ? plannerState.skills.specialSupportConfigs[supportStateKey(setupStateKey(targetSetup),choice?.name)] : null; selectorSpecialConfig = { ...defaultConfigurableSupportConfig(choice?.name, current?.name===choice?.name?current.effects:choice?.effects), ...(saved || {}) }; if (selectorKind === "skill") selectorModuleAffixes = savedSelectorModuleAffixes(targetSetup, choice?.name); renderSkillSelector(); focusPanelSearch($("#skill-selector-detail")); }
+  if (selectorChoice) { selectorChoiceIndex = Number(selectorChoice.dataset.selectorChoice); const choice=selectorEntries()[selectorChoiceIndex], opening=selectorOpeningChoice(choice); selectorLevel=opening.level; selectorSpecialConfig=opening.config||{}; if (selectorKind === "skill") selectorModuleAffixes = opening.moduleAffixes; renderSkillSelector(); focusPanelSearch($("#skill-selector-detail")); }
   // The support and module crafters (supportCrafterParts, moduleCrafterParts): a card row selects it; a panel option sets the selected
   // row (src/support-crafter.js, src/module-crafter.js).
   const supportRowButton = event.target.closest("#skill-selector-detail [data-support-row]");
@@ -9051,5 +9784,27 @@ for(const dialog of [$("#equipment-crafter"),$("#inventory-item-dialog")]){
   dialog?.addEventListener("focusout",(event)=>{ if(event.target?.dataset?.selectOnMouseup)delete event.target.dataset.selectOnMouseup; });
 }
 markLoadedStateClean();
+// Damage changes (damageBadges above): the dialog opening and closing, the toggles and sort buttons, a roll slider moving, and what is on screen.
+if($("#equipment-crafter"))new MutationObserver(queueCrafterDamage).observe($("#equipment-crafter"),{attributes:true,attributeFilter:["open"]});
+if($("#skill-selector"))new MutationObserver(queueSelectorDamage).observe($("#skill-selector"),{attributes:true,attributeFilter:["open"]});
+if($("#core-talent-picker"))new MutationObserver(()=>{ if(!$("#core-talent-picker").open)coreListOrder.leave(); queueCoreDamage(); }).observe($("#core-talent-picker"),{attributes:true,attributeFilter:["open"]});
+// (A long list closed starts in the game's order again: src/damage-badges.js createListOrder.)
+for(const [id,order] of [["#equipment-crafter",legendaryListOrder],["#slate-inventory",slateListOrder]]){ const dialog=$(id); if(dialog)new MutationObserver(()=>{ if(!dialog.open)order.leave(); }).observe(dialog,{attributes:true,attributeFilter:["open"]}); }
+// (Its class too: on a phone the affix list opens as a layer, and only then has rows on screen.)
+for(const dialog of document.querySelectorAll("#hero-memory-selector,#slate-inventory"))new MutationObserver(queueDialogDamage).observe(dialog,{attributes:true,attributeFilter:["open","class"]});
+phoneQuery?.addEventListener("change",redrawDamageChanges);
+document.addEventListener("click",(event)=>{ const toggle=event.target.closest?.("[data-damage-toggle]"), sort=event.target.closest?.("[data-damage-sort]"); if(toggle)damageBadges.setOn(!damageBadges.on); else if(sort&&sort.getAttribute("aria-pressed")!=="true"){
+  const value=sort.dataset.damageSort, dialog=sort.closest("dialog"), order=[["[data-legendary-sort]",legendaryListOrder],["[data-slate-damage-row]",slateListOrder],["[data-selector-damage-row]",selectorListOrder],["[data-core-damage-row]",coreListOrder]].find(([bar])=>sort.closest(bar))?.[1];
+  order?.pick(value); if(value===damageBadges.sort)redrawDamageChanges(); else damageBadges.setSort(value); // (a long list can stand in the game's order without that being the setting)
+  queueMicrotask(()=>queueMicrotask(()=>[...dialog?.querySelectorAll(`[data-damage-sort="${value}"]`)||[]].find((button)=>button.offsetParent)?.focus({preventScroll:true})));
+} });
+// (Before the handlers that redraw the list: a slot or a tab the user turns to is sorted again, a pick leaves the rows where they are.)
+$("#equipment-crafter-body")?.addEventListener("click",(event)=>{ if(event.target.closest("[data-card-row-toggle],[data-affix-panel-tab],[data-affix-panel-category-tab],[data-panel-vorax-legendary]"))craftListOrder.resort(); },true);
+$("#hero-memory-content")?.addEventListener("click",(event)=>{ if(event.target.closest("[data-memory-row],[data-memory-panel-tab],[data-edit-crafted-memory],[data-craft-hero-memory]"))memoryListOrder.resort(); },true);
+$("#slate-crafter-body")?.addEventListener("click",(event)=>{ if(event.target.closest("[data-slate-row],[data-slate-filter],[data-edit-crafted-slate]"))slateListOrder.resort(); },true);
+// (Its sliders write the picked support's rolls without drawing the list again; a drag asks when it stops.)
+$("#skill-selector-detail")?.addEventListener("input",(event)=>{ if(!event.target.matches('input[type="range"],input[type="number"]'))return; if(event.isTrusted)selectorRollMoved=Date.now(); queueSelectorDamage(); });
+$("#equipment-crafter-body")?.addEventListener("input",(event)=>{ if(event.isTrusted&&event.target.matches('input[type="range"],input[type="number"]'))craftRollMoved=Date.now(); },true);
+{ let queued=false; document.addEventListener("scroll",()=>{ if(queued)return; queued=true; requestAnimationFrame(()=>{ queued=false; damageCrafter.prioritize(); damageInventory.prioritize(); damageMemory.prioritize(); damageMemories.prioritize(); damageSlates.prioritize(); if(selectorDamage){ if(selectorDamage.partly)askSelectorRows(); else damageSelector.prioritize(); } if(slateCrafted){ if(slateCrafted.partly)askSlateOptions(); else damageSlate.prioritize(); } if(damageLegendaries.shown){ if(legendaryPartly()){ askLegendaryTiles(); drawLegendaryListDamage(); } else damageLegendaries.prioritize(); } }); },{capture:true,passive:true}); }
 // Hero Memory Craft cost box (src/hero-memory-cost-panel.js; display only): reads the open Craft / Edit Memory draft.
 import("./hero-memory-cost-panel.js").then(({ installHeroMemoryCostPanel })=>installHeroMemoryCostPanel(document,{getDraft:()=>memoryDraft&&document.querySelector("#hero-memory-content .hero-memory-craft")?{draft:memoryDraft,icon:heroMemoryIcon(memoryDraft.type)}:null})).catch((error)=>console.error(error));

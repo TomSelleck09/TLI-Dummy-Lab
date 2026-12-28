@@ -3,7 +3,7 @@ import { skillProgressionSs13 } from "./data/skills/skill-progression-ss13.gener
 import { skillTimingSs13 } from "./data/skills/skill-timing-ss13.generated.js";
 import { normalizePercentageText } from "./percentage-text.js";
 import { empowerAdditionalLines } from "./storm-command.js";
-import { EMPOWER_BUFF_SPECS, EMPOWER_BUFF_NAMES, WARCRY_BUFF_NAMES, buffTiming, empowerBuffEntry, warcryBuffEntry, warcryCastsRecently, warcryEffectFactor, parseChanceTriggerPair, skillBuffValue, joinBuffEntries } from "./empower-buffs.js";
+import { EMPOWER_BUFF_SPECS, EMPOWER_BUFF_NAMES, WARCRY_BUFF_NAMES, buffTiming, empowerBuffEntry, warcryBuffEntry, warcryCastsRecently, warcryEffectFactor, parseChanceTriggerPair, skillBuffValue, joinBuffEntries, castBeside } from "./empower-buffs.js";
 import { MIRACULOUS_SKILLS, MIRACULOUS_SKILL_LEVEL } from "./miraculous-gain.js";
 import { itemTriggerEvent, parseItemTrigger } from "./item-triggered-skills.js";
 import { maxChargeCount, setupTagsWithSupportChanges } from "./max-charges.js";
@@ -189,6 +189,11 @@ export function empowerGlobalLines(modifierTexts = [], name = null) {
   return { globalIncreasedPercent: globalSources.reduce((sum, item) => sum + item.value, 0), globalSources, globalAdditional: empowerAdditionalLines(modifierTexts) };
 }
 
+/** Ice Bond cast by an item (Hercules Flash): its Sentry stands 8 s from each cast, so its Euphoria is up part of the time; your own is recast as it ends (above). */
+const iceBondCastSpec = (frostbitten) => ({ durationSeconds: 8, durationSource: "skill text: The Sentry lasts 8s, one Sentry (you stand by it: best case)", effects: (level) => frostbitten
+  ? { lines: [{ kind: "damage", steady: true, value: iceBondEuphoriaPercent(level), text: (v) => `+${v}% additional Cold Damage`, reach: "all", exceptSetupKey: "item-trigger:flash:Ice Bond", scope: "your other skills' Cold damage against the Frostbitten dummy" }] }
+  : { lines: [], inactive: "the dummy is not Frostbitten" } });
+
 // Rising Edge's stacks (chunk 9): the casts per second of the other Summon-tagged skills on the board (active slots: an Aura-slot Magus is summoned once),
 // each cast whenever ready, 1 ÷ max(use time, cooldown); one an Activation Medium casts at that medium's rate (`mediumCasts`, src/summon-casts.js:
 // record 758568064 counts every cast, trigger 1000069, one at the Max Minion Quantity included; 2026-12-14).
@@ -314,7 +319,7 @@ export function resolveEmpowerEffects({ setups = [], activeNames = new Set(), da
       }
       continue;
     }
-    const trigger = parseItemTrigger(line.text);
+    const trigger = parseItemTrigger(line.text), flash = line.flash ? { flash: true } : {};
     if (trigger?.name && WARCRY_BUFF_NAMES.includes(trigger.name) && trigger.intervalSeconds > 0 && !trigger.unmodeled && !trigger.notOnDummy) {
       const hits = trigger.event !== "hit" || buffContext.anyHit;
       const levels = itemLevels(trigger.name, trigger.level, line);
@@ -322,10 +327,12 @@ export function resolveEmpowerEffects({ setups = [], activeNames = new Set(), da
     }
     // An Empower on a stated interval: Arcane Shield's Secret Origin Unleash (670766272: a 6 s gate, then a cast), Mind Infusion's Dark Gate and Dazzling Bloom (723410752,
     // 11486053: moving, then a cooldown gate). The same buff at the triggered skill's level, as the chance pairs above (chunk 12).
-    if (trigger?.name && EMPOWER_BUFF_SPECS[trigger.name] && trigger.intervalSeconds > 0 && !noEmpowerTriggers) {
+    // (Hercules Flash casts them all, Ice Bond too: src/constellation-flash.js. With an Ice Bond of yours its one Sentry stands all the time already.)
+    const definition = EMPOWER_BUFF_SPECS[trigger?.name] || (line.flash && trigger?.name === "Ice Bond" && !setups.some((setup) => setup.name === "Ice Bond" && setup.enabled !== false && activeNames.has(setup.name)) ? iceBondCastSpec(frostbitten) : null);
+    if (definition && trigger.intervalSeconds > 0 && !noEmpowerTriggers) {
       const event = itemTriggerEvent(trigger, { moving: buffContext.moving, mobilityUsesPerSecond: buffContext.mobilityUsesPerSecond, mobilityUsesNote: buffContext.mobilityUsesNote, anyHit: buffContext.anyHit });
       const levels = itemLevels(trigger.name, trigger.level, line);
-      const entry = event.active ? empowerBuffEntry({ name: trigger.name, level: levels.effectiveLevel, levels, effect: itemEffectFor(trigger.name), empowerScaled: true, modifierTexts, ctx: buffContext, item: { intervalSeconds: event.intervalSeconds ?? trigger.intervalSeconds, when: event.reason, outOfCombat: itemCastOutOfCombat(trigger.event), source: line.source, text: line.text }, setupKey: `item-empower:${line.source}:${trigger.name}` }) : null;
+      const entry = event.active ? empowerBuffEntry({ name: trigger.name, level: levels.effectiveLevel, levels, effect: itemEffectFor(trigger.name), empowerScaled: true, modifierTexts, ctx: buffContext, definition, item: { ...flash, intervalSeconds: event.intervalSeconds ?? trigger.intervalSeconds, when: event.reason, outOfCombat: itemCastOutOfCombat(trigger.event), source: line.source, text: line.text }, setupKey: `item-empower:${line.source}:${trigger.name}` }) : null;
       if (entry) buffCandidates.push(entry);
     }
   }
@@ -346,7 +353,10 @@ export function resolveEmpowerEffects({ setups = [], activeNames = new Set(), da
   }
   for (const entry of buffCandidates) {
     const kept = best.get(entry.skill) === entry;
-    const joined = kept && entry.active ? buffCandidates.find((item) => item !== entry && item.skill === entry.skill && Boolean(item.item?.random) !== Boolean(entry.item?.random)) : null, both = joined ? joinBuffEntries(entry, joined) : null;
+    const joined = kept && entry.active ? buffCandidates.find((item) => item !== entry && item.skill === entry.skill && castBeside(item) !== castBeside(entry)) : null;
+    let both = joined ? joinBuffEntries(entry, joined) : null;
+    // (Miraculous Gain's cast beside a Flash's: two more casters of the one buff.)
+    if (kept && entry.active && buffCandidates.some((item) => item.skill === entry.skill && item.item?.flash)) for (const item of buffCandidates) if (item !== entry && item !== joined && item.skill === entry.skill && item.active && castBeside(item)) both = joinBuffEntries(both || entry, item) || both;
     if (both) { entries.push(both); lines.push(...both.derived); continue; }
     if (!kept) { entries.push({ ...entry, active: false, status: "Inactive", superseded: true, text: `${entry.text} Not counted: the same buff from ${best.get(entry.skill).item?.source || "the skill board"} is stronger (one buff, never stacked).` }); continue; }
     entries.push(entry);

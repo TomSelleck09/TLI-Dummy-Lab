@@ -23,6 +23,7 @@
 //   - its own model: a skill whose model already takes the Main Skill time it costs (Vendetta, Endless Vendetta);
 //   - not needed: a skill nothing on the dummy needs (a Mobility skill no line reads, a restoring Elixir, a buff skill whose buff is
 //     inactive or read by nothing: the skill badge's rule, src/skill-coverage.js idleBuffReason; an inactive damage source): never pressed.
+// An instant skill (src/instant-skills.js: no attacking or casting action, by its Split) costs no press time (2026-12-27).
 // A press costs the skill's use time (a hit model's effective use time, whether the hit deals damage or not; else the Split header's, Cast Speed-scaled when its speed type
 // is Cast Speed; the hit model's is the client's form, src/skill-hit-model.js clientUseTimeRatio, so a leap's header fixed time is not a press
 // floor). The Main Skill keeps 1 − Σ press time ÷ interval of its action time: a cast or
@@ -39,6 +40,7 @@ import { skillTagsWithSupportChanges } from "./support-compatibility.js";
 import { TICKS_PER_SECOND, wholeFramesAtOrAfter } from "./tick-frames.js";
 import { shortJumpAction } from "./jump-distance.js";
 import { storedElixirText } from "./stored-elixirs.js";
+import { isInstantSetup } from "./instant-skills.js";
 import { heldActionRowsSs14 } from "./data/skills/held-action-rows-ss14.generated.js";
 
 export const PRESS_SWITCH = "castOtherSkills";
@@ -66,7 +68,8 @@ const USE_SOURCE_MEDIUMS = new Set(["Activation Medium: Lock On", "Activation Me
 
 // The support or source that triggers the setup, or null.
 function triggerOf(setup, hit, tangleKeys) {
-  const support = enabledSupports(setup).find((item) => (/^Activation Medium:/.test(item.name) && !USE_SOURCE_MEDIUMS.has(item.name)) || item.name === "Preparation" || item.name === "Clockwork Core");
+  // (An Activation Medium whose event cannot happen here triggers nothing: `idleTrigger`, src/mobility-presses.js.)
+  const support = enabledSupports(setup).find((item) => (/^Activation Medium:/.test(item.name) && !item.idleTrigger && !USE_SOURCE_MEDIUMS.has(item.name)) || item.name === "Preparation" || item.name === "Clockwork Core");
   if (support) return support.name;
   if (hit?.rate?.trigger) return hit.rate.trigger.source || "its trigger";
   if (tangleKeys.has(setup.setupKey)) return "a Tangle";
@@ -459,8 +462,10 @@ function headerUseTime(name, castSpeedFactor) {
  *   pressSeconds, reason, demolisher, cadence, notPressed, windows, droppedWindows }
  */
 export function collectPressInputs(inputs = {}) {
-  const { triggerCasts = 0, setups = [], activeNames = new Set(), mainKey = null, skillHits = [], empowerEntries = [], aim = null, elixirSetups = [], periodicBurst = [], mobilityNeeds = [], pureHeart = null, mobilityItemTriggers = [], tangleKeys = new Set(), ownTimeKeys = new Set(), skillDots = [], inactiveReasons = new Map(), freeKeys = new Map(), idleBuff = () => null, modifierTexts = [], castSpeedFactor = 1, damageWindows = false, moves = null, mobilitySetupNeeds = null, skillUse = null } = inputs;
+  const { triggerCasts = 0, setups = [], activeNames = new Set(), mainKey = null, skillHits = [], empowerEntries = [], aim = null, elixirSetups = [], periodicBurst = [], mobilityNeeds = [], pureHeart = null, mobilityItemTriggers = [], tangleKeys = new Set(), ownTimeKeys = new Set(), skillDots = [], inactiveReasons = new Map(), freeKeys = new Map(), idleBuff = () => null, modifierTexts = [], castSpeedFactor = 1, damageWindows = false, moves = null, mobilitySetupNeeds = null, skillUse = null, chargeGain = null } = inputs;
   const skills = [];
+  // The Mobility skills a line counting Mobility casts has pressed (a "counter" window), for sharePressCounters below.
+  const counted = new Map();
   for (const setup of setups) {
     if (!setup || setup.enabled === false || !activeNames.has(setup.name) || setup.setupKey === mainKey || setup.role === "support" || setupBoardTab(setup) !== "skills") continue;
     if (String(setup.setupKey || "").startsWith("item-trigger")) continue;
@@ -472,8 +477,16 @@ export function collectPressInputs(inputs = {}) {
     // has no damage, but its attack-speed use time, 0.064 s, is still the press; the Split header's 1 s is unscaled for an attack-speed skill).
     const timedHit = hit || skillHits.find((item) => item.setupKey === key && Number(item?.rate?.effectiveUseTimeSeconds) > 0);
     const useSeconds = Number(timedHit?.rate?.effectiveUseTimeSeconds) > 0 ? timedHit.rate.effectiveUseTimeSeconds : header.seconds;
-    const pressSeconds = useSeconds;
-    const useNote = `${round(useSeconds)} s use time`;
+    // An instant skill has no attacking or casting action, so its press takes none of your time (SS14 client 0x142079a00).
+    const instant = isInstantSetup(setup);
+    const pressSeconds = instant ? 0 : useSeconds;
+    const useNote = instant ? "instant" : `${round(useSeconds)} s use time`;
+    // Charges gained as you channel (src/mobility-presses.js): the skill is ready 1 ÷ its cooldown + those charges times a second.
+    const charges = chargeGain?.(setup) || null;
+    const ready = (cooldown) => charges && cooldown > 0 ? 1 / (1 / cooldown + charges.perSecond) : cooldown;
+    const chargeText = charges ? `; ${charges.text}` : "";
+    // Pressed faster than its cooldown alone allows (the charge line's badge, src/line-coverage.js).
+    const byCharges = (interval, cooldown) => charges && interval + 1e-9 < cooldown ? { charged: true } : {};
     const baseCooldown = Number(skillTimingSs13[name]?.cooldown) || 0;
     // A skill with a modeled hit is ready on its hit's own cooldown (its whole pool, the Mobility-scoped and Movement Speed shares included: src/skill-hit-model.js),
     // so a press and its buff read one cooldown (2026-12-13).
@@ -508,6 +521,10 @@ export function collectPressInputs(inputs = {}) {
     if (damageWindows && hasTag(setup, "Mobility") && !String(key).startsWith("trait:")) {
       const split = mobilityWindowSplit(setup, { periodicBurst, needs: mobilityNeeds, pureHeart, itemTriggers: mobilityItemTriggers, moves, setupNeeds: mobilitySetupNeeds });
       const damage = split.windows;
+      const countCasts = (windows, floorSeconds) => {
+        const counters = windows.filter((window) => window.kind === "counter");
+        if (counters.length) counted.set(key, { perSecond: Math.max(...counters.map((window) => 1 / window.seconds)), ownSeconds: mobilityPressInterval(windows.filter((window) => window.kind !== "counter"), floorSeconds)?.intervalSeconds ?? null, floorSeconds });
+      };
       const droppedText = split.dropped.length ? `; not counted (nothing on the dummy's damage needs them): ${split.dropped.map((window) => `${window.label}: ${window.reason}`).join("; ")}` : "";
       const windowList = (list) => list.map((window) => ({ kind: window.kind, source: window.source, seconds: round(window.seconds) }));
       const notPressed = (why) => skills.push({ key, name, kind: "notNeeded", notPressed: true, reason: `a Mobility skill not pressed: ${why} (user decision 2026-11-23: Mobility skills are used only as often as keeps the damage buffs and lines they feed), so it takes none of your time and its own hits and damage over time deal nothing${droppedText}`, ...(split.dropped.length ? { droppedWindows: windowList(split.dropped) } : {}) });
@@ -525,11 +542,13 @@ export function collectPressInputs(inputs = {}) {
           pressed(Math.max(timing.cooldownSeconds || 0, timing.durationSeconds || 0), `when its buff lapses (${round(timing.durationSeconds || 0)} s, cooldown ${round(timing.cooldownSeconds || 0)} s)${droppedText}`);
           continue;
         }
-        const cadence = mobilityPressInterval(own ? [own, ...damage] : damage, timing.cooldownSeconds || 0);
+        countCasts(own ? [own, ...damage] : damage, ready(timing.cooldownSeconds || 0));
+        const cadence = mobilityPressInterval(own ? [own, ...damage] : damage, ready(timing.cooldownSeconds || 0));
         if (own && !(cadence.intervalSeconds + 1e-9 < Math.max(timing.cooldownSeconds || 0, timing.durationSeconds || 0))) { pressed(Math.max(timing.cooldownSeconds || 0, timing.durationSeconds || 0), `when its buff lapses (${round(timing.durationSeconds || 0)} s, cooldown ${round(timing.cooldownSeconds || 0)} s)${droppedText}`); continue; }
         pressed(cadence.intervalSeconds, `for its buffs${idleText ? ` (${idleText})` : ""}, ${cadence.text}${droppedText}`);
         // An idle buff leaves only the windows any Mobility press renews: another skill pressed for its own reasons may already keep them
         // (the post-pass below).
+        if (skills.at(-1)?.key === key) Object.assign(skills.at(-1), byCharges(cadence.intervalSeconds, timing.cooldownSeconds || 0));
         if (idle && skills.at(-1)?.key === key) Object.assign(skills.at(-1), { idleEmpower: idleText, windows: windowList(damage) });
         continue;
       }
@@ -537,13 +556,17 @@ export function collectPressInputs(inputs = {}) {
       const manualRate = Number(hit?.rate?.fullManualUsesPerSecond) || 0;
       if (hit && manualRate > 0) {
         // Its hits follow the press interval (`cadence`: pressRotation hands it to the hit model as pressEverySeconds).
-        const cadence = mobilityPressInterval(damage, hitCooldown);
-        const intervalSeconds = Math.max(cadence.intervalSeconds, 1 / manualRate);
-        skills.push({ key, name, kind: "pressed", cadence: true, intervalSeconds, pressSeconds, useNote, reason: `a Mobility skill pressed for its buffs, not nonstop (user decision 2026-11-08), and only for the damage windows it keeps, not for its own hits (user decision 2026-11-23): ${cadence.text}${droppedText}`, windows: windowList(damage), ...pureHeartPressLines(damage, hitCooldown, cadence, pureHeart), ...(split.dropped.length ? { droppedWindows: windowList(split.dropped) } : {}) });
+        const cadence = mobilityPressInterval(damage, ready(hitCooldown));
+        // (Bound by its cooldown, the hit's own rate takes the charges too: src/skill-hit-model.js reads `chargesPerSecond`.)
+        const recharged = charges && hitCooldown > useSeconds + 1e-9 ? { chargesPerSecond: charges.perSecond } : {};
+        const intervalSeconds = Math.max(cadence.intervalSeconds, 1 / (manualRate + (recharged.chargesPerSecond || 0)), recharged.chargesPerSecond ? pressSeconds : 0);
+        countCasts(damage, Math.max(ready(hitCooldown), 1 / (manualRate + (recharged.chargesPerSecond || 0)), recharged.chargesPerSecond ? pressSeconds : 0));
+        skills.push({ key, name, kind: "pressed", cadence: true, intervalSeconds, pressSeconds, useNote, ...recharged, ...byCharges(intervalSeconds, hitCooldown), reason: `a Mobility skill pressed for its buffs, not nonstop (user decision 2026-11-08), and only for the damage windows it keeps, not for its own hits (user decision 2026-11-23): ${cadence.text}${chargeText}${droppedText}`, windows: windowList(damage), ...pureHeartPressLines(damage, hitCooldown, cadence, pureHeart), ...(split.dropped.length ? { droppedWindows: windowList(split.dropped) } : {}) });
         continue;
       }
-      const cadence = mobilityPressInterval(damage, cooldownOnly());
-      skills.push({ key, name, kind: "pressed", intervalSeconds: cadence.intervalSeconds, pressSeconds, useNote, reason: `for its buffs, ${cadence.text}${droppedText}`, ...pureHeartPressLines(damage, cooldownOnly(), cadence, pureHeart), ...(split.dropped.length ? { droppedWindows: windowList(split.dropped) } : {}) });
+      const cadence = mobilityPressInterval(damage, ready(cooldownOnly()));
+      countCasts(damage, ready(cooldownOnly()));
+      skills.push({ key, name, kind: "pressed", intervalSeconds: cadence.intervalSeconds, pressSeconds, useNote, ...byCharges(cadence.intervalSeconds, cooldownOnly()), reason: `for its buffs, ${cadence.text}${chargeText}${droppedText}`, ...pureHeartPressLines(damage, cooldownOnly(), cadence, pureHeart), ...(split.dropped.length ? { droppedWindows: windowList(split.dropped) } : {}) });
       continue;
     }
     if (hit && hit.rate?.demolisherEverySeconds > 0 && hitCooldown <= (hit.rate.effectiveUseTimeSeconds || 0) + 1e-9) {
@@ -568,8 +591,8 @@ export function collectPressInputs(inputs = {}) {
     if (hasTag(setup, "Elixir")) {
       const elixir = elixirSetups.find((item) => item.setupKey === key) || elixirSetups.find((item) => item.name === name);
       if (elixir?.stored && elixir.kind === "effect") { other("notNeeded", `${storedElixirText(elixir)}; an instant skill, so it takes none of your time`); continue; }
-      if (!elixir || elixir.kind !== "effect" || !(elixir.castsPerSecond > 0)) { other("notNeeded", elixir ? "a restoring Elixir: nothing on the dummy needs it" : "no Elixir charge on the dummy"); continue; }
-      pressed(Math.max(1 / elixir.castsPerSecond, elixir.durationSeconds || 0), `when a charge is ready and the buff lapses (${round(elixir.durationSeconds || 0)} s)`);
+      if (!elixir || elixir.kind !== "effect" || !((elixir.ownCastsPerSecond ?? elixir.castsPerSecond) > 0)) { other("notNeeded", elixir ? "a restoring Elixir: nothing on the dummy needs it" : "no Elixir charge on the dummy"); continue; }
+      pressed(Math.max(1 / (elixir.ownCastsPerSecond ?? elixir.castsPerSecond), elixir.durationSeconds || 0), `when a charge is ready and the buff lapses (${round(elixir.durationSeconds || 0)} s)`);
       continue;
     }
     if (name === "Aim" && aim && aim.active === false) { other("notNeeded", "Aim is inactive"); continue; }
@@ -649,8 +672,9 @@ export function collectPressInputs(inputs = {}) {
       const header = headerUseTime(name, castSpeedFactor);
       const timedHit = hit || skillHits.find((item) => item.setupKey === entry.key && Number(item?.rate?.effectiveUseTimeSeconds) > 0);
       const useSeconds = Number(timedHit?.rate?.effectiveUseTimeSeconds) > 0 ? timedHit.rate.effectiveUseTimeSeconds : header.seconds;
-      const pressSeconds = useSeconds;
-      const useNote = `${round(useSeconds)} s use time`;
+      const instant = isInstantSetup(setup), charges = chargeGain?.(setup) || null;
+      const pressSeconds = instant ? 0 : useSeconds;
+      const useNote = instant ? "instant" : `${round(useSeconds)} s use time`;
       const cooldown = Number(hit?.rate?.effectiveCooldownSeconds) || buffTiming({ name, clauses: setup.supportEffects?.clauses || [], modifierTexts, durationSeconds: 0, cooldownSeconds: Number(skillTimingSs13[name]?.cooldown) || 0, mobility: hasTag(setup, "Mobility") }).cooldownSeconds || 0;
       if (choice.mode === "hold") {
         skills[index] = heldEntry({ key: entry.key, name: entry.name, cadence: Boolean(hit), hit: timedHit || null, action: heldActionOfSetup(setup), useSeconds: Number(skillUse.hold?.useSeconds) > 0 ? skillUse.hold.useSeconds : useSeconds, cooldownSeconds: cooldown, useSource: Number(skillUse.hold?.useSeconds) > 0 ? "final" : timedHit ? "measuring" : "header" });
@@ -659,9 +683,11 @@ export function collectPressInputs(inputs = {}) {
       }
       const manualRate = Number(hit?.rate?.fullManualUsesPerSecond) || 0;
       // A press cannot come before the last one ends: the interval is at least the press time.
-      const intervalSeconds = Math.max(choice.seconds, cooldown, manualRate > 0 ? 1 / manualRate : 0, pressSeconds);
-      const limit = intervalSeconds > choice.seconds + 1e-9 ? ` (held to ${round(intervalSeconds)} s by its ${cooldown >= intervalSeconds - 1e-9 ? `${round(cooldown)} s cooldown` : pressSeconds >= intervalSeconds - 1e-9 ? `${round(pressSeconds)} s press time` : "fastest manual use"})` : "";
-      skills[index] = { key: entry.key, name: entry.name, kind: "pressed", ...(hit ? { cadence: true } : {}), intervalSeconds, pressSeconds, useNote, userSet: "every", userSeconds: choice.seconds, reason: `${skillUseText(entry.name, choice)}${limit}` };
+      // (Charges gained as you channel come on top of its cooldown, as above.)
+      const recharged = charges && cooldown > useSeconds + 1e-9 ? charges.perSecond : 0;
+      const intervalSeconds = Math.max(choice.seconds, recharged ? 1 / (1 / cooldown + recharged) : cooldown, manualRate > 0 ? 1 / (manualRate + recharged) : 0, pressSeconds);
+      const limit = intervalSeconds > choice.seconds + 1e-9 ? ` (held to ${round(intervalSeconds)} s by its ${recharged && intervalSeconds + 1e-9 < cooldown ? "cooldown and the charges you gain" : cooldown >= intervalSeconds - 1e-9 ? `${round(cooldown)} s cooldown` : pressSeconds >= intervalSeconds - 1e-9 ? `${round(pressSeconds)} s press time` : "fastest manual use"})` : "";
+      skills[index] = { key: entry.key, name: entry.name, kind: "pressed", ...(hit ? { cadence: true, ...(recharged ? { chargesPerSecond: recharged } : {}) } : {}), intervalSeconds, pressSeconds, useNote, ...(recharged && intervalSeconds + 1e-9 < cooldown ? { charged: true } : {}), userSet: "every", userSeconds: choice.seconds, reason: `${skillUseText(entry.name, choice)}${limit}` };
     }
   }
   // Hold: the other skills you would press that have no row are not pressed either: their press time and hits are off (`notPressed`). A buff,
@@ -686,6 +712,7 @@ export function collectPressInputs(inputs = {}) {
       skills[index] = { key: entry.key, name: entry.name, kind: "notNeeded", manualOff: true, ...(held ? { heldOff: held.name } : { userSet: "never" }), reason: `${entry.name} (Main Skill): not pressed by hand: ${mainOff}; its triggered uses stay` };
     }
   }
+  sharePressCounters(skills, counted, setups);
   // A Mobility Empower whose own buff boosts nothing but its own hits (`idleEmpower`) is pressed only for windows any Mobility press renews
   // (an "after using Mobility Skills" line, a Mobility-gained Blessing, an item's Mobility trigger, Pure Heart). When another Mobility skill that
   // is not such an Empower is pressed at least as often as each of those windows lasts and feeds the same window, it already keeps them, so this
@@ -702,6 +729,28 @@ export function collectPressInputs(inputs = {}) {
     skills[index] = { key: entry.key, name: entry.name, kind: "notNeeded", notPressed: true, reason: `a Mobility skill not pressed: ${entry.idleEmpower}, and the windows it would renew (${entry.windows.map((window) => `${window.source}: ${round(window.seconds)} s`).join("; ")}) are already kept by ${by}'s presses (user decision 2026-11-23: Mobility skills are used only as often as keeps the damage buffs and lines they feed), so it takes none of your time and its own hits and damage over time deal nothing` };
   }
   return { skills, ...(held ? { held } : {}), ...(skillUse?.mainNever ? { mainNever: { key: skillUse.mainNever.key, name: skillUse.mainNever.name, ...(triggerCasts > 0 ? { castShare: triggerCasts } : {}) } } : {}), ...((skillUse?.mainNever || held) && mainSkillKey ? { mainSkillKey } : {}) };
+}
+
+/**
+ * A line counting Mobility casts ("for every Mobility Skill cast recently … up to N") needs N casts per its seconds from all your Mobility skills
+ * together. With several of them pressed, each keeps the presses its own windows need, and only what is still missing is added, to an instant skill
+ * first; one with no other window whose casts are not needed is not pressed. A skill on a Skill use choice keeps it and counts. In place.
+ */
+function sharePressCounters(skills, counted, setups) {
+  const mobility = new Set(setups.filter((setup) => hasTag(setup, "Mobility")).map((setup) => setup.setupKey));
+  const pressed = skills.filter((entry) => entry.kind === "pressed" && mobility.has(entry.key) && entry.intervalSeconds > 0);
+  const sharing = pressed.filter((entry) => counted.has(entry.key) && !entry.userSet);
+  if (!sharing.length || pressed.length < 2) return;
+  const need = Math.max(...sharing.map((entry) => counted.get(entry.key).perSecond));
+  const ownRate = (entry) => { const own = counted.get(entry.key).ownSeconds; return own > 0 ? 1 / own : 0; };
+  let missing = need - pressed.reduce((sum, entry) => sum + (sharing.includes(entry) ? ownRate(entry) : 1 / entry.intervalSeconds), 0);
+  for (const entry of [...sharing].sort((a, b) => a.pressSeconds - b.pressSeconds || counted.get(a.key).floorSeconds - counted.get(b.key).floorSeconds)) {
+    const own = ownRate(entry), floor = counted.get(entry.key).floorSeconds, most = floor > 0 ? 1 / floor : Infinity;
+    const add = Math.max(0, Math.min(missing, most - own));
+    missing -= add;
+    if (own + add > 1e-9) { if (Math.abs(1 / (own + add) - entry.intervalSeconds) > 1e-9) { entry.intervalSeconds = 1 / (own + add); entry.reason += `; ${round(need)} Mobility casts a second are enough, and your other Mobility skills give part of them`; } }
+    else skills[skills.indexOf(entry)] = { key: entry.key, name: entry.name, kind: "notNeeded", notPressed: true, reason: "a Mobility skill not pressed: your other Mobility skills already give the casts the line counts" };
+  }
 }
 
 /**
@@ -823,7 +872,7 @@ export function pressRotation({ setups = [], mainKey = null, bySetup = null, inp
     for (const skill of user) {
       if (skill.notPressed) rotation.set(skill.key, { share: 0, notPressed: true, text: `not pressed: ${skill.reason}` });
       else if (skill.manualOff) rotation.set(skill.key, { share: triggerCastShare(inputs, skill.key), text: skill.reason });
-      else if (skill.cadence) rotation.set(skill.key, { pressEverySeconds: skill.intervalSeconds, pressSeconds: skill.pressSeconds, cadence: true, text: `pressed every ${round(skill.intervalSeconds)} s (${skill.reason}); no press time is taken from another skill (${enabled ? "no Main Skill" : "the press switch is off"})` });
+      else if (skill.cadence) rotation.set(skill.key, { pressEverySeconds: skill.intervalSeconds, pressSeconds: skill.pressSeconds, cadence: true, ...(skill.chargesPerSecond ? { chargesPerSecond: skill.chargesPerSecond } : {}), text: `pressed every ${round(skill.intervalSeconds)} s (${skill.reason}); no press time is taken from another skill (${enabled ? "no Main Skill" : "the press switch is off"})` });
     }
     // Hold or Main Skill Never is the user's choice: the Main Skill (the filler) takes no manual press with the press switch off too.
     if (off && mainKey && main?.kind !== "free" && !rotation.has(mainKey)) rotation.set(mainKey, { share: triggerCastShare(inputs, mainKey), timeBound: main?.timeBound !== false, text: off });
@@ -857,7 +906,7 @@ export function pressRotation({ setups = [], mainKey = null, bySetup = null, inp
       : `pressed every ${round(skill.intervalSeconds)} s (${skill.reason}), ${round(skill.pressSeconds)} s a press (${skill.useNote}): ${round(share * 100)}% of your time; ${mainName} takes the rest (rotation estimate, provisional)`;
     // A Demolisher proc's and a Mobility attack's own rate follow the press interval (the skill-hit model reads pressEverySeconds; user
     // decision 2026-11-08 for the Mobility attack); the other pressed skills keep their models' cadence, which the press interval matches.
-    if (skill.demolisher || skill.cadence) rotation.set(skill.key, { pressEverySeconds: skill.intervalSeconds, pressSeconds: skill.pressSeconds, text, ...(skill.cadence ? { cadence: true } : {}), ...(skill.demolisher ? { onCharge: true } : {}) });
+    if (skill.demolisher || skill.cadence) rotation.set(skill.key, { pressEverySeconds: skill.intervalSeconds, pressSeconds: skill.pressSeconds, text, ...(skill.cadence ? { cadence: true } : {}), ...(skill.chargesPerSecond ? { chargesPerSecond: skill.chargesPerSecond } : {}), ...(skill.demolisher ? { onCharge: true } : {}) });
     parts.push(`${skill.name} every ${round(skill.intervalSeconds)} s (${round(share * 100)}%)`);
     assumptions.push({ id: `pressRotation:${skill.key}`, value: round(share), text: `${skill.name}: pressed every ${round(skill.intervalSeconds)} s, ${round(share * 100)}% of your time (${skill.reason}; ${skill.useNote}; rotation estimate, provisional).` });
   }

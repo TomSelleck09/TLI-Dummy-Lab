@@ -159,7 +159,8 @@ export const scaleBody = (body, factor, power, multiplier) => {
   // A body without a percentage ("+1 to Max Focus Blessing Stacks") is taken as written when nothing scales it.
   if (!match) return factor == null && power == null && multiplier === 1 ? body : null;
   const base = Number(match[1]) * multiplier;
-  const value = power != null ? ((1 + base / 100) ** power - 1) * 100 : base * (factor ?? 1);
+  // (`power` as [[stacks, share of the time], …]: the mean of the multiplied values.)
+  const value = Array.isArray(power) ? power.reduce((sum, [stacks, share]) => sum + share * ((1 + base / 100) ** stacks - 1), 0) * 100 : power != null ? ((1 + base / 100) ** power - 1) * 100 : base * (factor ?? 1);
   const rounded = Math.round(value * 10000) / 10000;
   return `${rounded >= 0 ? "+" : ""}${rounded}${body.slice(match[0].length - 1)}`;
 };
@@ -172,6 +173,17 @@ const neutralBody = (item) => { const body = normalizePercentageText(item.body).
 function entryStatus(resolved, bodies) {
   const unread = bodies.filter((item) => !item.readers.length && !neutralBody(item));
   return resolved.notOnDummy ? "Not on dummy" : resolved.unmodeled ? "Not modeled" : resolved.active === null ? "Not modeled" : !resolved.active ? "Inactive" : !bodies.length ? "In calc" : bodies.every((item) => !item.readers.length && neutralBody(item)) ? "No DPS effect" : bodies.every((item) => !item.readers.length) ? "Not modeled" : unread.length || resolved.partial ? "Partly modeled" : "In calc";
+}
+// A held "+X% additional …" line whose stacks your uses build (`resolved.opening`, [[seconds, stacks], …]): its own part in the windows and the recount,
+// on the sources whose ledgers hold the derived line; the sustained figure keeps the line's value.
+function openingEffect(line, item, resolved, multiplier) {
+  const held = item.derivedText.match(NUMBER), per = item.body.match(NUMBER);
+  if (!resolved.opening?.length || !held || !per || !/^[+-]?[\d.]+% additional /i.test(item.derivedText)) return null;
+  const level = (stacks) => resolved.power != null ? (1 + Number(per[1]) * multiplier / 100) ** stacks - 1 : Number(per[1]) * multiplier * stacks / 100;
+  const points = resolved.opening.map(([seconds, stacks]) => [seconds, level(stacks)]);
+  if (points[0]?.[0] > 0) points.unshift([0, 0]);
+  return { id: `opening:${line.source}:${item.derivedText}`, label: line.source, source: line.source, text: line.text, target: "self", toggle: false, enabled: true, active: true,
+    parts: [{ type: null, reach: "all", percent: 100, schedule: { kind: "steps", points, sustained: Number(held[1]) / 100 }, scopeSource: line.source, scopeText: item.derivedText, scopeStrict: true }] };
 }
 const derivedLineOf = (line, item, split, resolved, timeShare = null) => ({ text: item.derivedText, source: line.source, origin: line.origin, multiplier: 1, derivedFrom: line.text, lineEffect: { conditional: true, key: split.condition.key, conditionText: resolved.conditionText, provisional: Boolean(resolved.provisional), ...(timeShare ? { timeShare } : {}) } });
 
@@ -291,6 +303,8 @@ export function resolveLineEffects(modifierTexts = [], state = null, { statPool 
       const timeShare = resolved.timeShare && resolved.factor > 0 && resolved.factor < 1 ? resolved.factor : null;
       const derivedLine = derivedLineOf(line, item, split, resolved, timeShare);
       derived.push(derivedLine);
+      const opening = openingEffect(line, item, resolved, multiplier);
+      if (opening) combat.timedEffects.push(opening);
       const speed = item.derivedText.match(SPEED);
       if (speed && /Cast Speed/i.test(speed[3])) {
         const value = Number(speed[1]);

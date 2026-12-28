@@ -10,6 +10,7 @@ import { AFFLICTION_DAMAGE_PER_POINT } from "./game-attribute-defaults.js";
 import { damageTypeRestriction, restrictionLine } from "./damage-type-restriction.js";
 import { luckyRollFraction, luckyRollsFor, randomRollNote } from "./lucky-damage.js";
 import { areaReaddSchedule, meanAreaLayers } from "./area-dot-layers.js";
+import { dummyTarget, dummyTargetWord } from "./dummy-target.js";
 
 // Damage over time dealt by a skill itself (profile kind "dot", engine "skill-dot"): Wilting Beam.
 //
@@ -20,7 +21,8 @@ import { areaReaddSchedule, meanAreaLayers } from "./area-dot-layers.js";
 // resistance) plus the skill's own layers: <Type> Damage lines, the supports installed on the
 // setup, the skill-level bonus past Lv.20, channeled lines, Spell Damage for a Spell skill, and
 // Cataclysm's Affliction. User-confirmed 2026-10-11: Spell Damage boosts a Spell skill's own DoT
-// (not ailments); Area Damage boosts no damage over time, so no Area line reaches this DoT.
+// (not ailments). Area Damage boosts an Area skill's own DoT too, never ailments (the user's dummy test of 2026-12-27:
+// Wilting Beam alone with and without Domain Expansion; it replaces the 2026-10-11 "never any damage over time").
 // Lines that belong only to the Scorching Beam setup (its supports, its level) or only to
 // ailments ("Ailment Damage", Fiery Fantasy) are removed from the shared layers. Ailment damage
 // never crits and neither does this DoT (crit reaches it only through crit-scaling lines, none
@@ -45,14 +47,14 @@ const suffix = (clause) => clause.origin === "leveled" ? ` (Lv.${clause.level})`
 // Returns ledger lines by layer, in support order. Reaches the DoT: generic "additional damage for the supported
 // skill" (leveled, fixed, the Magnificent / Noble star bonus and roll as separate lines: B4), typed lines whose damage
 // type matches the DoT (and Spell lines on a Spell skill: user-confirmed 2026-10-11), "additional Damage Over Time for
-// the supported skill", Overload per Focus Blessing stack, increased lines, Passivation, Cataclysm. Never: crit-only
-// lines (damage over time never crits; manual "Damage Over Time"; B1), Hit-only, Area (user-confirmed), Projectile /
-// Melee / Attack scopes (provisional), added flat damage (manual: addition of damage does not affect DoT).
+// the supported skill", Overload per Focus Blessing stack, increased lines, Passivation, Cataclysm; Area lines on an Area
+// skill (2026-12-27). Never: crit-only lines (damage over time never crits; manual "Damage Over Time"; B1), Hit-only,
+// Projectile / Melee / Attack scopes (provisional), added flat damage (manual: addition of damage does not affect DoT).
 function supportLayers(setup, damageType, profile = null, { triggered = false, useSeconds = null, damageEventsPerSecond = 0 } = {}) {
   const additional = [], increased = [], additionalAffliction = [], notes = [], afflictionPerSecond = [], maxAffliction = [], taken = [];
   const tags = new Set(profile?.tags || setup?.tags || []);
   const effects = supportEffectsFor(setup, { profile, engine: "skill-dot", damageType, tags: [...tags] });
-  const typedReaches = (typed) => typed === damageType || (typed === "Elemental" && ELEMENTAL.includes(damageType)) || (typed === "Spell" && tags.has("Spell"));
+  const typedReaches = (typed) => typed === damageType || (typed === "Elemental" && ELEMENTAL.includes(damageType)) || (["Spell", "Area"].includes(typed) && tags.has(typed));
   for (const clause of effects.clauses) {
     const label = clause.source;
     if (clause.family === "additional") {
@@ -145,21 +147,32 @@ function typedLines(damageType, modifierTexts, { spell = false } = {}) {
 // Spell Damage on a Spell skill's own DoT (user-confirmed 2026-10-11): plain "+X% [additional] Spell Damage"
 // templates and Spell-scoped variants ("+X% Erosion Spell Damage"), read through the shared classifier with
 // Spell let through to the DoT side, plus aura "+X% additional Spell Damage". Ailments never get these (the
-// shared DoT ledger keeps every skill-type tag out). Lines with other skill tags (Beam, Area) are not read here;
+// shared DoT ledger keeps every skill-type tag out). Lines with other skill tags (Beam) are not read here;
 // conditional wordings stay with their own models.
 // Channeled Skill damage (user decision 2026-10-25; game 101010617 / 101010620: all-damage with the Channeled skill tag) reaches a
 // channeled skill's own DoT the same way, as the in-game DoT-tab Damage Bonus of the trauma fixture's channeled main skill holds them
 // (attr 20213 = 735% = 549 + 186; research/game-log-comparison-2026-10-09.md row 1). Ailments never take them.
 // Terra Skill damage (game affix 145146720 / 130009: attr 5719 on [Terra], user decision 2026-10-31) reaches a Terra's own DoT too, as the
 // same write at −100% (15632749, "Non-Main Terra Skill cannot deal damage") has to.
-const OWN_DOT_SKILL_TAGS = new Set(["Spell", "Channeled", "Terra"]);
+// Area Damage (attr 5719 on [Area 6000130]) reaches an Area skill's own DoT, and so the Reaps that settle it (2026-12-27: the user's dummy
+// test; the client puts the skill's Area tag on the DoT record; research/area-damage-skill-dot-2026-12-27.md). Ailments keep it out: their
+// records hold only whitelisted tags, and "Ailment Damage dealt by Area Skills" is its own line there.
+/** The skill-type tags whose damage lines reach a skill's own DoT (the text readers, src/recipe-dot-layers.js and the badges read this one list). */
+export const OWN_DOT_SKILL_TAGS = Object.freeze(["Spell", "Channeled", "Terra", "Area"]);
+/** Those of them the skill has. */
+export const ownDotSkillTags = (tags) => { const own = new Set(tags || []); return new Set(OWN_DOT_SKILL_TAGS.filter((tag) => own.has(tag))); };
+// "+X% additional Erosion Area Damage against Elites" (record 717032384): the dummy is a Boss, so also an Elite (src/dummy-target.js), as on hits.
+const withoutDummyTarget = (text) => String(text || "").replace(/(?<=\bArea Damage) against (Elites|Bosses)$/i, (suffix, word) => { const flag = dummyTargetWord(word); return flag && dummyTarget[flag] ? "" : suffix; });
 function spellLines(profile, modifierTexts, auraEntries) {
   const tags = new Set(profile.tags || []);
   const result = { increased: [], additional: [] };
-  const own = new Set([...OWN_DOT_SKILL_TAGS].filter((tag) => tags.has(tag)));
+  const own = ownDotSkillTags(tags);
   if (own.size) for (const line of modifierTexts) {
     if (/ Damage Enhancement$/.test(String(line.derivedFrom || ""))) continue; // the Damage Enhancement sum has its own term (`enhancement` below)
-    const parsed = classifyDamageLine(line.text);
+    // "Area Skills deal up to +X% additional damage to enemies at the center" (Focused Strike) is not an Area Damage write: its record (101080223)
+    // sets field 2007120, a bonus by the distance from the hit's center. Whether damage over time reads it is not known: hits only, as before.
+    if (line.lineEffect?.key === "center") continue;
+    const parsed = classifyDamageLine(withoutDummyTarget(line.text));
     if (parsed?.kind !== "damage" || !parsed.skillTags?.size || ![...parsed.skillTags].some((tag) => own.has(tag))) continue;
     const route = routeDamageLine(parsed, { skillTags: tags, damageType: profile.damageType, dotAilment: null, hitActive: false, dotSkillTags: own });
     if (!route.dot) continue;
@@ -169,12 +182,23 @@ function spellLines(profile, modifierTexts, auraEntries) {
     const value = entry.effectiveEffects?.additionalSpellDamagePercent;
     if (value) result.additional.push({ source: `Aura: ${entry.name} / Spell Damage`, text: `+${round(value)}% additional Spell Damage`, value, category: "Additional damage" });
   }
+  if (tags.has("Area")) for (const entry of auraEntries) {
+    const value = entry.effectiveEffects?.additionalAreaDamagePercent;
+    if (value) result.additional.push({ source: `Aura: ${entry.name} / Area Damage`, text: `+${round(value)}% additional Area Damage`, value, category: "Additional damage" });
+  }
   return result;
+}
+// Precise: Domain Expansion's "at least 5 enemies within 10 m" line (record 263618880; the Boss dummy counts as 5) on an Area skill's own DoT: its
+// own factor, in combat only (no enemy in town), as on the skill's hits.
+function crowdAreaLines(profile, auraEntries) {
+  if (!(profile.tags || []).includes("Area")) return [];
+  return auraEntries.map((entry) => ({ name: entry.name, value: entry.effectiveEffects?.additionalAreaDamageCrowdPercent })).filter((item) => item.value)
+    .map(({ name, value }) => ({ source: `Aura: ${name} / Area Damage (at least 5 enemies)`, text: `+${round(value)}% additional Area Damage`, value, category: "Additional damage" }));
 }
 
 /**
- * What the text readers make of one modifier line for this skill's own DoT (typed <Type> / Elemental lines and the Spell /
- * Channeled skill-type lines), in the per-line reading shape the recipe plans compare with (src/recipe-trauma-layers.js planLinesWith;
+ * What the text readers make of one modifier line for this skill's own DoT (typed <Type> / Elemental lines and the skill-type
+ * lines of OWN_DOT_SKILL_TAGS), in the per-line reading shape the recipe plans compare with (src/recipe-trauma-layers.js planLinesWith;
  * src/recipe-dot-layers.js planSkillDotRecipe).
  */
 export function textSkillDotReading(line, profile) {
@@ -255,9 +279,10 @@ export function calculateSkillDot({ setup, profile, modifierTexts: allModifierTe
   if (aim?.active && aim.averageDamagePercent && (profile.tags || []).some((tag) => tag === "Beam" || tag === "Projectile")) sharedCombat.push({ source: `Aim: Projectile and Beam Skills additional damage (${aim.uptimeLabel || "uptime averaged"})`, text: `+${round(aim.damagePercent)}% while active`, value: aim.averageDamagePercent, category: "Additional damage" });
   const sharedTaken = (ledger.taken || []).filter(keep);
   // Auras: "+X% additional <Type> Damage" arrives as a derived modifier text (src/aura-damage.js) and is read
-  // with the typed lines above; "+X% additional Spell Damage" with the Spell lines. "+X% additional Area Damage"
-  // (Domain Expansion) is not read: Area Damage does not boost damage over time (user, 2026-10-11).
+  // with the typed lines above; "+X% additional Spell Damage" and "+X% additional Area Damage" (Domain Expansion) with the
+  // skill-type lines, each on a skill with that tag.
   const spell = spellLines(profile, recipeInputs ? [] : modifierTexts, auraEntries);
+  sharedCombat.push(...crowdAreaLines(profile, auraEntries));
   // Typed aura stats on the skill's own DoT of that type (gear-pact batch chunk 2, G4): Charged Flames on a Fire DoT, Frigid
   // Domain on Cold, Electric Conversion on Lightning. Physical / Erosion arrive as derived texts (read with the typed lines);
   // an aura the shared ledger already carries is not added again.
@@ -381,7 +406,7 @@ export function calculateSkillDot({ setup, profile, modifierTexts: allModifierTe
     notes: randomRoll ? [...supports.notes, randomRoll.text] : supports.notes,
     // The Max Affliction share of the combat factor (Pain Amplification): the recount applies it once the simulated rating is 100.
     maxAfflictionAdditional: { factor: product(maxAfflictionLines.map((line) => line.value)), ...(maxAfflictionLines.length && atMaxShare < 1 ? { fullFactor: product(maxAfflictionLines.map((line) => line.fullValue)), share: atMaxShare } : {}), lines: maxAfflictionLines },
-    // Modifier texts the Spell rule applied (normalized like build-mechanics' `recognized` keys), for the coverage badges.
+    // Modifier texts the skill-type rule (OWN_DOT_SKILL_TAGS) applied (normalized like build-mechanics' `recognized` keys), for the coverage badges.
     spellLineTexts: [...spell.increased, ...spell.additional, ...(recipeInputs ? [...typed.increased, ...typed.additional] : [])].filter((line) => line.fromModifierText || line.skillTags).map((line) => normalizePercentageText(line.text)),
     modeled: perSecond > 0 && castsPerSecond > 0
   };

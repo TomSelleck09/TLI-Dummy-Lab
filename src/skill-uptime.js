@@ -392,6 +392,10 @@ const cadenceText = (cadence) => tForm(cadence, CADENCES, (value) => tForm(value
 const STACK_LABELS = textForms("{name} stacks", "{name} out");
 const stackLabelText = (label) => tForm(displayGameText("skill", label), STACK_LABELS, (name) => displayGameText("skill", name));
 
+// The Uptime section's numbers that follow the build are green, as the level-scaling values above them (user request 2026-12-27; .skill-tooltip-uptime b);
+// its fixed ones (the "5 s window" labels, the reason) keep the text's colour. Takes escaped text: an entity's digits are no number.
+const buildNumbers = (html) => html.replace(/(?<![&#\w])\d+(?:[.,]\d+)*%?/g, "<b>$&</b>");
+
 /**
  * The tooltip's "Uptime" section for one entry (empty for none): the sustained percent and cadence, the 5 s / 20 s windows where one
  * differs from the sustained value by 0.5 points or more, and the reason in the muted text.
@@ -399,8 +403,8 @@ const stackLabelText = (label) => tForm(displayGameText("skill", label), STACK_L
 export function skillUptimeHtml(entry, escapeHtml = (value) => String(value)) {
   if (!entry) return "";
   const lead = entry.kind === "always" && entry.sustained >= 1 - 1e-9 ? t("Always active")
-    : finite(entry.sustained) ? `<b>${percentText(entry.sustained)}</b> · ${escapeHtml(cadenceText(entry.cadence))}`
-    : escapeHtml(((text) => text.charAt(0).toUpperCase() + text.slice(1))(cadenceText(entry.cadence)));
+    : finite(entry.sustained) ? `<b>${percentText(entry.sustained)}</b> · ${buildNumbers(escapeHtml(cadenceText(entry.cadence)))}`
+    : buildNumbers(escapeHtml(((text) => text.charAt(0).toUpperCase() + text.slice(1))(cadenceText(entry.cadence))));
   const differs = (value, sustained = entry.sustained) => finite(value) && finite(sustained) && Math.abs(value - sustained) * 100 >= 0.5;
   const windowsOf = (item) => [[t("5 s window"), item.window5], [t("20 s window"), item.window20], [t("{seconds} s", { seconds: 60 }), item.window60]].filter(([, value]) => finite(value));
   const all = windowsOf(entry);
@@ -408,6 +412,6 @@ export function skillUptimeHtml(entry, escapeHtml = (value) => String(value)) {
   // An Aura's own stacks (Cruelty): average stacks over each window, of the cap.
   const stacks = entry.stacks, stackWindows = stacks ? windowsOf(stacks) : [];
   const stackLine = stacks && stackWindows.some(([, value]) => differs(value, stacks.sustained))
-    ? `<p>${escapeHtml(stackLabelText(stacks.label))}: ${t("{count} of {max} sustained", { count: round(stacks.sustained * stacks.max, 1), max: stacks.max })} · ${stackWindows.map(([label, value]) => `${label} ${round(value * stacks.max, 1)}`).join(" · ")}</p>` : "";
-  return `<div class="skill-tooltip-effect-list skill-tooltip-uptime"><h4>${t("Uptime")}</h4><p>${lead}</p>${windowLine.length ? `<p>${windowLine.map(([label, value]) => `${label} ${percentText(value)}`).join(" · ")}</p>` : ""}${stackLine}${entry.reason ? `<p class="skill-tooltip-uptime-reason">${escapeHtml(entry.reason)}</p>` : ""}</div>`;
+    ? `<p>${escapeHtml(stackLabelText(stacks.label))}: ${t("{count} of {max} sustained", { count: `<b>${round(stacks.sustained * stacks.max, 1)}</b>`, max: stacks.max })} · ${stackWindows.map(([label, value]) => `${label} <b>${round(value * stacks.max, 1)}</b>`).join(" · ")}</p>` : "";
+  return `<div class="skill-tooltip-effect-list skill-tooltip-uptime"><h4>${t("Uptime")}</h4><p>${lead}</p>${windowLine.length ? `<p>${windowLine.map(([label, value]) => `${label} <b>${percentText(value)}</b>`).join(" · ")}</p>` : ""}${stackLine}${entry.reason ? `<p class="skill-tooltip-uptime-reason">${escapeHtml(entry.reason)}</p>` : ""}</div>`;
 }

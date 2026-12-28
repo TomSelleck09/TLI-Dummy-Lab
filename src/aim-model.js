@@ -59,19 +59,30 @@ export const AIM_UPTIME_AUTO_SENTINEL = 85.71;
 export const AIM_BASE_MAX_CHARGES = 1;
 const MASS_EFFECT_CHARGE_CAP = 3; // "up to" 3 × the per-charge value (reference data)
 
+// Aim at a share of the time and a bonus while up.
+const atShare = (aim, damagePercent, share, extra) => ({ ...aim, damagePercent, ailmentDamagePercent: damagePercent, averageDamagePercent: damagePercent * share, averageAilmentDamagePercent: damagePercent * share, averageCastSpeedPercent: aim.castSpeedPercent * share, uptimePercent: share * 100, ...extra });
 /**
  * Aim cast at random by an effect (Miraculous Gain, src/miraculous-gain.js), alone or beside an Aim of yours. One buff: beside a board Aim it is up when
  * either is (read as independent), at the stronger one's bonus while both are. `random`: { source, casts, gainsPerSecond } and calculateAim's own result
  * for the cast's copy (Lv. 20 + the skill level lines, no supports), whose uptime comes from the odds here.
  */
-export function withRandomAim(own, copy, { source, casts, gainsPerSecond }) {
+export function withRandomAim(own, copy, { source, casts, gainsPerSecond, everySeconds = null }) {
   if (!copy?.active) return own;
+  if (everySeconds) return besideAim(own, copy, { up: periodicUp(copy.durationSeconds, everySeconds), text: `cast by ${source} every ${everySeconds} s` });
   const up = miraculousUptime(casts, copy.durationSeconds), text = `cast at random by ${source}: 1 in ${Math.round(1 / MIRACULOUS_GAIN_SHARE)} of ${round(gainsPerSecond, 4)} Elixir casts/s`;
-  const scaled = (aim, damagePercent, share, extra) => ({ ...aim, damagePercent, ailmentDamagePercent: damagePercent, averageDamagePercent: damagePercent * share, averageAilmentDamagePercent: damagePercent * share, averageCastSpeedPercent: aim.castSpeedPercent * share, uptimePercent: share * 100, ...extra });
-  if (!own?.active) return scaled(copy, copy.damagePercent, up.share, { derivedUptimePercent: up.share * 100, trigger: { source, random: true, everySeconds: 1 / (gainsPerSecond * MIRACULOUS_GAIN_SHARE), ignoresCooldown: true, text }, recastSeconds: 1 / (gainsPerSecond * MIRACULOUS_GAIN_SHARE), uptimeLabel: `Aim uptime ${round(up.share * 100)}% (duration ${round(copy.durationSeconds)} s; ${text})`, random: { points: up.points, damagePercent: copy.damagePercent, share: up.share } });
+  if (!own?.active) return atShare(copy, copy.damagePercent, up.share, { derivedUptimePercent: up.share * 100, trigger: { source, random: true, everySeconds: 1 / (gainsPerSecond * MIRACULOUS_GAIN_SHARE), ignoresCooldown: true, text }, recastSeconds: 1 / (gainsPerSecond * MIRACULOUS_GAIN_SHARE), uptimeLabel: `Aim uptime ${round(up.share * 100)}% (duration ${round(copy.durationSeconds)} s; ${text})`, random: { points: up.points, damagePercent: copy.damagePercent, share: up.share } });
+  return besideAim(own, copy, { up, text });
+}
+// An Aim of yours beside one an item casts on its own clock (`everySeconds`: Hercules Flash, src/constellation-flash.js), from the first frame.
+const AIM_HORIZON_SECONDS = 120;
+function periodicUp(durationSeconds, everySeconds) {
+  if (durationSeconds >= everySeconds) return { share: 1, points: [[0, 1]] };
+  return { share: durationSeconds / everySeconds, points: Array.from({ length: Math.ceil(AIM_HORIZON_SECONDS / everySeconds) }, (_, index) => [[index * everySeconds, 1], [index * everySeconds + durationSeconds, 0]]).flat() };
+}
+function besideAim(own, copy, { up, text }) {
   const held = own.uptimePercent / 100, share = 1 - (1 - held) * (1 - up.share), stronger = copy.damagePercent > own.damagePercent;
   const average = stronger ? copy.damagePercent * up.share + own.damagePercent * held * (1 - up.share) : own.damagePercent * held + copy.damagePercent * up.share * (1 - held);
-  return scaled(own, average / share, share, { uptimeLabel: `${own.uptimeLabel}; also ${text}: ${round(share * 100)}% together`, random: { points: up.points, damagePercent: copy.damagePercent, share: up.share, own: { damagePercent: own.damagePercent, uptimePercent: own.uptimePercent } } });
+  return atShare(own, average / share, share, { uptimeLabel: `${own.uptimeLabel}; also ${text}: ${round(share * 100)}% together`, random: { points: up.points, damagePercent: copy.damagePercent, share: up.share, own: { damagePercent: own.damagePercent, uptimePercent: own.uptimePercent } } });
 }
 
 const inactive = () => ({ active: false, damagePercent: 0, averageDamagePercent: 0, ailmentDamagePercent: 0, averageAilmentDamagePercent: 0, castSpeedPercent: 0, averageCastSpeedPercent: 0, sources: [], durationSeconds: 0, uptimePercent: 0, uptimeSource: "inactive", uptimeLabel: "Aim inactive", maxCharges: 0, charges: 0 });
@@ -177,7 +188,7 @@ export function calculateAim(setup, { enabled = true, uptimePercent, charges, ba
   for (const line of modifierTexts) {
     const text = normalizePercentageText(String(line.text || "")).trim();
     const multiplier = Number.isFinite(line.multiplier) ? line.multiplier : 1;
-    const duration = text.match(/^([+-]?[\d.]+)% Skill Effect Duration$/i);
+    const duration = text.match(/^([+-]?[\d.]+)% (?:Empower )?Skill Effect Duration$/i); // ("Empower": Hercules' stacks, src/constellation-flash.js)
     if (duration) { const value = Number(duration[1]) * multiplier; durationPercent += value; durationSources.push({ source: line.source, value, kind: "increased" }); }
     // Steady Accumulation "Additional -30% Skill Effect Duration" (record 569597: attr 3402 mod 4 on tag 5100310; chunk 4, 2026-11-01).
     const additionalDuration = text.match(/^Additional ([+-]?[\d.]+)% Skill Effect Duration$/i);

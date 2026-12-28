@@ -18,9 +18,9 @@ import { memoText } from "./text-memo.js";
 //   - "<Ailment> Damage" / "Ailment Damage" are ailment-tagged: that ailment (all ailments) only;
 //   - skill-type tags (Spell, Attack, Melee, Projectile, Area, Channeled, …) sit on the hit event only
 //     ("+X% Spell Damage" is 5719/3 {Spell}; the stage-B rule keeps it out of Ignite), so none of them
-//     reaches the shared DoT ledger (ailments). User-confirmed 2026-10-11: Area Damage never boosts
-//     damage over time (ailments or skill DoTs); Spell Damage boosts a Spell skill's own DoT but not
-//     ailments (src/skill-dot-model.js routes it with `dotSkillTags: Spell`).
+//     reaches the shared DoT ledger (ailments). Spell Damage (user-confirmed 2026-10-11) and Area Damage
+//     (dummy test 2026-12-27) boost a tagged skill's own DoT but not ailments (src/skill-dot-model.js
+//     routes them with `dotSkillTags`).
 //   - penetration lowers the target resistance of its damage types, hits and DoTs alike
 //     (research/penetration-target-trace-2026-10-07.md: the Fire DoT branch and the Erosion routine
 //     read their type's penetration attribute).
@@ -138,9 +138,8 @@ function classifyDamageLineUncached(text) {
 
 // Where a classified line lands for one skill. `skillTags` are the hitting skill's tags,
 // `damageType` the damage it deals, `dotAilment` the ailment key of the DoT ledger (Ignite).
-// `dotSkillTags`: skill-type tags let through to the DoT side. None for the shared DoT ledger (ailments;
-// Area was let through until 2026-10-11, when the user confirmed Area Damage does not boost any DoT);
-// a Spell skill's own DoT passes Spell (src/skill-dot-model.js).
+// `dotSkillTags`: skill-type tags let through to the DoT side. None for the shared DoT ledger (ailments);
+// a skill's own DoT passes its own ones (src/skill-dot-model.js ownDotSkillTags: Spell, Channeled, Terra, Area).
 export function routeDamageLine(line, { skillTags = new Set(), damageType = "Fire", dotAilment = "ignite", hitActive = true, dotSkillTags = new Set() } = {}) {
   const none = (reason) => ({ hit: null, dot: null, penetration: null, reason });
   if (!line) return none("not a plain damage line");

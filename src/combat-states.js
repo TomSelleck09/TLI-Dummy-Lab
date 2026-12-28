@@ -18,7 +18,7 @@ import { sageOwnedLine } from "./sage-traits.js";
 import { lineTriggerRows } from "./trigger-rows.js";
 import { BY_YOU, BY_YOU_OR_FOLLOWER, UnitBuffSet, buffRecordOf, enemyBuffSet, playerBuffSet, ownBlurHeldShare } from "./unit-buff-set.js";
 import { DEFLECTION_SOURCES } from "./carino-traits.js";
-import { ELIXIR_PROGRESS_LINE, ELIXIR_EFFECT_LINE, ELIXIR_ADDITIONAL_EFFECT_LINE, TAILORED_REMEDY_LINE, ELIXIR_DURATION_LINE, RESTORATION_KEPT_LINE, MIRACULOUS_GAIN_LINE, elixirCastStreams, resolveElixirs, elixirSetupText } from "./elixir-model.js";
+import { ELIXIR_PROGRESS_LINE, ELIXIR_EFFECT_LINE, ELIXIR_ADDITIONAL_EFFECT_LINE, TAILORED_REMEDY_LINE, ELIXIR_DURATION_LINE, RESTORATION_KEPT_LINE, MIRACULOUS_GAIN_LINE, anyElixirShare, elixirCastStreams, recentElixirCasts, resolveElixirs, elixirSetupText } from "./elixir-model.js";
 import { GOD_OF_WAR, miraculousGainState, miraculousText } from "./miraculous-gain.js";
 import { deteriorationDurationBucket } from "./deterioration-duration.js";
 import { resolveSoldierArena, isArenaLine, arenaLineKey } from "./soldier-arena.js";
@@ -541,9 +541,18 @@ export function inflictedFrostbiteRating(modifierTexts = [], { typeGroups = 0 } 
 }
 // Prophet's Dirge (Pantheon's Elegy): "+20 to Max Frostbite Rating for each damage type among Physical / Elemental / Erosion dealt recently". Record 1033360248 has one row per
 // damage tag, 5001100 to 5001140, each its own 4 s +20 (chunk 12): Fire, Cold and Lightning count apart, so +100 at most. Every hit lands far more often than the 4 s runs out.
-// Callers without the dealt types (the Freeze check of src/enemy-ailments.js) pass none and count no group (provisional).
+// The Freeze check of src/enemy-ailments.js counts the same types (`dealtDamageTypes`, src/own-dealt-types.js; 2026-12-28): before, it counted none, so the
+// "+X% additional damage against Frozen enemies" lines never reached the hits of a build only this line freezes the dummy for.
 export const MAX_FROSTBITE_PER_TYPE = PATTERNS.maxFrostbitePerType;
 export const damageTypeGroups = (types) => { const set = new Set(types || []); return ["Physical", "Fire", "Cold", "Lightning", "Erosion"].filter((type) => set.has(type)).length; };
+/** First Flake of Strange Snow's deemed Frostbite Rating with `count` types of crowd control, ailment and curse on the dummy (0 without the line). */
+export function deemedFrostbiteRating(modifierTexts = [], count = 0) {
+  for (const line of modifierTexts) {
+    const match = line.origin === "derived" ? null : normalizePercentageText(String(line.text)).trim().match(PATTERNS.deemedFrostbite);
+    if (match) return Math.min(num(match[2]), num(match[1]) * count);
+  }
+  return 0;
+}
 const perTypeFrostbiteRating = (modifierTexts, typeGroups) => typeGroups > 0 ? sum(modifierTexts.map((line) => { const match = normalizePercentageText(String(line.text)).trim().match(MAX_FROSTBITE_PER_TYPE); return match && line.origin !== "derived" && !line.lineEffect ? num(match[1]) * (line.multiplier ?? 1) * typeGroups : 0; })) : 0;
 const uncappedFrostbiteRating = (modifierTexts, typeGroups = 0) => BUFF_VALUES.frostbiteBaseRating + perTypeFrostbiteRating(modifierTexts, typeGroups) + sum(modifierTexts.map((line) => { const match = normalizePercentageText(String(line.text)).trim().match(PATTERNS.maxFrostbite); return match && !/Minion/i.test(line.text) ? num(match[1]) * (line.multiplier ?? 1) : 0; }));
 /** Your Frostbite Rating field 2007015 (10 + the Max Frostbite Rating lines, before the cap): what Summon Frost Magus's affix 11905909 shares with
@@ -962,7 +971,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // 10 s and waits for the next gain (barrierGainHold).
   // (Under a Devour one Barrier every 4 s, from its first gain after it: src/devour.js.)
   const barrierHold = (seconds) => state.devour?.barrier ? devourBarrierHold(state.devour.barrier, seconds) : barrierGainHold(state.barrierGains, seconds);
-  const barrierUp = state.devour?.barrier ? state.devour.barrier.held : state.barrier ? 1 : barrierHold(BARRIER_SECONDS).held;
+  const barrierUp = state.devour?.barrier ? state.devour.barrier.held : state.barrier ? state.barrierHold?.share ?? 1 : barrierHold(BARRIER_SECONDS).held;
   // A Barrier source that needs no skill use (moving, being hit, a timer) has the Barrier up at engagement; one from a skill's uses (Guard: one per
   // 5 uses) builds from the first gain (skill-built buffs start at 0, user rule 2026-12-17).
   const barrierStartsFull = (gains) => anyGainStartsFull((gains?.sources || []).map((item) => item.skillUse ? { trigger: 1000074 } : { text: item.text }));
@@ -1137,9 +1146,9 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // "for every Elixir Skill cast recently, stacks up to N": min(N, casts per second × 4 s). Each body is time-averaged (its value ×
   // the share), as the Elixir Effects are (src/elixir-model.js). A body with no linear value ("Damage dealt is guaranteed to inflict
   // Wilt", "+N% Elixir Skill Effect for every Elixir Skill cast recently") stays unread.
-  const elixirShare = elixirs?.setups?.length ? 1 - elixirs.setups.reduce((product, setup) => product * (1 - Math.max(0, Math.min(1, setup.activeShare ?? setup.uptime ?? 0))), 1) : 0;
+  const elixirShare = elixirs?.setups?.length ? anyElixirShare(elixirs.setups, (setup) => setup.activeShare ?? setup.uptime ?? 0) : 0;
   const elixirCastsPerSecond = sum((elixirs?.setups || []).map((setup) => Number(setup.castsPerSecond) || 0));
-  const elixirRecent = Math.min(1, elixirCastsPerSecond * RECENT_SECONDS);
+  const elixirRecent = recentElixirCasts(elixirs?.setups || [], 1, elixirCastsPerSecond);
   const elixirBodies2 = (body) => { const both = body.match(/^([+-]\d+(?:\.\d+)?)% (additional )?damage (?:and Minion Damage|for you and your Minions)$/i); return both ? [`${both[1]}% ${both[2] || ""}damage`, `${both[1]}% ${both[2] || ""}Minion Damage`] : [body]; };
   // The 4 s windows ("cast recently") from engagement: the casts so far, the stored charges first (src/random-blessings.js castCountSteps), until the
   // regular casts alone are left and the average holds. An additional line only: an increased one, a speed or a crit line keeps its average.
@@ -1173,7 +1182,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // Banishment: Provision's two Minion rows (above): the redirect, and +P1% additional damage for a Minion in the Elixir state, held while an
   // Effect Elixir is up (1 − Π(1 − uptime) over the Effect Elixirs, independent casts: provisional), time-averaged.
   {
-    const effectShare = elixirs?.setups?.length ? 1 - elixirs.setups.filter((setup) => setup.kind === "effect").reduce((product, setup) => product * (1 - Math.max(0, Math.min(1, setup.uptime ?? 0))), 1) : 0;
+    const effectShare = elixirs?.setups?.length ? anyElixirShare(elixirs.setups.filter((setup) => setup.kind === "effect"), (setup) => setup.uptime ?? 0) : 0;
     for (const line of find(PATTERNS.elixirToMinions)) {
       const moved = provisionMoved.filter((item) => item.minionText);
       const reason = !hasElixir || !elixirs?.setups?.length ? "no Elixir Skill on the skill board" : !(effectShare > 0) ? `${elixirStateText}: no Elixir Effect is up on the dummy` : !state.minionsCrit ? `the Elixir Effects leave you and no Minion is modeled to take them (${provisionMoved.map((item) => item.text).join("; ") || "no value line"}; label 3016060; provisional)` : `the Elixir Effects leave you for your Minions (label 3016060; provisional): ${provisionMoved.map((item) => item.minionText ? `${item.text} → ${item.minionText}` : `${item.text} (no Minion reader)`).join("; ")}`;
@@ -1189,7 +1198,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   }
   for (const line of find(PATTERNS.elixirCastRecently)) elixirTimed(line, line.clean.match(PATTERNS.elixirCastRecently)[1], elixirRecent, `an Elixir Skill cast in the last ${RECENT_SECONDS} s ${round(elixirRecent * 100)}% of the time (${round(elixirCastsPerSecond)} casts/s)`, 1);
   for (const line of find(PATTERNS.elixirPerCastRecently)) {
-    const match = line.clean.match(PATTERNS.elixirPerCastRecently); const stacks = Math.min(num(match[2]), elixirCastsPerSecond * RECENT_SECONDS);
+    const match = line.clean.match(PATTERNS.elixirPerCastRecently); const stacks = recentElixirCasts(elixirs?.setups || [], num(match[2]), elixirCastsPerSecond);
     // "+X% Elixir Skill Effect for every Elixir Skill cast recently" (Elixir Fairies, recipe 8977413; 2026-10-28): the Elixir model reads it
     // into the Elixir Skill Effect (src/elixir-model.js ELIXIR_EFFECT_PER_CAST_LINE), so it is not derived here.
     if (/^\+?\d+(?:\.\d+)?% Elixir Skill Effect$/i.test(match[1].trim()) && hasElixir && stacks > 0) { entry(line, true, `${round(stacks)} Elixir casts in the last ${RECENT_SECONDS} s (${round(elixirCastsPerSecond)} casts/s, up to ${match[2]}): +${round(num(match[1].replace(/^\+/, "").replace(/%.*$/, "")) * stacks)}% Elixir Skill Effect, read by the Elixir model (provisional)`, { provisional: true, status: "In calc" }); continue; }
@@ -1521,24 +1530,28 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // at its uptime (src/minion-ailment-types.js). On the Scorching Beam path they stay the beam and Ignite ledgers' own talent keys
   // (src/scorching-beam-hit.js conditions.fireInfiltration, src/theoretical-sources.js "vs Ignited enemies"); elsewhere they hold here, on
   // every Fire hit and Fire DoT of yours: the Infiltration as Fire Infiltration on the dummy, the penetration as a plain line × the share.
-  const ignitedShare = buffs ? buffs.share("Ignite") : (state.enemyAilments || []).includes("Ignite") ? Math.min(1, Math.max(0, Number(state.enemyAilmentUptime?.Ignite ?? 1))) : 0;
+  const ignitedShare = buffs ? buffs.share("Ignite") : (state.enemyAilments || []).includes("Ignite") ? Math.min(1, Math.max(0, Number(state.enemyAilmentUptime?.Ignite ?? state.followerAilmentUptime?.Ignite ?? 1))) : 0;
+  // The Infiltration lasts 10 s from your last Fire damage on the Ignited dummy, so it outlasts the gaps between the follower's Ignites (its casts come
+  // well under 14 s apart); the penetration line needs the Ignite itself.
+  const ignitedBy = state.followerAilmentUptime?.Ignite > 0 ? "your follower" : "your Minions";
+  const infiltrationShare = state.followerAilmentUptime?.Ignite > 0 ? 1 : ignitedShare;
   const dealsFireOwn = state.ownDamage !== false && (state.dealtDamageTypes || dealt).has("Fire");
   let fireInfiltrationIgnitedShare = 0, ignitedFireHeld = false;
   for (const line of state.beamActive ? [] : find(PATTERNS.fireInfiltrationIgnited)) {
-    const active = !state.beamActive && ignitedShare > 0 && dealsFireOwn;
-    if (active && ignitedShare >= 1) { addingIgnitedFire = true; debuffs.infiltration.add("Fire"); addingIgnitedFire = false; ignitedFireHeld = true; } else if (active) fireInfiltrationIgnitedShare = Math.max(fireInfiltrationIgnitedShare, ignitedShare);
-    entry(line, active, state.beamActive ? "the Scorching Beam path reads it in its own ledgers (the beam's Ignite keeps the dummy Ignited)" : !(ignitedShare > 0) ? "the dummy is not Ignited" : !dealsFireOwn ? "the build deals no Fire Damage of its own" : `the dummy is Ignited${ignitedShare < 1 ? ` ${round(ignitedShare * 100)}% of the time (by your Minions)` : ""} and the build deals Fire Damage: Fire Infiltration on the dummy (game affix 885067264; provisional)`, { provisional: true, enemyDebuff: true });
+    const active = !state.beamActive && infiltrationShare > 0 && dealsFireOwn;
+    if (active && infiltrationShare >= 1) { addingIgnitedFire = true; debuffs.infiltration.add("Fire"); addingIgnitedFire = false; ignitedFireHeld = true; } else if (active) fireInfiltrationIgnitedShare = Math.max(fireInfiltrationIgnitedShare, infiltrationShare);
+    entry(line, active, state.beamActive ? "the Scorching Beam path reads it in its own ledgers (the beam's Ignite keeps the dummy Ignited)" : !(infiltrationShare > 0) ? "the dummy is not Ignited" : !dealsFireOwn ? "the build deals no Fire Damage of its own" : `the dummy is Ignited${infiltrationShare < 1 ? ` ${round(infiltrationShare * 100)}% of the time (by your Minions)` : ""} and the build deals Fire Damage: Fire Infiltration on the dummy (game affix 885067264; provisional)`, { provisional: true, enemyDebuff: true });
   }
   for (const line of state.beamActive ? [] : find(PATTERNS.firePenetrationIgnited)) {
     const value = num(line.clean.match(PATTERNS.firePenetrationIgnited)[1]) * (line.multiplier ?? 1);
     const active = !state.beamActive && ignitedShare > 0 && dealsFireOwn;
     if (active) {
-      derive(`+${round(value * ignitedShare)}% Fire Penetration`, line.source, `the dummy is Ignited${ignitedShare < 1 ? ` ${round(ignitedShare * 100)}% of the time (by your Minions; time-averaged)` : ""}`, true);
+      derive(`+${round(value * ignitedShare)}% Fire Penetration`, line.source, `the dummy is Ignited${ignitedShare < 1 ? ` ${round(ignitedShare * 100)}% of the time (by ${ignitedBy}; time-averaged)` : ""}`, true);
       // `ignitedFullValue` / `ignitedShare`: the tick engine reads the share on the loop from a clean dummy (src/planner.js
       // planner.ignitedFirePenetration, src/tick-layers.js ignitedPenetrationLayer; reach census third follow-ups, 2026-11-25).
       Object.assign(derived[derived.length - 1], { ignitedFullValue: round(value), ignitedShare });
     }
-    entry(line, active, state.beamActive ? "the Scorching Beam path reads it in its own ledgers (the beam's Ignite keeps the dummy Ignited)" : !(ignitedShare > 0) ? "the dummy is not Ignited" : !dealsFireOwn ? "the build deals no Fire Damage of its own" : `the dummy is Ignited${ignitedShare < 1 ? ` ${round(ignitedShare * 100)}% of the time (by your Minions)` : ""}: +${round(value * ignitedShare)}% Fire Penetration on your Fire damage (game affix 391400; provisional)`, { provisional: true, bodies: [`+${round(value * ignitedShare)}% Fire Penetration`] });
+    entry(line, active, state.beamActive ? "the Scorching Beam path reads it in its own ledgers (the beam's Ignite keeps the dummy Ignited)" : !(ignitedShare > 0) ? "the dummy is not Ignited" : !dealsFireOwn ? "the build deals no Fire Damage of its own" : `the dummy is Ignited${ignitedShare < 1 ? ` ${round(ignitedShare * 100)}% of the time (by ${ignitedBy})` : ""}: +${round(value * ignitedShare)}% Fire Penetration on your Fire damage (game affix 391400; provisional)`, { provisional: true, bodies: [`+${round(value * ignitedShare)}% Fire Penetration`] });
   }
   for (const line of find(PATTERNS.penetrating)) {
     // Game record 425153344: trigger 1000030 on your own damage of each type, no Minion row (chunk 4, 2026-11-01). `dealt` always carries

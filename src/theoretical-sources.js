@@ -24,14 +24,14 @@ const value = (ledger, stat, type) => ledger[`${stat}:${type}`] || 0;
 function heldIgniteBase({ min, max, weight, rate, chancePercent, notActiveChancePercent = chancePercent, durationSeconds }) {
   if (!(rate > 0) || !(max > 0) || !(durationSeconds > 0)) return { settled: 0, held: 0, landed: 0 };
   const run = heldStoreRun(heldStoreLevels([{ min, max, weight }]), { streams: [{ kind: 0, rate, chance: chancePercent / 100, notActiveChance: notActiveChancePercent / 100 }], durationSeconds, windows: [] });
-  return { settled: run.steadyBase, held: run.heldBase, landed: run.landedPerSecond };
+  return { settled: run.steadyBase, held: run.heldBase, landed: run.landedPerSecond, share: run.steadyHeld };
 }
 // The beam's Scorch at a limit above one application (label 3001435, src/scorch-label.js; user decision 2026-12-22): Scorch's own rule
 // (src/scorch-store.js) on the same regular attempts, the same fields and the 5 s / 20 s windows. One rank keeps heldIgniteBase, which is that rule there.
 function scorchIgniteBase({ min, max, stacks, limit, rate, chancePercent, notActiveChancePercent = chancePercent, durationSeconds }) {
   if (!(rate > 0) || !(max > 0) || !(durationSeconds > 0)) return { settled: 0, held: 0, landed: 0, stacks: 0, windows: {} };
   const run = scorchStoreRun([{ min, max, stacks }], { limit, streams: [{ kind: 0, rate, chance: chancePercent / 100, notActiveChance: notActiveChancePercent / 100 }], durationSeconds, windows: [5, 20] });
-  return { settled: run.steadyBase, held: run.heldBase, landed: run.landedPerSecond, stacks: run.steadyStacks, windows: run.windows };
+  return { settled: run.steadyBase, held: run.heldBase, landed: run.landedPerSecond, share: run.steadyHeld, stacks: run.steadyStacks, windows: run.windows };
 }
 // `detail` carries what the line does (its tooltip text and/or stat key) so consumers such as
 // the shared ailment layers can tell Fire/Elemental-only effects from generic ones.
@@ -105,8 +105,8 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
     entry("Pacts: fire damage", pact.totals.fireDamagePercent || 0, "Increased damage"),
     entry("Pacts: damage", pact.totals.damagePercent || 0, "Increased damage"),
     entry("Pacts: damage over time", pact.totals.damageOverTimePercent || 0, "Increased damage"),
-    // "+X% Area Damage" (attr 5719, skill tag Area) is not here: the user confirmed 2026-10-11 that Area
-    // Damage does not boost damage over time (it stays on the beam hits, scorching-beam-hit.js). It was
+    // "+X% Area Damage" (attr 5719, skill tag Area) is not here: Area Damage does not boost ailments
+    // (user-confirmed 2026-10-11; it stays on the beam hits, scorching-beam-hit.js, and on an Area skill's own DoT, skill-dot-model.js). It was
     // added 2026-10-09 from the Vorax Digits Ignite ratio (1.05000 only with +9% in the pool); that ratio
     // now needs another explanation (research/ignite-attribute-mapping-2026-10-09.md, "Superseded").
     ...(extraSources.increased || []).map((line) => entry(line.source, line.value, "Increased damage", line.condition, { text: line.text }))
@@ -506,7 +506,7 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
     const applicationRate = Math.max(0, reapingApplicationAttemptsPerSecond ?? input.applicationsPerSecond);
     const applicationAttempts = sustainedRunSeconds * applicationRate;
     // One stack: the held store (user decision 2026-11-02; src/held-ailment-store.js), the expected held roll on the beam's regular attempts.
-    const { settled: expectedBase, held: heldBase, landed: landedPerSecond } = heldIgniteBase({ min: baseRange.min, max: baseRange.max, weight: 1, rate: applicationRate, chancePercent: input.applicationChancePercent, notActiveChancePercent: notIgnitedApplicationChancePercent, durationSeconds: input.durationSeconds });
+    const { settled: expectedBase, held: heldBase, landed: landedPerSecond, share: heldShare } = heldIgniteBase({ min: baseRange.min, max: baseRange.max, weight: 1, rate: applicationRate, chancePercent: input.applicationChancePercent, notActiveChancePercent: notIgnitedApplicationChancePercent, durationSeconds: input.durationSeconds });
     return {
       baseRange: { ...baseRange },
       mode: "one-stack",
@@ -517,7 +517,7 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
       // What a Reap settles: the held stack, with no expiry-tick remainder.
       reapBasisDps: Number((heldBase * ailmentOnly.perStackDps.max / baseRange.max).toFixed(4)),
       applicationAttempts: Number(applicationAttempts.toFixed(4)),
-      landedPerSecond,
+      landedPerSecond, ...(combat.ailmentTypeShare ? { heldShare } : {}),
       durationSeconds: input.durationSeconds,
       applicationChancePercent: input.applicationChancePercent,
       notIgnitedApplicationChancePercent, ...(cursedChance ? { cursedChance } : {}),
@@ -554,6 +554,7 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
       maxAffliction,
       applicationAttempts,
       ...(held ? { landedPerSecond: held.landed } : {}),
+      ...(combat.ailmentTypeShare ? { heldShare: held ? held.share : 1 - (1 - Math.min(1, input.applicationChancePercent / 100)) ** (applicationRate * input.durationSeconds) } : {}),
       ...(scorch ? { scorchWindows: held.windows } : {}),
       durationSeconds: input.durationSeconds,
       maximumActiveStacks: igniteLimit,

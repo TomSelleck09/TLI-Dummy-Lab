@@ -371,7 +371,7 @@ export function compilePlainProgram(planner, hits, staticPaths, readings = {}, a
     } else if (kind === "channel") {
       const count = 1 / rate.hitsPerUse, every = 1 / rate.hitsPerSecond, batch = usesPerPlacement(every);
       actions.push({ ...base, useSeconds: every * batch, ...batchedFirstUse(rate, every, batch), effects: repeatEffects([...onUse, { ...strike, ...(count !== 1 ? { count } : {}) }, ...after, ...dotEffects], batch) });
-      assumptions.push({ id: `tick:plain:${hit.setupKey}`, value: kind, text: `${hit.name}: ${rate.hitsPerSecond} hits/s, one event per hit; full channeled stacks from engagement (a cold start is not on the loop).` });
+      assumptions.push({ id: `tick:plain:${hit.setupKey}`, value: kind, text: `${hit.name}: ${rate.hitsPerSecond} hits/s, one event per hit${rate.channelClimb ? "; its damage climbs with the channeled stacks from the start (src/channel-climb.js), its hit events keep the full channel's rate" : ""}.` });
     } else if (kind === "area") {
       const area = areaEffects(hit, path, readings.areaTicks ?? "planner", paths);
       const { batch, ...timing } = useTiming(hit, speedKey);

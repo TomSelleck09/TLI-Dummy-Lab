@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="./src/styles.css" />
     <link rel="stylesheet" href="./src/craft-cost-panel.css" />
     <link rel="stylesheet" href="./src/support-crafter.css" />
+    <link rel="stylesheet" href="./src/damage-change.css" />
     <link rel="stylesheet" href="./src/mobile.css" />
     <link rel="stylesheet" href="./src/mobile-dialogs.css" />
   </head>
@@ -298,6 +299,7 @@
         <div><p class="eyebrow">Core talent</p><h2 id="core-picker-title">Select a core talent</h2><p id="core-picker-status" class="muted"></p></div>
         <button type="button" class="picker-close" data-close-core-picker aria-label="Close core talent selector">×</button>
       </div>
+      <div class="core-damage-row" data-core-damage-row hidden><small data-damage-status role="status"></small><div class="damage-sort" data-damage-sort-row role="group"></div></div>
       <div id="core-talent-picker-grid" class="core-talent-picker-grid"></div>
     </dialog>
     <dialog id="slate-inventory" class="slate-inventory" aria-labelledby="slate-inventory-title" data-phone-full>
@@ -326,7 +328,7 @@
     <dialog id="skill-selector" class="skill-selector-dialog" aria-labelledby="skill-selector-title" data-phone-full>
       <header><h2><span id="skill-selector-title">Select Active Skill</span><button type="button" class="qol-help" data-qol-help="supportCraft" aria-label="Craft support controls" hidden>?</button></h2><button type="button" data-close-skill-selector aria-label="Close selector">×</button></header>
       <div class="skill-selector-body">
-        <section class="skill-selector-list"><label><span aria-hidden="true">⌕</span><input id="skill-selector-search" type="search" placeholder="Search skills…" autofocus><button type="button" data-clear-skill-search aria-label="Clear search">×</button></label><div id="skill-selector-results"></div></section>
+        <section class="skill-selector-list"><label><span aria-hidden="true">⌕</span><input id="skill-selector-search" type="search" placeholder="Search skills…" autofocus><button type="button" data-clear-skill-search aria-label="Clear search">×</button></label><div class="selector-damage-row" data-selector-damage-row hidden><small data-damage-status role="status"></small><div class="damage-sort" data-damage-sort-row role="group"></div><small data-selector-carries-note hidden></small></div><div id="skill-selector-results"></div></section>
         <section id="skill-selector-detail" class="skill-selector-detail"><p>Select a skill to configure</p></section>
       </div>
       <footer><button class="button button-secondary" type="button" data-clear-skill-slot>Clear slot</button><span></span><button class="button" type="button" data-confirm-skill-selector disabled>Confirm</button><button class="button button-secondary" type="button" data-close-skill-selector>Cancel</button></footer>

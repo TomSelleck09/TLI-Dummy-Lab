@@ -98,16 +98,16 @@ function damageReach(effect, tags, cfg, { atApplication = false } = {}) {
     if (tag === TAG.minion) return { reach: false, why: "Minions only" };
     if (tag === TAG.crit) return { reach: false, why: `Critical Strikes only (${cfg.name} never crits)` };
     // A skill's own DoT (src/recipe-dot-layers.js skillDotRecipeConfig): a skill-type tag the DoT takes (Spell, Channeled, Terra: user-confirmed
-    // 2026-10-11 / user decisions 2026-10-25, 2026-10-31) reaches it when the skill has it. Which skill tags a DoT event carries is code (the
-    // recipe writes Area and Spell the same way), so the user-confirmed rules decide: Area never reaches it.
+    // 2026-10-11 / user decisions 2026-10-25, 2026-10-31; Area: the user's dummy test 2026-12-27) reaches it when the skill has it. Which skill
+    // tags a DoT event carries is code (the recipe writes them all the same way), so the settled ones decide.
     if (cfg.skillDot && SKILL_TAG(tag)) {
       if (cfg.ownSkillTags.has(tag)) { ownSkillTags.push(tag); continue; }
-      return { reach: false, why: cfg.skillTags.has(tag) ? `skill-type tag ${tag}: the skill's hits only (no user-confirmed rule lets it reach the skill's own damage over time; Area never does)` : `skill-type tag ${tag}: the skill does not have it` };
+      return { reach: false, why: cfg.skillTags.has(tag) ? `skill-type tag ${tag}: the skill's hits only (nothing settles that it reaches the skill's own damage over time)` : `skill-type tag ${tag}: the skill does not have it` };
     }
     // A skill-type tag on a 5719 / 5002 write scopes the hit event: when the game wants such a bonus on ailments too it adds a separate
     // 3604 write with the skill tag and the ailment (144600752 "Channeled Skill Damage and Ailment Damage dealt by Channeled Skills",
     // 9590149 / 988982784 "Attack Damage and Ailment Damage dealt by attacks", 280099 / 921994 Spirit Magus), as the user-confirmed
-    // Spell and Area rules (2026-10-11), Bard's 311410880 row 2 and the Channeled decision (2026-10-25) read.
+    // Spell and Area rules for ailments (2026-10-11), Bard's 311410880 row 2 and the Channeled decision (2026-10-25) read.
     if (SKILL_TAG(tag)) return { reach: false, why: "skill-type tag on the damage write: the skill's own damage only (the game adds a separate 3604 write when such a bonus reaches ailments)" };
     return { unplaceable: `tag ${tag} on the write` };
   }

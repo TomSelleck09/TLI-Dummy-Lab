@@ -275,7 +275,8 @@ export function periodicGainStream(source) {
   const text = String(source?.text ?? "");
   // A gain on a measured event rate (one per Spell Burst activation, src/blessing-model.js): a stream at that rate's mean interval.
   if (Number(source?.ratePerSecond) > 0) return { intervalSeconds: 1 / Number(source.ratePerSecond), phaseSeconds: Number(source.phaseSeconds) || 0, stacks: Number((text.match(/\b(\d+) stacks?(?:\(s\))?\b/i) || [])[1]) || 1 };
-  const every = text.match(/\b(?:every|per) ([\d.]+) ?s(?:econds?)?\b/i);
+  // ("per second": record 671712384's gate 206 at 0.99 s, looked at once a frame, so every 30 frames.)
+  const every = text.match(/\b(?:every|per) ([\d.]+) ?s(?:econds?)?\b/i) || (/\bper second\b/i.test(text) ? [null, 1] : null);
   if (!every || !(Number(every[1]) > 0)) return null;
   const stacks = Number((text.match(/\b(\d+) stacks?(?:\(s\))?\b/i) || [])[1]) || 1;
   return { intervalSeconds: Number(every[1]), phaseSeconds: Number(source.phaseSeconds) || 0, stacks };

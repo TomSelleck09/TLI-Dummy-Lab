@@ -8,8 +8,8 @@
 //                 and Wilt 5100007; 5824 base; field 2006520 chance; 3601 duration (Wilt-tagged); node 343 extra stacks; Erosion
 //                 penetration 5414; enemy damage taken (AILMENT_RECIPE.wilt).
 //   skill DoTs    the panel's DoT DPS rows 140010–140050: X / E of 5719 and the DoT's type (5402 Erosion, 5109 Cold … and 5727
-//                 Elemental for Fire / Cold / Lightning) with the DoT tag 5100309; the skill-type tags a skill's DoT takes are Spell
-//                 Channeled and Terra (user-confirmed 2026-10-11 / user decisions 2026-10-25, 2026-10-31); Area never (user-confirmed).
+//                 Elemental for Fire / Cold / Lightning) with the DoT tag 5100309; the skill-type tags a skill's DoT takes are Spell,
+//                 Channeled, Terra (user-confirmed 2026-10-11 / user decisions 2026-10-25, 2026-10-31) and Area (dummy test 2026-12-27).
 //                 Ailment-tagged writes never reach it. Penetration of the DoT's type.
 //   Reaping       6008 Reaping Duration (increased; an ailment-tagged copy extends only that ailment's share), 6009 Reaping Recovery
 //                 Speed (increased / additional), the per-Reap timed buff (trigger 1000032), the per-damaging-ailment-type additional
@@ -20,7 +20,7 @@
 // globalThis.TLI_WILT_PATH = "text" … (browser console), setWiltPathMode("text") / setDotPathMode / setReapPathMode (scripts, tests).
 import { affixRecipesLoaded, lineGameIds, loadAffixRecipes } from "./recipe-interpreter.js";
 import { ailmentInputs, classifyLineWith, planAilmentRecipe, planLinesWith, resolveLine, rewriteTraumaShared } from "./recipe-trauma-layers.js";
-import { textSkillDotReading } from "./skill-dot-model.js";
+import { ownDotSkillTags, textSkillDotReading } from "./skill-dot-model.js";
 import { collectReapingModifiers } from "./reaping-model.js";
 import { parseReapingSource, setReapingSourceReader } from "./reaping-sources.js";
 import { normalizePercentageText } from "./percentage-text.js";
@@ -71,17 +71,16 @@ export const SKILL_TAG_IDS = Object.freeze({
   Lightning: 6001040, Physical: 6001050, Hit: 6001060, Attack: 6001090, Spell: 6001100, Projectile: 6001110, Horizontal: 6001111, Melee: 6001120, Ranged: 6001130,
   "Damage Over Time": 6001170, Empower: 6001230, Demolisher: 6010010, Multistrike: 6010060, "Spell Burst": 6010090
 });
-// The skill-type tags a skill's own DoT takes (user-confirmed 2026-10-11: Spell Damage boosts a Spell skill's own DoT; user decision
-// 2026-10-25: Channeled Skill damage reaches a channeled skill's own DoT; user decision 2026-10-31, game affix 145146720 and 15632749: Terra
-// Skill damage reaches a Terra's own DoT). Area (user-confirmed 2026-10-11) never does; the recipe writes it in the same way, so that rule is
-// the user's, not the recipe's.
-const OWN_DOT_SKILL_TAGS = ["Spell", "Channeled", "Terra"];
+// The skill-type tags a skill's own DoT takes are src/skill-dot-model.js OWN_DOT_SKILL_TAGS (user-confirmed 2026-10-11: Spell Damage boosts a Spell
+// skill's own DoT; user decision 2026-10-25: Channeled Skill damage reaches a channeled skill's own DoT; user decision 2026-10-31, game affix
+// 145146720 and 15632749: Terra Skill damage reaches a Terra's own DoT; the user's dummy test 2026-12-27: Area Damage reaches an Area skill's own
+// DoT). The recipe writes every skill-type tag in the same way, so it does not settle the others.
 const configCache = new Map();
 /** The recipe classification config of one skill's own DoT (src/recipe-trauma-layers.js classifyLineWith). */
 export function skillDotRecipeConfig(profile) {
   const type = String(profile?.damageType || "").toLowerCase();
   const tags = (profile?.tags || []).filter((tag) => SKILL_TAG_IDS[tag]);
-  const own = OWN_DOT_SKILL_TAGS.filter((tag) => tags.includes(tag));
+  const own = [...ownDotSkillTags(tags)];
   const key = `skillDot:${type}:${own.join("+")}:${tags.join("+")}`;
   if (configCache.has(key)) return configCache.get(key);
   const elemental = ["fire", "cold", "lightning"].includes(type);
@@ -226,7 +225,6 @@ setReapingSourceReader((text, source, line) => reapPathMode() === "recipe" ? rec
 // ---------------------------------------------------------------------------------------------------------------------------
 // Diagnostics (kept under `unread`, which the badge walker skips).
 const UNSETTLED_SKILL_TAG = /skill-type tag \d+: the skill's hits only/;
-const SETTLED_NEVER = new RegExp(`skill-type tag ${SKILL_TAG_IDS.Area}(?!\\d)`);
 export function dotPlanSummary(plan, shared = null) {
   if (!plan) return { mode: "text" };
   const count = (status) => plan.lines.filter((item) => item.recipe.status === status).length;
@@ -235,9 +233,9 @@ export function dotPlanSummary(plan, shared = null) {
     mode: plan.mode, lines: plan.lines.length, placed: count("placed"), none: count("none"), fallback: count("fallback"),
     unread: {
       fallback: plan.lines.filter((item) => item.recipe.status === "fallback" && relevant(item)).map((item) => ({ source: item.line.source, text: item.line.text, origin: item.line.origin, reason: item.recipe.reason })),
-      // Lines kept off a skill's own DoT only because of a skill-type tag the skill has that no user rule settles (not Spell /
-      // Channeled / Terra, which reach it, nor Area, which never does): open question `skill-dot-skill-type-tags`.
-      unsettledSkillTags: plan.lines.filter((item) => item.recipe.status === "none" && UNSETTLED_SKILL_TAG.test(item.recipe.reason || "") && !SETTLED_NEVER.test(item.recipe.reason || "")).map((item) => ({ source: item.line.source, text: item.line.text, reason: item.recipe.reason })),
+      // Lines kept off a skill's own DoT only because of a skill-type tag the skill has that nothing settles (not Spell /
+      // Channeled / Terra / Area, which reach it): open question `skill-dot-skill-type-tags`.
+      unsettledSkillTags: plan.lines.filter((item) => item.recipe.status === "none" && UNSETTLED_SKILL_TAG.test(item.recipe.reason || "")).map((item) => ({ source: item.line.source, text: item.line.text, reason: item.recipe.reason })),
       ...(shared?.recipe ? { residuals: shared.recipe.residuals, added: shared.recipe.added, leftOut: shared.recipe.leftOut } : {})
     }
   };

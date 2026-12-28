@@ -1,5 +1,6 @@
 import { normalizePercentageText } from "./percentage-text.js";
 import { BASE_PLAYER_MOVE_SPEED } from "./dummy-target.js";
+import { gainStartsFull } from "./gain-start.js";
 
 // Guard on a channeled skill grants Barrier. User-confirmed 2026-10-10: in the SS21 Selena build the
 // Barrier from Guard is permanent, so it is treated as always available (no uptime factor). The planner
@@ -53,11 +54,14 @@ export function barrierShieldValue({ maxLife = 0, maxEnergyShield = 0, modifierT
  *   - "X% chance to gain a Barrier for every N m you move" while moving: X% × the player's movement speed ÷ N (`moveSpeed`, src/dummy-target.js playerMoveSpeed: 6.5 m/s base × the
  *     build's Movement Speed; user decision 2026-11-10);
  *   - "X% chance to gain a Barrier when taking damage. Interval: N s" while being hit: one per N s (damage taken often enough);
- *   - "Gains Barrier every N s" (Shrink Back, record 464003424): one per N s.
+ *   - "Gains Barrier every N s" (Shrink Back, record 464003424): one per N s;
+ *   - "Gains Barrier while standing still. Interval: N s" (record 711722112: gate 4000700 and node 206 at N s) in the standing-still choice: one per N s;
+ *   - "If you have recently moved more than N m, gains Barrier when using a Mobility skill" (record 293619: trigger 1000074 on a Mobility Skill, node 610 on
+ *     the metres of the last 4 s) while moving that far: one per Mobility use of yours (`mobilityUsesPerSecond`).
  * "on defeat" needs a kill (not on the dummy); "upon casting a Defensive Skill" is not read.
  * @returns {{ perSecond: number, sources: { source, text, perSecond, active, reason }[] }}
  */
-export function barrierGainRate({ modifierTexts = [], guardSources = [], moving = true, hitRecently = true, usesPerSecondFor = () => null, moveSpeed = BASE_PLAYER_MOVE_SPEED } = {}) {
+export function barrierGainRate({ modifierTexts = [], guardSources = [], moving = true, hitRecently = true, usesPerSecondFor = () => null, moveSpeed = BASE_PLAYER_MOVE_SPEED, mobilityUsesPerSecond = 0 } = {}) {
   const sources = [];
   for (const guard of guardSources) {
     const uses = usesPerSecondFor(guard.setupKey);
@@ -70,7 +74,7 @@ export function barrierGainRate({ modifierTexts = [], guardSources = [], moving 
     let match = text.match(/^\+?(\d+(?:\.\d+)?)% chance to gain a Barrier for every ([\d.]+) ?m you move$/i);
     if (match) {
       const perSecond = moving ? Math.min(1, Number(match[1]) / 100) * moveSpeed.metersPerSecond / Number(match[2]) : 0;
-      sources.push({ source: line.source, text: line.text, perSecond, active: perSecond > 0, reason: moving ? `moving at ${moveSpeed.text}: ${match[1]}% per ${match[2]} m` : "standing still (Movement group)" });
+      sources.push({ source: line.source, text: line.text, perSecond, active: perSecond > 0, movement: true, reason: moving ? `moving at ${moveSpeed.text}: ${match[1]}% per ${match[2]} m` : "standing still (Movement group)" });
       continue;
     }
     match = text.match(/^\+?(\d+(?:\.\d+)?)% chance to gain a Barrier when taking damage\. Interval: ([\d.]+) ?s\.?$/i);
@@ -85,6 +89,17 @@ export function barrierGainRate({ modifierTexts = [], guardSources = [], moving 
     if (match && Number(match[1]) > 0) {
       const perSecond = 1 / Number(match[1]);
       sources.push({ source: line.source, text: line.text, perSecond, active: true, fixedPhase: true, reason: `one every ${match[1]} s (game record 464003424: a ${match[1]} s timer adds the Barrier)` });
+      continue;
+    }
+    match = text.match(/^Gains Barrier while standing still\. Interval: ([\d.]+) ?s\.?$/i);
+    if (match && Number(match[1]) > 0) {
+      sources.push({ source: line.source, text: line.text, perSecond: moving ? 0 : 1 / Number(match[1]), active: !moving, movement: true, reason: moving ? "moving (Movement group)" : `standing still: one every ${match[1]} s` });
+      continue;
+    }
+    match = text.match(/^If you have recently moved more than ([\d.]+) ?m, gains Barrier when using a Mobility skill$/i);
+    if (match) {
+      const far = moving && moveSpeed.metersPerSecond * 4 > Number(match[1]), uses = Number(mobilityUsesPerSecond) || 0;
+      sources.push({ source: line.source, text: line.text, perSecond: far ? uses : 0, active: far && uses > 0, movement: true, skillUse: true, reason: !moving ? "standing still (Movement group)" : !far ? `${match[1]} m not moved in 4 s at ${moveSpeed.text}` : uses > 0 ? `${Math.round(uses * 1000) / 1000} Mobility uses/s` : "no Mobility Skill used" });
     }
   }
   return { perSecond: sources.reduce((sum, item) => sum + item.perSecond, 0), sources };
@@ -170,6 +185,55 @@ export function barrierGainHold(gains, seconds) {
   for (let step = 0; step < steps; step++) wait += sources.reduce((product, item) => product * late(item, (step + 0.5) * longest / steps), 1) * longest / steps;
   const cycleSeconds = BARRIER_SECONDS + wait;
   return { share: Math.min(seconds, BARRIER_SECONDS) / cycleSeconds, held: BARRIER_SECONDS / cycleSeconds, cycleSeconds };
+}
+
+/** The Barrier gains barrierGainRate reads. */
+export const BARRIER_GAIN_LINE = /^\+?[\d.]+% chance to gain a Barrier (?:for every|when taking damage)|^Gains (?:a )?Barrier (?:every|while standing still)|gains Barrier when using a Mobility skill$/i;
+/** Lines that read whether you have a Barrier (tag 4011900) and are no Barrier Burst: "… while Barrier is active", a Blessing gained "when having Barrier". */
+export const BARRIER_READER_LINE = /\bwhile Barrier is active$|\bwhen having Barrier$/i;
+/**
+ * Your Barrier for the lines and Blessing gains that need one (2026-12-28; before, only Guard's counted): the share of the time any source in force holds
+ * it. Guard's is held throughout (user-confirmed 2026-10-10, open question guard-barrier-gates); any other lasts 10 s, is refused while one is held, and
+ * waits for the next gain (barrierGainHold). Guard's own list stays apart: Barrier Burst's casts read it (barrierGainRate).
+ * @param {object} p { guardSources, gains (barrierGainRate's sources), refreshes, burst (barrierGainHold's) }
+ * @returns {null|{ share, waitSeconds, guard: boolean, startsFull: boolean, movement: boolean, sources: string[], gains: string[], reason: string }} null with no source in force;
+ *   `startsFull`: some source needs no skill use, so the Barrier is up at engagement (user rule 2026-12-17)
+ */
+export function barrierInForce({ guardSources = [], gains = [], refreshes = false, burst = null } = {}) {
+  const guards = guardSources.filter((source) => source.available), others = gains.filter((item) => item.active && !/^Guard support/.test(item.source || ""));
+  if (!guards.length && !others.length) return null;
+  const startsFull = others.some((item) => !item.skillUse && gainStartsFull({ text: item.text })), movement = others.some((item) => item.movement);
+  const gainLines = others.map((item) => String(item.text));
+  const names = [...new Set([...guards, ...others].map((item) => item.source))];
+  if (guards.length) return { share: 1, waitSeconds: 0, guard: true, startsFull, movement, sources: names, gains: gainLines, reason: "Guard on a channeled skill keeps it up (user-confirmed 2026-10-10)" };
+  const hold = barrierGainHold({ sources: others, refreshes, burst }, BARRIER_SECONDS), offered = others.reduce((sum, item) => sum + item.perSecond, 0);
+  const waitSeconds = hold.cycleSeconds !== null ? hold.cycleSeconds - BARRIER_SECONDS : burst || hold.held < 1 ? 1 / offered : 0;
+  return { share: hold.held, waitSeconds, guard: false, startsFull, movement, sources: names, gains: gainLines, reason: others.map((item) => `${item.source}: ${item.reason}`).join("; ") };
+}
+/**
+ * The stacks a Blessing holds on average when every gain of it is `stacks` every `everySeconds` while you have a Barrier ("Gains N stack(s) of Tenacity
+ * Blessing every N s when having Barrier", record 589220864: node 206 behind the Barrier's tag): the max while the Barrier is back, and the next stack in,
+ * before the Blessing runs out (each gain renews every stack), else built anew in each Barrier.
+ */
+export function barrierGatedStacks({ hold, everySeconds, stacks = 1, maxStacks, durationSeconds }) {
+  if (!hold || !(everySeconds > 0) || !(maxStacks > 0)) return 0;
+  const gains = Math.max(1, Math.ceil(BARRIER_SECONDS / everySeconds - 1e-9)), last = (gains - 1) * everySeconds, cycle = BARRIER_SECONDS + hold.waitSeconds;
+  if (hold.guard || (hold.share < 1 && cycle - last < durationSeconds) || hold.waitSeconds + everySeconds < durationSeconds) return maxStacks;
+  let sum = 0;
+  for (let gain = 0; gain < gains; gain++) sum += Math.min(maxStacks, stacks * (gain + 1)) * (gain < gains - 1 ? everySeconds : Math.min(durationSeconds, cycle - last));
+  return sum / cycle;
+}
+
+/**
+ * How a Blessing gained only under a Barrier your own skill uses give (Guard) builds from the fight's start (skill-built buffs start at 0, user rule
+ * 2026-12-17): the first Barrier after Guard's 5 counted uses, the first stack with it, one more every `everySeconds`. The points of a "steps" schedule
+ * (src/timed-effects.js), the level as a share of the max. Null where the Barrier is up at engagement or its uses are not measured.
+ */
+export function barrierBlessingOpening({ hold, guardUses = null, everySeconds, stacks = 1, maxStacks }) {
+  const uses = Object.values(guardUses || {}).filter((perSecond) => perSecond > 0);
+  if (!hold?.guard || hold.startsFull || !uses.length || !(everySeconds > 0) || !(maxStacks > 0)) return null;
+  const first = 5 / Math.max(...uses);
+  return Array.from({ length: Math.ceil(maxStacks / stacks) }, (_, gain) => [first + gain * everySeconds, Math.min(1, stacks * (gain + 1) / maxStacks)]);
 }
 
 /** The shortest "Takes N True Damage every X s" interval among the lines (record 969115264's form), or null. */

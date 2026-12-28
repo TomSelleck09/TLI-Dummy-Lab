@@ -432,7 +432,7 @@ function uptimeRowHtml(text, uptime) {
   const value = [!stacks || differs(uptime.share, sustained) ? `<b>${percentText(uptime.share)}</b>` : "", stacks ? t("{average} of {max} stacks on average", { average: `<b>${oneDecimal(stacks.average)}</b>`, max: oneDecimal(stacks.max) }) : ""].filter(Boolean).join(" · ");
   const shown = (share) => stacks ? oneDecimal(share * stacks.max) : percentText(share);
   const opening = [["5 s window", windows?.window5], ["20 s window", windows?.window20]].filter(([, share]) => Number.isFinite(share));
-  return `<p>${effectLabelHtml(text)} · ${value}</p>${opening.some(([, share]) => differs(share, sustained)) ? `<p class="skill-tooltip-uptime-reason">${opening.map(([label, share]) => `${t(label)} ${shown(share)}`).join(" · ")}</p>` : ""}`;
+  return `<p>${effectLabelHtml(text)} · ${value}</p>${opening.some(([, share]) => differs(share, sustained)) ? `<p class="skill-tooltip-uptime-reason">${opening.map(([label, share]) => `${t(label)} <b>${shown(share)}</b>`).join(" · ")}</p>` : ""}`;
 }
 function followerUptimeHtml(skill, planner, affixes) {
   // A follower changed since the last result has no calculated uptime yet (src/stand-in-planner.js), as its badges.
@@ -448,7 +448,7 @@ function followerUptimeHtml(skill, planner, affixes) {
     const entry = (planner.follower.lines || []).find((line) => line.text === text && line.skill === skill.name && (line.affix ?? null) === affix);
     return entry?.uptime && !["Inactive", "Not modeled"].includes(status()) ? [uptimeRowHtml(text, entry.uptime)] : [];
   }) : [];
-  return `<div class="skill-tooltip-effect-list skill-tooltip-uptime"><h4>${t("Uptime")}</h4><p>${casts ? t("Cast every {seconds} s", { seconds: Math.round(cadence.periodSeconds * 100) / 100 }) : t("The follower never casts it")}</p>${[...new Set(rows)].join("")}</div>`;
+  return `<div class="skill-tooltip-effect-list skill-tooltip-uptime"><h4>${t("Uptime")}</h4><p>${casts ? t("Cast every {seconds} s", { seconds: `<b>${Math.round(cadence.periodSeconds * 100) / 100}</b>` }) : t("The follower never casts it")}</p>${[...new Set(rows)].join("")}</div>`;
 }
 /** Tooltip (hero-trait layout) of an equipped Tartarus Skill. */
 export function followerSkillTooltipHtml(skillName, { state, planner = null } = {}) {

@@ -1961,10 +1961,10 @@ const steepRateOf = (entry) => entry && OWN_DAMAGE[entry.name] ? (entry.castsPer
 const hitUptime = (seconds, ctx) => dealsDamage(ctx) ? uptimeFor(seconds, ctx) : 0;
 const hasState = (list, name) => (list instanceof Set ? [...list] : list || []).includes(name);
 // The share of the time an ailment only your Minions keep on the dummy holds (src/minion-ailment-types.js; 1 for every other source).
-// Every ailment from the dummy's unit buff set (src/unit-buff-set.js, W8 steps 1 and 2): 1 when yours or the follower's, else your Minions' share.
+// Every ailment from the dummy's unit buff set (src/unit-buff-set.js, W8 steps 1 and 2): 1 when yours, else the follower's and your Minions' share.
 // `onDummy`: whether the dummy carries an ailment (the set, or the enemy-ailment list with TLI_BUFF_SET=off).
 const onDummy = (ctx, name) => enemyBuffSet(ctx?.state)?.holds(name) ?? (ctx?.state?.enemyAilments || []).includes(name);
-const minionAilmentShare = (ctx, name) => { const buffs = enemyBuffSet(ctx?.state); return buffs ? (buffs.holds(name) ? buffs.share(name) : 1) : Number(ctx?.state?.enemyAilmentUptime?.[name] ?? 1); };
+const minionAilmentShare = (ctx, name) => { const buffs = enemyBuffSet(ctx?.state); return buffs ? (buffs.holds(name) ? buffs.share(name) : 1) : Number(ctx?.state?.enemyAilmentUptime?.[name] ?? ctx?.state?.followerAilmentUptime?.[name] ?? 1); };
 export const FOLLOWER_KEYWORD_VALUES = Object.freeze({ hasten: 8, profane: 7, attackAggression: 5, attackAggressionMovementSpeed: 10, spellAggression: 7, infiltration: 13, frail: 15, barbarianIntimidation: { percent: 15, seconds: 5, buff: 11900 } });
 const DUMMY_ARMOUR_DR = 0.5; // src/target-hit-mitigation.js level85DummyDefenses.armourPercent (Physical; non-Physical 60% of it)
 const armourDr = (scale) => scale > 0 ? scale / (0.9 * scale + 1 / DUMMY_ARMOUR_DR - 0.9) : 0;
@@ -1980,7 +1980,7 @@ function armourShredReading(match, ctx) {
     if (!held) return { inactive: `the dummy carries no ${match[4]}` };
     // A Trauma only your Minions keep (src/minion-ailment-types.js; provisional): × its uptime share (both on together).
     const share = match[4] === "Trauma" ? minionAilmentShare(ctx, "Trauma") : 1;
-    uptime = uptimeFor(seconds, ctx) * share; when = `each hit on the dummy with ${match[4]}${share < 1 ? ` (Trauma from your Minions ${round(share * 100)}% of the time)` : ""}`;
+    uptime = uptimeFor(seconds, ctx) * share; when = `each hit on the dummy with ${match[4]}${share < 1 ? ` (Trauma ${round(share * 100)}% of the time)` : ""}`;
   } else if (/Critical Strike/i.test(match[3])) {
     if (alwaysCrits(entry?.skill)) { uptime = uptimeFor(seconds, ctx); when = "each cast (the skill always crits)"; }
     else {

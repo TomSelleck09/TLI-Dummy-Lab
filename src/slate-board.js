@@ -176,6 +176,12 @@ export function canPlaceSlate(slate, placement, placements, slates) {
   const occupied=occupiedSlateCells(placements,slates,slate.id);
   return slateCells(slate,placement).every((cell)=>!occupied.has(key(cell.column,cell.row)));
 }
+/** Where a placed slate stands once it is edited: its own place in the turn and flips it was saved with, else the first place that takes it, else null (it leaves the board). */
+export function editedSlatePlace(slate, placed, placements, slates) {
+  const own={...placed,rotation:slate.rotation||0,flipX:slate.flipX||1,flipY:slate.flipY||1};
+  const places=[own,...Array.from({length:36},(_,index)=>({...own,row:1+Math.floor(index/6),column:1+index%6}))];
+  return places.find((place)=>canPlaceSlate(slate,place,placements,slates))||null;
+}
 /**
  * The board's occupied cells ("column,row"), the one set every placement path checks against (canPlaceSlate): each placed slate's
  * cells, a Nether King's Divinity's grown cells only (slateCells). `exceptId` leaves one slate out (the slate being placed or moved).

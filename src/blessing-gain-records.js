@@ -10,7 +10,7 @@
 //   cooldownSeconds gate 206 `cooldown` (row or node), null when unbound
 //   stacks       node 301 `num` (1 when unbound: the caller reads the text), "max" for node 307 toMaxLimit
 //   share        1 ÷ N for N buff nodes each behind a Probability comp with bAverage ("a random Blessing": one of them per success)
-//   periodicSeconds node 303's interval (a gain every N s), movingGate: row gate 10 on the moving state 4000600
+//   periodicSeconds node 303's interval (a gain every N s), movingGate: row gate 10 on the moving state 4000600, fullLifeGate: on Full Life 4000411
 //   perMetres    a node 612 collector on data type 10000100 (distance moved, game units: value p0 × 100) that runs this row
 //   inTurn       a row gated by node 300 on a counter local with a Wait: { waitSeconds, cycle } (the Blessings given one after another)
 //   targetBuff   gate 184 on a buff held by the target (Numbed 170), notWithinMeters gate 189 Not (the target beyond N m: "distant")
@@ -23,7 +23,7 @@ try { await loadAffixRecipes(); } catch { /* the browser before the table loads:
 
 export const BLESSING_BUFF_IDS = Object.freeze({ Agility: 320, Tenacity: 340, Focus: 380 });
 const GAIN_NODES = new Set([301, 303, 307, 374, 342]);
-const CRIT_TAG = 5001010, NON_CRIT_TAG = 5001050, MOVING_STATE = 4000600, DISTANCE_DATA_TYPE = 10000100;
+const CRIT_TAG = 5001010, NON_CRIT_TAG = 5001050, MOVING_STATE = 4000600, FULL_LIFE_STATE = 4000411, DISTANCE_DATA_TYPE = 10000100;
 const buffOf = (node) => Number(node?.p?.buff ?? node?.p?.buffCfgId ?? node?.p?.id);
 const clean = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
 
@@ -92,6 +92,7 @@ function readRows(id, recipe, params, buff) {
       if (gate.n === 188) { const p = value(gate.p?.probability); if (Number.isFinite(p)) descriptor.chancePercent = Math.max(0, p); else descriptor.chanceUnbound = true; }
       else if (gate.n === 206) { const s = value(gate.p?.cooldown); if (Number.isFinite(s) && s > 0) descriptor.cooldownSeconds = s; else descriptor.cooldownUnbound = true; }
       else if (gate.n === 10 && Number(gate.p?.tag) === MOVING_STATE) descriptor.movingGate = true;
+      else if (gate.n === 10 && Number(gate.p?.tag) === FULL_LIFE_STATE) descriptor.fullLifeGate = true;
       else if (gate.n === 184 && gate.p?.bUseBuffCfgId && Number(gate.p?.buff) > 0) descriptor.targetBuff = Number(gate.p.buff);
       else if (gate.n === 189 && gate.comp === "Not") { const range = value(gate.p?.range); if (Number.isFinite(range)) descriptor.notWithinMeters = range / 100; }
       else if (gate.n === 300 && counterRows.length > 1) {

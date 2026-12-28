@@ -22,6 +22,7 @@ import { miraculousBlessingProgram, randomBlessingProgram } from "./tick-random-
 import { castFramesOf } from "./random-blessings.js";
 import { devourMissedCasts, devourProgram, devourRatingShare } from "./tick-devour.js";
 import { preparedWalk } from "./salt-casts.js";
+import { AILMENT_BASE_SECONDS } from "./ailment-type-shares.js";
 // Your buffs from your unit buff set (W9 step 2, planner.playerBuffs): the Blessings' entries in the Blessing model's shape (name "Focus",
 // stacks, maxStacks, gainSources, consumptionCycle …), and Aim's and Periodic Burst's series (the planner's own model objects); the
 // planner's fields with TLI_BUFF_SET=off.
@@ -39,7 +40,7 @@ export const BASE_BLESSING_SECONDS = 10;
 // Ailments on the dummy: Frostbite's 4 s (field 2006804, its base duration, and buff 112's own; the handbook page 10510 with 1.5 s describes older rules;
 // 2026-12-23), Frozen as long as its Frostbite, Numbed's default 2 s with each stack on its own timer (keyword 762),
 // Ignite and Trauma 4 s (src/ailment-model.js). Frozen follows Frostbite (manual: "Freeze ends when Frostbite ends").
-export const AILMENT_SECONDS = Object.freeze({ Frostbite: 4, Frozen: 4, Numbed: 2, Ignite: 4, Trauma: 4 });
+export const AILMENT_SECONDS = Object.freeze({ Frostbite: 4, Frozen: 4, Numbed: 2, Ignite: 4, Trauma: 4, Wilt: 1.5 });
 
 /** The general layers, in report order; the Youga program adds its own (src/tick-youga-layers.js TICK_LAYERS). */
 export const GENERAL_LAYERS = Object.freeze([
@@ -79,6 +80,7 @@ const lineKey = (line) => `${line.source}\u0000${line.text}`;
 const inList = (list, line) => (list || []).some((item) => item.source === line.source && item.text === line.text);
 const sumValues = (lines) => lines.reduce((sum, line) => sum + line.value, 0);
 const FRAME_SECONDS = 1 / TICKS_PER_SECOND;
+const CURSED_MEAN_SOURCE = "The dummy without a curse"; // src/skill-hit-model.js cursedShareLine
 
 // Every ledger line of one hit, tagged with its pool, in the order of src/tick-ledger.js layerLines.
 function ledgerLines(hit) {
@@ -416,9 +418,11 @@ function driveDotState(ctx, liveKey, buff, pattern) {
 /** The DoT copies' states the layers drive (src/tick-ailments.js reads them): { liveKey, buff, pattern }, or a layer's own named lines at their level
  *  at the application ({ liveKey, lines: [{ source, text }], level: (line) => (world) => percent }: src/tick-mercury.js). Called after every layer has run. */
 export function dotStateGates(ctx) {
+  // (Not one only the follower keeps, part of the time: those copies already hold their share, which the events here would take a second time.)
+  const shared = (type) => ctx.planner.lineEffects?.state?.followerAilmentUptime?.[type] < 1;
   // An ailment state a layer placed events for (ailmentTypeLayer, a gated Blessing gain's state).
-  for (const type of ctx.targetStateEvents || []) if (AILMENT_STATE_WORDS[type]) driveDotState(ctx, "ailmentTypes", `ailment:${type}`, new RegExp(String.raw`\b(?:against|to) ${AILMENT_STATE_WORDS[type]} enem(?:y|ies)\b`, "i"));
-  for (const type of ctx.ailmentTypeEvents || []) if (AILMENT_STATE_WORDS[type]) driveDotState(ctx, "ailmentTypes", `ailment:${type}`, new RegExp(String.raw`\b(?:against|to) ${AILMENT_STATE_WORDS[type]} enem(?:y|ies)\b`, "i"));
+  for (const type of ctx.targetStateEvents || []) if (AILMENT_STATE_WORDS[type] && !shared(type)) driveDotState(ctx, "ailmentTypes", `ailment:${type}`, new RegExp(String.raw`\b(?:against|to) ${AILMENT_STATE_WORDS[type]} enem(?:y|ies)\b`, "i"));
+  for (const type of ctx.ailmentTypeEvents || []) if (AILMENT_STATE_WORDS[type] && !shared(type)) driveDotState(ctx, "ailmentTypes", `ailment:${type}`, new RegExp(String.raw`\b(?:against|to) ${AILMENT_STATE_WORDS[type]} enem(?:y|ies)\b`, "i"));
   return ctx.dotStateGates || [];
 }
 
@@ -1294,6 +1298,20 @@ export function curseLayer(ctx) {
   const areas = ctx.planner.curseState?.terrainOnly ? (ctx.planner.terrainCurses || []).filter((entry) => entry.uptimeExact < 1) : [];
   if (areas.length) {
     placeStateGates(ctx, "curse", ["cursed", "uncursed"], "curse");
+    // The hits' lines "against Cursed enemies": the planner's mean over the time without a curse (src/skill-hit-model.js cursedShareLine) at the state now.
+    // Each part by its own share of such lines; the per-use damage outside the parts (Spell Ripple, Deterioration) at the parts' average.
+    for (const target of ctx.targets) {
+      const of = (part) => target.componentOf(part)?.cursedMean || null, held = target.parts.filter(of);
+      if (!held.length) continue;
+      const cursed = (world) => (world.buffs.get("curse")?.stacks || 0) > 0;
+      const text = "the lines against Cursed enemies, while an area holds a curse";
+      const add = (parts, on, off) => target.modifiers.push({ source: CURSED_MEAN_SOURCE, text, layer: "additional", liveKey: "curse", parts, steadyAmount: 0, amount: (world) => ((cursed(world) ? on : off) - 1) * 100 });
+      for (const part of held) { const { mean, off } = of(part); add([part.key], 1 / mean, off / mean); }
+      const rest = target.parts.filter((part) => !target.componentOf(part)), inside = target.parts.filter((part) => target.componentOf(part));
+      const perUse = (part) => target.componentOf(part).perUse || 0, total = inside.reduce((sum, part) => sum + perUse(part), 0), at = (value) => inside.reduce((sum, part) => sum + perUse(part) * (of(part) ? value(of(part)) : 1), 0) / total;
+      if (rest.length && total > 0) add(rest.map((part) => part.key), at((item) => 1 / item.mean), at((item) => item.off / item.mean));
+      ctx.reported("curse").lines.push({ layer: "additional", source: CURSED_MEAN_SOURCE, text, value: 0 });
+    }
     for (const entry of areas) ctx.periodics.push({ key: `curse:${entry.name}`, actor: "player", label: `${entry.name} (Terrain of Malice: a ${entry.durationSeconds} s area every ${entry.periodSeconds} s)`, startFrame: Math.max(1, Math.ceil((entry.firstSeconds || 0) * TICKS_PER_SECOND - 1e-9)),
       intervalSeconds: entry.periodSeconds, effects: [{ kind: "buff", buff: "curse", seconds: entry.durationSeconds, layered: true, stacks: 1, maxStacks: 99 }] });
     driveDotState(ctx, "curse", "curse", DOT_STATE_WORDS.curse);
@@ -1339,7 +1357,32 @@ export function ailmentTypeLayer(ctx) {
   const minionUptime = state.enemyAilmentUptime || {};
   const minionOnly = (type) => buffs ? buffs.heldOnlyBy(type, "minion", { stage: "model" }) : Object.prototype.hasOwnProperty.call(minionUptime, type);
   const minionShare = (type) => buffs ? buffs.share(type, { stage: "model" }) : Number(minionUptime[type]) || 0;
-  const entryOf = (type) => fromBus(type) ? { level: (world) => world.bus.share(type) } : minionOnly(type) ? { level: () => minionShare(type) } : { buff: `ailment:${type}` };
+  // Ignite, Trauma and Wilt of yours and the follower's count while their stacks are up (src/ailment-type-shares.js): your run's held probability, and the
+  // follower's from each of its strikes (one whose skill is not on the loop held, as the planner holds it).
+  const followerSkills = new Set((ctx.planner.follower?.damageSources || []).map((source) => source.skill)), followerHolds = new Map();
+  const stackLevel = (type) => {
+    const key = type.toLowerCase(), seconds = AILMENT_BASE_SECONDS[type];
+    if (!seconds) return null;
+    const yours = (ctx.planner.dummyRecount?.inputs?.ailments || []).some((item) => item.key === key);
+    const followers = (ctx.planner.modifierTexts || []).filter((line) => String(line?.text ?? "").trim() === `The Follower inflicts ${type} on the dummy`);
+    if (!yours && (!followers.length || buffs?.holds(type, { by: ["you"], stage: "model" }))) return null;
+    const skills = [...new Set(followers.map((line) => String(line.source || "").match(FOLLOWER_SKILL)?.[1]).filter(Boolean))], placed = skills.filter((skill) => followerSkills.has(skill)), always = followers.length > 0 && placed.length < Math.max(1, skills.length);
+    if (placed.length) followerHolds.set(type, { skills: placed, seconds });
+    const own = (world) => {
+      const run = world.ailmentRuns?.get(key);
+      if (!yours || !run) return 0;
+      if (run.store || run.chain) return Math.max(0, Math.min(1, (run.store ?? run.chain).held || 0));
+      const record = world.dots?.get(key), stacks = record?.stacks || [];
+      let missing = 1;
+      for (let index = record?.head || 0; index < stacks.length; index += 1) missing *= 1 - Math.max(0, Math.min(1, stacks[index].weight || 0));
+      return 1 - missing;
+    };
+    const minions = buffs ? buffs.share(type, { by: ["minion"], stage: "model" }) || 0 : Number(minionUptime[type]) || 0;
+    return (world) => always ? 1 : 1 - (1 - own(world)) * (1 - minions) * (1 - (placed.length && (world.buffs?.get(`followerAilment:${type}`)?.stacks || 0) > 0 ? 1 : 0));
+  };
+  const stackLevels = new Map();
+  const levelOf = (type) => { if (!stackLevels.has(type)) stackLevels.set(type, stackLevel(type)); return stackLevels.get(type); };
+  const entryOf = (type) => fromBus(type) ? { level: (world) => world.bus.share(type) } : minionOnly(type) ? { level: () => minionShare(type) } : levelOf(type) ? { level: levelOf(type), stacks: type } : { buff: `ailment:${type}` };
   const minions = (ctx.planner.minions || []).filter((minion) => minion?.modeled);
   const minionLists = (minion) => (minion.skills || []).flatMap((skill) => [...(skill.increased || []), ...(skill.additional || [])]);
   const report = ctx.reported("ailmentTypes"), described = [];
@@ -1386,6 +1429,10 @@ export function ailmentTypeLayer(ctx) {
   const eventTypes = [...new Set([...all, ...elemental])].filter((type) => !fromBus(type) && !minionOnly(type));
   // (A type a gated Blessing gain already holds, placeHitGains, keeps that one event.)
   for (const type of eventTypes) if (!ctx.targetStateEvents?.has(type)) addAilmentEvent(ctx, type, { kind: "buff", buff: `ailment:${type}`, seconds: AILMENT_SECONDS[type] ?? 4 }, stateDealt(type));
+  for (const [type, { skills, seconds }] of followerHolds) for (const skill of skills) {
+    if (!ctx.followerEvents.has(skill)) ctx.followerEvents.set(skill, []);
+    ctx.followerEvents.get(skill).push({ kind: "buff", buff: `followerAilment:${type}`, seconds });
+  }
   ctx.ailmentTypeEvents = new Set([...(ctx.ailmentTypeEvents || []), ...eventTypes]);
   const minionTypes = [...new Set([...all, ...elemental])].filter((type) => fromBus(type) || minionOnly(type));
   report.events = `${described.join("; ")}, with n the ailment types held now: ${eventTypes.join(", ")}, each on its own inflicting hit${minionTypes.length ? `; ${minionTypes.join(", ")} only your Minions keep, at ${minionTypes.some(fromBus) ? "the trigger bus's share from their landings" : "the planner's uptime"}` : ""}`;
@@ -1714,7 +1761,7 @@ export function afflictionFireLayer(ctx) {
   const counts = { trueFlame: 0, magmaskull: 0, maxAffliction: 0 };
   for (const target of ctx.targets) {
     for (const line of target.claim("afflictionFire", (item) => item.source === TRUE_FLAME_HIT_SOURCE)) {
-      target.addModifier(line, { percent: line.value, amount: (world) => line.value * rating(world) / heldRating * ignited(world), steadyAmount: line.value });
+      target.addModifier(line, { percent: line.value, amount: (world) => line.value / (state.ignitedShare ?? 1) * rating(world) / heldRating * ignited(world), steadyAmount: line.value });
       counts.trueFlame += 1;
     }
     for (const line of target.claim("afflictionFire", (item) => MAGMASKULL_HIT_SOURCE.test(item.source))) {

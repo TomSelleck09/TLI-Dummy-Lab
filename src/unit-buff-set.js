@@ -147,16 +147,27 @@ const byList = (by) => (by == null ? null : Array.isArray(by) ? by : [by]);
 // 1 − Π(1 − share) over the holders; a held one (share 1) gives 1 exactly.
 const unionShare = (holders) => !holders.length ? 0 : holders.some((entry) => entry.share >= 1) ? 1 : 1 - holders.reduce((rest, entry) => rest * (1 - entry.share), 1);
 /**
- * The share of time at least `n` of independent holds are up, from their shares (Poisson binomial; rounded to 1e-6). A threshold on a
- * count of buff types (Befuddle's "3 or more crowd control effects"): the held ones count whole, a part-time one at its share.
+ * The share of the time exactly 0, 1, 2 … buffs are held: `shares` each on its own timer (independent), `together` ones cast at the same moment (a
+ * constellation Flash's, src/constellation-flash.js), so a shorter one is only ever up while the longer ones are.
  */
-export function atLeastShare(shares, n) {
+export function heldCountShares(shares, together = []) {
   let dist = [1];
   for (const raw of shares) {
     const share = clamp01(raw), next = new Array(dist.length + 1).fill(0);
     dist.forEach((p, k) => { next[k] += p * (1 - share); next[k + 1] += p * share; });
     dist = next;
   }
+  if (!together.length) return dist;
+  const nested = [1, ...together.map(clamp01).sort((a, b) => b - a), 0], next = new Array(dist.length + together.length).fill(0);
+  dist.forEach((p, k) => { for (let more = 0; more <= together.length; more += 1) next[k + more] += p * (nested[more] - nested[more + 1]); });
+  return next;
+}
+/**
+ * The share of time at least `n` of independent holds are up, from their shares (Poisson binomial; rounded to 1e-6). A threshold on a
+ * count of buff types (Befuddle's "3 or more crowd control effects"): the held ones count whole, a part-time one at its share. `together`: heldCountShares.
+ */
+export function atLeastShare(shares, n, together = []) {
+  const dist = heldCountShares(shares, together);
   return round6(dist.slice(Math.max(0, Math.ceil(Number(n) || 0))).reduce((total, p) => total + p, 0));
 }
 
@@ -225,7 +236,16 @@ export class UnitBuffSet {
   remove(name) { const target = buffRecordOf(name)?.name ?? name; this.list = this.list.filter((entry) => entry.name !== target); return this; }
 
   /** A copy whose later adds do not reach this set (the line-condition state's copy takes the combat pass's adds). */
-  clone() { return new UnitBuffSet(this.unit, this.list.map((entry) => ({ ...entry, states: [...entry.states], tags: [...entry.tags] })), { ...this.levels }, { ...(this.series || {}) }, [...(this.stages || [])]); }
+  clone() { return new UnitBuffSet(this.unit, this.list.map((entry) => ({ ...entry, states: [...entry.states], tags: [...entry.tags] })), { ...this.levels }, { ...(this.series || {}) }, [...(this.stages || [])]).setTypeShares(this.typeShares); }
+
+  /** Ailment types whose stacks are not up all the time ({ Wilt: 0.93 }, src/ailment-type-shares.js): the per-type counts take them at that share; every
+   * other query keeps the holders' own shares. */
+  setTypeShares(shares) { if (shares && Object.keys(shares).length) this.typeShares = { ...shares }; return this; }
+  /** One ailment type's share of the time for a per-type count: that share beside your Minions' own, else its holders'. */
+  typeShareOf(name, holders = this.entries(name)) {
+    const share = this.typeShares?.[name];
+    return share == null ? unionShare(holders) : Math.min(unionShare(holders), 1 - (1 - share) * (1 - unionShare(holders.filter((entry) => entry.inflictedBy === "minion"))));
+  }
 
   /** Drops every entry a producer stage (or a view) added, so a pass can put its holds back (W8 step 2). */
   removeWhere(predicate) { this.list = this.list.filter((entry) => !predicate(entry)); return this; }
@@ -314,7 +334,7 @@ export class UnitBuffSet {
   /** The number of buff types carrying the state, each type at its own share (GetBuffCfgIdCountByTag with a time share; rounded to 1e-6). */
   count(group = "Ailment", options = {}) {
     const holders = this.entries(group, options);
-    return round6([...new Set(holders.map((entry) => entry.name))].reduce((total, name) => total + unionShare(holders.filter((entry) => entry.name === name)), 0));
+    return round6([...new Set(holders.map((entry) => entry.name))].reduce((total, name) => total + this.typeShareOf(name, holders.filter((entry) => entry.name === name)), 0));
   }
 
   /**
@@ -328,7 +348,7 @@ export class UnitBuffSet {
     const holders = this.entries("Ailment");
     for (const name of new Set(holders.map((entry) => entry.name))) {
       const own = holders.filter((entry) => entry.name === name), type = name === "Frozen" ? "Frostbite" : name;
-      shares.set(type, { label: name === "Frozen" ? shares.get(type)?.label ?? "Frostbite" : own[0].label ?? name, share: Math.max(shares.get(type)?.share ?? 0, unionShare(own)) });
+      shares.set(type, { label: name === "Frozen" ? shares.get(type)?.label ?? "Frostbite" : own[0].label ?? name, share: Math.max(shares.get(type)?.share ?? 0, this.typeShareOf(name, own)) });
     }
     return [...shares.values()].map((item) => [item.label, item.share]);
   }
@@ -547,8 +567,9 @@ export function putEmpowerBuffs(set, { skills = [], entries = [] } = {}) {
   const modeled = (name) => (entries || []).find((entry) => entry.skill === name && (!entry.item || entry.alsoRandom) && !entry.superseded) ?? null;
   for (const name of skills) { const entry = modeled(name); set.add({ name, stage: "empower", kind: "empower", share: 1, uptime: entry ? Number(entry.uptime) : null, level: entry?.level ?? null, effect: entry?.factor ?? null, source: `${name} (Empower Skill on the skill board)` }); }
   for (const entry of entries || []) if (!skills.includes(entry.skill) && !entry.superseded && entry.kind === "warcry") set.add({ name: entry.skill, stage: "warcry", kind: "warcry", share: Number(entry.uptime) || 0, uptime: Number(entry.uptime) || 0, level: entry.level ?? null, effect: entry.factor ?? null, item: Boolean(entry.item), source: `${entry.skill} (Warcry buff)` });
-  // One an effect casts at random (Miraculous Gain, src/miraculous-gain.js) is on you at its share of the time, whether or not a line reads its values.
-  for (const entry of entries || []) if (!skills.includes(entry.skill) && !entry.superseded && entry.kind === "euphoria" && entry.item?.random) set.add({ name: entry.skill, stage: "empower", kind: "empower", share: Number(entry.uptime) || 0, uptime: Number(entry.uptime) || 0, level: entry.level ?? null, effect: entry.factor ?? null, item: true, source: `${entry.skill} (${entry.item.source})` });
+  // One an effect casts at random (Miraculous Gain, src/miraculous-gain.js) or a constellation Flash casts (src/constellation-flash.js) is on you at its share of
+  // the time, whether or not a line reads its values.
+  for (const entry of entries || []) if (!skills.includes(entry.skill) && !entry.superseded && entry.kind === "euphoria" && (entry.item?.random || entry.item?.flash)) set.add({ name: entry.skill, stage: "empower", kind: "empower", share: Number(entry.uptime) || 0, uptime: Number(entry.uptime) || 0, level: entry.level ?? null, effect: entry.factor ?? null, item: true, source: `${entry.skill} (${entry.item.source})` });
   return set.markStaged("empower");
 }
 
@@ -635,11 +656,11 @@ export function putBlock(set, { attack = 0, spell = 0, aegis = false, rosaPercen
   return set.markStaged("block");
 }
 
-/** Barrier (buff 350) while a source keeps it up (src/barrier-sources.js), stage "barrier". */
-export function putBarrier(set, held, sources = []) {
+/** Barrier (buff 350) while a source keeps it up (src/barrier-sources.js), stage "barrier"; `share` of the time. */
+export function putBarrier(set, held, sources = [], share = 1) {
   if (!(set instanceof UnitBuffSet)) return set;
   set.removeWhere((entry) => entry.stage === "barrier");
-  set.add({ name: "Barrier", stage: "barrier", kind: "keyword", share: held ? 1 : 0, sources: (sources || []).filter((source) => source.available).map((source) => source.source), source: "Barrier sources (src/barrier-sources.js)" });
+  set.add({ name: "Barrier", stage: "barrier", kind: "keyword", share: held ? share : 0, sources: (sources || []).filter((source) => source.available).map((source) => source.source), source: "Barrier sources (src/barrier-sources.js)" });
   return set.markStaged("barrier");
 }
 

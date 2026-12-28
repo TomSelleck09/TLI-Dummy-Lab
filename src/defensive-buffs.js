@@ -129,6 +129,26 @@ export function addRandomDefensiveBuffs(entries, { names = [], source, up, level
 }
 
 /**
+ * The Defensive skills an item casts on its own clock (Scutum Flash, src/constellation-flash.js): every `everySeconds` from the first frame, no cooldown,
+ * press or support of their own. One buff with a copy on the board, as above. `casts`: [{ name, level }].
+ */
+export function addItemDefensiveBuffs(entries, { casts = [], source, everySeconds, modifierTexts = [] }) {
+  for (const { name, level } of casts) {
+    const split = DEFENSIVE_BUFF_SPLITS[name];
+    if (!split) continue;
+    const { durationSeconds } = buffTiming({ name, modifierTexts, durationSeconds: split.seconds, item: { intervalSeconds: everySeconds, source } });
+    const share = Math.min(1, durationSeconds / everySeconds), board = entries.find((entry) => entry.name === name);
+    if (board) {
+      const uptime = 1 - (1 - (Number(board.uptimeExact ?? board.uptime) || 0)) * (1 - share);
+      Object.assign(board, { uptime: round(uptime), uptimeExact: uptime, reason: `${board.reason}; also cast by ${source} every ${everySeconds} s (up ${round(share * 100)}% of the time by itself)` });
+      continue;
+    }
+    entries.push({ name, setupKey: `item-trigger:flash:${name}`, buff: split.buff, split: split.split, ...(split.holder ? { holder: split.holder } : {}), uptime: round(share), uptimeExact: share, held: false, level, durationSeconds, cooldownSeconds: null, intervalSeconds: everySeconds, periodSeconds: everySeconds, cadence: `${seconds(durationSeconds)} buff, cast by ${source} every ${seconds(everySeconds)}`, reason: `uptime min(1, ${seconds(durationSeconds)} ÷ ${seconds(everySeconds)}); cast by ${source}` });
+  }
+  return entries;
+}
+
+/**
  * Badges (Rosa bug report check 2026-12-07): a support's Duration clause on a Defensive skill whose buff this module times (its duration read by
  * buffTiming: Extended Duration, an Activation Medium's "+X% additional Duration") sets that buff's uptime, which Effective HP
  * (src/effective-hp.js defensiveBuffDefence) and the Defensive buff counters read: In calc there. A buff held with no rate keeps its badge.

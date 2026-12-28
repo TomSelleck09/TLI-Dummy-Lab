@@ -80,13 +80,15 @@ function recordRowRate(row, text, facts, maxStacks, sourceRate = null) {
   const shareText = share < 1 ? `, one of ${round(1 / share)} Blessings at random (bAverage)` : "";
   if (row.trigger === null) {
     // A distance collector (node 612, data type 10000100) runs the row every N m moved: the source is available only while moving (the
-    // Movement group), at the player's movement speed (src/dummy-target.js playerMoveSpeed: the stat sheet's, read before the line resolver).
+    // Movement group), at the player's movement speed (src/dummy-target.js playerMoveSpeed: the measuring pass's combat figure).
     const metres = row.perMetres ?? (row.perMetresUnbound ? num(text.match(/per ([\d.]+) ?m\b/i)?.[1]) : null);
     if (row.perMetresUnbound && !(metres > 0)) return { unmodeled: "Agility per metre moved: the distance could not be read" };
     if (metres > 0) return Number(facts?.moveSpeed) > 0 ? { rate: chance * facts.moveSpeed / metres * per, how: `${round(chance * 100)}% per ${metres} m moved at ${round(facts.moveSpeed)} m/s (moving all the time: the Movement group's best case)` } : { unmodeled: "Agility per metre moved: no movement speed" };
     const every = row.periodicSeconds ?? (row.periodicUnbound ? num(text.match(/per ([\d.]+) ?s\b/i)?.[1]) : null);
     if (row.periodicUnbound && !(every > 0)) return { unmodeled: "a periodic gain whose interval could not be read" };
     if (every > 0) return { rate: per / every, how: `${round(per)} per ${every} s${row.movingGate ? " while moving (the Movement group's best case)" : ""}` };
+    // A timer at Full Life (671712384): the Blessing model has settled the state; its share of the time is on the source's rate.
+    if (row.fullLifeGate && interval > 0) { const seconds = Math.ceil(interval * FRAMES_PER_SECOND - 1e-9) / FRAMES_PER_SECOND; return Number(sourceRate) > 0 ? { rate: per * Number(sourceRate), how: `${round(per * Number(sourceRate))} a second at Full Life part of the time` } : { rate: per / seconds, how: `${round(per)} per ${round(seconds)} s at Full Life` }; }
     if (row.inTurn?.waitSeconds > 0) return { rate: per / (row.inTurn.waitSeconds * row.inTurn.cycle), how: `${round(per)} every ${row.inTurn.waitSeconds * row.inTurn.cycle} s (one of ${row.inTurn.cycle} Blessings in turn, ${row.inTurn.waitSeconds} s apart)` };
     return { unmodeled: "a row with no trigger this reader rates" };
   }
@@ -235,6 +237,8 @@ export function agilityGainRate(entry, facts = null) {
   return { perSecond: modeled.reduce((sum, item) => sum + item.rate, 0), modeled, unmodeled, any: sources.length > 0 };
 }
 
+// "X% chance to gain Blur when inflicting crowd control effects" (record 192205584); its events: src/crowd-control-inflictions.js.
+export const BLUR_ON_CROWD_CONTROL_LINE = /([\d.]+)% chance to gain Blur when inflicting crowd control effects$/i;
 /** Blur gain rate from the Blur model's available sources (src/blur-sources.js). */
 export function blurGainRate(sources = [], facts = null) {
   const read = sources.filter((source) => source.available).map((source) => {
@@ -245,6 +249,16 @@ export function blurGainRate(sources = [], facts = null) {
     // Phantom Trace (recipe 309615840, trigger 1000030 once per frame on the supported skill's DoT; 8 T Thornfield audit G7, 2026-11-13):
     // one gain per server tick while the DoT ticks (src/support-buff-effects.js phantomTraceBlurSources `ticksPerSecond`).
     if (source.trigger === "Dealing Damage Over Time" && Number.isFinite(source.ticksPerSecond)) return { ...source, rate: chance * source.ticksPerSecond, events: source.ticksPerSecond, chance, how: `${source.ticksHow || "one gain per server tick while the DoT ticks"}: ${round(chance * source.ticksPerSecond)}/s (trigger 1000030, once per frame; game recipe 309615840)` };
+    // "X% chance to gain Blur when inflicting crowd control effects" (record 192205584): a roll on each crowd control you inflict, a renewal of a held one
+    // included (src/crowd-control-inflictions.js; the hit pass measures them).
+    if (BLUR_ON_CROWD_CONTROL_LINE.test(text)) {
+      const events = facts?.crowdControlInflictions;
+      if (!events) return { ...source, rate: Infinity, how: "per crowd control inflicted (rate measured by the hit pass)" };
+      const total = events.reduce((sum, item) => sum + item.perSecond * item.chance, 0), byType = new Map();
+      for (const item of events) byType.set(item.type, (byType.get(item.type) || 0) + item.perSecond * item.chance);
+      return { ...source, rate: chance * total, events: total, chance, rolls: events.map((item) => ({ events: item.perSecond, chance: item.chance * chance })),
+        how: total > 0 ? `${round(chance * 100)}% of the crowd control you inflict (${round(total)} a second: ${[...byType].map(([type, rate]) => `${type} ${round(rate)}`).join(", ")})` : "no crowd control you inflict on the dummy" };
+    }
     const wilt = text.match(/per (\d+) stacks of Wilt inflicted/i);
     if (wilt) return facts?.wiltSuccessesPerSecond != null ? { ...source, rate: facts.wiltSuccessesPerSecond / Number(wilt[1]), events: facts.wiltSuccessesPerSecond / Number(wilt[1]), chance: 1, how: `1 per ${wilt[1]} Wilt stacks (${round(facts.wiltSuccessesPerSecond)} stacks/s)` } : { ...source, rate: Infinity, how: "per Wilt stacks (rate measured by the hit pass)" };
     return { ...source, unmodeled: `${source.trigger}: its Blur gain rate is not modeled` };
@@ -289,7 +303,8 @@ export function stabBlurCycleInputs(sources = [], facts = null) {
     const item = rated.modeled[0];
     if (item && Number.isFinite(item.rate)) {
       const events = Number.isFinite(item.events) ? item.events : item.rate, chance = Number.isFinite(item.chance) ? Math.min(1, item.chance) : 1;
-      if (item.rate > 0 && events > 0) { out.rolls.push({ periodFrames: FRAME_RATE / events, chance }); out.parts.push(`${source.source}: ${item.how} (an even stream, ${Math.round(events * 10000) / 10000} a second at ${Math.round(chance * 10000) / 100}%)`); }
+      if (item.rolls?.length) { for (const roll of item.rolls) out.rolls.push({ periodFrames: FRAME_RATE / roll.events, chance: roll.chance }); out.parts.push(`${source.source}: ${item.how}`); }
+      else if (item.rate > 0 && events > 0) { out.rolls.push({ periodFrames: FRAME_RATE / events, chance }); out.parts.push(`${source.source}: ${item.how} (an even stream, ${Math.round(events * 10000) / 10000} a second at ${Math.round(chance * 10000) / 100}%)`); }
       else out.none.push(`${source.source}: ${item.how}`);
       continue;
     }
@@ -366,6 +381,7 @@ function settle(gain, castsPerSecond, what) {
  * @param {object} p.agility            the early Blessing model's Agility entry (gainSources, maxStacks, stacks)
  * @param {object[]} p.blurSources      src/blur-sources.js entries
  * @param {boolean} p.blurActive        the Blur condition
+ * @param {object|null} p.channel       a channelled Main Skill's starts (channelStab), null for any other
  * @param {number} p.castsPerSecond     Main Skill casts per second (the hit pass's measured rate, else the early estimate)
  * @param {object|null} p.facts         measured rates (hitsPerSecond, critHitsPerSecond, reapsPerSecond, wiltSuccessesPerSecond)
  */
@@ -406,7 +422,29 @@ export function banquetState({ stacks, agility = null, facts = null, spentPerSec
     reason: `Agility reaches its max of ${maxStacks} each time ${layers} layer(s) come back (${round(rate)} a second: ${gain.modeled.map((item) => `${item.source}: ${item.how}`).join("; ")}): Banquet's 2 s up ${round(uptime * 100)}% of the time, ${round(held)} Agility stacks held` };
 }
 
-export function resolveConsumption({ texts = [], agility = null, blurSources = [], blurActive = false, castsPerSecond = 0, facts = null, regainSpends = [] } = {}) {
+/**
+ * Stab In The Back on a channelled Main Skill (F2 of research/build-howling-gale-audit-2026-12-27.md; open question stab-in-the-back-channel). Trigger 1000069 is
+ * raised once, when the channel's cast is made; its steps raise others. So one cast is one channel start: the first, then one after each press that stops the
+ * channel, and the +P1% stays on that whole cast instance. A channel that is never stopped has its first start alone, which finds Blur only when something
+ * other than the dummy gives it (`channel.prebuilt`).
+ * @param {{ startsPerSecond: number|null, prebuilt: boolean, how: string }} channel  the restarts a second (null: not measured yet)
+ */
+function channelStab({ blurSources, blurActive, channel, facts }) {
+  const gain = blurGainRate(blurSources, facts), rule = "one cast is one channel start (game record 112064: trigger 1000069, raised once a channel)";
+  if (!blurActive) return { active: false, reason: gain.any ? "Blur is off (condition 'Blur')" : "no Blur source in the build" };
+  if (channel.startsPerSecond === null) return { active: null, reason: "the channel's restarts are not measured yet (held for this pass)" };
+  const first = channel.prebuilt ? 1 : 0;
+  if (!(channel.startsPerSecond > 0)) return { active: first > 0, share: first, castsPerSecond: 0, channel: { ...channel, firstShare: first }, reason: `${rule}; nothing stops the channel, and its first start ${first ? "finds the Blur you walked up with" : "comes before any Blur"}` };
+  const inputs = stabBlurCycleInputs(blurSources, facts);
+  if (inputs.unread.length) return settle(gain, channel.startsPerSecond, "Blur");
+  const cycle = stabBlurCycle({ castsPerSecond: channel.startsPerSecond, waitSeconds: inputs.waitSeconds, rolls: inputs.rolls, perFrame: inputs.perFrame });
+  const percent = (value) => Math.round(value * 1000) / 10;
+  return { active: cycle.findShare > 0, share: cycle.findShare, castsPerSecond: channel.startsPerSecond, channel: { ...channel, firstShare: first },
+    cycle: { ...cycle, movement: inputs.movement, parts: inputs.parts, none: inputs.none },
+    reason: `${rule}; ${channel.how}; Blur comes back by ${[...inputs.parts, ...inputs.none].join("; ") || "no gain on the dummy"}: ${percent(cycle.findShare)}% of the restarts find it (provisional: open question stab-in-the-back-channel)` };
+}
+
+export function resolveConsumption({ texts = [], agility = null, blurSources = [], blurActive = false, castsPerSecond = 0, facts = null, regainSpends = [], channel = null } = {}) {
   const has = (pattern) => texts.some((text) => pattern.test(text));
   const thunderclap = has(/^If you have Agility Blessing stacks when casting the Main Skill, consumes \d+ stack/i);
   const waiting = has(/^Consumes all Agility Blessing every \d+ ?s\. For each stack consumed/i);
@@ -455,7 +493,8 @@ export function resolveConsumption({ texts = [], agility = null, blurSources = [
     const keeps = result.agility.share >= 1 && result.agility.gainPerSecond >= castsPerSecond;
     if (!keeps) { const held = round(result.agility.gainPerSecond / (2 * castsPerSecond)); result.agilityHeld = { stacks: held, reason: `Thunderclap spends each Agility stack on the next Main Skill cast (gain ${round(result.agility.gainPerSecond)}/s < ${round(castsPerSecond)} casts/s): a stack waits half a cast interval, ${held} held on average (game record 343729984)` }; }
   }
-  if (stab) {
+  if (stab && channel) result.blur = channelStab({ blurSources, blurActive, channel, facts });
+  else if (stab) {
     const gain = blurGainRate(blurSources, facts);
     // The cycle (src/stab-blur-cycle.js) when every available gain is read: each cast that finds Blur removes it, the gains bring it back frame by
     // frame. Else the Q5 reading (share = min(1, gain rate ÷ casts), user-confirmed 2026-10-18), which leaves an unread gain Not modeled.

@@ -146,7 +146,7 @@ function gainStreams(entry, facts, firstSeconds) {
     if (events.ratePerSecond === null) { const uses = facts?.usesOf?.(source.text); if (uses) events = { ...events, ratePerSecond: uses.perSecond, how: uses.how }; }
     const rated = events.ratePerSecond !== null && Number.isFinite(events.ratePerSecond);
     if (events.ratePerSecond === 0) return null;
-    const timer = !source.random && !(source.ratePerSecond > 0) && /\b(?:every|per) [\d.]+ ?s(?:econds?)?\b/i.test(String(source.text));
+    const timer = !source.random && !(source.ratePerSecond > 0) && /\b(?:every|per) (?:[\d.]+ ?s(?:econds?)?|second)\b/i.test(String(source.text));
     return { source: source.source, text: source.text, perSecond: rated ? events.ratePerSecond : Infinity, unrated: events.ratePerSecond === null, stacks: blessingSourceStacks(source, entry.maxStacks), random: Boolean(source.random) || (rated && events.chance !== 1 && !blessingSourceCertain(source)), how: events.how, ...(timer ? {} : { startSeconds: Math.max(0, Number(firstSeconds) || 0) }) };
   }).filter(Boolean);
 }

@@ -7,6 +7,7 @@ import { cursedChanceRoll } from "./whole-percent-roll.js";
 import { normalizePercentageText } from "./percentage-text.js";
 import { buildWideAilmentBlock } from "./ailment-blocks.js";
 import { overlyModifiedLine } from "./sentry-cores.js";
+import { addedMaxChanneledStacks, withOwnChanneledStacks } from "./channeled-stack-lines.js";
 import { allSkillEffectsSs13 } from "./data/skills/all-skill-effects-ss13.generated.js";
 import { supportProgressionSs13 } from "./data/skills/support-progression-ss13.generated.js";
 
@@ -211,6 +212,17 @@ export function ailmentAppliersFor({ ailmentKey, candidates = [], modifierTexts 
       if (mainScopedFactor !== 1) scaleSources.push({ source: "Main skill layers removed", text: (shared.mainScopedLines || []).map((line) => line.source).join(", "), factor: 1 / mainScopedFactor });
       scale = own / mainScopedFactor;
     }
+    // "+X% (additional) damage for every additional Max Channeled Stack": the shared layers read the Main Skill's stacks, this skill's ailments its own.
+    if (!isMain && candidate.setup && shared.ledger?.increased) {
+      const stacks = addedMaxChanneledStacks(candidate.setup.supportEffects ?? supportEffectsFor(candidate.setup, {}), modifierTexts);
+      const lists = shared.ledger, increased = withOwnChanneledStacks(lists.increased, modifierTexts, stacks, ["Increased damage"]), additional = withOwnChanneledStacks(lists.additional, modifierTexts, stacks, ["Additional damage"]);
+      if (increased !== lists.increased || additional !== lists.additional) {
+        const pool = (list) => 1 + list.reduce((total, line) => total + (Number(line.value) || 0), 0) / 100;
+        const factor = additional.reduce((ratio, line, index) => line === lists.additional[index] ? ratio : ratio * (1 + line.value / 100) / (1 + (Number(lists.additional[index]?.value) || 0) / 100), pool(increased) / pool(lists.increased));
+        scale *= factor;
+        scaleSources.push({ source: "Added Max Channeled Stacks", text: `${candidate.name} has ${stacks} added Max Channeled Stacks of its own: the per-stack damage lines read those, not the Main Skill's`, factor, ownChanneledStacks: true });
+      }
+    }
     // Overly Modified (src/sentry-cores.js): an ailment inherits the inflicting skill's classification, +30% from a Sentry skill
     // (user-supplied 2026-10-19, not tested in game); a Reap settles the scaled DoT, so it inherits it too.
     const overly = overlyModified && candidate.setup ? overlyModifiedLine(overlyModified, candidate.setup) : null;
@@ -282,14 +294,14 @@ export function ailmentAppliersFor({ ailmentKey, candidates = [], modifierTexts 
 }
 
 // Another unit's Ignite on the dummy, which shuts the not-Ignited gate (state 4000130 is on the target whoever inflicted it): the follower's
-// "The Follower inflicts Ignite on the dummy" markers (src/follower-model.js: Additional Ignite and the like; held, as the planner holds every
-// follower ailment) and your Minions' Ignite at its uptime (src/minion-ailment-types.js; the enemy-ailment model lists it only where no source of
+// "The Follower inflicts Ignite on the dummy" markers (src/follower-model.js: Additional Ignite and the like) at `followerUptime`, the time its casts keep
+// it there (src/ailment-type-shares.js), and your Minions' Ignite at its uptime (src/minion-ailment-types.js; the enemy-ailment model lists it only where no source of
 // yours holds Ignite). Read from the lines and the model's types, so the unit buff set's mode does not change it.
 const FOLLOWER_IGNITE_MARKER = /^The Follower inflicts Ignite on the dummy$/i;
-export function othersIgniteHolds({ modifierTexts = [], minionUptime = 0 } = {}) {
+export function othersIgniteHolds({ modifierTexts = [], minionUptime = 0, followerUptime = 1 } = {}) {
   const followerSources = [...new Set(modifierTexts.filter((line) => FOLLOWER_IGNITE_MARKER.test(normalizePercentageText(String(line?.text ?? "")).trim())).map((line) => String(line.source || "")))];
   const minionShare = Math.max(0, Math.min(1, Number(minionUptime) || 0));
-  return { followerSources, minionShare, share: followerSources.length ? 1 : minionShare };
+  return { followerSources, minionShare, share: followerSources.length ? 1 - (1 - Math.max(0, Math.min(1, followerUptime))) * (1 - minionShare) : minionShare };
 }
 
 /** An applier attempts the ailment: a regular chance, or a chance while the dummy is not Ignited (Ignite's not-Ignited lines). */

@@ -132,6 +132,19 @@ export function elixirSkillProfile(name, level) {
   return { name, level: level == null ? CATALOG_LEVEL : Number(level), kind, values, states, restoration, restoresLifePercent: restores("Life"), restoresManaPercent: restores("Mana"), restorationSeconds, durationSeconds, progressPerCharge, cooldownSeconds: Number(timing.cooldown) > 0 ? Number(timing.cooldown) : 0.5, charges: Number(timing.cdTimes) || 1 };
 }
 
+/** The share of the time any of the Elixirs is up (`shareOf` a setup's own): independent timers, but for an item's casts, made at the same moment. */
+export const anyElixirShare = (setups, shareOf) => {
+  const own = setups.reduce((product, setup) => product * (1 - Math.max(0, Math.min(1, setup.itemCasts ? setup.ownShare : shareOf(setup)))), 1);
+  return 1 - own * (1 - Math.max(0, ...setups.filter((setup) => setup.itemCasts).map((setup) => setup.itemShare)));
+};
+/** The Elixir casts of the last 4 s, `cap` at most, on average: an item's casts come together (all of them for 4 s of every interval). */
+export function recentElixirCasts(setups, cap, castsPerSecond) {
+  const burst = setups.filter((setup) => setup.itemCasts), every = burst[0]?.itemCasts.everySeconds;
+  if (!burst.length) return Math.min(cap, castsPerSecond * ELIXIR_RECENT_SECONDS);
+  const own = Math.max(0, castsPerSecond - burst.length / every) * ELIXIR_RECENT_SECONDS, share = Math.min(1, ELIXIR_RECENT_SECONDS / every);
+  return share * Math.min(cap, own + burst.length) + (1 - share) * Math.min(cap, own);
+}
+
 /** An Elixir's casts a second in this pass: its own rate, or while its stored charges last (`storedUp`) one each time the last one's effect ends. */
 export const elixirCastRate = (setup) => Number(setup.castsPerSecond) || (setup.storedUp ? 1 / setup.stored.spacingSeconds : 0);
 
@@ -176,26 +189,33 @@ export function resolveElixirs({ elixirs = [], lines = [] } = {}) {
     // Two casts are at least the cooldown apart, or the interval of the trigger that casts it (Preparation's N s, record 80629904).
     const triggerSeconds = clauses.find((clause) => clause.family === "trigger" && ["interval", "target"].includes(clause.kind) && clause.interval > 0)?.interval ?? 0;
     const spacingSeconds = Math.max(profile.cooldownSeconds, triggerSeconds);
-    const castsPerSecond = Math.min(chargesPerSecond, 1 / spacingSeconds);
+    // Cast by an item on its own clock too (`itemCasts` { source, everySeconds }: Aquarius Flash, src/constellation-flash.js; checkCD false, so it is read as
+    // spending no charge of yours): up when either cast is, read as independent. `itemOnly`: you have no such skill yourself.
+    const item = setup.itemCasts?.everySeconds > 0 ? setup.itemCasts : null, itemRate = item ? 1 / item.everySeconds : 0;
+    const ownCastsPerSecond = setup.itemOnly ? 0 : Math.min(chargesPerSecond, 1 / spacingSeconds), castsPerSecond = ownCastsPerSecond + itemRate;
     // The charges it opens the fight with (src/max-charges.js; the Split header's 3 and the "+N Max Charges" that reach it).
     const maxCharges = maxChargeCount({ name: setup.name, tags: refdataSkillCatalogSs13.find((entry) => entry.name === setup.name)?.tags || [], clauses, modifierTexts: lines, base: profile.charges }).total;
     // The skill's own Duration: this setup's clauses and the general lines, one attribute.
     const skillDuration = [...generalDuration, ...clauses.filter((clause) => clause.family === "duration" && Number.isFinite(clause.value)).map((clause) => ({ value: clause.value, additional: Boolean(clause.additional) }))];
     const skillDurationFactor = Math.max(0, 1 + skillDuration.filter((item) => !item.additional).reduce((sum, item) => sum + item.value, 0) / 100) * skillDuration.filter((item) => item.additional).reduce((product, item) => product * (1 + item.value / 100), 1);
     const durationSeconds = profile.durationSeconds * durationFactor * skillDurationFactor;
+    // (No support of yours reaches the item's cast.)
+    const itemDurationFactor = durationFactor * Math.max(0, 1 + generalDuration.filter((entry) => !entry.additional).reduce((sum, entry) => sum + entry.value, 0) / 100) * generalDuration.filter((entry) => entry.additional).reduce((product, entry) => product * (1 + entry.value / 100), 1);
+    const ownShare = (baseSeconds) => Math.min(1, ownCastsPerSecond * (baseSeconds * durationFactor * skillDurationFactor)), itemShare = (baseSeconds) => Math.min(1, itemRate * baseSeconds * itemDurationFactor);
+    const upShare = (baseSeconds) => item ? 1 - (1 - ownShare(baseSeconds)) * (1 - itemShare(baseSeconds)) : ownShare(baseSeconds), activeBase = profile.kind === "effect" ? profile.durationSeconds : profile.restorationSeconds;
     // Stored charges and nothing that wins one back (src/stored-elixirs.js): used from engagement, each when the last one's effect ends.
     const activeSeconds = profile.kind === "effect" ? durationSeconds : profile.restorationSeconds * durationFactor * skillDurationFactor;
     const triggered = clauses.some((clause) => clause.family === "trigger" && clause.kind !== "eventSource" && clause.kind !== "eventDetail");
     const stored = !(castsPerSecond > 0) && !triggered && !setup.outOfCombat && maxCharges > 0 && activeSeconds > 0 ? { charges: maxCharges, spacingSeconds: Math.max(profile.cooldownSeconds, activeSeconds), activeSeconds } : null;
     const storedUp = Boolean(stored && setup.storedUp);
-    const uptime = profile.kind !== "effect" ? 0 : storedUp ? 1 : Math.min(1, castsPerSecond * durationSeconds);
+    const uptime = profile.kind !== "effect" ? 0 : storedUp ? 1 : upShare(profile.durationSeconds);
     // A Restoration Elixir's restoring time ("within N s", also affected by Elixir Duration per the Tonics' text).
-    const activeShare = profile.kind === "effect" ? uptime : storedUp ? 1 : Math.min(1, castsPerSecond * profile.restorationSeconds * durationFactor * skillDurationFactor);
+    const activeShare = profile.kind === "effect" ? uptime : storedUp ? 1 : upShare(profile.restorationSeconds);
     return { ...profile, setupKey: setup.setupKey, bottle: setup.bottle || null, progressPerSecond: round(ownProgress), extraProgressPerSecond: round(extraProgress), extraProgressSources: setup.extraProgressSources || [],
-      chargesPerSecond: round(chargesPerSecond), castsPerSecond: round(castsPerSecond), maxCharges, castSpacingSeconds: round(spacingSeconds), ...(setup.outOfCombat ? { outOfCombat: setup.outOfCombat } : {}), ...(stored ? { stored, ...(storedUp ? { storedUp: true } : {}) } : {}), durationSeconds: round(durationSeconds), uptime: round(uptime), activeShare: round(activeShare) };
+      chargesPerSecond: round(chargesPerSecond), castsPerSecond: round(castsPerSecond), maxCharges, castSpacingSeconds: round(spacingSeconds), ...(item ? { itemCasts: item, ownCastsPerSecond: round(ownCastsPerSecond), ownShare: round(ownShare(activeBase)), itemShare: round(itemShare(activeBase)), ...(setup.itemOnly ? { itemOnly: true } : {}) } : {}), ...(setup.outOfCombat ? { outOfCombat: setup.outOfCombat } : {}), ...(stored ? { stored, ...(storedUp ? { storedUp: true } : {}) } : {}), durationSeconds: round(durationSeconds), uptime: round(uptime), activeShare: round(activeShare) };
   });
   const upCount = setups.filter((setup) => setup.uptime > 0).length;
-  const equipped = setups.length;
+  const equipped = setups.filter((setup) => !setup.itemOnly).length;
   const tailored = tailoredLines.map((item) => {
     const limit = Number(item.match[2]);
     const affected = /affected by/i.test(item.line.clean ?? item.line.text);
@@ -207,7 +227,7 @@ export function resolveElixirs({ elixirs = [], lines = [] } = {}) {
   // Per Elixir cast recently (Elixir Fairies; recipe 8977413): min(cap, every Elixir's casts per second × 4 s) stacks of +X% each.
   // (An Elixir read as up from its stored charges: one cast each time the last one ends.)
   const castsPerSecond = setups.reduce((sum, setup) => sum + elixirCastRate(setup), 0);
-  const perCast = read(ELIXIR_EFFECT_PER_CAST_LINE).map((item) => { const stacks = Math.min(Number(item.match[2]), castsPerSecond * ELIXIR_RECENT_SECONDS); return { ...item, stacks: round(stacks), value: item.value * stacks }; }).filter((item) => item.value > 0);
+  const perCast = read(ELIXIR_EFFECT_PER_CAST_LINE).map((item) => { const stacks = recentElixirCasts(setups, Number(item.match[2]), castsPerSecond); return { ...item, stacks: round(stacks), value: item.value * stacks }; }).filter((item) => item.value > 0);
   const increasedPercent = [...increased, ...perCast].reduce((sum, item) => sum + item.value, 0);
   const additionalFactor = additional.reduce((product, item) => product * (1 + item.value / 100), 1) * tailoredFactor;
   const effectFactor = Math.max(0, 1 + increasedPercent / 100) * additionalFactor;
@@ -256,9 +276,10 @@ export function resolveElixirs({ elixirs = [], lines = [] } = {}) {
  * The Elixirs' casts as streams for whatever counts them cast by cast (src/random-blessings.js castFramesOf): the random Blessings, Miraculous Gain,
  * "cast recently" lines, Feline Stimulant. Each opens with its stored charges, one spacing apart, then casts at its rate. One
  * something casts out of combat too (setup.outOfCombat, src/gain-start.js castOutOfCombat) has been casting at its rate all along: nothing is stored.
- * One that never recharges (setup.stored) has its stored casts alone: `perSecond` 0 and `storedOnly`.
+ * One that never recharges (setup.stored) has its stored casts alone: `perSecond` 0 and `storedOnly`. An item's casts of it (`itemCasts`) are a stream of
+ * their own, out of combat too.
  */
-export const elixirCastStreams = (elixirs) => (elixirs?.setups || []).filter((setup) => setup.castsPerSecond > 0 || setup.stored).map((setup) => setup.stored ? { perSecond: 0, storedOnly: true, charges: setup.stored.charges, spacingSeconds: setup.stored.spacingSeconds } : ({ perSecond: setup.castsPerSecond, ...(setup.outOfCombat ? { outOfCombat: true } : setup.maxCharges > 1 ? { charges: setup.maxCharges, spacingSeconds: setup.castSpacingSeconds } : {}) }));
+export const elixirCastStreams = (elixirs) => (elixirs?.setups || []).flatMap((setup) => setup.itemCasts ? [...(setup.ownCastsPerSecond > 0 ? [{ ...setup, castsPerSecond: setup.ownCastsPerSecond }] : []), { castsPerSecond: 1 / setup.itemCasts.everySeconds, outOfCombat: true }] : [setup]).filter((setup) => setup.castsPerSecond > 0 || setup.stored).map((setup) => setup.stored ? { perSecond: 0, storedOnly: true, charges: setup.stored.charges, spacingSeconds: setup.stored.spacingSeconds } : ({ perSecond: setup.castsPerSecond, ...(setup.outOfCombat ? { outOfCombat: true } : setup.maxCharges > 1 ? { charges: setup.maxCharges, spacingSeconds: setup.castSpacingSeconds } : {}) }));
 
 /**
  * Lines the stat sheet adds to the standard rows while an Elixir is up (src/stat-sheet.js; never read by a damage path): the Elixir
@@ -295,6 +316,7 @@ export function elixirSetupText(setup, elixirs) {
   if (!(setup.uptime > 0)) return `${setup.name}${where}: charged by defeating enemies (${setup.progressPerCharge} Charging Progress per charge); the dummy is never defeated and the build has no "Elixir Skills gain N Charging Progress every second" line${setup.bottle ? " or Functional Ingredient progress" : ""}, so no Elixir Effect is up on the dummy`;
   const values = setup.effectLines.filter((line) => line.derivedText).map((line) => `${line.text} → ${line.derivedText}`).join("; ");
   const unread = setup.states.filter((line) => line.damage);
+  if (setup.itemOnly) return `${setup.name}: cast by ${setup.itemCasts.source} every ${setup.itemCasts.everySeconds} s, lasting ${setup.durationSeconds} s: uptime ${Math.round(setup.uptime * 1000) / 10}% × Elixir Skill Effect ×${setup.effectFactor ?? elixirs.effectFactor}${values ? ` (${values})` : ""}${unread.length ? `; not modeled: ${unread.map((line) => line.text).join("; ")}` : ""} (provisional)`;
   const progress = setup.extraProgressPerSecond > 0 ? `${setup.progressPerSecond ?? elixirs.progressPerSecond} Charging Progress/s (${elixirs.progressPerSecond} from the build's lines + ${setup.extraProgressPerSecond} from the Functional Ingredient)` : `${setup.progressPerSecond ?? elixirs.progressPerSecond} Charging Progress/s`;
-  return `${setup.name}${where}: ${progress} ÷ ${setup.progressPerCharge} per charge = ${setup.castsPerSecond} casts/s, each lasting ${setup.durationSeconds} s: uptime ${Math.round(setup.uptime * 1000) / 10}% × Elixir Skill Effect ×${setup.effectFactor ?? elixirs.effectFactor}${values ? ` (${values})` : ""}${unread.length ? `; not modeled: ${unread.map((line) => line.text).join("; ")}` : ""} (provisional)`;
+  return `${setup.name}${where}: ${progress} ÷ ${setup.progressPerCharge} per charge = ${setup.ownCastsPerSecond ?? setup.castsPerSecond} casts/s${setup.itemCasts ? `, and ${setup.itemCasts.source} casts it every ${setup.itemCasts.everySeconds} s` : ""}, each lasting ${setup.durationSeconds} s: uptime ${Math.round(setup.uptime * 1000) / 10}% × Elixir Skill Effect ×${setup.effectFactor ?? elixirs.effectFactor}${values ? ` (${values})` : ""}${unread.length ? `; not modeled: ${unread.map((line) => line.text).join("; ")}` : ""} (provisional)`;
 }

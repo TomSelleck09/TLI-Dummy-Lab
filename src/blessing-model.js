@@ -9,6 +9,7 @@ import { withoutSlateCoreName } from "./granted-core-lines.js";
 import { applyTheaCapRules } from "./thea-traits.js";
 import { slateTalentLines } from "./nether-king-authority.js";
 import { trueFlameBlessingCycle, TFI_REFILL_TEXT } from "./true-flame-blessing-cycle.js";
+import { barrierGatedStacks } from "./barrier-sources.js";
 import { BASE_BLESSING_SECONDS, periodicGainStream, refreshLayerStats } from "./blessing-layers.js";
 import { BANQUET_LINE } from "./consumption-procs.js";
 import { memoText } from "./text-memo.js";
@@ -139,6 +140,9 @@ function enemyStateHolds(state, context) {
 const ENEMY_GROUP_QUALIFIER = /\ban? enem(?:y|ies) (?:with|affected by) (Elemental )?Ailments?\b/i;
 const ELEMENTAL_AILMENT_STATES = ["Ignite", "Frostbite", "Freeze", "Frozen", "Numbed"], ANY_AILMENT_STATES = [...ELEMENTAL_AILMENT_STATES, "Trauma", "Wilt"];
 export const REGAIN_GAIN = /\b(?:when|upon) Regaining\b/i;
+// A timer that runs while you are at Full Life ("Gains 1 stack(s) of Tenacity Blessing per second when at Full Life", record 671712384: gate 206 every
+// 0.99 s, gate node 10 on your own state 4000411, node 301 buff 340; the only record that gives a Blessing behind that state).
+export const FULL_LIFE_GAIN = /\b(?:per second|(?:every|per) [\d.]+ ?s)\b.*\b(?:at|on) Full Life\b|\b(?:at|on) Full Life\b.*\b(?:per second|(?:every|per) [\d.]+ ?s|Interval: ?[\d.]+ ?s)/i;
 export const HIT_GAIN = /after (?:taking|being) a hit|when (?:hit\b|taking damage|being hit|you are hit)|upon taking damage|on taking damage|after being hit/i;
 function gainCondition(line, context, ownUse = null) {
   const { barrierSources, hasReaping, block, canCrit, canHit, moving, hitRecently = true, mobilityUsed = false, tangleCasts = false } = context;
@@ -193,10 +197,13 @@ function gainCondition(line, context, ownUse = null) {
     const pools = Object.values(regain.pools || {}).filter((pool) => pool.active);
     return pools.length ? [true, `Gained on each Regain (records 298440512 / 5994797: rows on Life and Energy Shield Regain, no gate): ${regain.reason}`] : [false, `No Regain: ${regain.reason}`];
   }
+  // The planner's own Full Life (src/line-conditions.js fullLifeHold), at its share of the time where the Life balance settles. No target and no skill
+  // use: full at engagement (src/gain-start.js, a timer).
+  if (FULL_LIFE_GAIN.test(line)) return context.fullLife ? [context.fullLife.share > 0, `Timed gain, ${context.fullLife.reason}`] : [false, "Full Life not resolved"];
   // Gear affix batches A / D (2026-10-22): Minion damage and Elixir casts as gain events.
   if (/when Minions deal damage/i.test(line)) return context.minionsDealDamage ? [true, "A modeled Minion hits the dummy far more often than a Blessing lasts (provisional)"] : [false, "No modeled Minion"];
   if (/when casting an Elixir Skill/i.test(line)) return context.elixirCasts ? [true, context.elixirCastsPerSecond > 0 ? `${Math.round(context.elixirCastsPerSecond * 10000) / 10000} Elixir casts per second (src/elixir-model.js), every cast instance (trigger 1000069)${/random Blessing/i.test(line) ? ": one of the three Blessings each cast, with equal odds (record 11275053, Probability bAverage)" : ""}; provisional` : "An Elixir Skill on the skill board is cast during the fight (src/elixir-model.js; provisional)"] : [false, "No Elixir Skill on the skill board"];
-  if (/Barrier/i.test(line)) { const available = barrierSources.some(source => source.available); return [available, available ? barrierSources.map(source => source.source).join(", ") : "No verified Barrier source"]; }
+  if (/Barrier/i.test(line)) { if (context.barrierHold && !context.barrierHold.guard) return [true, `Barrier held ${Math.round(context.barrierHold.share * 1000) / 10}% of the time (${context.barrierHold.reason})`]; const available = barrierSources.some(source => source.available); return [available, available ? barrierSources.map(source => source.source).join(", ") : "No Barrier source in force"]; }
   if (/Reap/i.test(line)) return hasReaping ? [true, "Active Reaping source"] : [false, "No active Reaping source"];
   // Gains after being hit ("After taking a hit, gains … every 0.25 s"): the training dummy never attacks, but by the user's
   // decision (2026-10-12) being hit / blocking recently is a best-case assumption (common while mapping and against bosses),
@@ -226,10 +233,10 @@ const statusKeys = (text) => {
   return [...new Set([clean, clean.replace(/^\[[^\]]+\]\s*/, ""), colon > 0 ? clean.slice(colon + 2) : clean])];
 };
 
-export function calculateBlessings({ regain = null, ownUseOf = null, spellBurstConsumptionsPerSecond = null, elixirCastsPerSecond = null, elixirStreams = [], dealsDot = false, mobilityUsed = false, tangleCasts = false, nightFeatherMax = false, minionsDealDamage = false, elixirCasts = false, pactState = {}, equipment, talents = [], slates = [], talentState = {}, barrierSources = [], hasReaping = false, block, canHit = false, canCrit = false, moving = false, enemyAilments = [], enemyBuffs = null, igniteOnTarget = false, spellHitActive = true, extraLines = [], hitRecently = true, stackUsers = new Set(), stackUserTexts = [], stackOverrides = {} , miraculousFill = null, capRules = null, consumptionCycle = null, durationSeconds = {} } = {}) {
+export function calculateBlessings({ fullLife = null, regain = null, ownUseOf = null, spellBurstConsumptionsPerSecond = null, elixirCastsPerSecond = null, elixirStreams = [], dealsDot = false, mobilityUsed = false, tangleCasts = false, nightFeatherMax = false, minionsDealDamage = false, elixirCasts = false, pactState = {}, equipment, talents = [], slates = [], talentState = {}, barrierSources = [], barrierHold = null, hasReaping = false, block, canHit = false, canCrit = false, moving = false, enemyAilments = [], enemyBuffs = null, igniteOnTarget = false, spellHitActive = true, extraLines = [], hitRecently = true, stackUsers = new Set(), stackUserTexts = [], stackOverrides = {} , miraculousFill = null, capRules = null, consumptionCycle = null, durationSeconds = {} } = {}) {
   const result = Object.fromEntries(blessingNames.map(name => [name, { name, baseMax: 4, maxStacks: 4, stacks: 0, ownStacks: 0, ownSources: [], capSources: [], gainSources: [], effectSources: [], unsupported: [] }]));
   const replacements = [], eachMaxSources = [], perStackLines = [], capShares = [];
-  const context = { regain, spellBurstConsumptionsPerSecond, elixirCastsPerSecond, dealsDot, barrierSources, hasReaping, block, canCrit, canHit, moving, enemyAilments, enemyBuffs, igniteOnTarget, hitRecently, mobilityUsed, tangleCasts, nightFeatherMax, minionsDealDamage, elixirCasts };
+  const context = { fullLife, regain, spellBurstConsumptionsPerSecond, elixirCastsPerSecond, dealsDot, barrierSources, barrierHold, hasReaping, block, canCrit, canHit, moving, enemyAilments, enemyBuffs, igniteOnTarget, hitRecently, mobilityUsed, tangleCasts, nightFeatherMax, minionsDealDamage, elixirCasts };
   const add = (text, source, multiplier = 1, phaseSeconds = undefined) => {
     if (multiplier <= 0) return;
     // Arminius Guillotine's catalog row joins its two lines ("… +8% additional damage Own 1 additional stacks of Tenacity Blessing").
@@ -271,7 +278,7 @@ export function calculateBlessings({ regain = null, ownUseOf = null, spellBurstC
       // A gain on each Elixir cast (trigger 1000069 on the Elixir tag: "all Blessings" 7550597, Unholy Grail's random one 11275053) carries the
       // Elixir model's cast rate (src/elixir-model.js, the planner's late pass), × the line's share for a random Blessing; held before it is known.
       const elixirRate = /when casting an Elixir Skill/i.test(parsed.text) && elixirCastsPerSecond > 0 ? elixirCastsPerSecond * (parsed.share ?? 1) : null;
-      const ratePerSecond = !available ? null : /when consuming Spell Burst/i.test(parsed.text) && spellBurstConsumptionsPerSecond > 0 ? spellBurstConsumptionsPerSecond : elixirRate ? elixirRate : ownUse?.everySeconds > 0 ? 1 / ownUse.everySeconds : null;
+      const ratePerSecond = !available ? null : /when consuming Spell Burst/i.test(parsed.text) && spellBurstConsumptionsPerSecond > 0 ? spellBurstConsumptionsPerSecond : elixirRate ? elixirRate : ownUse?.everySeconds > 0 ? 1 / ownUse.everySeconds : FULL_LIFE_GAIN.test(parsed.text) && fullLife?.share < 1 ? fullLife.share / (periodicGainStream({ text: parsed.text })?.intervalSeconds || 1) : null;
       // One Blessing out of several at random on each cast: the casts themselves, each Elixir's own stream (the tick loop builds the three from them
       // together, src/random-blessings.js; the steady stacks here read each Blessing's share as an even stream).
       const random = parsed.share && elixirRate && elixirStreams.length ? { outcomes: Math.round(1 / parsed.share), casts: elixirStreams.filter((stream) => stream.perSecond > 0 || stream.storedOnly) } : null;
@@ -352,6 +359,12 @@ export function calculateBlessings({ regain = null, ownUseOf = null, spellBurstC
         blessing.layers = { reading: "periodic", durationSeconds: seconds, maxStacks: blessing.maxStacks, streams, mean: stats.mean, peak: stats.peak, low: stats.low, shares: stats.shares, periodSeconds: stats.periodSeconds, reachesMax: stats.peak >= blessing.maxStacks };
         blessing.stacks = stats.mean;
       } else blessing.layers = { reading: "event", durationSeconds: seconds, maxStacks: blessing.maxStacks, streams, mean: blessing.maxStacks, peak: blessing.maxStacks, low: blessing.maxStacks, shares: { [blessing.maxStacks]: 1 }, reachesMax: true, note: "a gain with no modeled rate: held at max (a gain assumed more often than the duration, each renewing every stack)", ...(storedStreams.length ? { storedStreams } : {}) };
+    }
+    // Gained only while you have a Barrier that lapses (src/barrier-sources.js barrierGatedStacks): held at the max unless it stays away too long.
+    const gated = blessing.stacks > 0 && barrierHold && !barrierHold.guard ? blessing.gainSources.filter((source) => source.available) : [];
+    if (gated.length && gated.every((source) => /every [\d.]+ ?s when having Barrier$/i.test(source.text))) {
+      const seconds = Number(durationSeconds[blessing.name]) > 0 ? Number(durationSeconds[blessing.name]) : BASE_BLESSING_SECONDS;
+      blessing.stacks = Math.max(...gated.map((source) => barrierGatedStacks({ hold: barrierHold, everySeconds: Number(source.text.match(/every ([\d.]+) ?s/i)[1]), stacks: Number(source.text.match(/(\d+) stack/i)?.[1]) || 1, maxStacks: blessing.maxStacks, durationSeconds: seconds })));
     }
     // "Own N additional stacks of <Blessing>" (Arminius Guillotine; game affix 107853: node 621 adds N stacks of the Blessing's buff
     // 340 for as long as the item is worn): held whether or not a gain source exists, on top of the gained stacks and the max

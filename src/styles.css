@@ -5148,6 +5148,8 @@ body.layout-tabs #skill-selector .selector-preview:not([class*="follower-tint-"]
 body.layout-tabs .planner-tooltip.skill-tooltip .skill-tooltip-source{color:#aeb5c0!important}
 /* Uptime section (user request 2026-11-15): the reason line in the tooltip's muted fact-label colour. */
 body.layout-tabs .planner-tooltip.skill-tooltip .skill-tooltip-uptime p.skill-tooltip-uptime-reason{color:#aab5c4!important}
+/* Its numbers that follow the build, green as the level-scaling values (user request 2026-12-27). */
+:is(.planner-tooltip.skill-tooltip,.planner-tooltip.follower-tooltip) .skill-tooltip-uptime b{color:#9fec65!important;font-weight:800}
 /* The follower skill tooltip's Uptime section (user request 2026-12-23): the same section in the hero-trait layout. */
 .planner-tooltip.follower-tooltip .skill-tooltip-uptime{margin:10px 0 0;padding:9px 0 0;border-top:1px solid #35404d}
 .planner-tooltip.follower-tooltip .skill-tooltip-uptime h4{margin:0 0 5px;color:#aab5c4;font-family:"Segoe UI",Arial,sans-serif;font-size:.64rem;font-weight:700;letter-spacing:.09em;text-transform:uppercase}

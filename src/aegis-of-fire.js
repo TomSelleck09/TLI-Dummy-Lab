@@ -2,6 +2,7 @@ import { normalizePercentageText } from "./percentage-text.js";
 import { requestedCombatConditions } from "./combat-condition-mode.js";
 import { supportProgressionSs13 } from "./data/skills/support-progression-ss13.generated.js";
 import { parseProgressionCell, supportColumnValues } from "./support-effects.js";
+import { buffTiming, skillBuffValue } from "./empower-buffs.js";
 
 // Aegis of Fire on the skill board (Effective HP only; defence audit 2026-10-13, research/frost-terra-defense-compare-2026-10-13.md).
 //
@@ -44,12 +45,24 @@ function ironFortification(support) {
   return { source: `Iron Fortification Lv${level}`, level, armor: Number.isFinite(armor) ? armor : 0, nonPhysicalArmorRatePercent: rate };
 }
 
+// Cast by Scutum Flash alone (src/constellation-flash.js; the line carries the cast's level): its block counts while the buff outlasts the Flash's interval,
+// as the readers take it whole; up part of the time it is left out.
+function itemAegisState(planner, { lines, requested }) {
+  const line = planner.modifierTexts.find((item) => item.flash?.skill === AEGIS_OF_FIRE), { everySeconds, level = 20 } = line.flash;
+  const { durationSeconds } = buffTiming({ name: AEGIS_OF_FIRE, modifierTexts: planner.modifierTexts, durationSeconds: 5, item: { intervalSeconds: everySeconds, source: line.source } });
+  const uptimePercent = Math.min(100, durationSeconds / everySeconds * 100), held = uptimePercent >= 100 - 1e-9;
+  return { onBoard: held, itemCast: line.source, requested, active: requested && held, lines, setupKey: null, attackBlockChancePercent: round(skillBuffValue(AEGIS_OF_FIRE, 468337, level) || 0), spellBlockChancePercent: round(skillBuffValue(AEGIS_OF_FIRE, 965147, level) || 0),
+    durationSeconds: round(durationSeconds), recastSeconds: everySeconds, uptimePercent: round(uptimePercent, 2), recast: `cast by ${line.source} every ${everySeconds} s`, armor: null,
+    summary: `Lv.${level}, lasts ${round(durationSeconds)} s, cast by ${line.source} every ${everySeconds} s: uptime ${round(uptimePercent, 2)}%`, ...(held ? {} : { reason: `cast by ${line.source} every ${everySeconds} s and up ${round(uptimePercent, 1)}% of the time: its Block Chance is counted only when it is up all the time` }) };
+}
+
 /** Aegis of Fire's state for the defence view: on the board, the best-case switch, its block chance, uptime and support effects. */
 export function aegisOfFireState(planner = {}) {
   const lines = (planner.modifierTexts || []).filter((line) => line.origin !== "derived" && AEGIS_LINE.test(String(line.text || "")));
   const activeNames = planner.activation?.activeNames || new Set();
   const setup = (planner.activation?.setups || []).find((item) => item.name === AEGIS_OF_FIRE && item.enabled !== false && activeNames.has(item.name));
   const requested = requestedCombatConditions(planner.state?.combat || {}).aegisOfFire !== false;
+  if (!setup && (planner.modifierTexts || []).some((line) => line.flash?.skill === AEGIS_OF_FIRE)) return itemAegisState(planner, { lines, requested });
   if (!setup) return { onBoard: false, requested, active: false, lines, reason: "Aegis of Fire is not an active skill on the board" };
   const text = normalizePercentageText((setup.effects || []).join("\n"));
   const attackBlockChancePercent = Number(text.match(/([\d.]+)% Attack Block Chance while the skill lasts/i)?.[1]) || 0;

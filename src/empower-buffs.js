@@ -62,6 +62,9 @@ const buffRecordTags = (name) => OWN_BUFF_RECORD_TABLE[SKILL_BUFFS[name]?.id]?.[
 // (5100302 and 5100310) and not Centralized Loading's (5100310). A buff with no record in the table (Stoneskin) keeps the line (2026-12-13).
 const EMPOWER_DEFENSIVE_DURATION = /^([+-]?[\d.]+)% Empower and Defensive Skill Effect Duration$/i;
 const EMPOWER_DEFENSIVE_TAGS = [5100311, 5100304];
+// "+X% Defensive / Empower Skill Effect Duration": the same write on one of the two tags (Realm Beyond Reach's Scutum and Hercules stacks, records 3317237 and
+// 15791893; src/constellation-flash.js). Stoneskin, the one with no record in the table, is a Defensive Skill.
+const DEFENSIVE_DURATION = /^([+-]?[\d.]+)% Defensive Skill Effect Duration$/i, EMPOWER_DURATION = /^([+-]?[\d.]+)% Empower Skill Effect Duration$/i;
 export const isEmpowerDefensiveDurationLine = (text) => EMPOWER_DEFENSIVE_DURATION.test(clean(text));
 export const isWarcryDurationLine = (text) => WARCRY_DURATION.test(clean(text));
 
@@ -89,13 +92,15 @@ const useTimeOf = (name) => { const value = Number(skillTimingSs13[name]?.useTim
  * and an additional factor each: the setup's support Duration clauses ([this skill, 5100310]: none for an item's cast), "+X% Empower and Defensive Skill
  * Effect Duration", general Skill Effect Duration and "+X% Warcry Skill Effect Duration".
  */
-function buffDurationLines({ tags = null, clauses = [], modifierTexts = [] } = {}) {
+function buffDurationLines({ tags = null, name = null, clauses = [], modifierTexts = [] } = {}) {
   const read = (pattern, lines, additionalGroup = false) => lines.flatMap((line) => { const match = clean(line.text).match(pattern); return match ? [{ source: line.source, text: line.text, value: Number(match[additionalGroup ? 2 : 1]) * (line.multiplier ?? 1), additional: additionalGroup && Boolean(match[1]) }] : []; });
   const build = modifierTexts.filter((line) => line.origin !== "derived");
   return [
     ...clauses.filter((clause) => clause.family === "duration" && Number.isFinite(clause.value)).map((clause) => ({ source: clause.source, text: clause.text, value: clause.value, additional: Boolean(clause.additional) })),
     // Multi-Coupling Equation (recipe 359477504), summed with the duration clauses, where the buff's record carries one of its tags.
     ...(!tags || EMPOWER_DEFENSIVE_TAGS.some((tag) => tags.includes(tag)) ? read(EMPOWER_DEFENSIVE_DURATION, build) : []),
+    ...(tags?.includes(5100304) || (!tags && name === "Stoneskin") ? read(DEFENSIVE_DURATION, build) : []),
+    ...(tags?.includes(5100311) ? read(EMPOWER_DURATION, build) : []),
     // General Skill Effect Duration (attr 3402, no tag; 2026-11-01): every Empower buff record (45 of 45 with tag 5100311) and the four
     // Warcry records carry tag 5100310, the tag the audited trait buffs read it by. Item-triggered copies are the same buff records.
     // Steady Accumulation's "Additional -30% Skill Effect Duration" (record 569597: attr 3402 mod 4 on tag 5100310; chunk 4) is its own factor.
@@ -133,7 +138,7 @@ export function buffTiming({ name, clauses = [], modifierTexts = [], durationSec
   const cooldownFactor = Math.max(1e-9, 1 + cooldownLines.filter((line) => !line.additional).reduce((sum, line) => sum + line.value, 0) / 100) * cooldownLines.filter((line) => line.additional).reduce((product, line) => product * (1 + line.value / 100), 1);
   const settled = !item && cooldownSeconds > 0 && effectiveCooldownSeconds > 0;
   const cooldown = item ? (item.cooldownSeconds ?? null) : settled ? effectiveCooldownSeconds : cooldownSeconds > 0 ? cooldownSeconds / cooldownFactor : null;
-  const durationLines = buffDurationLines({ tags: buffRecordTags(name), clauses: item ? [] : clauses, modifierTexts });
+  const durationLines = buffDurationLines({ tags: buffRecordTags(name), name, clauses: item ? [] : clauses, modifierTexts });
   const baseDuration = lengthened(durationSeconds, durationLines);
   // A chance to refresh the duration on each qualifying hit (rate λ): the buff ends at the first gap longer than its duration;
   // the expected chain of a Poisson stream is (e^{λD} − 1) ÷ λ (provisional; capped at 1 h).
@@ -360,10 +365,9 @@ const eventLevelsOf = (onEvents, meanFactor = 1) => Object.fromEntries(Object.en
 /**
  * One Empower buff entry: the timing, the lines at full strength and their averages, the derived lines and timed parts.
  * @param {object} p { name, level, levels (an item-triggered skill's { baseLevel, addedLevels }: the label "Lv.20 +9"), setup, clauses, effect ({ factor, sources }),
- *   empowerScaled, modifierTexts, ctx, item, multistrikeEventsPerSecond, setupKey }
+ *   empowerScaled, modifierTexts, ctx, item, multistrikeEventsPerSecond, setupKey, definition (the buff's spec, where it is not one of EMPOWER_BUFF_SPECS) }
  */
-export function empowerBuffEntry({ name, level, levels = null, clauses = [], effect = { factor: 1, sources: [] }, empowerScaled = true, modifierTexts = [], ctx = {}, item = null, multistrikeEventsPerSecond = null, setupKey = null, charges = null, mobility = false, outOfCombat = false }) {
-  const definition = EMPOWER_BUFF_SPECS[name];
+export function empowerBuffEntry({ name, level, levels = null, clauses = [], effect = { factor: 1, sources: [] }, empowerScaled = true, modifierTexts = [], ctx = {}, item = null, multistrikeEventsPerSecond = null, setupKey = null, charges = null, mobility = false, outOfCombat = false, definition = EMPOWER_BUFF_SPECS[name] }) {
   if (!definition) return null;
   const read = definition.effects(level, ctx) || {};
   const extraFactor = read.extraEffect ? 1 + read.extraEffect.value / 100 : 1;
@@ -398,14 +402,14 @@ export function empowerBuffEntry({ name, level, levels = null, clauses = [], eff
   const sourceOf = (line) => `${label(line)} (${line.kind === "lucky" ? "uptime 1" : `${round(line.value)}${line.kind === "growth" || line.kind === "command" ? "" : "%"}${line.empower === false ? "" : ` × ${round(factor)} Empower Effect`} × ${uptime} uptime`}${item ? `; ${item.source}` : ""})`;
   const lucky = lines.find((line) => line.kind === "lucky");
   if (lucky) lucky.active = uptime >= 1 - 1e-9;
-  const derived = lines.filter((line) => ["damage", "speed", "minion", "growth", "mark", "command"].includes(line.kind) && line.average !== 0).map((line) => ({ text: line.text, source: sourceOf(line), origin: "buff", multiplier: 1, empower: true, empowerBuff: name, ...(line.kind === "growth" ? partGrowth : {}), kind: line.kind, derivedFrom: sourceOf(line), lineEffect: { conditional: true, key: "empowerBuff", conditionText: `${name} up ${uptime} of the time (time-averaged; provisional)`, provisional: true } }));
+  const derived = lines.filter((line) => ["damage", "speed", "minion", "growth", "mark", "command"].includes(line.kind) && line.average !== 0).map((line) => ({ text: line.text, source: sourceOf(line), origin: "buff", multiplier: 1, empower: true, empowerBuff: name, ...(line.exceptSetupKey ? { exceptSetupKey: line.exceptSetupKey } : {}), ...(line.kind === "growth" ? partGrowth : {}), kind: line.kind, derivedFrom: sourceOf(line), lineEffect: { conditional: true, key: "empowerBuff", conditionText: `${name} up ${uptime} of the time (time-averaged; provisional)`, provisional: true } }));
   const bank = storedChargeSchedule({ charges, timing, item, clauses });
   const baseSchedule = timing ? timing.schedule || bank?.schedule || { kind: "periodic", durationSeconds: timing.durationSeconds, periodSeconds: timing.periodSeconds, startSeconds: timing.firstUseSeconds } : null;
   // Well-Fought Battle's stacks build cast by cast in the windows (skill-built buffs start at 0, user rule 2026-12-17): the Empower-scaled lines.
   // The skill tooltip's uptime windows keep reading the buff's own on / off schedule (`uptimeSchedule`, src/skill-uptime.js).
   // Cast with no enemy near too (`outOfCombat`, src/gain-start.js castOutOfCombat; user rule 2026-12-23): the stacks are at the cap at engagement.
   const wellFought = !outOfCombat && !onEvents && empowerScaled && timing ? wellFoughtSteps(effect, baseSchedule, bank ? bank.times(PER_CAST_HORIZON_SECONDS) : periodicCastTimes(timing), timing.durationSeconds) : null;
-  const timed = lines.filter((line) => line.kind === "damage" && line.full !== 0 && timing).map((line) => ({ percent: line.full, reach: line.reach, sourcePrefix: label(line), ...(onEvents ? { eventCast: eventCast.buff } : {}), schedule: onEvents ? castsSchedule(onEvents.castRuns[0], eventCast.durationSeconds, { sustained: line.average / line.full }) : line.empower !== false && wellFought ? wellFought : baseSchedule, ...(!onEvents && line.empower !== false && wellFought ? { uptimeSchedule: baseSchedule } : {}) }));
+  const timed = lines.filter((line) => isTimedLine(line) && timing).map((line) => ({ percent: line.full, reach: line.reach, sourcePrefix: label(line), ...(onEvents ? { eventCast: eventCast.buff } : {}), schedule: onEvents ? castsSchedule(onEvents.castRuns[0], eventCast.durationSeconds, { sustained: line.average / line.full }) : line.empower !== false && wellFought ? wellFought : baseSchedule, ...(!onEvents && line.empower !== false && wellFought ? { uptimeSchedule: baseSchedule } : {}) }));
   const unmodeled = read.unmodeled || [];
   const modeled = lines.filter((line) => MODELED_KINDS.has(line.kind) && (line.kind !== "lucky" || line.active));
   const active = !read.inactive && modeled.length > 0 && uptime > 0;
@@ -414,23 +418,27 @@ export function empowerBuffEntry({ name, level, levels = null, clauses = [], eff
   const lineText = lines.map((line) => line.kind === "lucky" ? (line.active ? "Lucky Damage (persistent: uptime 1)" : `Lucky Damage only while persistent (uptime ${uptime} < 1): not applied`) : `${line.fullText} for ${line.scope} → ${line.text} on average`).join("; ");
   const text = read.inactive ? `${name}${item ? ` (${item.source})` : ""} ${levelText(level, levels)}: inactive (${read.inactive}).`
     : `${name}${item ? ` (${item.source})` : ""} ${levelText(level, levels)} Euphoria${factorText}: ${lineText || "nothing modeled"}${timing ? `; lasts ${read.held ? "while Mana lasts" : `${timing.durationSeconds} s`}${timing.refreshPerSecond ? ` (6 s, refreshed by ${round(timing.refreshPerSecond)} Elite-hit refreshes/s)` : ""} (${definition.durationSource}); ${timing.cadence}; uptime ${onEvents || timing.schedule ? "" : `min(1, ${timing.durationSeconds} ÷ ${timing.periodSeconds}) = `}${uptime}; ${timing.schedule ? (item?.random?.casts || []).some((cast) => cast.outOfCombat) ? "its Elixirs are cast before the fight too, so the same chance to be up from engagement" : "from 0 at engagement in the 5 s / 20 s windows, built by the first Elixir casts" : `first use at ${timing.firstUseSeconds} s in the 5 s / 20 s windows`}` : ""}${(read.notes || []).length ? `; ${read.notes.join("; ")}` : ""}${unmodeled.length ? `; not modeled: ${unmodeled.join("; ")}` : ""} (provisional).`;
-  return { setupKey, skill: name, kind: "euphoria", ...(eventCast ? { eventCast } : {}), ...levelFields(levels), ...(charges && charges.total > 1 ? { maxCharges: { base: charges.base, extra: charges.extra, total: charges.total, ...(bank ? { storedCasts: bank.casts } : {}) } } : {}), projectileFixed: Boolean(read.projectileFixed) && uptime >= 1 - 1e-9, item: item ? { source: item.source, chancePercent: item.chancePercent ?? null, cooldownSeconds: item.cooldownSeconds ?? item.intervalSeconds ?? null, ...(item.random ? { random: true } : {}), text: item.text } : null, level, base: lines[0]?.value ?? 0, factor: round(factor), value: lines[0]?.average ?? 0, full: lines[0]?.full ?? 0, uptime, active, status, reason: text, empowerScaled, sources: effect.sources || [], euphoria: timing ? { ...timing, level, base: lines[0]?.value ?? 0, value: lines[0]?.full ?? 0, average: lines[0]?.average ?? 0 } : null, lines, derived, timed, unmodeled, marks: Boolean(definition.marks) && active, text };
+  return { setupKey, skill: name, kind: "euphoria", ...(eventCast ? { eventCast } : {}), ...levelFields(levels), ...(charges && charges.total > 1 ? { maxCharges: { base: charges.base, extra: charges.extra, total: charges.total, ...(bank ? { storedCasts: bank.casts } : {}) } } : {}), projectileFixed: Boolean(read.projectileFixed) && uptime >= 1 - 1e-9, item: item ? { source: item.source, chancePercent: item.chancePercent ?? null, cooldownSeconds: item.cooldownSeconds ?? item.intervalSeconds ?? null, ...(item.random ? { random: true } : {}), ...(item.flash ? { flash: true } : {}), text: item.text } : null, level, base: lines[0]?.value ?? 0, factor: round(factor), value: lines[0]?.average ?? 0, full: lines[0]?.full ?? 0, uptime, active, status, reason: text, empowerScaled, sources: effect.sources || [], euphoria: timing ? { ...timing, level, base: lines[0]?.value ?? 0, value: lines[0]?.full ?? 0, average: lines[0]?.average ?? 0 } : null, lines, derived, timed, unmodeled, marks: Boolean(definition.marks) && active, text };
 }
 
+// (A line of one damage type has no part of its own in the windows, where a part scales whole hits: it keeps its average there.)
+const isTimedLine = (line) => line.kind === "damage" && line.full !== 0 && !line.steady;
+/** A cast of the whole kit beside yours: Miraculous Gain's random one, a constellation Flash's (src/constellation-flash.js). */
+export const castBeside = (entry) => Boolean(entry?.item?.random || entry?.item?.flash);
+
 /**
- * One buff from two casters (a board skill or an item's cast, and Miraculous Gain's random cast of the same skill): it never stacks, it is up when either
+ * One buff from two casters (a board skill or an item's cast, and Miraculous Gain's random cast, or a constellation Flash's, of the same skill): it never stacks, it is up when either
  * is, read as independent, at the larger value while both are (in game the later cast replaces the buff: a small overstatement). `kept`: the entry with the
  * larger average, which keeps its setup and texts. Command gained per cast adds. Null where one runs on the loop's own events (an Activation Medium: Demolisher).
  */
 export function joinBuffEntries(kept, other) {
   if (!kept?.active || !other?.active || kept.eventCast || other.eventCast || !kept.euphoria || !other.euphoria) return null;
-  const ownUp = kept.euphoria.uptimeExact, otherUp = other.euphoria.uptimeExact, uptime = 1 - (1 - ownUp) * (1 - otherUp), by = (kept.item?.random ? kept : other).item.source;
+  const ownUp = kept.euphoria.uptimeExact, otherUp = other.euphoria.uptimeExact, uptime = 1 - (1 - ownUp) * (1 - otherUp), by = (castBeside(kept) ? kept : other).item.source;
   const timed = [], derived = [];
   let timedAt = 0, derivedAt = 0;
-  const isTimed = (line) => line.kind === "damage" && line.full !== 0;
   const lines = kept.lines.map((line, index) => {
     const twin = other.lines[index]?.kind === line.kind && other.lines[index]?.label === line.label ? other.lines[index] : null;
-    const own = kept.derived[derivedAt]?.text === line.text ? kept.derived[derivedAt++] : null, part = isTimed(line) ? kept.timed[timedAt++] : null;
+    const own = kept.derived[derivedAt]?.text === line.text ? kept.derived[derivedAt++] : null, part = isTimedLine(line) ? kept.timed[timedAt++] : null;
     const larger = !twin || Math.abs(line.full) >= Math.abs(twin.full), full = larger ? line.full : twin.full, less = !twin ? 0 : larger ? twin.full : line.full;
     const [highUp, lowUp] = larger ? [ownUp, otherUp] : [otherUp, ownUp];
     const average = line.kind === "command" ? round(line.average + (twin?.average || 0)) : round(full * highUp + less * (1 - highUp) * lowUp);
@@ -444,8 +452,8 @@ export function joinBuffEntries(kept, other) {
     }
     return { ...line, full, average, text };
   });
-  return { ...kept, lines, derived, timed, uptime: round(uptime), value: lines[0]?.average ?? 0, full: lines[0]?.full ?? 0, euphoria: { ...kept.euphoria, uptime: round(uptime), uptimeExact: uptime, average: lines[0]?.average ?? 0 }, alsoRandom: { source: by, uptime: round(kept.item?.random ? ownUp : otherUp) },
-    text: `${kept.text} Also held by ${kept.item?.random ? "the skill board or another item" : by} (up ${round(otherUp)} by itself): one buff, up ${round(uptime)} together → ${lines.filter((line) => line.average).map((line) => line.text).join("; ")} on average.` };
+  return { ...kept, lines, derived, timed, uptime: round(uptime), value: lines[0]?.average ?? 0, full: lines[0]?.full ?? 0, euphoria: { ...kept.euphoria, uptime: round(uptime), uptimeExact: uptime, average: lines[0]?.average ?? 0 }, alsoRandom: { source: by, uptime: round(castBeside(kept) ? ownUp : otherUp) },
+    text: `${kept.text} Also held by ${castBeside(kept) ? "the skill board or another item" : by} (up ${round(otherUp)} by itself): one buff, up ${round(uptime)} together → ${lines.filter((line) => line.average).map((line) => line.text).join("; ")} on average.` };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------

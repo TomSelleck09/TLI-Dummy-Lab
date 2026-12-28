@@ -1,0 +1,174 @@
+/* The damage changes (src/damage-badges.js, src/damage-badge-view.js; 2026-12-27, design research/damage-change-mockup-2026-12-27/): the badge, the on / off
+   and sort buttons, and where they sit on the Craft dialogs, the Gear and memory inventories and the hover texts. */
+.damage-change{display:inline-block;box-sizing:border-box;min-width:58px;padding:3px 8px;border:1px solid #3c4653;border-radius:999px;background:#0c1118;color:#97a3b1;font-family:inherit;font-size:.7rem;font-weight:700;line-height:1.15;font-variant-numeric:tabular-nums;letter-spacing:0;text-align:center;text-transform:none;white-space:nowrap}
+.damage-change.up{border-color:#2f7a48;background:#0b2115;color:#8df0a8}
+.damage-change.down{border-color:#8a3b3b;background:#260f10;color:#ff9d9d}
+.damage-change.unknown[title]{cursor:help}
+.damage-change.on-item{padding-inline:2px;font-size:.64rem}
+/* The crafting dialogs' on / off button: Craft cost's own look and place (src/craft-cost-panel.css), lit while on, its text muted while off. */
+:is(#slate-inventory-header,body.unified-planner :is(#skill-selector>header,#core-talent-picker>.talent-picker-heading))>.damage-toggle{display:inline-flex;align-items:center;align-self:center;height:30px;margin-left:auto;padding:0 11px;border:1px solid #786044;border-radius:3px;background:linear-gradient(180deg,#3c3224,#202025);font:inherit;font-size:10.88px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap;cursor:pointer}
+#slate-inventory-header>.damage-toggle:not([hidden])~.picker-close{margin-left:0}
+body.unified-planner :is(#skill-selector>header,#core-talent-picker>.talent-picker-heading)>.damage-toggle{margin-right:12px;color:#f9ca65}
+:is(#slate-inventory-header,#skill-selector>header,#core-talent-picker>.talent-picker-heading)>.damage-toggle[hidden]{display:none!important}
+:is(#equipment-crafter,#hero-memory-selector)>header>.damage-toggle:not([hidden])~.craft-cost-toggle{margin-left:0}
+:is(#equipment-crafter>header,#hero-memory-selector>header,#slate-inventory-header,body.unified-planner :is(#skill-selector>header,#core-talent-picker>.talent-picker-heading))>.damage-toggle[aria-pressed="false"]:not(:hover,:focus-visible){color:#a99a80}
+:is(#equipment-crafter>header,#hero-memory-selector>header,#slate-inventory-header,body.unified-planner :is(#skill-selector>header,#core-talent-picker>.talent-picker-heading))>.damage-toggle[aria-pressed="true"]{border-color:#f9ca65;background:linear-gradient(rgba(249,202,101,.16),rgba(249,202,101,.16)),linear-gradient(180deg,#3c3224,#202025);color:#fff1bd}
+:is(#slate-inventory-header,body.unified-planner :is(#skill-selector>header,#core-talent-picker>.talent-picker-heading))>.damage-toggle:is(:hover,:focus-visible){border-color:#e7b35d;color:#fff1bd}
+
+/* The affix list beside the item card: as wide as the badge column more, so a line that fitted still does. */
+.damage-sort{display:flex;flex:none;align-items:center;justify-content:flex-end;gap:6px;margin:8px 2px 0;color:#9aa6b4;font-size:.68rem}
+.damage-sort[hidden]{display:none}
+.damage-sort>button{height:24px;margin:0;padding:0 9px;border:1px solid #3a4452;border-radius:3px;background:#0d131b;color:#9aa6b4;font-family:inherit;font-size:.66rem;font-weight:700;line-height:1;white-space:nowrap;cursor:pointer}
+.damage-sort>button:hover{border-color:#786044;color:#d6c39a}
+.damage-sort>button[aria-pressed="true"]{border-color:#a67736;background:rgba(249,202,101,.12);color:#f9ca65}
+.damage-sort>button:focus-visible{outline:2px solid #f9ca65;outline-offset:1px}
+#equipment-crafter:has(>#equipment-crafter-body>.item-card-crafter.craft-affix-panel-open.with-damage){width:min(1220px,calc(96vw / var(--page-zoom)))}
+#equipment-crafter-body .item-card-crafter .craft-affix-panel.with-damage{flex-basis:528px;width:528px}
+#equipment-crafter-body .craft-affix-panel.with-damage .craft-affix-option{grid-template-columns:minmax(0,1fr) 76px auto 18px}
+#equipment-crafter-body .craft-affix-panel.with-damage .craft-affix-option.with-donor-icon{grid-template-columns:32px minmax(0,1fr) 76px auto 18px}
+.craft-affix-option-damage{display:grid;justify-items:stretch}
+
+/* The item card: a line's badge between its text and its value boxes, in one column whatever the values: they are as wide as the card's most boxes. */
+#equipment-crafter-body .with-damage .craft-card-row-head{grid-template-columns:minmax(0,1fr) auto auto}
+.craft-card-damage{align-self:start;width:76px;padding-top:3px}
+.craft-card-damage>.damage-change{display:block;width:100%;padding:2px 7px}
+.craft-card-damage:empty{display:none}
+#equipment-crafter-body .with-damage .craft-item-card:not([data-legendary-card]) .craft-card-damage:not(:empty)+.craft-card-values{display:flex;justify-content:flex-end;min-width:calc(var(--value-boxes,1)*42px + 12px)}
+#equipment-crafter-body .with-damage .craft-item-card:has(.craft-card-values>:nth-child(2)){--value-boxes:2}
+#equipment-crafter-body .with-damage .craft-item-card:has(.craft-card-values>:nth-child(3)){--value-boxes:3}
+#equipment-crafter-body .with-damage .craft-item-card:has(.craft-card-values>:nth-child(4)){--value-boxes:4}
+/* A legendary's lines have their own slider and box: the badges are at the card's right edge, on every row of it. */
+#equipment-crafter-body .item-card-crafter .legendary-mod-control>.craft-card-damage:empty{display:none}
+#equipment-crafter-body .with-damage [data-legendary-card] .legendary-mod-control{grid-template-columns:minmax(0,1fr) minmax(130px,180px) 76px}
+#equipment-crafter-body .with-damage [data-legendary-card] .legendary-mod-control:not(:has(>label:not(.legendary-ring-choice)))>span:first-child{grid-column:1/3}
+#equipment-crafter-body .with-damage [data-legendary-card] .legendary-mod-control>.craft-card-damage{grid-column:3;grid-row:1;align-self:center;padding:0}
+#equipment-crafter-body .with-damage [data-legendary-card] .legendary-mod-control.aember-line-row{grid-template-columns:minmax(0,1fr) minmax(130px,180px) auto 76px}
+#equipment-crafter-body .with-damage [data-legendary-card] .legendary-mod-control.aember-line-row>.craft-card-damage{grid-column:4}
+#equipment-crafter-body .with-damage [data-legendary-card] .craft-card-row-head>.craft-card-damage{order:1;margin-right:7px}
+#equipment-crafter-body .with-damage .craft-affix-panel .craft-card-damage{display:none}
+
+/* The Craft Legendary list: the badge at a tile's top left, the sort buttons above the tiles and how far the figures are beside them. */
+#equipment-crafter-body .legendary-sort{display:flex;flex:none;align-items:center;justify-content:flex-end;gap:14px;margin-top:8px;color:#9aa6b4;font-size:.7rem}
+#equipment-crafter-body .legendary-sort[hidden]{display:none}
+#equipment-crafter-body .legendary-sort>small{font-size:.68rem}
+#equipment-crafter-body .legendary-sort>.damage-sort{margin:0}
+#equipment-crafter-body .legendary-choice{position:relative}
+#equipment-crafter-body .legendary-choice:has(.damage-change)>img{transform:translateY(6px)}
+.legendary-choice-damage{position:absolute;z-index:1;top:4px;left:4px;pointer-events:none}
+.legendary-choice-damage>.damage-change{display:block;min-width:0;padding:2px 6px;box-shadow:0 1px 4px rgba(0,0,0,.65);font-size:.62rem}
+
+/* The memory and the slate crafter: the same panel and card, each in its own dialog (both have the room at their own width). */
+#hero-memory-content .memory-affix-panel.with-damage{flex-basis:492px;width:492px}
+#slate-crafter-body .slate-affix-panel.with-damage{flex-basis:500px;width:500px}
+:is(#hero-memory-content,#slate-crafter-body) .craft-affix-panel.with-damage .craft-affix-option{grid-template-columns:minmax(0,1fr) 76px auto 18px}
+:is(#hero-memory-content,#slate-crafter-body) .craft-affix-panel.with-damage .craft-affix-option>.craft-affix-option-damage{grid-column:2;grid-row:1}
+:is(#hero-memory-content,#slate-crafter-body) .craft-affix-panel.with-damage .craft-affix-option>:nth-last-child(2):not(.craft-affix-option-damage){grid-column:3;grid-row:1}
+:is(#hero-memory-content,#slate-crafter-body) .craft-affix-panel.with-damage .craft-affix-option>.craft-affix-option-check{grid-column:4;grid-row:1}
+:is(#hero-memory-content,#slate-crafter-body) .with-damage .craft-card-row-head{grid-template-columns:minmax(0,1fr) auto auto}
+:is(#hero-memory-content,#slate-crafter-body) .with-damage .craft-card-damage:not(:empty){margin-right:7px}
+#hero-memory-content .with-damage .craft-card-damage:not(:empty)+.craft-card-values,#hero-memory-content .with-damage .craft-card-damage:not(:empty)+.craft-card-values:empty{display:flex;justify-content:flex-end;box-sizing:border-box;min-width:54px}
+#slate-crafter-body .slate-damage-row{display:flex;flex:none;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px 14px;min-height:24px;margin:8px 2px 0;color:#9aa6b4;font-size:.68rem}
+#slate-crafter-body .slate-damage-row[hidden]{display:none}
+#slate-crafter-body .slate-damage-row>.damage-sort{margin:0}
+#slate-crafter-body .slate-damage-row>.damage-sort:empty{display:none}
+#slate-crafter-body .slate-damage-row>[data-slate-own-note]{flex:1 0 100%;line-height:1.35;text-align:right}
+#slate-crafter-body .slate-damage-row>[data-slate-own-note][hidden]{display:none}
+/* The memory list: the change before a memory's buttons. */
+.hero-memory-item-damage:empty{display:none}
+.hero-memory-item:has(>.hero-memory-item-damage:not(:empty)){grid-template-columns:42px minmax(0,1fr) auto auto auto auto auto}
+
+/* The skill, Aura and support picker: the sort buttons under its search, the badge at a row's right edge. */
+#skill-selector .skill-selector-list:has(>.selector-damage-row:not([hidden])){grid-template-rows:auto auto 1fr}
+#skill-selector .skill-selector-list>.selector-damage-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px 14px;min-height:24px;margin-top:10px;padding:0;overflow:visible;color:#9aa6b4;font-size:.68rem}
+#skill-selector .skill-selector-list>.selector-damage-row[hidden]{display:none}
+#skill-selector .selector-damage-row>.damage-sort{margin:0}
+#skill-selector .selector-damage-row>[data-selector-carries-note]{flex:1 0 100%;line-height:1.35;text-align:right}
+#skill-selector .selector-damage-row>[data-selector-carries-note][hidden]{display:none}
+#skill-selector .selector-result>.art-frame+span:has(+.craft-affix-option-damage){flex:1 1 auto;min-width:0}
+#skill-selector .selector-result>.craft-affix-option-damage{flex:0 0 76px}
+#skill-selector .selector-result>.craft-affix-option-damage:empty{display:none}
+
+/* The core talent picker: the same, under its heading. */
+.core-talent-picker>.core-damage-row{display:flex;flex:none;align-items:center;justify-content:flex-end;gap:14px;min-height:24px;margin:12px 18px 0;color:#9aa6b4;font-size:.68rem}
+.core-talent-picker>.core-damage-row[hidden]{display:none}
+.core-damage-row>.damage-sort{margin:0}
+.core-picker-option:has(>.craft-affix-option-damage){grid-template-columns:64px minmax(0,1fr) 76px}
+.core-picker-option>.craft-affix-option-damage:empty{display:none}
+
+/* The slate list: the change of a slate that is not on the board, before its buttons. */
+.crafted-slate-item-damage:empty{display:none}
+.crafted-slate-item:has(>.crafted-slate-item-damage:not(:empty)){grid-template-columns:44px minmax(0,1fr) auto auto}
+.crafted-slate-item-damage>.damage-change{display:block}
+.crafted-slate-item-damage>small{max-width:190px;margin:0;line-height:1.35;text-align:right}
+
+/* The dialog's footer. */
+.damage-compare{display:flex;flex:1 1 auto;flex-wrap:wrap;align-items:center;gap:5px 10px;min-width:0;margin-right:auto;color:#d6b77e;font-size:.78rem;text-align:left}
+.damage-compare[hidden]{display:none}
+.damage-compare>small{color:#9aa6b4;font-size:.74rem;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* The Gear inventory: the badge where a worn item says Equipped. */
+#equipment-inventory .inventory-item>.inventory-item-damage{position:absolute;z-index:2;top:5px;left:5px;pointer-events:none}
+#equipment-inventory .inventory-item-damage>.damage-change{display:block;min-width:0;padding:2px 6px;box-shadow:0 1px 4px rgba(0,0,0,.65);font-size:.62rem}
+
+/* The end of an item's hover text. */
+.damage-tooltip{margin-top:11px;padding-top:9px;border-top:1px solid rgba(214,183,126,.35)}
+.memory-tooltip>.damage-tooltip{margin:0 12px;padding-bottom:10px}
+.planner-tooltip.basic-talent-tooltip>.damage-tooltip{margin:0;padding:9px 12px}
+.damage-tooltip .damage-wait{visibility:hidden}
+.damage-tooltip>h4{margin:0 0 6px;color:#f9ca65;font-size:.72rem;font-weight:700;line-height:1.35;letter-spacing:0;text-transform:none}
+.damage-tooltip>p{display:flex;flex-wrap:wrap;align-items:center;gap:4px 9px;margin:0;color:#c6cfda;font-size:.7rem}
+.damage-tooltip>p+p{margin-top:6px}
+.planner-tooltip .damage-tooltip>p>span{margin:0}
+.planner-tooltip .damage-tooltip .damage-change{min-width:66px;font-size:.7rem;line-height:1.15}
+.planner-tooltip .damage-tooltip>p>b{margin:0 0 0 auto;padding:0;line-height:1.2;color:#e7edf2;font-size:.72rem;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+/* A trait's and a talent's rows: the badges in one column at the right edge, on a line of their own too where the words are long. */
+.damage-tooltip[data-damage-hover]>p{justify-content:flex-end}
+.planner-tooltip .damage-tooltip[data-damage-hover]>p>span:first-child{margin-right:auto}
+.planner-tooltip .damage-tooltip[data-damage-hover]>p>b{margin-left:0}
+
+/* Beside the core talent picker's close button, which stands at its heading's top. */
+@media (min-width:761px){#core-talent-picker>.talent-picker-heading>.damage-toggle:not([hidden]){align-self:flex-start;margin-top:5px}}
+@media (max-width:1100px){
+  #equipment-crafter:has(>#equipment-crafter-body>.item-card-crafter.craft-affix-panel-open.with-damage){width:min(660px,calc(94vw / var(--page-zoom)))}
+  #equipment-crafter-body .item-card-crafter .craft-affix-panel.with-damage{flex:none;width:min(620px,100%)}
+  #slate-crafter-body .slate-affix-panel.with-damage{flex:none;width:min(620px,100%)}
+}
+/* The memory dialog keeps its two columns side by side: no room for a wider list below this. */
+@media (max-width:1170px){#hero-memory-content .memory-affix-panel.with-damage{flex-basis:420px;width:420px}}
+/* The phone layout (src/mobile.css, src/mobile-dialogs.css): a finger's height, the comparison on its own row above the buttons. */
+@media (max-width:760px){
+  /* The header's two buttons on two lines each, so the title keeps its room; under the slate dialog's three tabs, which fill theirs. */
+  dialog[data-phone-full]:not(#_)>:is(header,.talent-picker-heading)>.damage-toggle:not([hidden]),dialog[data-phone-full]:not(#_)>:is(header,.talent-picker-heading)>.damage-toggle:not([hidden])~.craft-cost-toggle{display:inline-flex;flex:none;align-items:center;justify-content:center;box-sizing:border-box;width:auto;max-width:92px;height:40px;margin:0 4px 0 0;padding:0 7px;font-size:11px;letter-spacing:0;line-height:1.05;text-align:center;white-space:normal}
+  dialog[data-phone-full]:not(#_):lang(de)>:is(header,.talent-picker-heading)>.damage-toggle:not([hidden]),dialog[data-phone-full]:not(#_):lang(de)>:is(header,.talent-picker-heading)>.damage-toggle:not([hidden])~.craft-cost-toggle{max-width:none;font-size:10.5px;text-transform:none} /* one long word each */
+  #slate-inventory:not(#_)>.slate-inventory-tabs:has(>.damage-toggle:not([hidden])){flex-wrap:wrap!important;row-gap:0!important;height:auto!important;padding-bottom:6px!important}
+  #slate-inventory:not(#_)>.slate-inventory-tabs>.damage-toggle:not([hidden]){order:9;flex:0 0 calc(100% - 8px);justify-content:center;height:40px;margin:4px 0 0;font-size:12px}
+  dialog[data-phone-full]:not(#_)>:is(header,.talent-picker-heading)>.damage-toggle:not([hidden])~.craft-cost-toggle[hidden]{display:none}
+  dialog[data-phone-full]:not(#_) .damage-sort{gap:8px;font-size:12px}
+  dialog[data-phone-full]:not(#_) .damage-sort>button{height:40px;padding:0 14px;font-size:13px}
+  dialog[data-phone-full]:not(#_) .damage-change{font-size:12px}
+  dialog[data-phone-full]:not(#_) .craft-card-damage{align-self:center;padding:0}
+  /* A legendary line: the badge at the right of its text, its rolls under both. */
+  #equipment-crafter-body .with-damage [data-legendary-card] .legendary-mod-control.legendary-mod-control{grid-template-columns:minmax(0,1fr) 76px}
+  #equipment-crafter-body .with-damage [data-legendary-card] .legendary-mod-control.legendary-mod-control>*{grid-column:1/-1}
+  #equipment-crafter-body .with-damage [data-legendary-card] .legendary-mod-control.legendary-mod-control:has(>.craft-card-damage:not(:empty))>span:first-child{grid-column:1}
+  #equipment-crafter-body .with-damage [data-legendary-card] .legendary-mod-control.legendary-mod-control>.craft-card-damage{grid-column:2;grid-row:1}
+  #equipment-crafter-body .legendary-sort>small{font-size:12px}
+  .legendary-choice-damage>.damage-change{font-size:12px}
+  dialog[data-phone-full]>footer:has(>.damage-compare:not([hidden])){flex-wrap:wrap}
+  dialog[data-phone-full]>footer>.damage-compare{flex:1 0 100%;justify-content:center;font-size:13px}
+  dialog[data-phone-full]>footer>.damage-compare>small{font-size:12px}
+  #equipment-inventory .inventory-item-damage>.damage-change{font-size:12px}
+  #hero-memory-content .memory-affix-panel.with-damage,#slate-crafter-body .slate-affix-panel.with-damage{flex-basis:auto;width:auto}
+  dialog[data-phone-full] :is(.hero-memory-craft-actions,.slate-inventory-actions):has(>.damage-compare:not([hidden])){flex-wrap:wrap}
+  dialog[data-phone-full] :is(.hero-memory-craft-actions,.slate-inventory-actions)>.damage-compare{flex:1 0 100%;justify-content:center;font-size:13px}
+  dialog[data-phone-full] :is(.hero-memory-craft-actions,.slate-inventory-actions)>.damage-compare>small{font-size:12px}
+  dialog[data-phone-full]:not(#_) :is(.slate-damage-row,.selector-damage-row,.core-damage-row){flex:none;flex-wrap:wrap;gap:8px;font-size:12px}
+  dialog[data-phone-full]:not(#_) :is(.slate-damage-row,.selector-damage-row,.core-damage-row)>small{font-size:12px}
+  #slate-inventory:not(#_) .crafted-slate-item:has(>.crafted-slate-item-damage>.damage-change){grid-template-columns:44px minmax(0,1fr) auto}
+  #slate-inventory:not(#_) .crafted-slate-item:has(>.crafted-slate-item-damage>small){grid-template-columns:44px minmax(0,1fr)}
+  #slate-inventory:not(#_) .crafted-slate-item-damage>small{max-width:none;text-align:left}
+  #slate-inventory:not(#_) .crafted-slate-item-damage:has(>small){grid-column:1/-1}
+  dialog#skill-selector:not(#_) .skill-selector-list>.selector-damage-row{margin:0}
+  dialog#core-talent-picker:not(#_)>.core-damage-row{margin:12px 12px 0}
+  dialog#core-talent-picker:not(#_)>.talent-picker-heading h2{font-size:15px!important;line-height:1.2!important;white-space:normal!important}
+}

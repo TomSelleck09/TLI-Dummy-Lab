@@ -73,6 +73,16 @@ export const terrainDurationFactor = (lines) => Math.max(0, 1 + lines.filter((li
   * lines.filter((line) => line.additional).reduce((product, line) => product * (1 + line.value / 100), 1);
 const durationOf = (lines) => TERRAIN_AREA_SECONDS * terrainDurationFactor(lines);
 
+/** Whether a "+X% Curse Duration" line moves a Terrain curse's share of the time: up part of it, or up all of it only with the line. Null: not such a line. */
+export function curseDurationMoves(text, terrainCurses = []) {
+  if (!CURSE_DURATION.test(clean(text))) return null;
+  return terrainCurses.some((entry) => {
+    const at = entry.durationLines.findIndex((line) => clean(line.text) === clean(text));
+    if (at < 0 || !(entry.durationLines[at].value !== 0)) return false;
+    return entry.uptimeExact < 1 || entry.durationSeconds * terrainDurationFactor(entry.durationLines.filter((_, index) => index !== at)) / terrainDurationFactor(entry.durationLines) < Math.max(entry.intervalSeconds ?? 0, entry.cooldownSeconds) - 1e-9;
+  });
+}
+
 /**
  * Every enabled board curse supported by Terrain of Malice, with its area's uptime on the dummy.
  * @param {object} p { setups, activeNames, modifierTexts, pressInputs (hitRateFacts.pressInputs.skills), amEvents (hitRateFacts.amEvents),

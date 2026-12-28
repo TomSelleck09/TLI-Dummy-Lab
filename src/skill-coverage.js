@@ -1,3 +1,4 @@
+import { isInstantSetup } from "./instant-skills.js";
 import { activationMediumUsesSkill } from "./activation-medium-use.js";
 import { enemyBuffSet } from "./unit-buff-set.js";
 import { auraMinionReachText, auraScopeCoverage, isAuraMinionLineSource } from "./aura-damage.js";
@@ -320,7 +321,8 @@ function yougaCoreCoverage(planner) {
 
 // Whether a modeled source reads an Empower / Warcry buff entry's lines (src/empower-buffs.js): a skill hit whose components carry
 // its source, a DoT for a DoT line, a modeled Minion for a Minion line, a hit for speed / Lucky, the Mark, Numbed on the dummy.
-function buffReachesSomething(planner, entry) {
+/** Whether a ledger of this build reads one of the buff entry's lines (src/empower-buffs.js). */
+export function empowerBuffReaches(planner, entry) {
   const hits = (planner?.skillHits || []).filter((hit) => hit.modeled);
   const prefix = entry.kind === "warcry" ? `${entry.skill}: Warcry buff` : `${entry.skill}: `;
   const minions = (planner?.minions || []).filter((minion) => minion.modeled);
@@ -357,7 +359,7 @@ export function idleBuffReason(planner, skillName, { otherDamageOnly = false } =
   if (!entry) return null;
   if (entry.status === "Inactive" || entry.status === "Not modeled" || !entry.active) return entry.text || entry.status || "inactive";
   const view = otherDamageOnly ? { ...planner, skillHits: (planner?.skillHits || []).filter((hit) => hit?.name !== skillName), skillDots: (planner?.skillDots || []).filter((dot) => dot?.name !== skillName) } : planner;
-  return buffReachesSomething(view, entry) || matchingContributions(view, skillName).length > 0 ? null : otherDamageOnly ? `it boosts nothing but ${skillName}'s own hits` : `nothing in this build reads it`;
+  return empowerBuffReaches(view, entry) || matchingContributions(view, skillName).length > 0 ? null : otherDamageOnly ? `it boosts nothing but ${skillName}'s own hits` : `nothing in this build reads it`;
 }
 
 // The skill-hit result of a modeled hit source that never fires on the dummy (its inactive reason, or 0 uses and 0 DPS), or null.
@@ -402,7 +404,7 @@ function classifySkill(planner, skillName, setup) {
     const ownHits = (planner?.skillHits || []).some((hit) => hit.modeled && hit.name === skillName && (!setup || hit.setupKey === setup.setupKey));
     if (ownHits && (buffEntry.status === "Inactive" || !buffEntry.active)) return result("In calc", `its hits are in the calculation; its buff: ${buffEntry.text}`);
     if (buffEntry.status === "Inactive" || !buffEntry.active) return result(buffEntry.status === "Not modeled" ? "Not modeled" : "Inactive", buffEntry.text, buffEntry.status === "Not modeled");
-    const reaches = ownHits || buffReachesSomething(planner, buffEntry) || matchingContributions(planner, skillName).length > 0;
+    const reaches = ownHits || empowerBuffReaches(planner, buffEntry) || matchingContributions(planner, skillName).length > 0;
     if (!reaches) return result("Inactive", `nothing in this build reads it: ${buffEntry.text}`);
     return result(buffEntry.status === "Partly modeled" ? "Partly modeled" : "In calc", buffEntry.text, buffEntry.status === "Partly modeled");
   }
@@ -547,6 +549,10 @@ function terrainHeldCurse(planner, supportName, setup) {
 // Not modeled and moved): Provisional, for a clause that otherwise reads Not modeled (a medium another model reads, Activation Medium: Sentry's
 // re-deploy, keeps its own reading). On a setup the rotation would not press (its buff read by nothing) it frees nothing: the clause keeps its reading.
 const TRIGGER_CLAUSE = /attempts to trigger|triggers the supported skill|\bcast as a (?:Spell )?Tangle\b|\bCreates Tangles?\b/i;
+function instantResonance(planner, clause, setup) {
+  const note = resonanceSourceNote(planner, clause, setup);
+  return note ? result("Provisional", `casts ${setup.name} for you${note}`) : null;
+}
 function pressFreedBy(planner, supportName, setup, clause) {
   if (!setup?.setupKey || !planner?.pressRotation || !(clause.family === "trigger" || TRIGGER_CLAUSE.test(clause.text || ""))) return null;
   const input = (planner.hitRateFacts?.pressInputs?.skills || []).find((item) => item.key === setup.setupKey);
@@ -561,6 +567,8 @@ function pressFreedBy(planner, supportName, setup, clause) {
   // up only part of the time keeps its area reading (terrainCurseCoverage).
   const terrain = terrainCurseCoverage(planner, supportName, setup, clause);
   if (terrain) return terrain;
+  // An instant skill takes none of your time by hand either (src/instant-skills.js, 2026-12-27): the trigger frees nothing.
+  if (isInstantSetup(setup)) return !tangle && !setup.traitGranted && ratedTrigger(clause) && (setup.tags || []).some((tag) => BUFF_SKILL_TAGS.has(tag)) ? result("No DPS effect", `${setup.name} is an instant cast: pressing it yourself would take none of the Main Skill's time either; its own buff, curse or Defensive model reads the trigger's casts`) : instantResonance(planner, clause, setup);
   if (!tangle && !setup.traitGranted && ratedTrigger(clause) && (setup.tags || []).some((tag) => BUFF_SKILL_TAGS.has(tag))) return result("In calc", `makes ${setup.name} triggered-only, so the Main Skill keeps the time its press took (src/press-schedule.js); its own buff, curse or Defensive model reads the trigger's casts`);
   return result("Provisional", `makes ${setup.name} triggered-only, so the Main Skill keeps the time its press took (src/press-schedule.js); the trigger's own condition and casts are not modeled${resonanceSourceNote(planner, clause, setup)}`);
 }

@@ -71,3 +71,36 @@ export function classifyChannelLine(text) {
   return null;
 }
 
+// "+X% (additional) damage for every +N additional Max Channeled Stack(s)" (records 996307264, 328531744: node 114 from field 20060502, the added Max
+// Channeled Stacks) reads the stacks of the skill that deals the damage: the build's lines and that skill's own supports ("+13 Max Channeled Stacks for
+// the supported skill" is on [this skill]). The damage-over-time ledger is built once, on the Main Skill's stacks; another skill's own damage over time
+// and the ailments it inflicts take their own instead, as its hits do (src/skill-hit-model.js stackLineState; 2026-12-28).
+const PER_STACK_CATEGORY = Object.freeze({ perStackIncreased: "Increased damage", perStackAdditional: "Additional damage" });
+const PER_STACK_ENTRY = /^(.*) \(([\d.]+) additional\)$/;
+
+/** The added Max Channeled Stacks a skill reads: its supports' (`effects.channel.max`) and the build's lines. */
+export function addedMaxChanneledStacks(effects, modifierTexts = []) {
+  return Math.max(0, (effects?.channel?.max || []).reduce((total, line) => total + (Number(line.value) || 0), 0) + buildMaxChanneledStacks(modifierTexts));
+}
+
+/**
+ * A ledger list with its per-added-stack entries at `stacks`; the same list where they already read that many. A ledger built at 0 added stacks holds no
+ * such entry, so a missing one is added. `categories`: the buckets the list holds.
+ */
+export function withOwnChanneledStacks(list = [], modifierTexts = [], stacks = 0, categories = ["Increased damage", "Additional damage"]) {
+  const lines = modifierTexts.map((line) => ({ line, read: classifyChannelLine(line.text) })).filter(({ read }) => read?.per && categories.includes(PER_STACK_CATEGORY[read.kind]));
+  if (!lines.length) return list;
+  const entry = ({ line, read }) => ({ source: line.source, text: `${line.text} (${stacks} additional)`, value: read.value * (line.multiplier ?? 1) * stacks / read.per, category: PER_STACK_CATEGORY[read.kind] });
+  const left = [...lines];
+  let changed = false;
+  const next = list.map((item) => {
+    const match = String(item?.text ?? "").match(PER_STACK_ENTRY), index = match ? left.findIndex(({ line }) => line.source === item.source && line.text === match[1]) : -1;
+    if (index < 0) return item;
+    const [own] = left.splice(index, 1);
+    if (Number(match[2]) === stacks) return item;
+    changed = true;
+    return { ...item, ...entry(own) };
+  });
+  if (stacks > 0 && left.length) { changed = true; next.push(...left.map(entry)); }
+  return changed ? next : list;
+}

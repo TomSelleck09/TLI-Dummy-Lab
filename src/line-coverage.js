@@ -6,6 +6,7 @@ import { enemyBuffSet, ownBlurHeldShare } from "./unit-buff-set.js";
 import { BUILD_PENETRATION_LINE, penetrationLineShare } from "./penetration-quantity.js";
 import { REPENTANCE_PATTERNS } from "./repentance.js";
 import { arenaLineKey } from "./soldier-arena.js";
+import { BARRIER_GAIN_LINE } from "./barrier-sources.js";
 import { normalizePercentageText } from "./percentage-text.js";
 import { defencesRaised, parseItemDefenceLine } from "./item-defence-lines.js";
 import { armorGateClause } from "./armor-gates.js";
@@ -40,6 +41,7 @@ import { KNOCKBACK_CONVERTERS, knockbackDistanceTotals, knockbackGiven } from ".
 import { classifyMinionLine, nourishmentLineKind } from "./minion-damage-model.js";
 import { classifySkillCoverage, idleBuffReason } from "./skill-coverage.js";
 import { isEmpowerDefensiveDurationLine, isWarcryDurationLine } from "./empower-buffs.js";
+import { curseDurationMoves } from "./terrain-curse.js";
 import { parseItemTrigger, itemTriggerEvent } from "./item-triggered-skills.js";
 import { inferDamageProfile } from "./skill-damage-profiles.js";
 import { refdataSkillCatalogSs13, refdataSupportCatalogSs13 } from "./data/catalogs/refdata-ss13.js";
@@ -78,6 +80,7 @@ import { nightfallLineStatus } from "./approaching-nightfall.js";
 import { mobilityPressInterval } from "./press-schedule.js";
 import { BASE_BLESSING_SECONDS } from "./blessing-layers.js";
 import { RECENTLY_SUMMONED_LINE } from "./recently-summoned.js";
+import { ownDotSkillTags } from "./skill-dot-model.js";
 import { DEMOLISHER_USE_GAIN_LINE } from "./demolisher-charge-gains.js";
 
 // Second opinion for tooltip coverage badges. The older per-panel checks know the
@@ -302,6 +305,8 @@ function buffTimingLineStatus(text, planner) {
     const burst = (planner.skillHits || []).find((hit) => hit.modeled && hit.itemMainSkill?.kind === "barrierBurst");
     const source = burst?.itemMainSkill?.barrierSources?.find((item) => normalizePercentageText(String(item.text || "")).trim() === line);
     if (source) return source.active ? "In calc" : "Inactive";
+    // Any other gain of a Barrier that a damage line or a Blessing's damage needs (src/barrier-sources.js barrierInForce; 2026-12-28).
+    if ((planner.barrierHold?.readers || []).length && BARRIER_GAIN_LINE.test(line)) return planner.barrierHold.gains.some((text) => normalizePercentageText(text).trim() === line) ? "In calc" : "Inactive";
   }
   // Barrier Burst deals 75% of a Shield of 20% of (Max Life + Max Energy Shield): a fixed Max Life (Shell's "Your Max Life is set to
   // 100", node 336 on attribute 1001; 10 T claim audit G3a) sizes it.
@@ -794,6 +799,13 @@ export function heldStatLineStatus(text, planner = context) {
 // An enemy damage-taken line ("+X% additional <Type> Damage taken", "+X% damage taken"): the skill-hit engine reads it by type
 // or skill tag, the ailment / skill-DoT engines read typed ones; "Hit Damage taken" (Timid) reaches every hit, the beam
 // included (src/planner.js pushes it on the beam hit ledger), and no DoT.
+// A gear curse that alone keeps the dummy Cursed between two Terrain of Malice areas (planner.curseState): the hits' "against Cursed enemies" lines read it
+// (src/skill-hit-model.js cursedShareLine, 2026-12-27).
+function gearCurseHoldsCursed(planner) {
+  const board = planner?.curseLimit?.active || [], gear = planner?.mechanics?.curses?.active || [], lapsing = new Map((planner?.terrainCurses || []).filter((entry) => entry.uptimeExact < 1).map((entry) => [entry.name, entry]));
+  if (gear.length !== 1 || !lapsing.size || planner.danceOfTheDeep?.cursed || board.some((name) => name !== gear[0].name && !lapsing.has(name))) return false;
+  return (planner.skillHits || []).some((hit) => hit.modeled && hit.combat?.dps > 0 && hit.components.some((component) => component.perUse > 0 && [...(component.increased || []), ...(component.additional || [])].some((line) => /\b(?:against|to) Cursed enem/i.test(String(line.text ?? "")))));
+}
 function takenBodyStatus(body, planner, engines = plannerEngines(planner)) {
   if (!engines) return "In calc";
   const typed = body.match(/(Physical|Fire|Cold|Lightning|Erosion|Spell|Hit) Damage taken$/i)?.[1];
@@ -894,7 +906,8 @@ export function routeStatus(route, key, planner = context, value) {
   if (!engines) return "In calc";
   const on = (ok, off = "Inactive") => ok ? "In calc" : off;
   switch (route) {
-    case "hit": return on(engines.anyHit);
+    // Area Damage also reaches an Area skill's own damage over time (2026-12-27).
+    case "hit": return on(engines.anyHit || (key === "areaDamagePercent" && engines.dots.some((dot) => (dot.profile?.tags || []).includes("Area"))));
     case "dot": return on(engines.anyDot);
     case "damage": return on(engines.anyHit || engines.anyDot);
     // Base Ignite starts an Ignite where a skill can inflict it with chance; the other Ignite keys need one.
@@ -1238,12 +1251,16 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
     }
     // A typed damage-taken curse (src/curse-effects.js): In calc where a hit or DoT of its type reads the derived line.
     const curseBody = note.match(/ curse → (.+? Damage taken)/)?.[1];
-    if (curseBody) return takenBodyStatus(curseBody, planner);
+    if (curseBody) { const status = takenBodyStatus(curseBody, planner); return status !== "In calc" && gearCurseHoldsCursed(planner) ? "In calc" : status; }
     return "In calc";
   }
   // Residual (C) wordings that cannot change dummy damage (src/line-families.js RESIDUAL_C_RULES).
+  const channelCharges = channelChargeLineStatus(text, planner);
+  if (channelCharges) return channelCharges;
   const residual = residualNonDamageStatus(text);
   if (residual && heldMovementSpeedRead(text, planner)) return "In calc";
+  // "+X% Curse Duration" on a curse that holds only while its Terrain of Malice area lives (src/terrain-curse.js).
+  if (residual && curseDurationMoves(text, planner?.terrainCurses)) return "In calc";
   if (residual && maxChargesLineRead(text, planner)) return "In calc";
   if (residual) return residual.status;
   // "Precise: X gains an additional base effect: …" acts only while the Precise: X aura is active (residual batch P10: it read
@@ -1866,6 +1883,8 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
     // plain Minion lines there (No DPS effect: no Minion of this build can take them), so a core whose player clause applies keeps In calc.
     if (lineEffect.bodies?.length && lineEffect.bodies.every((body) => /\bMinions?\b/.test(body.body)) && !(planner?.minions || []).some((minion) => minion.modeled) && planner?.activation) return lineEffect.bodies.every((body) => / for Minions$/.test(body.body)) ? "No DPS effect" : "Inactive";
     if (!lineEffect.active || lineEffect.status !== "In calc" && lineEffect.status !== "Partly modeled") return lineEffect.status;
+    // The bonus at an Area skill's center (Focused Strike) is hits only (src/skill-dot-model.js): a build whose Area damage is all over time takes none.
+    if (lineEffect.condition === "center" && planner?.activation && !planner.activation.activeNames?.has("Scorching Beam") && !(planner.skillHits || []).some((hit) => hit.modeled && (hit.profile?.tags || planner.activation.setups?.find((setup) => setup.setupKey === hit.setupKey)?.tags || []).includes("Area")) && !lineEffect.bodies?.every((body) => /\bMinions?\b/.test(body.body))) return "Inactive";
     // An enemy Armor shred (Juggernaut, src/combat-states.js `armourShred`): the Armor part reaches every modeled player hit through
     // the target's Armor (src/planner.js), whatever types its Resistance body names (batch 7 badge fixes, 2026-10-28: a Physical-only
     // Attack read Inactive from the Elemental / Erosion penetration body while the Armor drop moved it).
@@ -2051,7 +2070,7 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
     }));
     const skillDotApplies = (planner.skillDots || []).filter((dot) => dot.modeled).some((dot) => {
       const tags = tagsOf(dot.setupKey);
-      const route = routeDamageLine(generic, { skillTags: tags, dotSkillTags: tags.has("Spell") ? new Set(["Spell"]) : new Set(), hitActive: false, damageType: dot.damageType || "Physical", dotAilment: "none" });
+      const route = routeDamageLine(generic, { skillTags: tags, dotSkillTags: ownDotSkillTags(tags), hitActive: false, damageType: dot.damageType || "Physical", dotAilment: "none" });
       return route.dot || route.penetration;
     });
     // Carried by the build: build-mechanics marks what the beam / DoT ledgers took (checked first); the skill-hit and
@@ -2463,6 +2482,15 @@ function maxAfflictionFireStatus(text, planner) {
 // The Scorching Beam's hits take both Magmaskull lines (per-path badge check F1, 2026-11-30; src/planner.js beamAfflictionFire): the beam is no
 // skill hit, so its entries sit on afflictionFireHits.beam.
 const beamTakes = (planner, key) => Boolean(planner?.afflictionFireHits?.beam?.entries?.some((entry) => entry.key === key && entry.applied));
+// "Mobility Skills gain 1 Charge for every 6 time(s) you channel" (record 801995904; src/mobility-presses.js): In calc where you press a Mobility
+// skill for a damage line faster than its cooldown alone allows, No DPS effect where you channel and none needs it; null without a channel.
+function channelChargeLineStatus(text, planner) {
+  if (!/^Mobility Skills gain \d+ Charge(?:\(s\)|s)? for every \d+ time\(s\) you channel$/i.test(normalizePercentageText(String(text ?? "")).replace(/\s+/g, " ").trim())) return null;
+  const skills = planner?.hitRateFacts?.pressInputs?.skills;
+  if (!skills) return null;
+  if (skills.some((item) => item.charged)) return "In calc";
+  return (planner.activation?.setups || []).some((setup) => setup.enabled !== false && (setup.tags || []).includes("Channeled") && planner.activation.activeNames?.has(setup.name)) ? "No DPS effect" : null;
+}
 // A Max Charges line (src/max-charges.js; G5 2026-11-30 for the plain "+N Max Charges", since 2026-12-03 also "+N Max <Tag> Skill Charges" and
 // "+N Max Charges for <Skill>", user decision): read where Mass Effect's per-charge Effect reads it below its cap, on Aim (src/aim-model.js
 // chargeSources `untagged`; Mass Effect counts the charges gained, not Aim's base) or on an Empower skill (src/empower-effects.js `chargeLines`).
@@ -2541,6 +2569,8 @@ export function refineCoverage(status, text, planner = context, baseForClause = 
   // decides (Provisional where its cast Reaps a DoT of yours, Inactive with no Reap or DoT of yours, Not modeled where the cast is not read).
   const reapCast = reapCastLineStatus(text, planner);
   if (reapCast) return reapCast;
+  const channelCharges = channelChargeLineStatus(text, planner);
+  if (channelCharges) return channelCharges;
   const armorSource = armorSourceLineStatus(text, planner);
   if (armorSource) return armorSource;
   const repentance = repentanceSourceStatus(text, planner);

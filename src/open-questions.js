@@ -6279,7 +6279,7 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Census batch 5: cooldowns, intervals and durations (Bombard: Cannon, Burning Shot: Through Fire, Shadow Shot: Eradicate, Focus Pts required, Sparkle: Strobe, Whirlwind Blade: Swift Slash / Sharpen, Flame Jet: Scorched Earth, Lightning Storm: Boundless / Surging Thunder, Ring of Blades' 5-blade cap / Blade Formation)",
     question: "Do these readings match the game: (1) Surging Thunder and Sharpen read \"for every X s duration\" as the skill's / projectile's total duration (static: Lightning Storm 5 s → 20 stacks; Whirlwind Blade 5 s → 25), not the time elapsed (which would average about half); (2) a Lightning Storm strikes once per 0.5 s for its whole Duration, so Duration lines add strikes; (3) Ring of Blades holds at most 5 blades (6+ channeled stacks add none) unless Blade Formation raises the max; (4) Swift Slash's +0.05 s interval is then divided by the Cast Speed factor?",
     evidence: "provisional",
-    current: "Provisional (2026-10-28): src/support-hit-count-batch5.js (durationStacks, projectileDurationStacks, Duration lines on Lightning Storm, intervalCastSpeed, maxProjectiles); src/skill-hit-profiles.js Ring of Blades maxCount 5. Cooldowns and Focus Pts per strike are read as written.",
+    current: "Provisional (2026-10-28): src/support-hit-count-batch5.js (durationStacks, projectileDurationStacks, Duration lines on Lightning Storm, intervalCastSpeed, maxProjectiles); src/skill-hit-profiles.js Ring of Blades maxCount 5 (since 2026-12-29 its graph shows the cap: question ring-of-blades-blade-count). Cooldowns and Focus Pts per strike are read as written.",
     alternatives: [{ reading: "elapsed-time stacks", effect: "Surging Thunder about +27.5% instead of +50% at 5 s; Sharpen about +50% instead of +100%" }, { reading: "Ring of Blades' blades follow channeled stacks past 5", effect: "the earlier reading (more blades with Max Channeled Stacks lines)" }],
     test: "Lightning Storm and Whirlwind Blade dummy runs with and without each support; Ring of Blades with +2 Max Channeled Stacks (count the hits per second).",
     source: "game recipes 234412672 / 362224192 / 24750512 / 113254192 / 45197912 / 5798517 / 166478464 / 712912384; reference data texts",
@@ -6300,12 +6300,27 @@ export const OPEN_QUESTIONS = Object.freeze([
     id: "ring-of-blades-blade-count",
     title: "Ring of Blades: blades capped at 5 (Max Projectiles), +21.5% per additional Max Channeled Stack, Blade Formation up to 12 blades",
     question: "Does a held Ring of Blades channel keep its Max Projectiles of blades (5, or 5 + Blade Formation's +1 per +1 Projectile Quantity up to +7) regardless of the channeled stacks, with 7 stacks still 5 blades and +2 × 21.5% additional damage?",
-    evidence: "provisional",
-    current: "User-supplied AI answer 2026-10-28. Game data confirms Blade Formation's rule and values (recipe 5798517, stone params [1, 1, 7]: +1 Max Projectiles per +1 Projectile Quantity, up to +7) and the shape of the skill's own line (template 795922: node 114 from additional Max Channeled Stacks into additional damage for this skill); the 21.5% (constant across levels in the reference data) and the 5-projectile cap are reference data text only (no base Max Projectiles or 795922 params in the extracted tables). Read in src/skill-hit-model.js (perSecondPerStack: blades = maxCount + Blade Formation bonus, no longer min with the stacks) and src/skill-hit-model.js channelState (21.5% × stacks above 5).",
+    evidence: "game data (partial)",
+    current: "The skill's graph (Split 994918) makes one blade a channel step until its maximum and none after, and a blade never runs out while you channel, so a held channel keeps the maximum. Blade Formation's rule and values are game data too (recipe 5798517, stone params [1, 1, 7]: +1 Max Projectiles per +1 Projectile Quantity, up to +7), and so is its other line: the first step makes every blade at once (recipe 3814813). The shape of the skill's own line is template 795922 (node 114 from additional Max Channeled Stacks into additional damage for this skill). From the reference data's text only: the 21.5% (constant across levels) and the base of 5 blades. Read in src/skill-hit-model.js (perUse.orbit: blades = maxCount + Blade Formation's bonus) and its channelState (21.5% × stacks above 5).",
     alternatives: [{ reading: "blades = min(channeled stacks, Max Projectiles)", effect: "Blade Formation adds blades only with matching Max Channeled Stacks lines (the batch 5 reading)" }],
-    test: "Ring of Blades with Blade Formation and Multiple Projectiles at 5 stacks: count the hits per second (12 blades → about 12 hits/s if the quantity reaches +7); with +2 Max Channeled Stacks: 5 hits/s at ×1.43.",
-    source: "user-supplied AI answer 2026-10-28; game recipes 5798517 / 795922 / 3814813; reference data Ring of Blades card",
+    test: "Ring of Blades with Blade Formation and Multiple Projectiles at 5 stacks and no Projectile Speed: count the hits per second (12 blades → about 12 hits/s if the quantity reaches +7); with +2 Max Channeled Stacks: 5 hits/s at ×1.43.",
+    source: "Split 994918; game recipes 5798517 / 795922 / 3814813; reference data Ring of Blades card",
     appliesWhen: (ctx) => ctx.setupNames.has("Ring of Blades")
+  },
+  {
+    id: "ring-of-blades-orbit-hits",
+    title: "Ring of Blades: Projectile Speed sets how often the blades hit",
+    question: "The blades circle you faster with Projectile Speed. Does a little of it (about +30% to +100%) make them hit the training dummy less often than none at all?",
+    evidence: "game data (partial)",
+    current: "The game turns the ring 180 degrees a second × your Projectile Speed for the skill (increased and additional, no limit) and lets one blade hit the same enemy again after 0.25 s, the 8th server frame. The ring is 4.25 m wide and a blade 1.665 m; Skill Area widens both. With no Projectile Speed each of the 5 blades passes the dummy every 2 s and hits it twice a pass: 5 hits a second, as three dummy runs show. Faster blades pass more often but leave sooner: 6 hits a second at +20%, 5.5 at +25%, 4.7 at +30%, 3.5 at +40%, 3.75 at +50%, 5 at +100%, 6.55 at +162%, 8.75 at +250%. A run at +162% did ×1.33 the damage of the same build without it, against ×1.31 here. Inferred: the dummy is 0.4 m wide, contact is tested along the way a blade flies within a frame, and you stand where the blades touch the dummy longest (about 3.7 m away; any distance from 2.75 m to 5 m gives the same with no Projectile Speed, and closer than 2.2 m or farther than 6.3 m the blades miss). Projectile Speed you hold part of the time is read at its average.",
+    alternatives: [
+      { reading: "contact is tested only where a blade stands at each frame", effect: "4.98 hits a second at +10%, 3.2 at +20%, 3.1 at +25%; the same with none and from +50% up" },
+      { reading: "Projectile Speed does not change the hits (the planner until 2026-12-29)", effect: "5 hits a second always: ×0.76 at +162%, ×1.33 at +50%" },
+      { reading: "you stand 6 m away", effect: "one hit a pass: 2.5 hits a second with no Projectile Speed, 6.55 at +162%" }
+    ],
+    test: "Ring of Blades on the training dummy, standing about 4 m away, 30 s a run, changing nothing but Projectile Speed: none, about +50% and about +100%. Expected: +50% does about 25% less damage than none, +100% about the same. A run touching the dummy should do nothing at all.",
+    source: "Split 994918 (orbit 581435, hit rule 104998, shape 693856); SS14 client 0x14221b7a0, 0x142201f70, 0x141fb8ab0, 0x142403af0; research/ring-of-blades-projectile-speed-2026-12-29.md; src/orbit-hits.js",
+    appliesWhen: (ctx) => (ctx.planner?.skillHits || []).some((hit) => hit.modeled && hit.orbit)
   },
   {
     id: "hit-count-batch5-steep-burst",

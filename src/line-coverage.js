@@ -27,6 +27,7 @@ import { SAINTS_ELEMENTS, saintsPerLevelRead } from "./three-saints.js";
 import { skillLevelLineApplies, withoutDisabledLevelTags, emptySlotLevelLine, emptySlotLevelApplies, isDerivedLevelLine, derivedLevelLine } from "./skill-level-bonuses.js";
 import { landingsMove } from "./thunderbolt-overload-landings.js";
 import { fallingAreaMoves } from "./falling-projectiles.js";
+import { orbitAreaMoves, orbitSpeedMoves, ringLands } from "./orbit-hits.js";
 import { familyOf, hasDamageSignal, isNonDamageBody, residualNonDamageStatus } from "./line-families.js";
 import { grantedCoreLine, nameReadCoreGrant, stripGrantedCore } from "./granted-core-lines.js";
 import { classifyPassiveSupportLine, PHYSICAL_NO_CONVERSION_LINE } from "./passive-support-lines.js";
@@ -1029,6 +1030,9 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
   if (landingAreaMoves(planner, text)) return "In calc";
   // Falling projectiles read it as how many of them land (src/falling-projectiles.js): a wider field lands fewer.
   if ((planner?.skillHits || []).some((hit) => hit.modeled && hit.falling && !/for the supported skill/i.test(text) && fallingAreaMoves(hit.falling, text))) return "In calc";
+  // Blades that circle you read Skill Area as the width of their circle and Projectile Speed as its turn (src/orbit-hits.js): In calc where taking the line
+  // out changes how often they hit the dummy, whichever way.
+  if (!/for the supported skill/i.test(text) && (ringMoves(planner, orbitAreaMoves, text) || ringMoves(planner, orbitSpeedMoves, text))) return "In calc";
   // Crowd control held from the game recipes (src/crowd-control-recipes.js, wiring audit gap 1, 2026-11-03): the planner's combat entry
   // decides (In calc where its Paralysis adds damage taken or a reader counts its types, No DPS effect where nothing reads them).
   {
@@ -1870,7 +1874,9 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
     if (heldMovementSpeedRead(text, planner, lineEffect)) return "In calc";
     // A held increased Skill Area body joins the combat Skill Area pool (src/planner.js heldSkillArea → combatSkillArea; 3 T Berserking G4,
     // 2026-11-24): In calc where a Skill Area reader (Rampage, Ignition Point) is active, the No DPS effect rule below otherwise.
-    if (lineEffect.active && lineEffect.status !== "Inactive" && lineEffect.bodies?.length && lineEffect.bodies.every((body) => /^\+[\d.]+% Skill Area$/i.test(normalizePercentageText(String(body.derivedText || body.body || "")).trim())) && (skillAreaClauseRead(planner) || lineEffect.bodies.some((body) => landingAreaMoves(planner, body.derivedText || body.body)))) return "In calc";
+    if (lineEffect.active && lineEffect.status !== "Inactive" && lineEffect.bodies?.length && lineEffect.bodies.every((body) => /^\+[\d.]+% Skill Area$/i.test(normalizePercentageText(String(body.derivedText || body.body || "")).trim())) && (skillAreaClauseRead(planner) || lineEffect.bodies.some((body) => landingAreaMoves(planner, body.derivedText || body.body) || ringMoves(planner, orbitAreaMoves, body.derivedText || body.body)))) return "In calc";
+    // A held Projectile Speed body, where blades that circle you hit more or less often with it (src/orbit-hits.js).
+    if (lineEffect.active && lineEffect.status !== "Inactive" && lineEffect.bodies?.some((body) => ringMoves(planner, orbitSpeedMoves, body.derivedText || body.body))) return "In calc";
     // A held Max Mana body (Keen Intellect's "For every Active Defensive Skill equipped, +13% additional Max Mana (multiplies)": a static fold
     // into the one Max Mana pool, src/static-held-stats.js; Rosa bug report check 2026-12-07): In calc where a Max Mana reader moves damage,
     // the stat rule below otherwise.
@@ -2454,6 +2460,8 @@ function landingLineMoves(planner, change) {
   const hits = (planner?.skillHits || []).filter((hit) => hit.modeled && hit.landings);
   return hits.length ? hits.some((hit) => landingsMove(hit.landings.input, change(hit.landings.input))) : null;
 }
+// Whether a Skill Area or Projectile Speed line changes how often a modeled ring of blades hits the dummy (src/orbit-hits.js).
+const ringMoves = (planner, moves, text) => (planner?.skillHits || []).some((hit) => ringLands(hit) && moves(hit.orbit, text));
 function landingAreaMoves(planner, text) {
   const match = normalizePercentageText(String(text ?? "")).trim().match(/^([+-]?[\d.]+)% (additional )?Skill Area$/i), value = Number(match?.[1]);
   if (!match || !(1 + value / 100 > 0)) return null;

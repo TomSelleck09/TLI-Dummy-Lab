@@ -241,6 +241,8 @@ export const BATCH5_RULES = [
   rule(new RegExp(`^For every ${N}\\s*s duration of the supported skill's Projectiles, ${N}% additional Hit Damage, stacking up to (\\d+) time\\(s\\)$`, "i"), (m) => ({ kind: "projectileDurationStacks", every: num(m[1]), value: num(m[2]), cap: num(m[3]), recipe: 362224192 })),
   // Ring of Blades: Blade Formation (5798517: node 114 converts Projectile Quantity into Max Projectiles (26006012), P2 per P1, up to P3).
   rule(new RegExp(`^${N} Max Projectiles for the supported skill for every \\+?(\\d+) Projectile Quantity, up to \\+?(\\d+)$`, "i"), (m) => ({ kind: "maxProjectiles", per: num(m[1]), every: num(m[2]), cap: num(m[3]), recipe: 5798517 })),
+  // Its other line (3814813: label 3100551): the Split's cast makes every blade up to the maximum instead of one a channel step (Split 994918, 2026-12-29).
+  rule(/^When casting the supported skill, creates all Projectiles at once$/i, () => ({ kind: "allAtOnce", recipe: 3814813 })),
   // ---- Steep Strike ----
   rule(/^The supported skill is guaranteed to perform a Steep Strike$/i, () => ({ kind: "steepForced", value: 1 })),
   rule(/^The supported skill no longer launches Steep Strike$/i, () => ({ kind: "steepForced", value: 0 })),
@@ -285,7 +287,7 @@ const NEEDS = {
   smash: { "Acuteness Focus": "strike", "Precise: Acuteness Focus": "strike" },
   focusRequired: { "Thunder Focus": "thunderstrike", "Precise: Thunder Focus": "thunderstrike", "Acuteness Focus": "strike", "Precise: Acuteness Focus": "strike" },
   damageInterval: { Sparkle: "hit", "Whirlwind Blade": "hit" }, intervalCastSpeed: { "Whirlwind Blade": "hit" }, eruptionFixed: { "Flame Jet": "bombs" }, frequencyPerStack: { "Howling Gale": "gale" }, extraClouds: { Thundercloud: "strikes" },
-  durationStacks: { "Lightning Storm": "hit" }, projectileDurationStacks: { "Whirlwind Blade": "hit" }, maxProjectiles: { "Ring of Blades": "blades" },
+  durationStacks: { "Lightning Storm": "hit" }, projectileDurationStacks: { "Whirlwind Blade": "hit" }, maxProjectiles: { "Ring of Blades": "blades" }, allAtOnce: { "Ring of Blades": "blades" },
   steepForced: { "Focused Slash": "steep", Whirlwind: "steep", "Icy Blade": "steep" }, steepPerChance: { "Icy Blade": "steep" }
 };
 const READINGS = {
@@ -345,7 +347,8 @@ const READINGS = {
   eruptionFixed: "the Fire Bomb eruptions keep the base 0.7 s interval (penalty)",
   durationStacks: "stacks = min(cap, the storm's duration ÷ every) (static reading of \"for every X s duration\"), one additional term on its strikes",
   projectileDurationStacks: "stacks = min(cap, the blade's 5 s duration ÷ every) (static reading), one additional term on its hits",
-  maxProjectiles: "the blades are min(channeled stacks, 5 + min(cap, per × ⌊Projectile Quantity ÷ every⌋)) (skill text: up to 5 Projectiles)",
+  maxProjectiles: "the blades are 5 + min(cap, per × ⌊Projectile Quantity ÷ every⌋) (skill text: up to 5 Projectiles)",
+  allAtOnce: "every blade is there from the first channel step instead of one more a step: only the opening gains",
   steepForced: "the Steep Strike share of attacks",
   steepPerChance: "one additional factor on the Steep Strike's hit and its Explosion: the value × the skill's whole Steep Strike chance"
 };
@@ -788,6 +791,7 @@ export function applyBatch5ProfileEdits(profile, effects, { weapon = null, chain
     note(clause, `${stacks} stacks at the blade's ${WHIRLWIND_BLADE.duration} s duration: +${round(clause.value * stacks)}% on its hits`);
   }
   if (first("maxProjectiles")) { const clause = first("maxProjectiles"), blades = find("blades"); blades.perUse = { ...blades.perUse, maxCountBonus: { per: clause.per, every: clause.every, cap: clause.cap, source: clause.source } }; note(clause, `the blades are capped at ${RING_OF_BLADES_MAX_PROJECTILES} + min(${clause.cap}, ${clause.per} × ⌊Projectile Quantity ÷ ${clause.every}⌋)`); }
+  if (first("allAtOnce")) { const blades = find("blades"); blades.perUse = { ...blades.perUse, allAtOnce: true }; note(first("allAtOnce"), "every blade is there from the first channel step"); }
   // ---- Steep Strike ----
   if (first("steepForced") && next.steepStrike) {
     // "… cannot obtain Steep Strike attempts with Steep Strike Chance" (Hidden Edge, record 877315584: label 3100422) stops only the chance's own

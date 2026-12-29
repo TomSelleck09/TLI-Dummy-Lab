@@ -104,6 +104,7 @@ import { auraTagLines, calculateSkillHit, landingsPerUse, supportLayers, INSATIA
 import { withPartTimeQuantity } from "./part-time-quantity.js";
 import { landingPartTimes, settleLandingBadges } from "./thunderbolt-overload-landings.js";
 import { fallsAtRandom, settleFallingBadges } from "./falling-projectiles.js";
+import { settleOrbitBadges } from "./orbit-hits.js";
 import { skillHitDotComponents, skillHitTiming } from "./skill-hit-profiles.js";
 import { DOT_TICKS_PER_SECOND, lineTriggerRows, rowTagsFit } from "./trigger-rows.js";
 import { regainBlessingSpends, supportRecipeCrowdControl } from "./crowd-control-recipes.js";
@@ -1872,8 +1873,9 @@ function setupsReadSkillArea(setups, activeNames) {
   return setupsReadingSkillArea(setups, activeNames).length > 0;
 }
 function setupsReadingSkillArea(setups, activeNames) {
-  // Thunderbolt Overload reads it itself: how many of its explosions reach the dummy (src/thunderbolt-overload-landings.js); so do falling projectiles.
-  return setups.filter((setup) => setup.enabled !== false && activeNames.has(setup.name) && (((profile) => profile?.landings || fallsAtRandom(profile))(inferDamageProfile(setup)) || (setup.supports || []).some((support) => support.enabled !== false && /bonus(?:es)? and additional bonus(?:es)? to Skill Area/i.test([...(support.effects || []), supportProgressionSs13[support.name]?.baseEffect || ""].join("\n")))));
+  // Thunderbolt Overload reads it itself: how many of its explosions reach the dummy (src/thunderbolt-overload-landings.js); so do falling projectiles and
+  // the blades that circle you (src/orbit-hits.js).
+  return setups.filter((setup) => setup.enabled !== false && activeNames.has(setup.name) && (((profile) => profile?.landings || fallsAtRandom(profile) || profile?.components?.some((component) => component.perUse?.orbit))(inferDamageProfile(setup)) || (setup.supports || []).some((support) => support.enabled !== false && /bonus(?:es)? and additional bonus(?:es)? to Skill Area/i.test([...(support.effects || []), supportProgressionSs13[support.name]?.baseEffect || ""].join("\n")))));
 }
 
 // An active setup whose speed reads the combat Movement Speed (line sweep 2026-11-24): the Mobility attacks' own 75% share (recipe 811059904,
@@ -5704,6 +5706,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     common.extraTaken = [...(conditions.scorch ? [{ source: "Scorch curse", text: `+${curses.scorchDamagePercent}% additional Fire Damage taken (Scorch on the dummy)`, value: curses.scorchDamagePercent, types: ["Fire"] }] : []), ...singWithTheTide.takenLines];
     // Distance (exclusive group "Distance"): a projectile fan lands every projectile standing close, one at range (src/shotgun-effect.js).
     common.nearTarget = conditions.nearTarget !== false;
+    // How far away you stand then (6 m, or 10 m on the second alternative): blades that circle you may no longer reach the dummy (src/orbit-hits.js).
+    if (!common.nearTarget && Number.isFinite(conditions.distantMeters)) common.distantMeters = conditions.distantMeters;
     // Standing still (the Movement group): an Activation Medium that uses the skill continuously while standing still recasts a held-entity skill
     // (src/skill-hit-model.js autoRecast; 10 T Hammer of Ash audit G3).
     // The "broken" pass (src/standing-still-break.js): a Mobility press moves you, so no standing-still auto-use recasts during it.
@@ -7562,6 +7566,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   settleHastyHowlBadge(lineEffects.follower, empowerEffects?.entries || []);
   settleLandingBadges(skillHits, setups);
   settleFallingBadges(skillHits, setups);
+  settleOrbitBadges(skillHits, setups, lineEffects.follower);
   // Ignite-only builds (no damagePaths): the same Ill Omen definition, factor × (DoT + Reaping), on the Ignite path's 5 s / 20 s
   // windows, with Ignite as the DoT and the Ignite Reaps as the Reaping (src/ill-omen.js). The recount already adds it.
   const igniteIllOmen = !damagePaths && illOmen?.main.factor > 0 ? (() => {

@@ -1,6 +1,7 @@
 import { MODULE_AFFIXES, MODULE_ITEMS, MODULE_POOL_SLOTS } from "./data/skills/module-affixes-ss14.generated.js";
 import { auraValuesAtLevel } from "./data/skills/aura-scaling-ss13.js";
 import { minionStatReaders } from "./minion-sentry-batch6.js";
+import { orbitSpeedMoves, ringLands } from "./orbit-hits.js";
 
 // Module skill affixes (2026-10-28, user report "I don't have the affix selectors for module skills"; the in-game Module: Ratlin
 // Stormer Captain tooltip lists "Resistance Protocol" and "Haste Protocol" as orange-diamond lines).
@@ -408,15 +409,17 @@ function settlePlayerStatParts(modules, stat, reason) {
  * line; user report 2026-12-22: Chromatic Shot's Gale read the +45% while the badge said Not on dummy). Rewrites it in place.
  */
 export function settleModuleProjectileSpeedParts(modules = [], skillHits = []) {
-  const readers = skillHits.filter((hit) => hit.modeled && hit.projectileSpeed?.lines?.length);
+  const readers = skillHits.filter((hit) => hit.modeled && (hit.projectileSpeed?.lines?.length || ringLands(hit)));
   for (const module of modules) {
     if (!module.active) continue;
     for (const affix of module.affixes || []) {
       const speed = affix.parts?.find((entry) => entry.playerStat === "projectileSpeed" && entry.status !== "In calc");
       const line = speed && String(speed.text).match(/\+\d+(?:\.\d+)?% Projectile Speed/)?.[0];
-      const reader = line && readers.find((hit) => hit.projectileSpeed.sources?.some((source) => String(source.text).trim() === line));
+      // Blades that circle you read it as how fast they turn (src/orbit-hits.js), a conversion as damage.
+      const ring = line && readers.find((hit) => ringLands(hit) && orbitSpeedMoves(hit.orbit, line));
+      const reader = line && (readers.find((hit) => hit.projectileSpeed?.lines?.length && hit.projectileSpeed.sources?.some((source) => String(source.text).trim() === line)) || ring);
       if (!reader) continue;
-      affix.parts = affix.parts.map((entry) => entry === speed ? { ...entry, status: "In calc", reason: `Projectile Speed on you adds damage to ${reader.name || reader.skill || "a hit of yours"} through ${reader.projectileSpeed.lines[0].source || "a Projectile Speed conversion"}` } : entry);
+      affix.parts = affix.parts.map((entry) => entry === speed ? { ...entry, status: "In calc", reason: reader === ring ? `Projectile Speed on you sets how fast the blades of ${reader.name || "your skill"} circle` : `Projectile Speed on you adds damage to ${reader.name || reader.skill || "a hit of yours"} through ${reader.projectileSpeed.lines[0].source || "a Projectile Speed conversion"}` } : entry);
       affix.status = moduleAffixStatus(affix.parts);
       affix.reason = affix.parts.map((entry) => `${entry.status}: ${entry.reason}`).join(" · ");
     }

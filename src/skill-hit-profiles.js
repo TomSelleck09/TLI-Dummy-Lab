@@ -5,6 +5,7 @@ import { skillTimingSs13 } from "./data/skills/skill-timing-ss13.generated.js";
 import { refdataSkillCatalogSs13 } from "./data/catalogs/refdata-ss13.js";
 import { skillProgressionSs13 } from "./data/skills/skill-progression-ss13.generated.js";
 import { shotgunProfileNote } from "./shotgun-effect.js";
+import { ORBITS } from "./orbit-hits.js";
 import { ITEM_GRANTED_SKILLS_SS14 } from "./data/skills/item-granted-skills-ss14.js";
 
 // Damage profiles for the generic spell-hit engine (src/skill-hit-model.js, engine "skill-hit").
@@ -148,16 +149,15 @@ const DEFINITIONS = [
     notes: ["Howling Gale: the Gale's duration (+2.5 s per channeled stack) only matters after the channel ends; continuous channeling is assumed. The game description for group 780 reads as another skill's (fan-shaped attack, attack-speed stacks) and is not used."] },
   { name: "Ring of Blades", delivery: "channel-other", useModel: channel(), channel: { perAdditionalMaxStackAdditionalPercent: 21.5 }, useRefdataTiming: true,
     timingFallback: { useTime: 0.333, speedType: "cast-speed", cooldown: 0, cdTimes: 0, source: "Reference data cast speed 0.333 s (the inventory's Split link 795922 is Bombard's attack file, 1 s attack-speed, and is not used)" },
-    // In-game runs 2026-10-11 (research/ring-of-blades-test-2026-10-11.md, Lv16 alone, standing still): the dummy took
-    // about 5 hits/s (recount 433 / 472 / 451 at 89.4 per hit) and only +3–8% more with Quick Decision's +24.5% cast
-    // speed, so each of the 5 blades of a full channel hits the single target about once per second, independent of
-    // cast speed. reference data's "once every 0.25 s at the fastest" is a cap the orbit does not reach on one target. No orbit
-    // period field is decoded from the game data (no Split file is linked for this skill), so the 1 s is observed.
+    // How often a blade hits: the ring's own data (Split 994918, src/orbit-hits.js; research/ring-of-blades-projectile-speed-2026-12-29.md). It turns 180
+    // degrees a second × Projectile Speed, so with none each blade passes the dummy once every 2 s and hits it twice a pass (the 0.25 s limit): one hit a
+    // second for each blade, as the 2026-10-11 runs showed (about 5 hits/s at 5 blades, unchanged by +24.5% Cast Speed;
+    // research/ring-of-blades-test-2026-10-11.md), and 6.55 hits/s at +162% (a player's run, 2026-12-29: x1.33 the damage of the same build without it).
     // maxCount (census batch 5, 2026-10-28): "Generates 1 Projectile for each channeling, up to 5 Projectile(s)" (reference data); Ring of Blades:
     // Blade Formation raises it per Projectile Quantity (src/support-hit-count-batch5.js). Before, extra Max Channeled Stacks added blades past 5.
     // 2026-10-28 (open question ring-of-blades-blade-count): the blades follow the Max Projectiles (5 + Blade Formation), not the stacks.
-    components: [{ key: "blades", label: "Blades", groupId: 790, perUse: { perSecondPerStack: 1, castSpeedScaled: false, maxCount: 5 }, basis: "observed", note: "one hit per blade per second on a single target (in-game runs 2026-10-11: ≈5 hits/s at 5 stacks, unchanged by +24.5% cast speed); blades = the Max Projectiles, 5 (reference data: one Projectile for each channeling, up to 5 Projectiles; Blade Formation raises the max); the reference data's 0.25 s per-target cap is not reached" }],
-    notes: ["Ring of Blades: the blades' orbit is not Cast Speed scaled (observed 2026-10-11); the 5 s persistence after channeling is not needed under continuous channeling.", "Ring of Blades: generates 1 Projectile for each channeling, up to 5 Projectiles: blades = min(channeled stacks, 5 + Blade Formation's bonus) (read).", "Ring of Blades: for the same enemy, Projectiles can deal damage once every 0.25 s at the fastest: the observed one hit per blade per second stays under that cap, so the cap is read and does not bind (read)."] },
+    components: [{ key: "blades", label: "Blades", groupId: 790, perUse: { orbit: ORBITS["Ring of Blades"], castSpeedScaled: false, maxCount: 5 }, basis: "observed", note: "the blades circle you at 180 degrees a second × Projectile Speed and hit the dummy each time they pass, again after 0.25 s while they touch it (game data; the hits match in-game runs with none and with +162%); blades = the Max Projectiles, 5 (reference data: one Projectile for each channeling, up to 5 Projectiles; Blade Formation raises the max)" }],
+    notes: ["Ring of Blades: the blades' circle follows Projectile Speed and Skill Area, not Cast Speed (game data; observed 2026-10-11); the 5 s persistence after channeling is not needed under continuous channeling.", "Ring of Blades: generates 1 Projectile for each channeling, up to 5 Projectiles: blades = the maximum, 5 + Blade Formation's bonus (read).", "Ring of Blades: for the same enemy, Projectiles can deal damage once every 0.25 s at the fastest: a blade hits again on the 8th server frame while it still touches the dummy (read)."] },
   { name: "Thundercloud", delivery: "channel-other", useModel: channel(),
     components: [{ key: "strikes", label: "Thundercloud strikes", groupId: 71, perUse: { perTick: 1, castSpeedScaled: false, intervalAtStacks: thundercloudInterval }, ...provisional("game data (Split 590939): one strike interval for each channeled stack, 0.8125 s at 1 stack, 0.21875 s at 5, 0.125 s at 8 and more (the client's own lookup; the skill text says the maximum is at 9); Cast Speed does not change it (client), and one strike reaches the single dummy (3 targets / +1 Jump need other enemies)") }],
     notes: ["Thundercloud: the reference data publishes only the Lv.20 text; levels 1–19 come from game group 71. The game description reads a 0.25 s base channel time; the Split file's 0.333 s is used."] },

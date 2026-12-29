@@ -49,6 +49,8 @@ import { applyFocusSpeed } from "./focus-speed.js";
 import { reboundState } from "./ice-lances-rebound.js";
 import { landingInput, thunderboltLandings } from "./thunderbolt-overload-landings.js";
 import { FALLING_FIELDS, fallingChanceOver } from "./falling-projectiles.js";
+import { orbitHits, skillProjectileSpeed } from "./orbit-hits.js";
+import { DISTANT_STANDING_METERS } from "./dummy-target.js";
 import { hitsByStack } from "./channel-climb.js";
 import { maxChanneledStacksLine, classifyChannelLine, maxChanneledStacksReadings, maxChanneledStacksSources } from "./channeled-stack-lines.js";
 import { statAt } from "./stat-pool.js";
@@ -785,7 +787,7 @@ export function cursedShareLine(increased = [], additional = [], share = 1, curs
   return { mean, off, line: { source: "The dummy without a curse", condition: "the dummy Cursed part of the time", text: `the lines against Cursed enemies are off ${percent(1 - share)}% of the time (this part deals ×${Math.round(off * 1e6) / 1e6} then): the curse lapses between its Terrain of Malice areas`, value: (mean - 1) * 100, category: "Additional damage" } };
 }
 
-export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = null, luckyDamageRolls = 1, luckyState = null, deterioration = null, setup, profile, modifierTexts = [], castSpeed = { factor: 1, sources: [] }, attackSpeed = null, weapon = null, crit = {}, auraEntries = [], aim = null, intelligenceAdditionalPercent = 0, intelligenceSource = null, mainStatPoints = null, target = {}, targetCursed = false, targetCurseCount = 0, targetCurse = { share: targetCursed ? 1 : 0, counts: [[targetCurseCount, 1]] }, targetFrozenShare = null, enemyAilments = null, extraTaken = [], windows = [5, 20], nearTarget = true, multistrikeEffects = null, extraCritOnly = [], movedRecently = true, multistrikeEventsPerSecond = null, heroEffects = null, triggeredSkillAdditional = [], tangleSkill = false, extraTriggeredUses = null, takenConversion = null, frameSnap = false, damageToLife = null, burstChargeTrigger = null, recipeState = null, boardSkillNames = null, movementSpeedPercent = 0, moveSpeed = null, projectileQuantityFixed = false, tagSpeedLines = [], attributePool = null, measuredDealtTypes = null, spellTagOnAttack = false, rotation = null, projectileHits = null, isMainSkill = null, otherSentryOwnUses = 0, spellBurstUseStreams = null, deteriorationShared = null, attackSpeedToChargePool = null, steepStrikeTrigger = null, steepTriggerOtherCasts = null, selfCast = false, comboShared = null, demolisherChargeGains = null, demolisherEvents = null, demolisherWalk = false, standingStill = null, lineIntake = null, statPool = null, statReader = null, speedPool = null, blurHeldShare = null, attackLuck: attackLuckInput = null, saints = null } = {}) {
+export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = null, luckyDamageRolls = 1, luckyState = null, deterioration = null, setup, profile, modifierTexts = [], castSpeed = { factor: 1, sources: [] }, attackSpeed = null, weapon = null, crit = {}, auraEntries = [], aim = null, intelligenceAdditionalPercent = 0, intelligenceSource = null, mainStatPoints = null, target = {}, targetCursed = false, targetCurseCount = 0, targetCurse = { share: targetCursed ? 1 : 0, counts: [[targetCurseCount, 1]] }, targetFrozenShare = null, enemyAilments = null, extraTaken = [], windows = [5, 20], nearTarget = true, distantMeters = null, multistrikeEffects = null, extraCritOnly = [], movedRecently = true, multistrikeEventsPerSecond = null, heroEffects = null, triggeredSkillAdditional = [], tangleSkill = false, extraTriggeredUses = null, takenConversion = null, frameSnap = false, damageToLife = null, burstChargeTrigger = null, recipeState = null, boardSkillNames = null, movementSpeedPercent = 0, moveSpeed = null, projectileQuantityFixed = false, tagSpeedLines = [], attributePool = null, measuredDealtTypes = null, spellTagOnAttack = false, rotation = null, projectileHits = null, isMainSkill = null, otherSentryOwnUses = 0, spellBurstUseStreams = null, deteriorationShared = null, attackSpeedToChargePool = null, steepStrikeTrigger = null, steepTriggerOtherCasts = null, selfCast = false, comboShared = null, demolisherChargeGains = null, demolisherEvents = null, demolisherWalk = false, standingStill = null, lineIntake = null, statPool = null, statReader = null, speedPool = null, blurHeldShare = null, attackLuck: attackLuckInput = null, saints = null } = {}) {
   // A Focus skill that gains its Focus Pts per metre moved (Thunder Focus) at the player's movement speed (user decision 2026-11-10).
   profile = movementFocusProfile(profile, moveSpeed);
   // The Main Skill is the planner's Main Skill (isMainSkill, from src/planner.js resolvedMain; 2026-11-15): every active-slot skill of a
@@ -2046,6 +2048,14 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
   const fallingField = FALLING_FIELDS[(profile.components || []).find((component) => component.perUse?.falloff?.reach === "falling")?.perUse.falloff.field] || null;
   const falling = fallingField ? { field: fallingField, area: supports.effects.landingArea || { increasedPercent: 0, additionalFactor: 1, partTime: [] } } : null;
   if (falling) falling.chance = fallingChanceOver(falling.field, falling.area);
+  // Blades that circle you (Ring of Blades, src/orbit-hits.js): their hits follow the skill's own Projectile Speed (attribute 6005 with this skill's query,
+  // increased and additional, in combat) and Skill Area, at the distance you stand.
+  const orbitSpec = (profile.components || []).find((component) => component.perUse?.orbit)?.perUse.orbit || null;
+  const orbitInput = orbitSpec ? {
+    orbit: orbitSpec, area: supports.effects.landingArea || { increasedPercent: 0, additionalFactor: 1, partTime: [] }, stacks: channelState?.fullStacks ?? 5, standingMeters: nearTarget === false ? distantMeters ?? DISTANT_STANDING_METERS : null,
+    speed: skillProjectileSpeed({ writes: attributePool && hitPool ? attributePool.query("player", PROJECTILE_SPEED, { query: hitPool.hitQuery(), mods: [3, 4], layers: ["record", "reading"] }).writes : null, modifierTexts, auraEntries, clauses: setup?.supportEffects?.clauses || [], heroLines: heroEffects?.projectileSpeed || [] })
+  } : null;
+  const orbit = orbitInput ? { ...orbitHits(orbitInput), input: orbitInput } : null;
   const bladeBonus = (spec) => spec.maxCountBonus ? Math.min(spec.maxCountBonus.cap, spec.maxCountBonus.per * Math.floor(Math.max(0, projectileQuantity) / spec.maxCountBonus.every)) : 0;
   const hitsFor = (component) => {
     const spec = component.perUse;
@@ -2087,19 +2097,14 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
       const perWaveVolleys = perWave && count > 0 ? Array.from({ length: Math.max(1, Math.floor(count)) }, (_, k) => projectileVolley({ ...spec.falloff, count: spec.falloff.count + perWave * k })) : null;
       const mean = (of) => perWaveVolleys.reduce((total, item) => total + of(item), 0) / perWaveVolleys.length;
       const falloff = perWaveVolleys ? mean((item) => item.total) : volley?.total ?? 1; return { hits: count * (spec.perTick ?? 1) * falloff * gate, ...(perWaveVolleys ? { landings: count * (spec.perTick ?? 1) * mean((item) => item.reached) * gate } : {}), shotgun: volley, detail: `${round(count)} at ${stacks} stacks × ${spec.perTick ?? 1} per tick${volley ? ` × ${shotgunVolleyText(volley)}` : ""}` }; }
-    // A per-stack rate (Ring of Blades: one hit per blade per second; blades = its Max Projectiles, else channeled stacks): hits per use = stacks ×
-    // rate × the effective channel interval, so the hit rate is independent of cast speed.
-    if (spec?.perSecondPerStack) {
-      const fullStacks = channelState?.fullStacks ?? 5;
-      // A blade cap (Ring of Blades: "Generates 1 Projectile for each channeling, up to 5 Projectile(s)"; Blade Formation raises
-      // it per Projectile Quantity, game recipe 5798517 [1, 1, 7]: +1 Max Projectiles per +1, up to +7). Read 2026-10-28
-      // (user-supplied AI answer; provisional, open question `ring-of-blades-blade-count`): one blade per channel use up
-      // to the Max Projectiles, so a held channel keeps the cap (Blade Formation's own 3814813 "creates all Projectiles at
-      // once" names the same pool), not the channeled stacks: 7 stacks → 5 blades, Blade Formation + N → 5 + min(7, N).
-      const bonus = bladeBonus(spec);
-      const stacks = Number.isFinite(spec.maxCount) ? spec.maxCount + bonus : fullStacks;
+    // Blades that circle you (Ring of Blades; src/orbit-hits.js): hits per use = blades × one blade's hits a second × the effective channel interval, so
+    // the hit rate is independent of Cast Speed. The blades are its Max Projectiles ("Generates 1 Projectile for each channeling, up to 5 Projectile(s)"),
+    // not the channeled stacks: 7 stacks → 5 blades, Blade Formation + N → 5 + min(7, N) (game recipe 5798517 [1, 1, 7]: +1 per +1 Projectile Quantity, up
+    // to +7; 3814813 "creates all Projectiles at once" names the same pool; read 2026-10-28, open question `ring-of-blades-blade-count`).
+    if (spec?.orbit) {
+      const fullStacks = channelState?.fullStacks ?? 5, bonus = bladeBonus(spec), blades = spec.maxCount + bonus;
       const span = channel && useTime != null ? useTime : 1;
-      return { hits: spec.perSecondPerStack * stacks * span, detail: `${stacks} ${stacks !== fullStacks ? `blades (max ${spec.maxCount + bonus}${bonus ? `: ${spec.maxCount} + ${bonus} Blade Formation` : ""}; ${fullStacks} stacks)` : Number.isFinite(spec.maxCount) ? "blades" : "stacks"} × ${spec.perSecondPerStack} hit/s each × ${round(span)} s channel use` };
+      return { hits: orbit.hitsPerSecond * blades * span, detail: `${blades} blades${blades !== fullStacks ? ` (max ${blades}${bonus ? `: ${spec.maxCount} + ${bonus} Blade Formation` : ""}; ${fullStacks} stacks)` : ""} × ${round(orbit.hitsPerSecond)} hit/s each (${round(orbit.passesPerSecond)} passes a second at ×${round(orbit.speedFactor)} Projectile Speed × ${round(orbit.hitsPerPass)} hits a pass, the dummy ${round(orbit.distanceMeters)} m away) × ${round(span)} s channel use` };
     }
     // Sentry tick specs: `intervalSeconds` may be a function of the weapon's attacks per second (Einherjar cadence);
     // `castFrequencyScaled` divides the interval by the Cast Frequency factor; `weaponAttackSpeedScaled` by the weapon's
@@ -3446,7 +3451,7 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
   const critCache = critCacheFor(profile.name);
   // The hits each channeled stack brings, for the channel's opening (src/channel-climb.js).
   const channelClimb = channel && !release && channelState ? (() => {
-    const byComponent = Object.fromEntries(profile.components.map((component) => [component.key, hitsByStack(component.perUse, channelState.fullStacks, Number.isFinite(component.perUse?.maxCount) ? component.perUse.maxCount + bladeBonus(component.perUse) : null)]).filter(([, shares]) => shares));
+    const byComponent = Object.fromEntries(profile.components.map((component) => [component.key, hitsByStack(component.perUse, channelState.fullStacks, component.perUse?.orbit ? { cap: component.perUse.maxCount + bladeBonus(component.perUse), allAtOnce: Boolean(component.perUse.allAtOnce), rateAt: (stacks) => orbitHits({ ...orbitInput, stacks }).hitsPerSecond } : undefined)]).filter(([, shares]) => shares));
     return Object.keys(byComponent).length ? { maxStacks: channelState.fullStacks, byComponent } : null;
   })() : null;
   const critChecksPerUse = critCache.cached ? cachedCritChecksPerUse(components.filter((component) => perType.some((part) => (part.strikeKey ?? part.key) === (component.strikeKey ?? component.componentKey)))) : hitsPerUse;
@@ -3803,7 +3808,7 @@ export function calculateSkillHit({ skillEffectDurationPercent = 0, fervor = nul
     // Thunderbolt Overload's landings on the dummy, with what they were read from (the badges of its lines read them again without one).
     ...(landings ? { landings } : {}),
     // A falling volley: its field, the Skill Area it read and the chance of each projectile that is not aimed (the badges of the Skill Area lines).
-    ...(falling ? { falling } : {}),
+    ...(falling ? { falling } : {}), ...(orbit ? { orbit } : {}),
     // Blazing Bullet's per-Penetration bonus: the count it read; the Penetration lines' badges read it.
     ...(projectilePenetration ? { projectilePenetration } : {}),
     // Extreme Coldness (src/damage-type-restriction.js): the typed parts this hit loses.

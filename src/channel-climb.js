@@ -15,9 +15,13 @@ export function channelSteps({ startStacks = 1, maxStacks, stepsPerSecond }) {
 /** When the channel is full. */
 export const channelFullSeconds = (channel) => channel?.stepsPerSecond > 0 ? channelSteps(channel).at(-1)[0] : 0;
 
-/** A component's hits at each stack count over its hits at the full channel ([at 1, at 2, …]), null when the stacks bring none. `cap`: the blades held. */
-export function hitsByStack(spec, fullStacks, cap = null) {
-  const at = typeof spec?.intervalAtStacks === "function" ? (stacks) => 1 / spec.intervalAtStacks(stacks) : spec?.perSecondPerStack ? (stacks) => Math.min(stacks, cap ?? fullStacks) : null;
+/**
+ * A component's hits at each stack count over its hits at the full channel ([at 1, at 2, …]), null when the stacks change none. For blades that circle you
+ * (src/orbit-hits.js) `cap` is the blades held, one more a step (`allAtOnce`, Blade Formation: all of them from the first), and `rateAt` one blade's hits a
+ * second at a stack count.
+ */
+export function hitsByStack(spec, fullStacks, { cap = fullStacks, allAtOnce = false, rateAt = () => 1 } = {}) {
+  const at = typeof spec?.intervalAtStacks === "function" ? (stacks) => 1 / spec.intervalAtStacks(stacks) : spec?.orbit ? (stacks) => (allAtOnce ? cap : Math.min(stacks, cap)) * rateAt(stacks) : null;
   const full = at?.(fullStacks);
   if (!(full > 0)) return null;
   const shares = Array.from({ length: Math.max(1, Math.ceil(fullStacks)) }, (_, index) => at(Math.min(fullStacks, index + 1)) / full);

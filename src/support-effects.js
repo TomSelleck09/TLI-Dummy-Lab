@@ -2232,8 +2232,8 @@ export function resolveSupportEffects(setup, ctx = {}) {
     }
   }
   // A skill whose landings on the dummy depend on its Skill Area (Thunderbolt Overload; src/thunderbolt-overload-landings.js): the hit model reads it here.
-  // So does one whose projectiles fall at random spots of a field (src/falling-projectiles.js).
-  if (profile?.landings || fallsAtRandom(profile)) effects.landingArea = landingSkillArea(full, effectsSetupKey);
+  // So does one whose projectiles fall at random spots of a field (src/falling-projectiles.js), and one whose blades circle you (src/orbit-hits.js).
+  if (profile?.landings || fallsAtRandom(profile) || profile?.components?.some((component) => component.perUse?.orbit)) effects.landingArea = landingSkillArea(full, effectsSetupKey);
   return effects;
 }
 

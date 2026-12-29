@@ -39,6 +39,9 @@ export const COMPACT_BUILD_CODE_PREFIX = "TLB4:";
 export const V3_COMPACT_BUILD_CODE_PREFIX = "TLB3:";
 export const LEGACY_COMPACT_BUILD_CODE_PREFIX = "TLB2:";
 export const COMPACT_BUILD_CODE_PREFIXES = Object.freeze([COMPACT_BUILD_CODE_PREFIX, V3_COMPACT_BUILD_CODE_PREFIX, LEGACY_COMPACT_BUILD_CODE_PREFIX]);
+/** Build data from a player's game log in an import report (src/game-log-report.js): no build code, though it starts alike. */
+export const IMPORT_REPORT_PREFIX = "TLBLOG1:";
+export const isImportReportCode = (text) => typeof text === "string" && text.trim().startsWith(IMPORT_REPORT_PREFIX);
 const MAX_COMPACT_LENGTH = 250000;
 const MAX_EXPANDED_BYTES = 4 * 1024 * 1024;
 const TOKEN = "~";

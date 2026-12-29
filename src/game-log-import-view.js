@@ -2,9 +2,9 @@
 // src/game-log-import.js and carry no account data.
 import { escapeHtml } from "./html.js";
 import { displayGameText, t } from "./i18n.js";
-import { GAME_LOG_LOGGING_OFF_MESSAGE } from "./game-log-import.js";
+import { GAME_LOG_LOGGING_OFF_MESSAGE, listSnapshots } from "./game-log-import.js";
+import { blockCount, importBlocks, IMPORT_TABS } from "./game-log-plain.js";
 
-const SECTION_LABELS = { character: "Character", gear: "Gear", talents: "Talents", skills: "Skills", slates: "Slates", pacts: "Pacts", hero: "Hero traits and memories" };
 const pad = (value) => String(value).padStart(2, "0");
 
 /** Local "YYYY-MM-DD HH:MM" for a UTC log stamp. */
@@ -59,6 +59,16 @@ export function gameLogFileStatusMarkup(read, fileName = "") {
   const message = read?.status === "ok" ? (read.incompleteDumps ? GAME_LOG_WRITING_NOTE : "") : gameLogFileMessage(read?.status);
   return message ? `<span>${escapeHtml(t(message))}</span>${detailsMarkup(gameLogFileDetails(read, fileName))}` : "";
 }
+const FILE_LINES = { unreadable: "{file}: could not be read, left out.", "unknown-format": "{file}: not a game log, left out.", "logging-off": "{file}: no character data, the game's logging was off.", "no-login": "{file}: no character data.", writing: "{file}: no character data." };
+/**
+ * Status markup for several chosen files (readGameLogFiles' results): the still-writing note once, then one line per file that gave no
+ * character, with its name; "" when every file did. The others were read all the same.
+ */
+export function gameLogFilesStatusMarkup(reads) {
+  const line = (read) => `<span class="game-log-file">${escapeHtml(t(FILE_LINES[read.status] || FILE_LINES["unknown-format"], { file: read.name }))}</span>`;
+  const writing = reads.some((read) => read.status === "ok" && read.incompleteDumps) ? `<span class="game-log-file">${escapeHtml(t(GAME_LOG_WRITING_NOTE))}</span>` : "";
+  return `${writing}${reads.filter((read) => read.status !== "ok").map(line).join("")}`;
+}
 /** Status markup when listing the logins failed after a good read. */
 export function gameLogListFailedMarkup(error, fileName = "") {
   const name = error && typeof error.name === "string" && error.name ? error.name : "Error";
@@ -90,29 +100,44 @@ function sectionSourceMarkup(report, key, value) {
   const stamps = [...(source.chosen && report.source?.stamp ? [report.source.stamp] : []), ...source.from];
   if (!stamps.length || (!value.imported.length && !source.from.length)) return "—";
   const stale = source.stale.length ? `<small class="game-log-changed" title="${escapeHtml(source.stale.map((entry) => `${gameLogLocalTime(entry.stamp)}: ${entry.reason}`).join("; "))}">${t("from an older login; may be outdated")}</small>` : "";
-  return `${escapeHtml([...new Set(stamps.map(gameLogLocalTime))].join(" + "))}${stale}`;
+  return `${[...new Set(stamps.map(gameLogLocalTime))].map((time) => `<span class="game-log-when">${escapeHtml(time)}</span>`).join(" + ")}${stale}`;
 }
 
+/** The first thing a summary says when the log lacks a part of the build: the parts, and what to do about it. "" when it lacks none. */
+export function gameLogMissingMarkup(report) {
+  const parts = report.missingParts || [];
+  if (!parts.length) return "";
+  const steps = [t("Restart the game, then turn on Log in its settings."), t("Log in to the character again."), t("Import again, or pick the older log files too.")];
+  return `<div class="game-log-missing" role="note"><strong>${escapeHtml(t("Missing from the log"))}</strong><p>${escapeHtml(parts.map((part) => t(part)).join(", "))}</p><ol>${steps.map((step) => `<li>${escapeHtml(step)}</li>`).join("")}</ol></div>`;
+}
+
+/** One of the summary's two lists: a heading per planner tab with its count, then each thing with its lost lines and what became of them. */
+const blockMarkup = (groups) => groups.map(({ section, things }) => `<p class="game-log-tab">${escapeHtml(t(IMPORT_TABS[section]))} (${things.length})</p><ul>${things.map(({ thing, rows }) => `<li><strong>${escapeHtml(thing)}</strong>${rows.map(({ lines, outcome }) => `${lines.map((line) => `<span>${escapeHtml(line)}</span>`).join("")}<small>${escapeHtml(outcome)}</small>`).join("")}</li>`).join("")}</ul>`).join("");
+
+/**
+ * The import's summary: what the log lacks, what the player has to add by hand, what to look over (closed), the counts, and at the bottom the
+ * importer's own technical words for all of it (closed; for bug reports).
+ */
 export function gameLogSummaryMarkup(report) {
-  const sections = Object.entries(report.sections);
-  const skippedOf = (value) => [...value.unresolved, ...value.missing, ...value.notes];
+  const sections = Object.entries(report.sections), blocks = importBlocks(report), missing = gameLogMissingMarkup(report);
+  const lostIn = (key) => blocks.lost.find((group) => group.section === key)?.things.length || 0, lost = blockCount(blocks.lost), check = blockCount(blocks.check);
+  const lostMarkup = lost ? `<section class="game-log-plain game-log-lost"><p class="game-log-step">${t("Not imported ({count})", { count: lost })}</p>${blockMarkup(blocks.lost)}</section>` : missing || blocks.left ? "" : `<p class="game-log-done">${t("Everything in the log was imported.")}</p>`;
+  const checkMarkup = check ? `<details class="game-log-plain game-log-check"><summary>${t("Check these ({count})", { count: check })}</summary>${blockMarkup(blocks.check)}</details>` : "";
   const fromColumn = Boolean(report.sources);
-  const rows = sections.map(([key, value]) => `<tr><th scope="row">${escapeHtml(t(t(SECTION_LABELS[key] || key)))}</th><td>${value.imported.length}</td><td>${skippedOf(value).length}</td>${fromColumn ? `<td>${sectionSourceMarkup(report, key, value)}</td>` : ""}</tr>`).join("");
-  const list = sections.flatMap(([key, value]) => skippedOf(value).map((entry) => ({ section: SECTION_LABELS[key] || key, ...entry })));
+  const rows = sections.map(([key, value]) => `<tr><th scope="row">${escapeHtml(t(IMPORT_TABS[key] || key))}</th><td>${value.imported.length}</td><td>${lostIn(key)}</td>${fromColumn ? `<td>${sectionSourceMarkup(report, key, value)}</td>` : ""}</tr>`).join("");
   const changed = report.source?.changesAfter ? `<p class="game-log-changed">${t("The build changed after this login. The game writes the build only at login, so log in again to import the current build.")}</p>` : "";
-  const provisional = report.provisional.length ? `<p class="game-log-provisional">${t("Provisional: {names}", { names: report.provisional.map(escapeHtml).join("; ") })}</p>` : "";
-  // A cut or dropped section changes the whole build (talents, gear…), so it also gets one line above the result.
-  const gapLabels = [...new Set((report.logGaps || []).map((gap) => gap.label))];
-  const gaps = gapLabels.length ? `<p class="game-log-changed">${t("Some sections weren't in the game log: {names}. Log out and back in, then import again.", { names: escapeHtml(gapLabels.map((label) => t(label)).join(", ")) })}</p>` : "";
   const notices = (report.notices || []).map((text) => `<p class="game-log-provisional">${escapeHtml(text)}</p>`).join("");
-  return `${gaps}<p class="game-log-step">${t("Snapshot from {time}", { time: escapeHtml(gameLogLocalTime(report.source?.stamp)) })}</p><table class="game-log-counts"><thead><tr><th scope="col">${t("Section")}</th><th scope="col">${t("Imported")}</th><th scope="col">${t("Not imported")}</th>${fromColumn ? `<th scope="col">${t("From")}</th>` : ""}</tr></thead><tbody>${rows}</tbody></table>${changed}${list.length ? `<details class="game-log-skipped"><summary>${t("Not imported ({count})", { count: list.length })}</summary><ul>${list.map((entry) => `<li><b>${escapeHtml(entry.section)}</b> ${escapeHtml(entry.item)}${entry.reason ? `<small>${escapeHtml(entry.reason)}</small>` : ""}</li>`).join("")}</ul></details>` : ""}${notices}${provisional}`;
+  const list = sections.flatMap(([key, value]) => [...value.unresolved, ...value.missing.filter((entry) => !entry.boxed), ...value.notes].map((entry) => ({ section: IMPORT_TABS[key] || key, ...entry })));
+  const provisional = report.provisional.length ? `<p class="game-log-provisional">${t("Provisional: {names}", { names: report.provisional.map(escapeHtml).join("; ") })}</p>` : "";
+  const technical = list.length || provisional ? `<details class="game-log-skipped"><summary>${t("Technical details")}</summary>${list.length ? `<ul>${list.map((entry) => `<li><b>${escapeHtml(t(entry.section))}</b> ${escapeHtml(entry.item)}${entry.reason ? `<small>${escapeHtml(entry.reason)}</small>` : ""}</li>`).join("")}</ul>` : ""}${provisional}</details>` : "";
+  return `${missing}${lostMarkup}${checkMarkup}<p class="game-log-step">${t("Snapshot from {time}", { time: escapeHtml(gameLogLocalTime(report.source?.stamp)) })}</p><table class="game-log-counts"><thead><tr><th scope="col">${t("Section")}</th><th scope="col">${t("Imported")}</th><th scope="col">${t("Not imported")}</th>${fromColumn ? `<th scope="col">${t("From")}</th>` : ""}</tr></thead><tbody>${rows}</tbody></table>${changed}${notices}${technical}`;
 }
 
 /**
  * Flattens the local reader's files (src/game-log-local.js: UE_game.log and backups) into picker rows, newest first,
  * and a row id -> { scan, dumpId } lookup for importSnapshot. Every row imports from one scan that holds the dumps of
  * all files (the reader numbers characters and item tokens once across files), so the chosen dump's gaps are filled
- * from the same character's dumps in any file. A "Best combined" row per character comes first: its newest dump with
+ * from the same character's dumps in any file. A login found twice (a copy of a log) counts once. A "Best combined" row per character comes first: its newest dump with
  * every other dump of the character filling what that dump lacks.
  */
 export function gameLogAutoSnapshots(files = []) {
@@ -120,6 +145,7 @@ export function gameLogAutoSnapshots(files = []) {
   files.forEach((file, index) => {
     const byId = new Map((file.snapshots || []).map((row) => [row.id, row]));
     for (const dump of file.scan?.dumps || []) {
+      if (dump.stamp && dumps.some((other) => other.stamp === dump.stamp && other.character === dump.character)) continue;
       const id = `${index}:${dump.id}`;
       dumps.push({ ...dump, id });
       if (byId.has(dump.id)) rows.push({ ...byId.get(dump.id), id });
@@ -135,6 +161,9 @@ export function gameLogAutoSnapshots(files = []) {
   const sources = new Map([...best.map((row) => [row.id, { scan, dumpId: row.dumpId }]), ...rows.map((row) => [row.id, { scan, dumpId: row.id }])]);
   return { rows: [...best, ...rows], sources };
 }
+
+/** gameLogAutoSnapshots for the files the player chose (readGameLogFiles' results): the same rows and lookup as the automatic reader's files. */
+export const gameLogChosenSnapshots = (reads, idMap) => gameLogAutoSnapshots(reads.filter((read) => read.status === "ok").map((read) => ({ scan: read.scan, snapshots: listSnapshots(read.scan, idMap) })));
 
 /** "Found UE_game.log (updated <local time>)" */
 export function gameLogFoundMarkup(file) {

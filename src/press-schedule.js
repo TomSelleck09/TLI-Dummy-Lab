@@ -88,6 +88,13 @@ function untriggeredKind(inputs, setup, trigger) {
 }
 
 /** The support or Tangle that triggers a setup, read before its hit model runs (no hit-model trigger), or null. */
+// A buff with no timer (Mana Boil) stays up from its first press. Its Effect can count its casts (Well-Fought Battle, one stack a cast): then as many presses
+// build it, and the text says so, as the buff's own figure holds those stacks.
+function heldBuffText(empower) {
+  const casts = Math.max(1, ...(empower?.sources || []).filter((item) => /every time it is cast/i.test(String(item.text))).map((item) => Number(String(item.reading).match(/^(\d+) stacks?\b/)?.[1]) || 1));
+  return casts > 1 ? `its buff has no timer: the first press puts it up, ${casts} presses bring its Effect to ${casts} stacks, and it stays` : "its buff has no timer: one press holds it";
+}
+
 export function setupTrigger(setup, tangleKeys = new Set()) { return triggerOf(setup, null, tangleKeys); }
 /**
  * The support or Tangle that makes the setup's uses triggered uses (trigger 1000060, not 1000074), or null. An Activation Medium worded
@@ -539,7 +546,7 @@ export function collectPressInputs(inputs = {}) {
         const own = !idle && timing.durationSeconds > 0 && timing.durationSeconds < 3600 ? { kind: "buff", source: name, seconds: timing.durationSeconds, label: `its buff (${round(timing.durationSeconds)} s)` } : null;
         if (!damage.length) {
           if (idle) { notPressed(`${idleText}, and it feeds no damage window`); continue; }
-          if ((timing.durationSeconds || 0) >= 3600) { other("held", "its buff has no timer: one press holds it"); continue; }
+          if ((timing.durationSeconds || 0) >= 3600) { other("held", heldBuffText(empower)); continue; }
           pressed(Math.max(timing.cooldownSeconds || 0, timing.durationSeconds || 0), `when its buff lapses (${round(timing.durationSeconds || 0)} s, cooldown ${round(timing.cooldownSeconds || 0)} s)${droppedText}`);
           continue;
         }
@@ -614,7 +621,7 @@ export function collectPressInputs(inputs = {}) {
       const idle = empower.active === false ? (empower.reason || empower.text || empower.status || "inactive") : idleBuff(name);
       if (idle) { other("notNeeded", `its buff does nothing here (${String(idle).replace(/^[^:]*: /, "").replace(/\.$/, "")})`); continue; }
       const timing = withHitCooldown(empower.euphoria);
-      if ((timing.durationSeconds || 0) >= 3600) { other("held", "its buff has no timer: one press holds it"); continue; }
+      if ((timing.durationSeconds || 0) >= 3600) { other("held", heldBuffText(empower)); continue; }
       // A Mobility Empower (Speed Phantom) also renews the Mobility windows it feeds; its own buff is one more window (user decision 2026-11-08).
       const cadence = windows.length && timing.durationSeconds > 0 ? mobilityPressInterval([{ kind: "buff", source: name, seconds: timing.durationSeconds, label: `its buff (${round(timing.durationSeconds)} s)` }, ...windows], timing.cooldownSeconds || 0) : null;
       if (cadence && cadence.intervalSeconds + 1e-9 < Math.max(timing.cooldownSeconds || 0, timing.durationSeconds || 0)) { pressed(cadence.intervalSeconds, `for its buffs, ${cadence.text}`); continue; }

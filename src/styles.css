@@ -3598,10 +3598,28 @@ body.unified-planner #equipment-view .inventory-item .inventory-item-icon img[sr
 .game-log-snapshots span{color:#aeb8c5}
 .import-game-log-dialog .game-log-changed{display:block;color:#ffbd8b;font-size:.72rem}
 .import-game-log-dialog p.game-log-changed{margin-top:10px}
+/* What the log lacks, above the summary (gameLogMissingMarkup): the parts and what to do. */
+.game-log-missing{margin-top:18px;padding:11px 13px;border:1px solid #c46b39;border-radius:3px;background:#2a1a16}
+.game-log-missing strong{color:#ffbd8b;font-size:.8rem}
+.reset-build-confirm .game-log-missing p{margin:4px 0 0;color:#ffe0a0;font-weight:700}
+.game-log-missing ol{display:grid;gap:3px;margin:8px 0 0;padding-left:20px;color:#e9dfd0;font-size:.78rem;line-height:1.45}
+.game-log-file{display:block;overflow-wrap:anywhere}
+.game-log-when{white-space:nowrap}
+.import-game-log-dialog .game-log-report{margin-right:auto;border-color:#4a5566;color:#c5cdd8;background:#161d26}
 .game-log-counts{width:100%;border-collapse:collapse;font-size:.78rem}
-.game-log-counts th,.game-log-counts td{padding:5px 8px;border-bottom:1px solid #303b49;text-align:right}
+.game-log-counts th,.game-log-counts td{padding:5px 7px;border-bottom:1px solid #303b49;text-align:right}
 .game-log-counts th[scope=row],.game-log-counts thead th:first-child{color:#e9dfd0;font-weight:600;text-align:left}
 .game-log-counts thead th{color:#f0c77e;font-size:.7rem;font-weight:700}
+.game-log-counts th{hyphens:auto;overflow-wrap:break-word}
+.game-log-plain{margin-top:14px;font-size:.78rem}
+.game-log-plain summary{color:#f0c77e;font-size:.76rem;font-weight:700;cursor:pointer}
+.reset-build-confirm .game-log-plain .game-log-tab{margin:10px 0 0;padding-bottom:4px;border-bottom:1px solid #303b49;color:#f0c77e;font-size:.74rem;font-weight:700}
+.game-log-plain ul{margin:0;padding:0;list-style:none}
+.game-log-plain li{padding:7px 0;border-bottom:1px solid #26303c;line-height:1.4;overflow-wrap:anywhere}
+.game-log-plain li strong{display:block;color:#ffe0a0;font-size:.8rem}
+.game-log-plain li span{display:block;color:#e9dfd0}
+.game-log-plain li small{display:block;color:#a9b5c4;font-size:.74rem}
+.reset-build-confirm .game-log-done{margin-top:18px;color:#6ee29b;font-weight:700}
 .game-log-skipped{margin-top:12px;font-size:.76rem}
 .game-log-skipped summary{color:#f0c77e;font-weight:700;cursor:pointer}
 .game-log-skipped ul{max-height:220px;margin:8px 0 0;padding:0 4px 0 0;overflow:auto;list-style:none}
@@ -3632,6 +3650,10 @@ body.unified-planner #equipment-view .inventory-item .inventory-item-icon img[sr
 .feedback-code-row textarea{flex:1;min-height:58px;color:#a9b5c4;font-family:Consolas,monospace;font-size:.72rem;word-break:break-all}
 .feedback-check{display:flex;align-items:center;gap:8px;color:#e9dfd0;font-size:.8rem;cursor:pointer}
 .feedback-check input:disabled+*{opacity:.45}
+/* An import problem's build data (importDataMarkup): the box, its note, and the data as it is sent. */
+.feedback-log-data summary{width:max-content;max-width:100%;color:#f0c77e;font-size:.76rem;font-weight:700;cursor:pointer}
+.feedback-log-data pre{box-sizing:border-box;white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;margin:8px 0 0;padding:9px 10px;overflow:auto;border:1px solid #3a4352;border-radius:3px;color:#a9b5c4;background:#111922;font:.72rem/1.4 Consolas,monospace}
+.feedback-log-data .feedback-help{margin-top:8px}
 .feedback-auto{padding:9px 11px;border:1px solid #3a4352;border-radius:3px;background:#111922;color:#a9b5c4;font-size:.72rem}
 .reset-build-confirm .feedback-auto p{margin:0 0 5px;font-size:.72rem;font-weight:700}
 .feedback-auto dl{display:grid;gap:3px;margin:0}
@@ -4348,6 +4370,10 @@ body .loadout-tab .loadout-tab-rename:focus{border-bottom-color:#e8b660}
 .config-projectile-control input::placeholder{color:#7f909d}
 .config-projectile-control input:focus{outline:2px solid rgba(255,189,130,.55);border-color:#a67736}
 .config-projectile-control .config-segmented{display:inline-flex;width:auto}
+.config-eternity-cap{min-width:3.2rem;color:#a9bac8;font-size:.72rem}
+.config-eternity .config-projectile-control input{width:4.8rem}
+.config-eternity .config-board-head .config-sub-label{flex:1 1 16rem;line-height:1.35}
+.config-eternity .config-projectile-skill{flex:1 1 14rem}
 .config-projectile-fixed{min-width:2rem;padding:.3rem .6rem;border:1px solid #3b4a59;border-radius:4px;color:#a9bac8;background:#18232e;font-size:.74rem;font-weight:700;text-align:center}
 /* "Skill use" rows (src/configuration-panel.js skillUseHtml; 2026-11-29): the projectile rows' layout with an Auto / Every / Never choice and,
    for Every, a seconds input in the same look. */
@@ -5450,6 +5476,13 @@ body.unified-planner #equipment-view .gear-workbench .equipment-item.two-handed-
 body.unified-planner #equipment-view .gear-workbench .equipment-item.two-handed-stored{border-color:#6a5a3c}
 body.unified-planner.layout-tabs #overview-gear .equipment-item.two-handed-blocked{border-color:#3a4655;background:#0c1118}
 body.unified-planner.layout-tabs #overview-gear .equipment-item.two-handed-blocked b{width:100%;height:100%;border:0;background:transparent}
+/* A second worn Vorax item of a saved build (2026-12-29): the blocked look, but still a worn item (click, drag, right-click). Overview: the caption along the tile's bottom edge. */
+.equipment-item.vorax-extra{cursor:pointer}
+body.layout-tabs.unified-planner #equipment-view #equipment-grid .equipment-item.vorax-extra{border-color:#6a5a3c;opacity:.8}
+body.layout-tabs.unified-planner #equipment-view #equipment-grid .equipment-item.vorax-extra img{width:100%;height:100%;max-height:none;opacity:.8}
+body.unified-planner.layout-tabs #overview-gear .equipment-item.vorax-extra{position:relative}
+body.unified-planner.layout-tabs #overview-gear .equipment-item.vorax-extra strong{position:absolute;right:2px;bottom:3px;left:2px;margin:0;color:#c3ccd6;font-size:.66rem;line-height:1.1;text-align:center;text-shadow:0 1px 2px #000,0 0 3px #000}
+.vorax-extra-note{margin:0;padding:7px 12px;color:#ffb067;font-size:.76rem;line-height:1.35}
 
 /* Language selector (user request 2026-11-24; src/i18n-dom.js): the header's last button, the command-button style, a flag before the
    short label; its menu is the Import ▾ header menu. The flags are filled SVG, not the header's stroked icons. */
@@ -5563,6 +5596,7 @@ body.layout-tabs .planner-tooltip.damage-limit-tooltip .skill-tooltip-head.damag
    just under the heading at its right edge, beside the Sustained label (the heading has no room for it on its line: no layout shift). */
 .stats-sidebar .dummy-recount-value,.stats-sidebar .stat-row-value,.stats-sidebar .resistance-grid strong{transition:opacity .15s}
 .stats-sidebar.is-calculating .dummy-recount-value,.stats-sidebar.is-calculating .stat-row-value,.stats-sidebar.is-calculating .resistance-grid strong{opacity:.55}
+.stats-sidebar .sidebar-damage-note{margin:0;padding:5px 12px 0;color:#d6b77e;font-size:.68rem;line-height:1.3}
 .stats-sidebar .sidebar-damage .dummy-recount-head{position:relative}
 .stats-sidebar .calc-chip{position:absolute;z-index:1;top:calc(100% + 8px);right:.9rem;display:none;align-items:center;gap:5px;color:#d6b77e;font-size:.66rem;font-weight:600;letter-spacing:.02em;line-height:1;white-space:nowrap;pointer-events:none}
 .stats-sidebar.calc-chip-on .calc-chip{display:inline-flex}

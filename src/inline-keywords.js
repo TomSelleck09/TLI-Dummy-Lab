@@ -6,7 +6,7 @@
 // Source for the Eternity keywords: the game's English text table (config_multi_language_en.bin, gamedata 2026-10-09):
 // hyperlink names 10123–10126 / 10128 and the matching char_buff descriptions 35045_0–35048_0 / 35050_0, which give the
 // per-stack values (the hyperlink descriptions are templates with {%s} slots).
-const ON_DEFEAT = { status: "Not on dummy", reason: "Stacks are gained on defeat; the training dummy is never defeated." };
+const ON_DEFEAT = { status: "Not on dummy", reason: "Stacks are gained on defeat; the training dummy is never defeated. Set them on the Config tab (Eternity stacks)." };
 const GAME_TEXT = "Game text table (config_multi_language_en.bin 2026-10-09)";
 
 export const inlineKeywordsSs13 = {
@@ -14,7 +14,7 @@ export const inlineKeywordsSs13 = {
   "Eternal Nightmare": { ...ON_DEFEAT, source: `${GAME_TEXT}: hyperlink 10124, char_buff 35046_0`, effect: ["+2% Critical Strike Rating, +1% Critical Strike Damage, and +0.5% Reaping Recovery Speed per stack"] },
   "Eternal Shadow": { ...ON_DEFEAT, source: `${GAME_TEXT}: hyperlink 10125, char_buff 35047_0`, effect: ["+1% Skill Area, +0.25% Movement Speed, and +1% Projectile Speed per stack"] },
   "Eternal Guard": { ...ON_DEFEAT, source: `${GAME_TEXT}: hyperlink 10126, char_buff 35048_0`, effect: ["+0.4% Defense, +0.4% Max Life, and +0.4% Max Mana per stack"] },
-  "Eternal Reign": { ...ON_DEFEAT, reason: "Stacks are gained on defeating an Elite; the training dummy is never defeated.", source: `${GAME_TEXT}: hyperlink 10128, char_buff 35050_0`, effect: ["+10% additional damage (multiplies) and +10% Physique for every stack. Upper limit: 10 stacks"] },
+  "Eternal Reign": { ...ON_DEFEAT, reason: "Stacks are gained on defeating an Elite; the training dummy is never defeated. Set them on the Config tab (Eternity stacks).", source: `${GAME_TEXT}: hyperlink 10128, char_buff 35050_0`, effect: ["+10% additional damage (multiplies) and +10% Physique for every stack. Upper limit: 10 stacks"] },
   // Law of Greed's "Seals X% Max Mana. Gains Insatiable Greed" (and the Vorax Limb: Neck graft of it): the definition is the keyword's
   // hover text (hyperlink 10165; the reference site's hover card, fetched 2026-10-22 and saved in
   // research/refdata-ss14-2026-10-22/legendary-keyword-hovers/10165.html), and game recipe 588396864 row 2 agrees (node 114 from

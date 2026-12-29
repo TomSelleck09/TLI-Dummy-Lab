@@ -4,6 +4,25 @@
 // the step that fills it, and Rapid Sweep's stack a second. A restarted channel keeps its stacks (client 0x1421f4280), so the climb is once.
 const EPS = 1e-9;
 
+// A hit paced by its own timer (a component's perUse `frameTimer`; Howling Gale's Gale): the update looks at the time left once a server frame, hits
+// once when none is left and adds the interval, with no loop (SS14 client 0x141ee5590, proven; research/howling-gale-rate-2026-12-24.md), so the
+// long-run rate is 1 ÷ interval up to one hit a frame. The leftover carries only while the interval is a frame or longer. P1 of
+// research/build-howling-gale-fire-audit-2026-12-29.md. Thundercloud's own timer strikes once per cloud an update (0x1423f9bb0) and never gets there: its
+// shortest wait is 0.125 s, 24 strikes a second for Heavy Cloud's three clouds; so it carries no flag.
+export const FRAME_TIMER_SECONDS = 1 / 30;
+export const frameTimerInterval = (spec, seconds) => spec?.frameTimer && seconds > 0 ? Math.max(FRAME_TIMER_SECONDS, seconds) : seconds;
+
+/**
+ * Whether a hit's timer still asks for a hit every frame with one speed source out of it (the hit's `rate.frameCap`): the source then brings no hit.
+ * `increasedPercent` leaves the increased pool, `factor` is a factor of its own.
+ */
+export function stillAtFrameCap(hit, { increasedPercent = 0, factor = 1 } = {}) {
+  const cap = hit?.rate?.frameCap;
+  if (!cap || !(factor > 0)) return false;
+  const pool = 100 + (cap.increasedPercent ?? 0);
+  return cap.uncappedPerSecond / factor * Math.max(0, pool - increasedPercent) / pool >= 1 / FRAME_TIMER_SECONDS - 1e-9;
+}
+
 /** The stacks step by step from the start: [[seconds, stacks], …] up to the maximum. */
 export function channelSteps({ startStacks = 1, maxStacks, stepsPerSecond }) {
   const start = Math.min(maxStacks, Math.max(0, startStacks)), points = [[0, start]];
@@ -18,10 +37,10 @@ export const channelFullSeconds = (channel) => channel?.stepsPerSecond > 0 ? cha
 /**
  * A component's hits at each stack count over its hits at the full channel ([at 1, at 2, …]), null when the stacks change none. For blades that circle you
  * (src/orbit-hits.js) `cap` is the blades held, one more a step (`allAtOnce`, Blade Formation: all of them from the first), and `rateAt` one blade's hits a
- * second at a stack count.
+ * second at a stack count. `speedFactor`: what else shortens the interval (Cast Speed), read by a timer that hits at most once a frame.
  */
-export function hitsByStack(spec, fullStacks, { cap = fullStacks, allAtOnce = false, rateAt = () => 1 } = {}) {
-  const at = typeof spec?.intervalAtStacks === "function" ? (stacks) => 1 / spec.intervalAtStacks(stacks) : spec?.orbit ? (stacks) => (allAtOnce ? cap : Math.min(stacks, cap)) * rateAt(stacks) : null;
+export function hitsByStack(spec, fullStacks, { cap = fullStacks, allAtOnce = false, rateAt = () => 1, speedFactor = 1 } = {}) {
+  const at = typeof spec?.intervalAtStacks === "function" ? (stacks) => 1 / frameTimerInterval(spec, spec.intervalAtStacks(stacks) / speedFactor) : spec?.orbit ? (stacks) => (allAtOnce ? cap : Math.min(stacks, cap)) * rateAt(stacks) : null;
   const full = at?.(fullStacks);
   if (!(full > 0)) return null;
   const shares = Array.from({ length: Math.max(1, Math.ceil(fullStacks)) }, (_, index) => at(Math.min(fullStacks, index + 1)) / full);

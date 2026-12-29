@@ -426,7 +426,9 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
     entry("Pacts", pact.totals.reapingRecoverySpeedPercent || 0, "Reaping Recovery Speed"),
     // Talent and slate "+X% Reaping Recovery Speed" write the same attribute (6009 mod 3) as the gear line.
     entry("Talents", talent.reapingRecoverySpeedPercent || 0, "Reaping Recovery Speed"),
-    entry("Divinity Slates", slate.reapingRecoverySpeedPercent || 0, "Reaping Recovery Speed")
+    entry("Divinity Slates", slate.reapingRecoverySpeedPercent || 0, "Reaping Recovery Speed"),
+    // Eternal Nightmare's stacks set on the Config tab (src/eternity-stacks.js), your own buff on the same attribute.
+    ...(extraSources.reapingRecovery || []).map((line) => entry(line.source, line.value, "Reaping Recovery Speed", undefined, { text: line.text }))
   ].filter((item) => item.value);
   hookInPlace("reapingRecovery", reapingRecoverySources);
   // "+X% additional Reaping Recovery Speed" (affix 4110, 6009 mod 4) multiplies; reaping-model.js does the same.

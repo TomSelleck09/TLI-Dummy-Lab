@@ -53,8 +53,9 @@ export function hitPathModel(planner, { format: rawFormat, recountDps = null }) 
   const baseHits = scorchingBeamBaseHits({ effectiveLevel: main?.effectiveLevel ?? 20, levelFactor: planner.directHit.levelFactor });
   // The cycle carries the 49% coefficient (the dummy's 30% armour × 30% Fire Resistance): the target stages apply only the
   // resistance's change from 30%, as the recount does (src/target-hit-mitigation.js calibratedBeamTargetCycle).
-  // The resistance the hits meet: the target setting after reductions, less Fire penetration (as directHit.toTarget and the recount).
-  const hitResistancePercent = planner.effectiveTargetFireResistancePercent - (planner.directHit.penetrationPercent || 0);
+  // The resistance the hits meet: the target setting after reductions ("−X% All Resistance at max Affliction" at its share of the time with them),
+  // less Fire penetration (as directHit.toTarget and the recount).
+  const hitResistancePercent = planner.effectiveTargetFireResistancePercent + (planner.maxAfflictionHits?.held.Fire ?? 0) - (planner.directHit.penetrationPercent || 0);
   const targetCycle = calibratedBeamTargetCycle(cycle, { fireResistancePercent: hitResistancePercent });
   const percentOf = (item) => `${item.percent >= 0 ? "+" : ""}${format(item.percent)}%`;
   const flat = (item) => `${format(item.min)}–${format(item.max)}`;

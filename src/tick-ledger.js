@@ -23,6 +23,7 @@ import { compileAilmentProgram } from "./tick-ailments.js";
 import { compileMinionProgram } from "./tick-minions.js";
 import { compileTriggerMains } from "./tick-trigger-main.js";
 import { recountPartFactor } from "./timed-effects.js";
+import { maxAfflictionLive, maxAfflictionModifier } from "./max-affliction-resistance.js";
 
 const FOLLOWER_REASON = "the follower's casts are not on the loop in this run; the planner's steady DPS, spread over the ticks";
 const OTHER_REASON = "not on the tick loop yet; the planner's steady DPS, spread over the ticks";
@@ -255,7 +256,8 @@ export function compileTickLedger(planner, { seconds = 54, live = TICK_LAYER_KEY
   if (triggerMain) { Object.assign(paths, triggerMain.paths); plain.actions = [...plain.actions.map((action) => triggerMain.replaced.has(action.key) ? triggerMain.replaced.get(action.key) : action).filter(Boolean), ...triggerMain.actions]; plain.layers.push(...triggerMain.layers); plain.assumptions.push(...triggerMain.assumptions); }
   if (ailmentProgram) Object.assign(paths, ailmentProgram.paths);
   // A layer's modifiers on the Minions' paths (W10 step 4a: the per-ailment-type Minion bodies, src/tick-layers.js minionTypeModifiers).
-  const minionModifiers = layerContext?.ailmentTypeMinion?.length ? (minion, skill) => minionTypeModifiers(layerContext, minion, skill) : null;
+  // and the dummy's resistance at Max Affliction (src/max-affliction-resistance.js), on a Minion skill whose hit meets it.
+  const minionModifiers = layerContext?.ailmentTypeMinion?.length || (layerContext?.once.has("maxAfflictionResistance") && maxAfflictionLive(planner)) ? (minion, skill) => [...minionTypeModifiers(layerContext, minion, skill), maxAfflictionModifier(planner, (minion.skills || []).find((item) => item.name === skill)?.maxAffliction)].filter(Boolean) : null;
   const minions = live.length ? compileMinionProgram(planner, { seconds, readings, timerFields: timerField(readings), bus, pathModifiers: minionModifiers }) : null;
   if (minions) Object.assign(paths, minions.paths);
   const layerOf = (hit) => hit === core ? program : layered.get(hit.key) || null;

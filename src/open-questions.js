@@ -7005,13 +7005,27 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Howling Gale: Furious Sweep: the Gale's hits at full stacks",
     question: "Howling Gale: Furious Sweep gives the Gale \"+X% additional Attack Frequency for each channeled stack\". Does the Gale hit the dummy 1.5 × Cast Speed × (1 + X% × stacks) times a second, with your Max Channeled Stacks as the limit and the Gale on the dummy all the time?",
     evidence: "game code (not tested)",
-    current: "Yes. The client's own timer for the Gale reads 1.5 × (1 + increased Cast Speed) × (1 + X% × stacks) × each additional Cast Speed, linear in the stacks, with the overshoot carried. Inferred: the stacks stop at Max Channeled Stacks, and the Gale always covers a lone dummy. The 5 s / 20 s windows and the recount start at 1 stack and climb one a channel step.",
+    current: "Yes. The client's own timer for the Gale reads 1.5 × (1 + increased Cast Speed) × (1 + X% × stacks) × each additional Cast Speed, linear in the stacks, with the overshoot carried, up to one hit a server frame (question howling-gale-frame-cap). Inferred: the stacks stop at Max Channeled Stacks, and the Gale always covers a lone dummy. The 5 s / 20 s windows and the recount start at 1 stack and climb one a channel step.",
     alternatives: [
       { reading: "The Gale circles and leaves the dummy for part of the time", effect: "lower, by the share of the time it is away" }
     ],
     test: "Channel Howling Gale on the dummy at full stacks and count the damage numbers in one second, with and without Furious Sweep.",
     source: "game record 498367264 (field 2600271), Split 883816; player report 2026-12-24 (29 s run: average 724.9 B; the planner reads about 1,006 B with this rule, 426 B without it)",
     appliesWhen: (ctx) => (ctx.planner.activation?.setups || []).some((setup) => (setup.supports || []).some((support) => support.enabled !== false && /Furious Sweep/.test(support.name)))
+  },
+  {
+    // 2026-12-29 (src/channel-climb.js frameTimerInterval; P1 of research/build-howling-gale-fire-audit-2026-12-29.md).
+    id: "howling-gale-frame-cap",
+    title: "Howling Gale: at most 30 hits a second",
+    question: "With enough Cast Speed and channeled stacks the Gale's own timer would ask for more than 30 hits a second. Does the dummy take 30 and no more?",
+    evidence: "game code (not tested)",
+    current: "Yes: 30. The server runs 30 frames a second, and the client's update looks at the Gale's timer once a frame, hits once when its time is up and adds the interval, so it cannot hit twice in a frame. Cast Speed past that point still fills the channel sooner. The fastest Howling Gale tested in game hits about 13 times a second, so nobody has seen the limit.",
+    alternatives: [
+      { reading: "The timer catches up, with several hits in one frame", effect: "the hits a second its interval asks for: ×1.13 at 34 a second" }
+    ],
+    test: "Channel Howling Gale at full stacks with a build that reads more than 30 hits a second, film it at 60 frames a second and count the damage numbers over one second: 30, or more.",
+    source: "SS14 client 0x141ee5590 (read, not run); research/howling-gale-rate-2026-12-24.md section 1; research/build-howling-gale-fire-audit-2026-12-29.md P1",
+    appliesWhen: (ctx) => (ctx.planner.skillHits || []).some((hit) => hit.modeled && hit.rate?.frameCap)
   },
   {
     // 2026-12-26 (src/skill-hit-profiles.js thundercloudInterval, src/support-hit-count-batch5.js extraClouds; research/heavy-cloud-strikes-2026-12-26.md).

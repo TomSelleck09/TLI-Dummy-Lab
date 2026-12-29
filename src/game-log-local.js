@@ -3,7 +3,7 @@
 // and returns only the sanitised build dumps. The raw log text, tokens, account ids and names never leave here.
 import { open, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { GAME_LOG_LOGGING_OFF_MESSAGE, decodeGameLogBytes, detectGameLogEncoding, linkCharactersByGear, listSnapshots, loadGameIdMap, scanGameLog } from "./game-log-import.js";
+import { GAME_LOG_LOGGING_OFF_MESSAGE, decodeGameLogBytes, detectGameLogEncoding, gameLogFileFacts, hasGameLogMarkers, linkCharactersByGear, listSnapshots, loadGameIdMap, scanGameLog } from "./game-log-import.js";
 
 export const DEFAULT_GAME_LOG_DIR = "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Torchlight Infinite\\UE_game\\TorchLight\\Saved\\Logs";
 export const GAME_LOG_ENDPOINT = "/api/game-log/snapshots";
@@ -31,7 +31,8 @@ async function readTail(file, size, maxBytes) {
 
 /**
  * Finds UE_game.log and its UE_game-backup-*.log files (newest first, up to `maxFiles`) and returns
- * { found: true, folderHint, files: [{ name, modified, truncated, scan, snapshots }] } or { found: false, reason }.
+ * { found: true, folderHint, files: [{ name, modified, truncated, scan, snapshots }], logs, unreadable } or { found: false, reason, logs, unreadable }.
+ * `logs` says how each file read went (gameLogFileFacts: sizes and counts, no names); `unreadable` names the files that could not be read.
  * `scan` is scanGameLog's sanitised result; `snapshots` is listSnapshots' rows (hero, level, stamp, counts).
  */
 export async function readGameLogSnapshots({ dir = gameLogDir(), maxFiles = MAX_GAME_LOG_FILES, maxBytes = MAX_GAME_LOG_BYTES } = {}) {
@@ -51,18 +52,23 @@ export async function readGameLogSnapshots({ dir = gameLogDir(), maxFiles = MAX_
   const accountGroups = new Map(), characterGroups = new Map(), tokens = new Map();
   // A file with no dumps is left out, but whether it saw a login while the game's logging was off is kept for the reason.
   let loginsWhileLoggingOff = 0;
+  const logs = [], unreadable = [];
   for (const { name, info } of candidates.slice(0, maxFiles)) {
     let text;
-    try { text = await readTail(join(dir, name), info.size, maxBytes); } catch { continue; }
+    const partial = info.size > maxBytes;
+    try { text = await readTail(join(dir, name), info.size, maxBytes); } catch (error) { unreadable.push(name); logs.push(gameLogFileFacts({ status: "unreadable", partial, details: { size: info.size, errorName: error?.name } })); continue; }
     // The live UE_game.log may be mid-write: skip its partial last line and a dump with nothing after it.
     let scan;
+    const gameLog = hasGameLogMarkers(text);
     try { scan = scanGameLog(text, { accountGroups, characterGroups, tokens, partialTail: /^UE_game\.log$/i.test(name) }); } catch { continue; } finally { text = null; }
-    if (!scan.dumps.length) { loginsWhileLoggingOff += scan.loggingOff?.loginsWhileOff || 0; continue; }
-    files.push({ name, modified: info.mtime.toISOString(), truncated: info.size > maxBytes, scan });
+    const loginsOff = scan.loggingOff?.loginsWhileOff || 0;
+    logs.push(gameLogFileFacts({ status: scan.dumps.length ? "ok" : scan.incompleteDumps ? "writing" : loginsOff ? "logging-off" : gameLog ? "no-login" : "unknown-format", partial, details: { size: info.size, gameLog, logins: scan.dumps.length, incompleteDumps: scan.incompleteDumps, skippedDumps: scan.skippedDumps, loginsWhileLoggingOff: loginsOff } }));
+    if (!scan.dumps.length) { loginsWhileLoggingOff += loginsOff; continue; }
+    files.push({ name, modified: info.mtime.toISOString(), truncated: partial, scan });
   }
   accountGroups.clear(); characterGroups.clear(); tokens.clear();
-  if (!files.length && loginsWhileLoggingOff) return { found: false, reason: GAME_LOG_LOGGING_OFF_MESSAGE };
-  if (!files.length) return { found: false, reason: "No character data in the game logs yet. Log in to a character in the game, then reopen this dialog." };
+  if (!files.length && loginsWhileLoggingOff) return { found: false, reason: GAME_LOG_LOGGING_OFF_MESSAGE, logs, unreadable };
+  if (!files.length) return { found: false, reason: "No character data in the game logs yet. Log in to a character in the game, then reopen this dialog.", logs, unreadable };
   // A login whose dump lost the player section (no account id) joins its character by worn gear across every file (one
   // token map), so a backup login with the hero and level can fill it; the rows are listed after that.
   linkCharactersByGear(files.flatMap((file) => file.scan.dumps));
@@ -85,7 +91,7 @@ export async function readGameLogSnapshots({ dir = gameLogDir(), maxFiles = MAX_
         }]))
       } } }));
   }
-  return { found: true, files };
+  return { found: true, files, logs, unreadable };
 }
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1"]);

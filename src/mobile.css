@@ -136,6 +136,7 @@ html[data-pointer="touch"] :is(.catalogue-skill-row .skill-primary-socket,.catal
   body.layout-tabs .stats-sidebar .stat-row-value small{font-size:12px}
   body.layout-tabs .stats-sidebar .sidebar-resistances span{font-size:13px}
   body.layout-tabs .stats-sidebar .sidebar-not-modeled{grid-column:1/-1}
+  body.layout-tabs .stats-sidebar .sidebar-damage-note{grid-column:1/-1;padding:0;font-size:12px}
 
   /* Calculating: the figures dim and a bar sweeps the card's top edge. Only opacity and transform move, so it keeps going while the
      calculation holds the page; a short one shows nothing. */
@@ -278,6 +279,8 @@ html[data-pointer="touch"] :is(.catalogue-skill-row .skill-primary-socket,.catal
   body.layout-tabs.unified-planner #equipment-view #equipment-grid .equipment-item.disabled{display:grid;grid-template-rows:auto auto auto;align-content:center;justify-content:center;justify-items:center;gap:5px;padding:6px;text-align:center}
   body.layout-tabs.unified-planner #equipment-view #equipment-grid .equipment-item.disabled>b{width:36px;height:30px;min-height:0;margin:0 auto}
   body.layout-tabs.unified-planner #equipment-view #equipment-grid .equipment-item.disabled>strong{margin:0;font-size:12px;line-height:1.2}
+  body.layout-tabs.unified-planner #equipment-view #equipment-grid .equipment-item.vorax-extra>b{width:42px;height:42px}
+  body.unified-planner.layout-tabs #overview-gear .equipment-item.vorax-extra strong{font-size:10px}
   body.layout-tabs.unified-planner #equipment-view .gear-empty{display:grid;align-content:center;gap:6px;min-height:0;padding:20px 8px;text-align:center}
   body.layout-tabs.unified-planner #equipment-view .gear-empty span{margin:0}
   body.layout-tabs.unified-planner #equipment-view .gear-inventory{padding-top:12px}

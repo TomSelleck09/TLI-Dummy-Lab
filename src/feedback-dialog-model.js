@@ -30,7 +30,8 @@ const chars = (text) => Array.from(String(text ?? ""));
 
 /**
  * The fields a form fills in, as the direct URLs did. context: { skill, hero, figures } (calculation),
- * { area } (bug), { entry } (answer: an open-question registry entry), plus { version, platform }.
+ * { area } (bug, with { importReport: { text } } for an import problem: its text goes in IMPORT_TEXT_FIELD, which the deployed report
+ * worker knows), { entry } (answer: an open-question registry entry), plus { version, platform }.
  */
 export function prefillValues(formKey, context = {}) {
   const { version = "", platform = "" } = context;
@@ -40,7 +41,7 @@ export function prefillValues(formKey, context = {}) {
   }
   if (formKey === "bug") {
     const areas = feedbackForm("bug").fields.find((field) => field.id === "area").options;
-    return withTitle({ area: areas.includes(context.area) ? context.area : "", app_version: version, platform });
+    return withTitle({ area: areas.includes(context.area) ? context.area : "", ...(context.importReport ? { [IMPORT_TEXT_FIELD]: context.importReport.text || "" } : {}), app_version: version, platform });
   }
   if (formKey === "answer") {
     const entry = context.entry || {};
@@ -92,6 +93,9 @@ export function completeIssueTitle(formKey, title, values = {}, context = {}) {
   const joiner = !base || /[:–-]$/.test(base) || /\]$/.test(base) ? " " : " – ";
   return `${base}${joiner}${snippet}`.trim();
 }
+
+/** Where "Report an import problem" puts what the importer read (src/game-log-report.js). */
+export const IMPORT_TEXT_FIELD = "steps";
 
 /** The field and first line of a follow-up to an earlier report ("My reports" › Answer): GitHub links "#7" to that issue. */
 export const FOLLOW_UP_FIELD = "what_happened";
@@ -178,9 +182,9 @@ export function sendToast(copyKind, copied) {
 // codeChoice (2026-12-16) marks a build-code box the player toggled, so an unticked box stays unticked though the bug form
 // now starts ticked (src/feedback-dialog.js initialIncludeBuildCode); a draft without it keeps its old meaning. ----
 
-/** "calculation", "bug", or "answer:<question id>" (an answer draft belongs to its question). */
+/** "calculation", "bug", "bug:import" (an import problem) or "answer:<question id>" (an answer draft belongs to its question). */
 export function draftKeyFor(formKey, context = {}) {
-  return formKey === "answer" ? `answer:${context.entry?.id || ""}` : formKey;
+  return formKey === "answer" ? `answer:${context.entry?.id || ""}` : formKey === "bug" && context.importReport ? "bug:import" : formKey;
 }
 
 /**

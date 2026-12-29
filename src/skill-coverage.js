@@ -1,4 +1,5 @@
 import { isInstantSetup } from "./instant-skills.js";
+import { stillAtFrameCap } from "./channel-climb.js";
 import { activationMediumUsesSkill } from "./activation-medium-use.js";
 import { enemyBuffSet } from "./unit-buff-set.js";
 import { auraMinionReachText, auraScopeCoverage, isAuraMinionLineSource } from "./aura-damage.js";
@@ -845,6 +846,17 @@ function useCadenceClauseStatus(planner, setup, clause, keep) {
   return null;
 }
 
+// A clause that only makes a hit's own timer faster, where it asks for a hit on every server frame without it too (src/channel-climb.js stillAtFrameCap).
+function frameCapClauseStatus(planner, setup, clause, keep) {
+  if (!["In calc", "Provisional"].includes(keep.status) || !setup) return null;
+  const hits = (planner?.skillHits || []).filter((hit) => hit.modeled && hit.setupKey === setup.setupKey);
+  if (!hits.length || !hits.every((hit) => hit.rate?.frameCap)) return null;
+  const value = Number(clause.value) || 0;
+  const out = (hit) => clause.kind === "frequencyPerStack" ? { factor: 1 + value / 100 * (hit.rate.channelClimb?.maxStacks ?? hit.channel?.fullStacks ?? 0) }
+    : clause.family === "speed" && clause.kind !== "attack" && clause.kind !== "castFrequency" ? (clause.additional ? { factor: 1 + value / 100 } : { increasedPercent: value }) : null;
+  return hits.every((hit) => { const source = out(hit); return source && stillAtFrameCap(hit, source); }) ? result("No DPS effect", `${setup.name} already hits on every server frame without it, 30 a second, the most its timer allows`) : null;
+}
+
 function refineSupportClause(planner, setup, supportName, clause, base) {
   const keep = result(clause.status, clause.reason || "");
   const noEngine = NO_ENGINE_REASON.test(clause.reason || "");
@@ -856,7 +868,7 @@ function refineSupportClause(planner, setup, supportName, clause, base) {
   if (skillName === AEGIS_OF_FIRE) return aegisClauseStatus(planner, supportName, clause);
   const recallBadge = yougaRecallClauseStatus(planner, setup, clause, keep);
   if (recallBadge) return recallBadge;
-  const cadence = useCadenceClauseStatus(planner, setup, clause, keep);
+  const cadence = frameCapClauseStatus(planner, setup, clause, keep) ?? useCadenceClauseStatus(planner, setup, clause, keep);
   if (cadence) return cadence;
   // A Mobility Empower the press rotation does not press because its buff boosts nothing but its own hits (src/press-schedule.js `idleEmpower`,
   // 8 T Ghost Blade audit G8 / B4): it takes none of your time, its own hits deal nothing and its buff reaches no other damage, so a clause that

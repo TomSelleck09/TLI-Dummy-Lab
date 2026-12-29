@@ -87,7 +87,7 @@ export function summonAilmentBlocks(setups = []) {
 }
 const TYPED_FAMILIES = new Set(["additional", "increased", "conditionalTyped"]);
 /**
- * Settles the summon clauses whose badge needs the Minions' results: a damage-type scope (the Minion's `dealtShares`) and an ailment block
+ * Settles the summon clauses whose badge needs the Minions' results: a damage-type scope (the Minion's `dealtShares`), an ailment its hits inflict and an ailment block
  * (`minionAilments`: the types it stopped, src/minion-ailment-types.js `blockedMinions`). Called after the final Minion pass (src/planner.js).
  */
 export function settleSummonSupportBadges(minions = [], setups = [], { minionAilments = null } = {}) {
@@ -101,6 +101,14 @@ export function settleSummonSupportBadges(minions = [], setups = [], { minionAil
         Object.assign(clause, stopped.length ? { status: "In calc", reason: `the ${minion.name}'s hits inflict no ${stopped.join(" or ")}, so they hold none on the dummy for the lines that count or need it (src/minion-ailment-types.js)`, consumers: ["minion"] }
           : unread.length ? { status: "Not modeled", reason: `the ${minion.name}'s own ${unread.join(" and ")} is not stopped by a support yet`, consumers: [] }
             : { status: "No DPS effect", reason: `the ${minion.name} would put no ${names.join(", ")} on the dummy anyway (no Minion base or chance for it, or it is there from your own hits)`, consumers: [] });
+        continue;
+      }
+      // High Voltage / Glacial Freeze on a summon (src/support-text.js summonInflictions): the Minions' own hits carry the type (an added or converted part
+      // too) and put the ailment on the dummy, whatever the summon's own tags say.
+      if (clause.family === "ailmentInflict" && ["numbed", "frostbite"].includes(clause.ailment)) {
+        const held = clause.ailment === "numbed" ? minion.supportNumbed : /every Cold hit/.test(minion.frostbite?.chanceSource || "") ? minion.frostbite : null, name = titled(clause.ailment);
+        Object.assign(clause, held?.uptime > 0 ? { status: "In calc", reason: `the ${minion.name}'s hits carry ${clause.hitType} damage (${(held.skills || []).join(", ")}), so they keep ${name} on the dummy ${percent(held.uptime)} of the time (src/minion-ailment-types.js)`, consumers: ["minion"] }
+          : { status: "Inactive", reason: `none of the ${minion.name}'s hits carries ${clause.hitType} damage, so they inflict no ${name}`, consumers: [] });
         continue;
       }
       if (!minion.dealtShares || !TYPED_FAMILIES.has(clause.family) || !(clause.typed === "Elemental" || DAMAGE_TYPES.has(clause.typed))) continue;

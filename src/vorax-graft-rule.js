@@ -25,7 +25,7 @@ const bases = Object.keys(voraxCraftingSs13.legendaryDonors);
 const plain = (text) => String(text ?? "").replace(/&#0?39;/g, "'").replace(/\s+/g, " ").trim();
 
 /** The Vorax base of an item ("Vorax Limb: Digits"), else null. */
-const voraxBase = (item) => [item?.base, item?.name].find((name) => bases.includes(name)) || null;
+export const voraxBase = (item) => [item?.base, item?.name].find((name) => bases.includes(name)) || null;
 /** The catalog entry of a worn Legendary; a rare or Vorax item is none. */
 const wornLegendary = (item) => (!item?.name || voraxBase(item) || (item.rarity && !["legendary", "captured"].includes(item.rarity)) ? null : legendaryEntryForItem(item));
 

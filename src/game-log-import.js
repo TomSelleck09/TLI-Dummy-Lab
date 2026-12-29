@@ -29,6 +29,7 @@ import { selenaScorchingBeamGearSs13 } from "./data/gear/selena-scorching-beam-s
 import { folkloreRingOptions } from "./legendary-ring-options.js";
 import { placeholderPool, placeholderOption } from "./legendary-placeholder-pools.js";
 import { legendaryAffixIdsSs14 } from "./data/gear/legendary-affix-ids-ss14.generated.js";
+import { importRowTextsSs14 } from "./data/gear/import-row-texts-ss14.generated.js";
 import { legendaryLowerTierTemplates, legendaryTierTextForAffixId } from "./legendary-affix-tiers.js";
 import { heroTraitTree, treeRules, treeMaxCapacity } from "./hero-trait-tree.js";
 import { allProfessionTalentCatalogueSs13 } from "./data/talents/all-profession-trees-ss13.generated.js";
@@ -42,10 +43,11 @@ import { kismetCatalogSs13 } from "./data/pacts/kismet-catalog-ss13.js";
 import { orderedPactspiritNodes } from "./pactspirit-levels.js";
 import { kismetRollControls } from "./kismet-crafting.js";
 import { heroCatalogSs13 } from "./data/heroes/hero-catalog-ss13.js";
+import { fateExtraSlots, fateSlotChoices } from "./fate-slot-unlocks.js";
 import { allHeroTraitsSs13 } from "./data/heroes/all-hero-traits-ss13.generated.js";
 import { heroMemoryAffixesSs13 } from "./data/heroes/hero-memory-affixes-ss13.js";
 import { normalizeRevivedAffix } from "./data/heroes/memory-revival-ss13.js";
-import { memoryBaseStatGameText, memoryScaledBaseStat, waxAndWaneFactor } from "./hero-memory-rules.js";
+import { memoryBaseStatGameText, memoryScaledBaseStat, rolledMemoryAffixText, waxAndWaneFactor } from "./hero-memory-rules.js";
 import { memoryAffixTiersSs13, memoryRevivalAffixIdsSs13, observedGameAffixIdsSs13 } from "./data/game-import-refdata-ss13.generated.js";
 import { activationMediumGameAffixesSs13 } from "./data/skills/activation-medium-game-affixes-ss13.generated.js";
 import { isModuleSkillName, moduleAffixById, normalizeModuleProtocols } from "./module-protocols.js";
@@ -58,7 +60,8 @@ import { DEFAULT_GAME_DIRECTION, GAME_SLATE_NAME_ALIASES, LEGENDARY_SLATE_GEOMET
 import { isValidPedigreeAffix, pedigreeAffixValue } from "./pedigree-slots.js";
 import { newGodPedigreeAffixesSs14 } from "./data/slates/new-god-talents-ss14.js";
 import { linkedRollLeaders } from "./linked-rolls.js";
-import { etherealPrismBases, prismAffixes, prismHazeBaseAffixes, prismMutationAffix, prismMutationDownsides } from "./prism-crafting.js";
+import { check, HARMLESS, IMPORT_TABS, lost, UNKNOWN } from "./game-log-plain.js";
+import { etherealPrismBases, inverseImageRolls, prismAffixes, prismHazeBaseAffixes, prismMutationAffix, prismMutationDownsides } from "./prism-crafting.js";
 
 export const GAME_LOG_FOLDER_HINT = "<Torchlight Infinite>\\UE_game\\TorchLight\\Saved\\Logs";
 // User answer 2026-10-12, "probably": a pactspirit's planner level is its star level + 1.
@@ -142,7 +145,7 @@ function sanitizeTree(tree, tokens) {
 }
 
 const isCut = (table) => Boolean(table && typeof table === "object" && Object.values(table).some((entry) => entry && typeof entry === "object" && "..." in entry));
-const entries = (table) => Object.entries(table || {}).filter(([, value]) => !(value && typeof value === "object" && "..." in value)).map(([, value]) => value);
+const entries = (table) => Object.entries(table || {}).filter(([, value]) => value != null && !(typeof value === "object" && "..." in value)).map(([, value]) => value);
 
 /**
  * A Nether King's Divinity's Brand talent ids in Brand slot order (slot k on the cell of growth rank k: 0 the Source, then each Offspring).
@@ -247,8 +250,10 @@ export function scanGameLog(text, { accountGroups = new Map(), characterGroups =
  * Gives the logins whose dump has no account id (the printer dropped `player`) a character by worn gear: one worn item id
  * is one item, worn by one character at a time. Such logins that share a worn item (and the hero, when both are known)
  * form one group; the group takes the character, and the login account, of the identified login it shares the most
- * worn items with (the newest on a tie), else one number of its own. `dumps` are scanGameLog result dumps, possibly
- * from several log files read with one token map (src/game-log-local.js). Mutates `character` and `accountGroup`.
+ * worn items with (the newest login on a tie), else one number of its own. Two characters are never mixed: a group whose best
+ * count is shared by two characters stays on its own, a login without a hero never joins two heroes, and one with an unknown hero needs
+ * half of the smaller set of worn items (one item can change hands between two logins). `dumps` are scanGameLog result dumps, possibly
+ * from several log files read with one token map. Mutates `character` and `accountGroup`.
  */
 export function linkCharactersByGear(dumps) {
   const worn = new Map(dumps.map((dump) => [dump, new Set(entries(dump.tree?.bag?.wearItems).map((entry) => entry?.Item?.Id).filter(Boolean))]));
@@ -257,20 +262,30 @@ export function linkCharactersByGear(dumps) {
     if (heroA && heroB && String(heroA) !== String(heroB)) return 0;
     let count = 0;
     for (const id of worn.get(a)) if (worn.get(b).has(id)) count += 1;
-    return count;
+    return heroA && heroB || count * 2 >= Math.min(worn.get(a).size, worn.get(b).size) ? count : 0;
   };
   const known = dumps.filter((dump) => dump.identified), loose = dumps.filter((dump) => !dump.identified);
   const parent = new Map(loose.map((dump) => [dump, dump]));
   const root = (dump) => { while (parent.get(dump) !== dump) dump = parent.get(dump); return dump; };
-  loose.forEach((dump, index) => { for (const other of loose.slice(index + 1)) if (shared(dump, other)) parent.set(root(dump), root(other)); });
+  const heroes = new Map(loose.map((dump) => [dump, heroPurchaseIdOf(dump.tree)]));
+  loose.forEach((dump, index) => { for (const other of loose.slice(index + 1)) if (shared(dump, other)) {
+    const from = root(dump), to = root(other), hero = heroes.get(to) || heroes.get(from);
+    if (from === to || (heroes.get(from) && String(heroes.get(from)) !== String(hero))) continue;
+    parent.set(from, to); heroes.set(to, hero);
+  } });
   const groups = new Map();
   for (const dump of loose) { const key = root(dump); if (!groups.has(key)) groups.set(key, []); groups.get(key).push(dump); }
   for (const members of groups.values()) {
-    let best = null, bestCount = 0;
+    const hero = heroes.get(root(members[0]));
+    let best = null, bestCount = 0, tied = false;
     for (const other of known) {
+      const otherHero = heroPurchaseIdOf(other.tree);
+      if (hero && otherHero && String(hero) !== String(otherHero)) continue;
       const count = members.reduce((sum, dump) => sum + shared(dump, other), 0);
-      if (count > bestCount || (count && count === bestCount && other.stamp > best.stamp)) { best = other; bestCount = count; }
+      if (count > bestCount) { best = other; bestCount = count; tied = false; }
+      else if (count && count === bestCount) { tied ||= other.character !== best.character; if (other.stamp > best.stamp) best = other; }
     }
+    if (tied) best = null;
     const character = best ? best.character : Math.min(...members.map((dump) => dump.character));
     for (const dump of members) { dump.character = character; if (best && best.accountGroup != null) dump.accountGroup = best.accountGroup; }
   }
@@ -384,6 +399,30 @@ export async function readGameLogFile(file, { maxBytes = GAME_LOG_READ_LIMIT_BYT
   return result(status, scan, counts);
 }
 
+/** What a report may say about a read log file: its size, its status and counts, never its name or contents (src/game-log-report.js). */
+export function gameLogFileFacts({ status = "unknown-format", partial = false, details = {} } = {}) {
+  const { size = 0, gameLog = false, kind = "", errorName: name = "", logins = 0, incompleteDumps = 0, skippedDumps = 0, loginsWhileLoggingOff = 0 } = details;
+  return { status, size, partial, gameLog, kind, errorName: /^[A-Za-z]{1,40}$/.test(name) ? name : "", logins, incompleteDumps, skippedDumps, loginsWhileLoggingOff };
+}
+
+/**
+ * Reads several chosen logs, one after another (one file in memory at a time), with one numbering of accounts, characters and items, so
+ * the logins of one character fill each other (gameLogAutoSnapshots in src/game-log-import-view.js). Returns readGameLogFile's result per
+ * file with its `name`; a file that can't be read keeps its status and the others go on. `onFile(file, index)` runs before each file and
+ * `stopped()` ends the reading early (null).
+ */
+export async function readGameLogFiles(files, { onFile = null, stopped = () => false, ...options } = {}) {
+  const maps = { accountGroups: new Map(), characterGroups: new Map(), tokens: new Map() }, reads = [];
+  for (const [index, file] of [...files].entries()) {
+    onFile?.(file, index);
+    reads.push({ name: String(file?.name || ""), ...await readGameLogFile(file, { ...options, ...maps }) });
+    if (stopped()) return null;
+  }
+  for (const map of Object.values(maps)) map.clear();
+  linkCharactersByGear(reads.flatMap((read) => (read.status === "ok" ? read.scan.dumps : [])));
+  return reads;
+}
+
 /** One row per dump for the picker: hero, level, time and section completeness. No account data. */
 export function listSnapshots(scan, idMap) {
   return scan.dumps.map((dump) => {
@@ -407,7 +446,7 @@ export function listSnapshots(scan, idMap) {
 
 // ---------------------------------------------------------------- merge
 
-const sectionPaths = { player: ["player"], gear: ["bag", "wearItems"], talents: ["geniusInfos"], slates: ["bag", "dressingTalentBlocks"], slateInfluence: ["talentBlockInfluence"], pacts: ["ContractInfosV2"], hero: ["heroCharacterv3OverView"] };
+const sectionPaths = { player: ["player"], gear: ["bag", "wearItems"], talents: ["geniusInfos"], slates: ["bag", "dressingTalentBlocks"], slateInfluence: ["talentBlockInfluence"], skillSlots: ["SkillSlot"], pacts: ["ContractInfosV2"], hero: ["heroCharacterv3OverView"] };
 const getPath = (tree, path) => path.reduce((node, key) => node?.[key], tree);
 const timeLabel = (stamp) => stamp ? stamp.replace("T", " ").slice(0, 19) + " UTC" : "unknown time";
 
@@ -415,6 +454,7 @@ const timeLabel = (stamp) => stamp ? stamp.replace("T", " ").slice(0, 19) + " UT
  * Fills sections and cut entries missing from the chosen dump with other dumps of the same character: the chosen dump
  * wins wherever it has data; older dumps fill first (newest of them first), then newer ones (closest first). `scan.dumps`
  * may hold dumps from several log files (src/game-log-import-view.js combines them), all with one character numbering.
+ * A bag that was logged without worn items or slates is one without them (the printer writes no empty table there): it is never filled.
  */
 export function mergeDumps(scan, dumpId) {
   const chosen = scan.dumps.find((dump) => dump.id === dumpId);
@@ -427,9 +467,9 @@ export function mergeDumps(scan, dumpId) {
   const tree = structuredClone(chosen.tree);
   const merges = [];
   for (const [section, path] of Object.entries(sectionPaths)) {
-    if (getPath(tree, path)) continue;
-    const donor = others.find((dump) => getPath(dump.tree, path));
-    if (!donor) continue;
+    if (getPath(tree, path) || chosen.tree[path[0]]) continue;
+    const donor = others.find((dump) => dump.tree[path[0]]);
+    if (!donor || !getPath(donor.tree, path)) continue;
     let node = tree;
     for (const key of path.slice(0, -1)) node = node[key] ||= {};
     node[path.at(-1)] = structuredClone(getPath(donor.tree, path));
@@ -457,7 +497,17 @@ export function mergeDumps(scan, dumpId) {
   return { tree, merges, chosen, others };
 }
 
-// Skill slots: layout (slot -> item token), equipped skill items and the skill inventory, each cut at 30 entries.
+// The character's other dumps with a pact board in merge order (older first), then point listings attached from other log files.
+const pactDonorsOf = (scan, { chosen, others }) => [...others, ...(scan.pointDonors || []).filter((dump) => dump.character === chosen.character).sort((a, b) => (a.stamp < b.stamp ? 1 : -1))].filter((dump) => dump.tree.ContractInfosV2);
+
+/** Everything an import of this dump reads, merged: mergeDumps, the skill slots and the pact points other dumps fill (src/game-log-report.js). */
+export function mergedSnapshot(scan, dumpId, idMap) {
+  const merged = mergeDumps(scan, dumpId), contract = merged.tree.ContractInfosV2;
+  return { tree: merged.tree, chosen: merged.chosen, skills: collectSkillSlots(merged.tree, merged.others), points: contract ? donorPactPoints(contract, pactDonorsOf(scan, merged), idMap.contractPoints || {}).map(({ point }) => point) : [] };
+}
+
+// Skill slots: layout (slot -> item token), equipped skill items and the skill inventory, each cut at 30 entries. A slot the chosen dump
+// lacks is an empty socket when one of its two slot tables is whole; only when both are cut or missing do other dumps fill it.
 function collectSkillSlots(tree, others) {
   const fromTree = (source) => {
     const items = new Map(), slots = new Map();
@@ -471,20 +521,21 @@ function collectSkillSlots(tree, others) {
   const expected = [...new Set(Object.values(tree.SkillSlot?.costSlot || {}).map(String))];
   for (const slot of own.slots.keys()) if (!expected.includes(slot)) expected.push(slot);
   const cut = isCut(tree.bag?.dressSkillItems) || isCut(tree.skillLayout?.slots);
+  const whole = [tree.bag?.dressSkillItems, tree.skillLayout?.slots].some((table) => table && !isCut(table));
   const usedIds = new Set(own.slots.values());
   const result = new Map(), missing = [];
   for (const slot of expected) {
     let itemId = own.slots.get(slot), from = null;
-    if (!itemId) {
+    if (!itemId && !whole) {
       const donor = donors.find((entry) => entry.slots.has(slot) && !usedIds.has(entry.slots.get(slot)));
       if (donor) { itemId = donor.slots.get(slot); from = donor.stamp; usedIds.add(itemId); }
     }
-    if (!itemId) { if (cut) missing.push(slot); continue; }
+    if (!itemId) { if (cut && !whole) missing.push(slot); continue; }
     let item = own.items.get(itemId), itemFrom = null;
     if (!item) { const donor = donors.find((entry) => entry.items.has(itemId)); if (donor) { item = donor.items.get(itemId); itemFrom = donor.stamp; } }
-    result.set(slot, { slot, itemId, baseId: itemId.split("_")[0], item: item || null, from: from || itemFrom });
+    result.set(slot, { slot, itemId, baseId: String(itemId).split("_")[0], item: item || null, from: from || itemFrom });
   }
-  return { slots: result, missing, cut };
+  return { slots: result, missing, cut: cut && !whole };
 }
 
 // ---------------------------------------------------------------- text helpers
@@ -571,9 +622,23 @@ function fillOutside(template, args) {
 export const FOLLOWER_NOTICE = "Followers are not imported: the game log does not record your active follower. Set it in the Hero → Follower tab.";
 function newReport() {
   const section = () => ({ imported: [], unresolved: [], missing: [], notes: [] });
-  return { sections: { character: section(), gear: section(), talents: section(), skills: section(), slates: section(), pacts: section(), hero: section() }, notices: [FOLLOWER_NOTICE], provisional: [], merges: [], filledFrom: {}, replaced: {}, gaps: new Set(), logGaps: [] };
+  return { sections: { character: section(), gear: section(), talents: section(), skills: section(), slates: section(), pacts: section(), hero: section() }, notices: [FOLLOWER_NOTICE], provisional: [], merges: [], filledFrom: {}, replaced: {}, gaps: new Set(), gapEntries: [], logGaps: [], missingParts: [], checks: [] };
 }
-const add = (report, section, kind, text, reason) => report.sections[section][kind].push(reason ? { item: text, reason } : { item: text });
+// plain: what the entry says to the player (src/game-log-plain.js); every entry that is not "imported" carries it beside its technical words.
+const add = (report, section, kind, text, reason, plain) => report.sections[section][kind].push({ item: text, ...(reason ? { reason } : {}), ...(plain ? { plain } : {}) });
+/** A game line's words with the logged values filled in; where they do not fit, the line as its table prints it. "" without a text. */
+function loggedLine(template, args = []) {
+  if (!template) return "";
+  const text = String(template).replace(/\\n/g, "\n"), filled = fillTemplate(text, args);
+  if (filled.ok && !/\$[+-]?P\d+\$/.test(text)) return filled.text;
+  const holes = new RegExp(`${RANGE.source}|\\$[+-]?P\\d+\\$|#`, "g"), fits = (text.match(holes) || []).length === args.length;
+  let index = 0;
+  return text.replace(holes, (hole) => (fits ? `${/^\$\+/.test(hole) && args[index] >= 0 ? "+" : ""}${formatNumber(args[index++])}` : /^\$/.test(hole) ? `${hole.replace(/\$|P\d+/g, "")}?` : hole === "#" ? "?" : hole));
+}
+/** The lost line's words for a plain entry: [[kind, text]], or "a line the planner doesn't know". */
+const lineWords = (kind, template, args) => { const text = loggedLine(template, args); return text ? [[kind, text]] : UNKNOWN.line; };
+/** A provisional rule the import used on `section`, in the player's words ("Check these"); the rule itself goes to report.provisional. */
+const checkRule = (report, section, thing, outcome, values = {}) => report.checks.push({ section, plain: check(thing, null, outcome, values) });
 /** Records that `section` took entries from the dump logged at `stamp` (another dump than the chosen one). */
 const filledFrom = (report, section, stamp) => { if (!stamp) return; const list = report.filledFrom[section] ||= []; if (!list.includes(stamp)) list.push(stamp); };
 
@@ -596,6 +661,16 @@ export function blankPlannerState() {
 
 // ---------------------------------------------------------------- gear
 
+/**
+ * A logged row's [kind, template]: the game's own text for the rows the id map lacks or words with other values
+ * (src/data/gear/import-row-texts-ss14.generated.js, the importer id audit of 2026-12-29), else the id map's. A log written before a
+ * patch changed a row's value still reads as the map's text when only that holds the logged values.
+ */
+function rowEntry(idMap, affix) {
+  const own = importRowTextsSs14[affix.Id], mapped = idMap.affixes[affix.Id];
+  return own && !(mapped && !fillTemplate(own[1], argsOf(affix)).ok && fillTemplate(mapped[1], argsOf(affix)).ok) ? own : mapped;
+}
+
 // Equipment index -> planner slot. Index 7 holds the right ring: the user's Folklore of Locking Fingers there rolled
 // the "right Ring slot" line, and the 54 s fixture (hand-entered from the game) has it in rightRing.
 export const GEAR_INDEX_SLOTS = { 1: "helmet", 2: "mainHand", 3: "secondaryHand", 4: "chest", 5: "necklace", 6: "leftRing", 7: "rightRing", 8: "belt", 9: "gloves", 10: "boots" };
@@ -617,14 +692,15 @@ function resolveGear(tree, idMap, report) {
     const label = slotLabel(slot);
     const [baseName, baseType] = idMap.itemBases[item.BaseId] || [];
     // A tiered legendary line's tier-2 id is not in the id map (reference data lists tier 1 and the corroded tier only).
-    const lineText = (affix, kinds) => { const tierText = legendaryTierTextForAffixId(affix.Id), entry = idMap.affixes[affix.Id] || (tierText ? ["legendary", tierText] : null); return entry && (!kinds || kinds.includes(entry[0])) ? entry : null; };
+    const lineText = (affix, kinds) => { const tierText = legendaryTierTextForAffixId(affix.Id), entry = rowEntry(idMap, affix) || (tierText ? ["legendary", tierText] : null); return entry && (!kinds || kinds.includes(entry[0])) ? entry : null; };
     // Every logged line that can't be read is listed with its item, its side and, when a table holds it, its wording.
-    let lost = 0;
+    let lostLines = 0;
     const itemName = idMap.legendaries[item.UniqueItmId] || baseName;
+    const thing = { slot: { t: label }, name: itemName ? [idMap.legendaries[item.UniqueItmId] ? "legendary" : "item", itemName] : null };
     const unresolved = (what, affix, reason, template = null) => {
       const logged = `${affix.Id}${argsOf(affix).length ? ` = ${argsOf(affix).join(", ")}` : ""}`, wording = template && String(template).replace(/\\n|\n/g, " / ");
-      lost += 1;
-      add(report, "gear", "unresolved", `${label}${itemName ? ` (${itemName})` : ""}: ${what} ${wording ? `"${wording}" (${logged})` : logged}`, reason);
+      lostLines += 1;
+      add(report, "gear", "unresolved", `${label}${itemName ? ` (${itemName})` : ""}: ${what} ${wording ? `"${wording}" (${logged})` : logged}`, reason, lost(thing, lineWords("affix", template || rowEntry(idMap, affix)?.[1], argsOf(affix)), "itemLine"));
     };
     const blendAndTower = () => {
       const extra = { modifiers: [], fields: {} };
@@ -646,7 +722,7 @@ function resolveGear(tree, idMap, report) {
     if (item.UniqueItmId && item.UniqueItmId !== "0") built = resolveLegendary(item, label, idMap, report, unresolved, lineText);
     else if (baseType === "Vorax Gear") built = resolveVorax(item, baseName, label, idMap, report, unresolved);
     else if (baseName) built = resolveRare(item, baseName, baseType, label, idMap, report, unresolved, lineText);
-    if (!built) { add(report, "gear", "unresolved", `${label}: base ${item.BaseId}${item.UniqueItmId && item.UniqueItmId !== "0" ? ` / legendary ${item.UniqueItmId}` : ""}`, "item not in the planner's gear catalogs"); continue; }
+    if (!built) { add(report, "gear", "unresolved", `${label}: base ${item.BaseId}${item.UniqueItmId && item.UniqueItmId !== "0" ? ` / legendary ${item.UniqueItmId}` : ""}`, "item not in the planner's gear catalogs", lost(thing, itemName ? null : UNKNOWN.item, "item", { whole: true })); continue; }
     const extra = blendAndTower();
     const result = { ...built, ...extra.fields, modifiers: [...built.modifiers, ...extra.modifiers], affixCount: built.affixCount + extra.modifiers.length };
     const id = `gear-game-log-${slot}`;
@@ -656,8 +732,8 @@ function resolveGear(tree, idMap, report) {
     overrides[slot] = { ...override, source: "game-log", sourceInventoryId: id };
     // An item that ends with fewer lines than the log holds says so, beside each line's own entry.
     const logged = [item.BaseAttrAffix, item.FixedBaseAffix, item.BaseAffix, item.Prefix, item.Suffix, item.EnchantAffixs, item.ChipAffix];
-    if (lost) add(report, "gear", "notes", `${label}: ${result.name} is imported with ${lost} of its ${logged.reduce((count, list) => count + entries(list).length, 0)} logged lines missing; add ${lost === 1 ? "it" : "them"} by hand`);
-    if (logged.some(isCut)) add(report, "gear", "notes", `${label}: the log cuts ${result.name}'s lines short, so some may be missing`);
+    if (lostLines) add(report, "gear", "notes", `${label}: ${result.name} is imported with ${lostLines} of its ${logged.reduce((count, list) => count + entries(list).length, 0)} logged lines missing; add ${lostLines === 1 ? "it" : "them"} by hand`, null, HARMLESS); // each line has its own entry
+    if (logged.some(isCut)) add(report, "gear", "notes", `${label}: the log cuts ${result.name}'s lines short, so some may be missing`, null, lost(thing, null, "itemCut"));
     add(report, "gear", "imported", `${label}: ${result.name} (${result.modifiers.length + (result.corrosionModifiers?.length || 0)} lines)`);
   }
   return { inventory, overrides };
@@ -666,6 +742,9 @@ function resolveGear(tree, idMap, report) {
 // An SS14 base affix id the game id map lacks (the weapon "Main Skill is supported by Lv. 10 <Support>" base affixes): [kind, template]
 // from src/data/gear/gear-affix-game-ids-ss14.generated.js (scripts/build-gear-affix-game-ids.mjs), else null.
 const ss14BaseAffixEntry = (id) => (ss14BaseAffixTemplatesById[id] ? ["base", ss14BaseAffixTemplatesById[id]] : null);
+
+// Four retired Cudgel rows sit in the Energy Shield Regain group but read "+#% Life Regain" (config_modifier, live flag 0).
+const RETIRED_CRAFT_ROWS = Object.fromEntries([0, 1, 2, 3].map((tier) => [`14014080${tier}`, ["suffix-1401411", String(tier)]]));
 
 /**
  * A logged craft affix id (game family × 100 + tier; tier 80 is reference data's "0+") on `baseType`: { family, tier, entry, filled, offTable }.
@@ -678,7 +757,7 @@ const ss14BaseAffixEntry = (id) => (ss14BaseAffixTemplatesById[id] ? ["base", ss
 export function craftFamilyTier(baseType, group, id, args) {
   // Rows outside their family's id block (Energy Shield Regain beside Life Regain) are named by the game table.
   // A duplicate family's row (src/craft-affix-catalog.js CRAFT_FAMILY_DUPLICATES: 140521080 on INT Boots) reads as its twin, same tier.
-  const [rowFamily, rowTier] = ss14CraftRowFamilies[id] || dropTierRowFamilies[id] || duplicateCraftRows[id] || [];
+  const [rowFamily, rowTier] = RETIRED_CRAFT_ROWS[id] || ss14CraftRowFamilies[id] || dropTierRowFamilies[id] || duplicateCraftRows[id] || [];
   const familyId = canonicalCraftFamilyId(baseType, rowFamily || `${group}-${String(id).slice(0, 7)}`), number = Number(String(id).slice(7)), tier = rowTier || (number === 80 ? "0+" : String(number));
   const pool = craftAffixCatalog[baseType]?.[group] || [];
   const alias = ss14CraftFamilyAliases[baseType]?.[familyId];
@@ -686,7 +765,10 @@ export function craftFamilyTier(baseType, group, id, args) {
   if (!family) return { family: null, tier };
   const listed = family.tiers.find((entry) => entry.tier === tier);
   if (listed) return { family, tier, entry: listed, filled: fillTemplate(listed.template, args), offTable: false };
-  const readAs = (template) => { const filled = fillTemplate(template, args); return filled.ok ? filled : fillOutside(template, args); };
+  // Another tier's text is only the row's own when it holds the logged numbers and no other: "+6% gear Attack Speed" (110010008) is not its
+  // family's "+(…)% Gear Attack Speed. -15% additional Attack Damage", nor "Adds 1 - 1 …" (106320011) its "Adds 1 - 2 …" (2026-12-29).
+  const sameNumbers = (text) => { const printed = (text.match(NUMBER) || []).map((value) => Math.abs(Number(value))), logged = args.map((value) => Math.abs(value)), within = (list, value) => list.some((other) => Math.abs(other - value) < 1e-6); return printed.every((value) => within(logged, value)) && logged.every((value) => within(printed, value)); };
+  const readAs = (template) => { const plain = fillTemplate(template, args), filled = plain.ok ? plain : fillOutside(template, args); return filled?.ok && !sameNumbers(filled.text) ? null : filled; };
   const fits = family.tiers.map((entry) => ({ entry, filled: readAs(entry.template) })).filter((option) => option.filled?.ok);
   const pick = fits.find((option) => !option.filled.note) || fits[0];
   return pick ? { family, tier, entry: pick.entry, filled: pick.filled, offTable: true } : { family, tier, entry: null, filled: null, offTable: true };
@@ -731,7 +813,7 @@ function resolveRare(item, baseName, baseType, label, idMap, report, unresolved,
       const id = String(affix.Id);
       const resolved = /^\d{9}$/.test(id) ? craftFamilyTier(baseType, group, id, argsOf(affix)) : null;
       if (!resolved?.filled?.ok) { unresolved(group, affix, !resolved?.family ? "not a craft affix family for this base" : resolved.filled?.reason || `tier ${resolved.tier} not in the craft table`, resolved?.entry?.template || resolved?.family?.tiers[0]?.template); continue; }
-      if (resolved.offTable) add(report, "gear", "notes", `${label}: ${group} ${id} is tier ${resolved.tier}, which the planner's craft table does not list; read with the family's T${resolved.entry.tier} text and the logged values`);
+      if (resolved.offTable) add(report, "gear", "notes", `${label}: ${group} ${id} is tier ${resolved.tier}, which the planner's craft table does not list; read with the family's T${resolved.entry.tier} text and the logged values`, null, check({ slot: { t: label }, name: ["item", baseName] }, [["affix", resolved.filled.text]], "itemTier", { tier: resolved.entry.tier }));
       (group === "prefix" ? prefixModifiers : suffixModifiers).push(resolved.filled.text);
       families.push(resolved.family.id); tiers.push(resolved.offTable ? resolved.tier : resolved.entry.tier);
     }
@@ -795,7 +877,7 @@ function voraxNormalDonorFamily(baseName, hit) {
 function resolveVorax(item, baseName, label, idMap, report, unresolved) {
   const base = voraxCraftingSs13.bases.find((entry) => entry.name === baseName);
   if (!base) return null;
-  const text = (affix) => idMap.affixes[affix.Id]?.[1] || null;
+  const text = (affix) => rowEntry(idMap, affix)?.[1] || null;
   const implicitModifiers = [];
   for (const affix of entries(item.BaseAttrAffix)) {
     const args = argsOf(affix);
@@ -927,6 +1009,12 @@ function resolveLegendary(item, label, idMap, report, unresolved, lineText) {
       const option = candidates.find((candidate) => candidate.tier && candidate.template === entry[1]) || candidates.find((candidate) => candidate.corroded === corrodedId) || candidates[0];
       if (option) hit = { index, option };
     }
+    if (!hit) {
+      // Another drop tier of a line (Pentagram Astrolabe's tier 2 and 3 rolls: "Adds (2–3) - (3–4) Fire Damage to Attacks" for (5–7) - (7–9)):
+      // the one open line of the item with that wording, numbers aside, with the row's own text.
+      const same = source.modifiers.map((_, index) => index).filter((index) => !matched.has(index) && options(index).some((option) => !option.keyword && option.template && statSignature(option.template) === statSignature(entry[1])));
+      if (same.length === 1) hit = { index: same[0], option: { template: entry[1], corroded: corrodedId } };
+    }
     if (!hit) { unresolved("legendary line", affix, `"${entry[1].replace(/\n/g, " / ")}" is not a line of ${name} in the planner catalog`); continue; }
     const keywordLines = hit.option.keyword ? fillTemplate(entry[1], argsOf(affix)) : null;
     const filled = keywordLines?.ok ? { ok: true, text: [hit.option.keyword, ...hit.option.effect, ...keywordLines.text.split("\n").slice(1)].join("\n") } : keywordLines || fillTemplate(hit.option.template, argsOf(affix));
@@ -995,22 +1083,23 @@ const TALENT_CUT_RULE = "A talent node past the log's 30-entry cut is set to its
 
 function resolveTalents(tree, idMap, report, state) {
   const infos = Object.entries(tree.geniusInfos?.info || {}).filter(([, info]) => info && typeof info === "object" && !("..." in info)).sort(([a], [b]) => Number(a) - Number(b)).map(([, info]) => info);
-  if (!infos.length) { if (!report.gaps.has("geniusInfos")) add(report, "talents", "missing", "Talent trees", "the geniusInfos section is not in this dump or in another dump of the character"); return; }
+  if (!infos.length) { if (!report.gaps.has("geniusInfos")) add(report, "talents", "missing", "Talent trees", "the geniusInfos section is not in this dump or in another dump of the character", lost({ name: { t: "Talents" } }, null, "trees", { whole: true })); return; }
   const selectedTrees = ["", "", "", ""];
   infos.slice(0, 4).forEach((info, slot) => {
     if (!info.geniusCareerId || info.geniusCareerId === "0") return; // empty tree slot
     const treeName = idMap.professions[String(info.geniusCareerId)];
     const catalogue = treeName && allProfessionTalentCatalogueSs13[treeName];
-    if (!catalogue) { add(report, "talents", "unresolved", `Tree slot ${slot + 1}: career ${info.geniusCareerId}`, "not a planner talent tree"); return; }
+    if (!catalogue) { add(report, "talents", "unresolved", `Tree slot ${slot + 1}: career ${info.geniusCareerId}`, "not a planner talent tree", lost({ slot: { t: "Tree {slot}", slot: slot + 1 }, name: treeName ? ["talent", treeName] : null }, treeName ? null : UNKNOWN.tree, "tree", { whole: true })); return; }
     selectedTrees[slot] = treeName;
+    const treeThing = { name: ["talent", treeName] };
     const nodes = entries(info.geniusList);
     let points = 0, allocated = 0, unplaced = 0;
     for (const node of nodes) {
       const rank = Number(node.point || 0);
-      if (!rank) continue;
+      if (!(rank > 0)) continue;
       const column = Number(node.position?.y) - 1, row = Number(node.position?.x) - 1;
-      if (!catalogue.nodes.some((entry) => entry.coordinate[0] === column && entry.coordinate[1] === row)) { add(report, "talents", "unresolved", `${treeName} node ${node.geniusId} (rank ${rank})`, "no planner node at that position"); unplaced += 1; continue; }
-      state.talentRanks[`${treeName}:${column},${row}`] = Math.min(3, rank); points += rank; allocated += 1;
+      if (!catalogue.nodes.some((entry) => entry.coordinate[0] === column && entry.coordinate[1] === row)) { add(report, "talents", "unresolved", `${treeName} node ${node.geniusId} (rank ${rank})`, "no planner node at that position", lost(treeThing, idMap.talents[node.geniusId] ? [["talent", idMap.talents[node.geniusId]]] : UNKNOWN.talent, "talent")); unplaced += 1; continue; }
+      state.talentRanks[`${treeName}:${column},${row}`] = Math.min(3, Math.ceil(rank)); points += rank; allocated += 1;
     }
     // The node list is cut at 30 entries, so trees with 31 or 32 nodes always lose their last one or two (the 2026-10-19
     // Warlock tree: node 6,4). A selected core needs its unlock points in the tree (prism-granted cores excepted): when the
@@ -1019,15 +1108,15 @@ function resolveTalents(tree, idMap, report, state) {
     if (isCut(info.geniusList)) {
       const listed = new Set(nodes.map((node) => `${Number(node.position?.y) - 1},${Number(node.position?.x) - 1}`));
       const lostNodes = catalogue.nodes.filter((entry) => !listed.has(String(entry.coordinate)));
-      const lost = lostNodes.map((entry) => entry.coordinate.join(","));
+      const lostCells = lostNodes.map((entry) => entry.coordinate.join(","));
       const need = Math.max(0, ...entries(info.bonusGeniusInfo).filter((bonus) => bonus.value?.isPrismSkill !== "true").map((bonus) => catalogue.coreTalents?.find((entry) => entry.name === idMap.talents[bonus.value?.geniusId])?.unlockPoints || 0));
       const deficit = need - points, lostMax = lostNodes.reduce((sum, entry) => sum + Number(entry.maxRank || 0), 0);
       if (lostNodes.length && !unplaced && deficit > 0 && deficit === lostMax) {
         for (const entry of lostNodes) { state.talentRanks[`${treeName}:${entry.coordinate.join(",")}`] = Math.min(3, entry.maxRank); points += entry.maxRank; allocated += 1; }
-        cutMessage = ["notes", `${treeName}: node${lost.length > 1 ? "s" : ""} ${lost.join(" ")} (past the log's 30-entry cut) read at max rank: the selected core needs ${need} points in this tree and ${need - deficit} are listed`];
+        cutMessage = ["notes", `${treeName}: node${lostCells.length > 1 ? "s" : ""} ${lostCells.join(" ")} (past the log's 30-entry cut) read at max rank: the selected core needs ${need} points in this tree and ${need - deficit} are listed`, null, check(treeThing, null, "talentsFull", { count: lostCells.length })];
         if (!report.provisional.includes(TALENT_CUT_RULE)) report.provisional.push(TALENT_CUT_RULE);
       } else if (lostNodes.length) {
-        cutMessage = ["missing", `${treeName}: nodes ${lost.join(" ")}`, `the log cuts every table at 30 entries; ranks on these nodes are unknown${!unplaced && deficit > 0 && deficit <= lostMax ? ` (at least ${deficit} point${deficit > 1 ? "s sit" : " sits"} on them: the selected core needs ${need})` : ""}`];
+        cutMessage = ["missing", `${treeName}: nodes ${lostCells.join(" ")}`, `the log cuts every table at 30 entries; ranks on these nodes are unknown${!unplaced && deficit > 0 && deficit <= lostMax ? ` (at least ${deficit} point${deficit > 1 ? "s sit" : " sits"} on them: the selected core needs ${need})` : ""}`, lost(treeThing, null, "talentsCut", { count: lostCells.length })];
       }
     }
     add(report, "talents", "imported", `${treeName}: ${allocated} nodes, ${points} points`);
@@ -1037,7 +1126,7 @@ function resolveTalents(tree, idMap, report, state) {
       const coreName = idMap.talents[value.geniusId];
       if (value.isPrismSkill === "true") { add(report, "talents", "imported", `${treeName}: core ${coreName || value.geniusId} (granted by the installed prism)`); continue; }
       const core = catalogue.coreTalents?.find((entry) => entry.name === coreName);
-      if (!core) { add(report, "talents", "unresolved", `${treeName}: core talent ${value.geniusId}`, coreName ? `${coreName} is not a core of this tree in the planner` : "no name for this id"); continue; }
+      if (!core) { add(report, "talents", "unresolved", `${treeName}: core talent ${value.geniusId}`, coreName ? `${coreName} is not a core of this tree in the planner` : "no name for this id", lost({ ...treeThing, part: { t: "Core Talent" } }, coreName ? [["core", coreName]] : UNKNOWN.talent, "core")); continue; }
       state.talents.coreSelections[`${treeName}:${core.unlockPoints}`] = core.name;
       add(report, "talents", "imported", `${treeName}: core ${core.name}`);
     }
@@ -1052,7 +1141,8 @@ function resolvePrism(info, treeName, nodes, idMap, report, state) {
   const [itemName] = idMap.itemBases[item.BaseId] || [];
   const base = itemName?.replace(/^Ethereal Prism:\s*/, "");
   const inverse = itemName === "Inverse Image";
-  if (!node || !base || (!inverse && (!itemName.startsWith("Ethereal Prism:") || !etherealPrismBases.includes(base)))) { add(report, "talents", "unresolved", `${treeName}: prism ${item.BaseId || "?"}`, "not an Ethereal Prism base the planner has"); return; }
+  const thing = { name: ["talent", treeName], part: { t: "Prism" } };
+  if (!node || !base || (!inverse && (!itemName.startsWith("Ethereal Prism:") || !etherealPrismBases.includes(base)))) { add(report, "talents", "unresolved", `${treeName}: prism ${item.BaseId || "?"}`, "not an Ethereal Prism base the planner has", lost(thing, itemName ? [["prism", itemName]] : UNKNOWN.item, "prism", { whole: true })); return; }
   const coordinate = `${Number(node.position.y) - 1},${Number(node.position.x) - 1}`;
   const id = `game-log-prism-${state.talents.prismInventory.length + 1}`;
   if (inverse) {
@@ -1060,7 +1150,10 @@ function resolvePrism(info, treeName, nodes, idMap, report, state) {
     const inverseRolls = { micro: -100, medium: -100, legendary: -100 };
     for (const affix of [...entries(item.BaseAffix), ...entries(item.Prefix)]) {
       const row = String(affix.Id).match(/^12246260([0-5])1$/);
-      if (row && Number.isFinite(Number(argsOf(affix)[0]))) inverseRolls[["micro", "medium", "legendary"][Number(row[1]) % 3]] = Number(argsOf(affix)[0]);
+      if (!row) continue;
+      const tier = ["micro", "medium", "legendary"][Number(row[1]) % 3], range = inverseImageRolls[tier], value = argsOf(affix)[0];
+      if (value >= range.min && value <= range.max) inverseRolls[tier] = value;
+      else add(report, "talents", "unresolved", `${treeName}: Inverse Image line ${affix.Id}${value === undefined ? "" : ` = ${value}`}`, `not in the Effect Range ${range.min} to ${range.max}; read as -100%`, lost(thing, value === undefined ? UNKNOWN.line : [["prism", String(rowEntry(idMap, affix)?.[1] || "#").replace(/^\S*%?/, `${value > 0 ? "+" : ""}${value}%`)]], "prismRange"));
     }
     state.talents.prismInventory.push({ id, type: "inverse", base: "Inverse Image", radiusAffix: "", rareAffix: "", legendaryAffix: "", inverseRolls });
     state.talents.installedPrisms[treeName] = id;
@@ -1074,19 +1167,23 @@ function resolvePrism(info, treeName, nodes, idMap, report, state) {
     // A level's rows repeat level 4's numbering (Haze 1214…; the id map holds one copy of a shared text). A mutated core is row 1234333 x yy: x the downside, yy the item.
     const mutated = String(affix.Id).match(/^1234333([0-2])\d\d$/);
     if (mutated) { crafted.legendaryAffix = prismMutationAffix(base, prismMutationDownsides[Number(mutated[1])]); continue; }
-    const entry = idMap.affixes[affix.Id] ?? idMap.affixes[String(affix.Id).replace(/^12[12]43/, "12343")];
+    const entry = rowEntry(idMap, affix) ?? idMap.affixes[String(affix.Id).replace(/^12[12]43/, "12343")];
     const field = entry && Object.keys(lists).find((key) => !crafted[key] && lists[key].some((option) => affixSignature(option) === affixSignature(entry[1])));
     if (field) crafted[field] = lists[field].find((option) => affixSignature(option) === affixSignature(entry[1]));
-    else add(report, "talents", "unresolved", `${treeName}: prism affix ${affix.Id}`, entry ? `"${entry[1].replace(/\n/g, " / ")}" is not a planner prism affix` : "no text for this id");
+    else add(report, "talents", "unresolved", `${treeName}: prism affix ${affix.Id}`, entry ? `"${entry[1].replace(/\n/g, " / ")}" is not a planner prism affix` : "no text for this id", lost(thing, lineWords("prism", entry?.[1], argsOf(affix)), "prismLine"));
   }
   for (const affix of [...entries(item.BaseAffix), ...entries(item.BaseAttrAffix), ...entries(prism.extAffix)]) {
+    // Row types 44 and 45 (the fifth digit): the effect rows behind another line of the prism, and the "Hidden" row every prism holds (server
+    // affix 10009, no effect; research/prisms-chunk5-2026-11-01.md). Neither is a line of its own.
+    if (/^1204[45]\d{5}$/.test(String(affix.Id))) continue;
     const entry = idMap.affixes[affix.Id];
     if (entry && /Replaces the Core Talent/.test(entry[1]) && entry[1].includes(base)) continue; // the base effect, implied by the base name
+    if (base === "Phantasmagoria" && entry && /to the effects of Random Affixes on this Prism/.test(entry[1])) continue; // likewise
     // Haze's base affix: "Adds an additional effect to the Core Talent … Panel:\n<effect>" (rows 1204200101-114).
     const hazeEffect = base === "Haze" && entry && /^Adds an additional effect/.test(entry[1]) ? entry[1].replace(/^[^:]*:(?:\\n|\s)*/, "").replace(/\\n|\n/g, "; ") : null;
     const hazeOption = hazeEffect && prismHazeBaseAffixes.find((option) => affixSignature(option) === affixSignature(hazeEffect));
     if (hazeOption) { crafted.baseAffix = hazeOption; continue; }
-    add(report, "talents", "unresolved", `${treeName}: prism line ${affix.Id}${argsOf(affix).length ? ` = ${argsOf(affix).join(", ")}` : ""}`, entry ? "base line the planner derives from the prism base" : "no text for this id");
+    add(report, "talents", "unresolved", `${treeName}: prism line ${affix.Id}${argsOf(affix).length ? ` = ${argsOf(affix).join(", ")}` : ""}`, entry ? "base line the planner derives from the prism base" : "no text for this id", entry ? check(thing, lineWords("prism", entry[1], argsOf(affix)), "prismBase") : lost(thing, UNKNOWN.line, "prismLine"));
   }
   state.talents.prismInventory.push(crafted);
   state.talents.installedPrisms[treeName] = crafted.id;
@@ -1103,7 +1200,8 @@ const ACTIVE_SKILL_SLOTS = [1, 2, 3, 4, 5];
 const AURA_SLOTS = [1001, 1007, 1013, 1019];
 const levelOf = (item, fallback = 20) => Math.max(1, Math.min(40, Math.round(Number(item?.Level) || fallback)));
 
-function specialSupportConfig(name, item, report, label) {
+function specialSupportConfig(name, item, report, label, thing) {
+  const words = (template, args) => { const text = loggedLine(template, args); return [["support", name], ...(text ? [["support", text]] : [])]; };
   const affixes = entries(item?.Prefix);
   if (isActivationMedium(name)) {
     const lines = activationMediumAffixLines(name);
@@ -1119,18 +1217,18 @@ function specialSupportConfig(name, item, report, label) {
       if (observed?.family === "activation-medium" && observed.support === name) {
         const option = lines[observed.line]?.options.find((entry) => entry.tier === observed.tier);
         if (option && roll.length === option.ranges.length && option.ranges.every((range, index) => roll[index] >= range.min && roll[index] <= range.max)) { configs[observed.line] = { tier: observed.tier, rolls: roll }; resolved += 1; continue; }
-        add(report, "skills", "unresolved", label2, option ? "roll outside the reference data tier range" : `The reference data's ${name} table has no tier ${observed.tier} for line ${observed.line + 1}`); continue;
+        add(report, "skills", "unresolved", label2, option ? "roll outside the reference data tier range" : `The reference data's ${name} table has no tier ${observed.tier} for line ${observed.line + 1}`, lost(thing, words(game?.[0], roll), "supportTier")); continue;
       }
-      if (!game) { add(report, "skills", "unresolved", label2, "this affix id is not an Activation Medium row of the game's modifier table (gamedata 2026-10-18)"); continue; }
+      if (!game) { add(report, "skills", "unresolved", label2, "this affix id is not an Activation Medium row of the game's modifier table (gamedata 2026-10-18)", lost(thing, words(), "supportTier")); continue; }
       const [template, tier] = game;
       const match = activationMediumGameLine(name, template);
-      if (!match) { add(report, "skills", "unresolved", label2, `the game line "${template.replace(/\n/g, " / ")}" is not a line of the reference data's ${name} table`); continue; }
+      if (!match) { add(report, "skills", "unresolved", label2, `the game line "${template.replace(/\n/g, " / ")}" is not a line of the reference data's ${name} table`, lost(thing, words(template, roll), "supportTier")); continue; }
       const line = lines[match.index];
       if (!/\$[+-]?P\d+\$/.test(template)) { fixedLines.push({ index: match.index, tier, template, roll, match, label2 }); resolved += 1; continue; }
       const option = line.options.find((entry) => entry.tier === tier);
-      if (!option) { add(report, "skills", "unresolved", label2, `The reference data's ${name} table has no tier ${tier} for "${line.options[0].text}"`); continue; }
+      if (!option) { add(report, "skills", "unresolved", label2, `The reference data's ${name} table has no tier ${tier} for "${line.options[0].text}"`, lost(thing, words(template, roll), "supportTier")); continue; }
       const rolls = activationMediumGameRolls(option, template, roll, match);
-      if (!rolls) { add(report, "skills", "unresolved", label2, `logged value(s) do not fit the reference data's tier ${tier} "${option.text}"`); continue; }
+      if (!rolls) { add(report, "skills", "unresolved", label2, `logged value(s) do not fit the reference data's tier ${tier} "${option.text}"`, lost(thing, words(template, roll), "supportTier")); continue; }
       configs[match.index] = { tier, rolls }; resolved += 1;
     }
     // A fixed line (no rolled value) is one game row for every tier; reference data repeats it per tier. Use the rolled lines' tier
@@ -1140,7 +1238,7 @@ function specialSupportConfig(name, item, report, label) {
       const options = lines[index].options;
       const option = options.find((entry) => entry.tier === rolledTier) || options.find((entry) => entry.tier === tier) || options[0];
       const rolls = activationMediumGameRolls(option, template, roll, match);
-      if (!rolls) { add(report, "skills", "unresolved", label2, `logged value(s) do not fit the reference data's tier ${option.tier} "${option.text}"`); resolved -= 1; continue; }
+      if (!rolls) { add(report, "skills", "unresolved", label2, `logged value(s) do not fit the reference data's tier ${option.tier} "${option.text}"`, lost(thing, words(template, roll), "supportTier")); resolved -= 1; continue; }
       configs[index] = { tier: option.tier, rolls };
     }
     return resolved ? { lines: configs } : null;
@@ -1151,35 +1249,52 @@ function specialSupportConfig(name, item, report, label) {
   // and roll are unknown, so no config is written and the planner's default for the support stays (the caller notes it).
   if (!item) return null;
   const stars = Math.max(1, Math.min(5, Math.round(Number(item.Level) || 1)));
-  const affix = affixes[0];
-  const roll = affix ? argsOf(affix) : [];
+  // Two supports roll two rows of one tier (Crossed Lightning, Conduction), so every logged row counts.
+  const roll = affixes.flatMap(argsOf);
   const starPart = !special && !progressionSupportHasStars(name) ? {} : { stars, starScaleVersion: 2 };
-  if (!roll.length) { add(report, "skills", "notes", `${label}: ${name} has no logged roll; ${stars}★ with the planner's default tier`); return starPart.stars ? starPart : null; }
-  // A roll outside every reference data range takes the nearest tier (distance to the range, summed over the rolled values).
+  if (!roll.length) { add(report, "skills", "notes", `${label}: ${name} has no logged roll; ${stars}★ with the planner's default tier`, null, lost(thing, words(), "supportTier")); return starPart.stars ? starPart : null; }
+  const logged = `${name} roll ${affixes.map((affix) => affix.Id).join(" + ")} = ${roll.join(", ")}`;
+  const best = supportTierReading(special ? special.map((entry) => ({ tier: entry.tier, ranges: [{ min: entry.min, max: entry.max }] })) : progression, roll, String(affixes[0].Id));
+  if (!best) { add(report, "skills", "unresolved", `${label}: ${logged}`, "its logged values fit no tier of the reference data", lost(thing, words(), "supportTier")); return starPart.stars ? starPart : null; }
+  if (best.distance > 0) add(report, "skills", "notes", `${label}: ${logged} is outside the reference data tier ranges; nearest tier T${best.tier} used`, null, check(thing, words(), "supportNear", { tier: best.tier }));
+  return special ? { tier: best.tier, roll: best.rolls[0], ...starPart } : { tier: best.tier, rolls: best.rolls, ...starPart };
+}
+
+/**
+ * The tier and rolls a Magnificent / Noble support logged, { tier, rolls, distance }, or null. A row logs its fixed numbers beside the rolled
+ * ones, in the row's order ("+(6.5–7) % … Stacks up to 6 time(s) … lower than 50" logs 6.5, 6, 50; "launches 2 bolt(s) … up to (1–2) bolts"
+ * logs 2, 1), so each range of a tier takes a logged value. In order of weight: the distance to the ranges (a roll outside every tier takes
+ * the nearest one), leftovers that are numbers of the tier's text, values in the text's order, and the row id's last digit, its tier.
+ */
+function supportTierReading(tiers, roll, rowId) {
+  const near = (a, b) => Math.abs(Math.abs(a) - Math.abs(b)) < 1e-6, rowTier = /^771\d{6}$/.test(rowId) ? Number(rowId.slice(-1)) : null;
   const gap = (value, min, max) => (value < min ? min - value : value > max ? value - max : 0);
-  const outside = (tier) => add(report, "skills", "notes", `${label}: ${name} roll ${affix.Id} = ${roll.join(", ")} is outside the reference data tier ranges; nearest tier T${tier} used`);
-  if (special) {
-    const ranked = roll.length === 1 ? [...special].sort((a, b) => gap(roll[0], a.min, a.max) - gap(roll[0], b.min, b.max)) : [];
-    const tier = ranked[0];
-    if (!tier) { add(report, "skills", "unresolved", `${label}: ${name} roll ${affix.Id} = ${roll.join(", ")}`, "expected one rolled value"); return starPart; }
-    if (gap(roll[0], tier.min, tier.max) > 0) outside(tier.tier);
-    return { tier: tier.tier, roll: roll[0], ...starPart };
+  const readings = [];
+  for (const { tier, ranges, text } of tiers) {
+    // The text's numbers in print order: a range by its index, a fixed number by its value.
+    let next = 0;
+    const slots = text == null ? null : [...String(text).matchAll(new RegExp(`${RANGE.source}|${NUMBER.source}`, "g"))].map((match) => (match[1] !== undefined ? { range: next++ } : { fixed: Number(match[0]) }));
+    // Lunar Ring prints its one parameter twice (rows 771031610–612): one logged value for its two equal ranges.
+    const once = ranges.length === 2 && roll.length === 1 && ranges[0].min === ranges[1].min && ranges[0].max === ranges[1].max;
+    for (const pick of once ? [[0, 0]] : ranges.length <= roll.length ? choose(ranges.length, roll.length) : []) {
+      const printed = !slots || roll.every((value, index) => pick.includes(index) || slots.some((slot) => slot.fixed !== undefined && near(slot.fixed, value)));
+      let at = 0;
+      const ordered = Boolean(slots) && roll.every((value, index) => { while (at < slots.length && !(pick.includes(index) ? slots[at].range === pick.indexOf(index) : slots[at].fixed !== undefined && near(slots[at].fixed, value))) at += 1; return at++ < slots.length; });
+      const distance = ranges.reduce((sum, range, index) => sum + gap(roll[pick[index]], range.min, range.max), 0);
+      if (printed || distance === 0) readings.push({ tier, rolls: pick.map((index) => roll[index]), distance, rank: (printed ? 4 : 0) + (ordered ? 2 : 0) + (tier === rowTier ? 1 : 0) });
+    }
   }
-  const distance = (entry) => entry.ranges.reduce((sum, range, index) => sum + gap(roll[index], range.min, range.max), 0);
-  const tier = progression.filter((entry) => entry.ranges.length === roll.length).sort((a, b) => distance(a) - distance(b))[0];
-  if (!tier) { add(report, "skills", "unresolved", `${label}: ${name} roll ${affix.Id} = ${roll.join(", ")}`, "no reference data tier has this many rolled values"); return starPart.stars ? starPart : null; }
-  if (distance(tier) > 0) outside(tier.tier);
-  return { tier: tier.tier, rolls: roll, ...starPart };
+  return readings.sort((a, b) => a.distance - b.distance || b.rank - a.rank)[0] || null;
 }
 
 // Module skill affixes (src/module-protocols.js, 2026-10-28): the skill item's logged affix ids that are module rows of the game's
 // config_modifier table (kind 8, 772000001–772000079; read like an Activation Medium's Prefix rows, Suffix too). Never seen on a
 // logged module yet (provisional, open question module-protocols). Values are fixed in the game, so no roll is kept.
-function moduleAffixesFromLog(item, key, name, label, skills, report) {
+function moduleAffixesFromLog(item, key, name, label, skills, report, thing, idMap) {
   const slots = [];
   for (const affix of [...entries(item.Prefix), ...entries(item.Suffix)]) {
     const record = moduleAffixById(affix?.Id);
-    if (!record) { if (/^772d{6}$/.test(String(affix?.Id))) add(report, "skills", "unresolved", `${label}: ${name} affix ${affix.Id}`, "not a module affix row of the game's modifier table (gamedata 2026-10-18)"); continue; }
+    if (!record) { if (/^772\d{6}$/.test(String(affix?.Id))) add(report, "skills", "unresolved", `${label}: ${name} affix ${affix.Id}`, "not a module affix row of the game's modifier table (gamedata 2026-10-18)", lost(thing, lineWords("affix", rowEntry(idMap, affix)?.[1], argsOf(affix)), "protocol")); continue; }
     slots.push({ id: record.id });
   }
   const normalized = normalizeModuleProtocols({ [key]: slots });
@@ -1187,6 +1302,7 @@ function moduleAffixesFromLog(item, key, name, label, skills, report) {
   skills.moduleProtocols = { ...(skills.moduleProtocols || {}), ...normalized };
   add(report, "skills", "imported", `${label}: ${name} affixes ${normalized[key].filter(Boolean).map((entry) => moduleAffixById(entry.id).name).join(", ")}`);
   provisionalOnce(report, "Module skill affixes are read from the skill item's Prefix / Suffix ids (config_modifier kind 8 rows); not yet seen on a logged module");
+  checkRule(report, "skills", thing, "module");
 }
 
 function resolveSkills(tree, others, idMap, report, state) {
@@ -1199,7 +1315,15 @@ function resolveSkills(tree, others, idMap, report, state) {
     const aura = Math.floor((number - 1001) / 6) + 1, offset = (number - 1001) % 6;
     return offset ? `Passive ${aura} support ${offset}` : `Passive ${aura}`;
   };
-  for (const slot of missing) add(report, "skills", "missing", describe(slot), "not in this dump or another dump of the character (the log cuts skill tables at 30 entries)");
+  // "Skill 2: Focused Shot, support 3" (the Skills tab's own slot words); the skill's name where its slot is in the log.
+  const skillNameAt = (slot) => idMap.itemBases[slots.get(String(slot))?.baseId]?.[0];
+  const thingOf = (slot, skill = null) => {
+    const number = Number(slot), aura = number > 1000, offset = aura ? (number - 1001) % 6 : number > 100 ? number % 100 : 0;
+    const place = aura ? { t: "Aura {number}", number: Math.floor((number - 1001) / 6) + 1 } : { t: "Skill {number}", number: number > 100 ? Math.floor(number / 100) : number };
+    const own = skill || skillNameAt(aura ? number - offset : place.number);
+    return { slot: place, name: own ? ["skill", own] : null, part: offset ? { t: "support {number}", number: offset } : null };
+  };
+  for (const slot of missing) add(report, "skills", "missing", describe(slot), "not in this dump or another dump of the character (the log cuts skill tables at 30 entries)", lost(thingOf(slot), null, "skillCut", { whole: true }));
   const mergedNote = (entry) => (entry.from ? ` (from the ${timeLabel(entry.from)} dump)` : "");
   if ([...slots.values()].some((entry) => entry.from)) report.merges.push({ section: "skills", detail: "skill slots cut from the chosen dump were filled from other dumps of the character" });
   for (const entry of slots.values()) filledFrom(report, "skills", entry.from);
@@ -1210,7 +1334,7 @@ function resolveSkills(tree, others, idMap, report, state) {
     if (!entry) return null;
     const [name] = idMap.itemBases[entry.baseId] || [];
     const catalog = name && skillByName.get(name);
-    if (!catalog) { add(report, "skills", "unresolved", `${describe(slotNumber)}: skill ${entry.baseId}`, name ? `${name} is not in the planner's skill catalog` : "no name for this id"); return null; }
+    if (!catalog) { add(report, "skills", "unresolved", `${describe(slotNumber)}: skill ${entry.baseId}`, name ? `${name} is not in the planner's skill catalog` : "no name for this id", lost(thingOf(slotNumber), name ? null : UNKNOWN.skill, "skill", { whole: true })); return null; }
     const level = levelOf(entry.item);
     let key;
     if (capturedSetups.has(name) && !used.has(name)) {
@@ -1222,19 +1346,19 @@ function resolveSkills(tree, others, idMap, report, state) {
       key = `game-log-skill-${slotNumber}`;
       skills.customSetups.push({ instanceId: key, role: catalog.role, name, baseLevel: level, addedLevels: 0, supports: [], enabledSupportSlots: 0, ...(Number.isFinite(catalog.sealedManaPercent) ? { sealedManaPercent: catalog.sealedManaPercent } : {}), source: catalog.source || "game-log", custom: true, ...(role !== "aura" && catalog.role === "aura" ? { boardTab: "skills" } : {}) });
     }
-    if (!entry.item) add(report, "skills", "notes", `${describe(slotNumber)}: ${name} level not logged; Lv ${level} assumed`);
-    if (isModuleSkillName(name) && entry.item) moduleAffixesFromLog(entry.item, key, name, describe(slotNumber), skills, report);
+    if (!entry.item) add(report, "skills", "notes", `${describe(slotNumber)}: ${name} level not logged; Lv ${level} assumed`, null, check(thingOf(slotNumber, name), null, "level", { level }));
+    if (isModuleSkillName(name) && entry.item) moduleAffixesFromLog(entry.item, key, name, describe(slotNumber), skills, report, thingOf(slotNumber, name), idMap);
     add(report, "skills", "imported", `${describe(slotNumber)}: ${name} Lv ${level}${mergedNote(entry)}`);
     const order = ["", "", "", "", ""];
     const supportSlots = role === "aura" ? [1, 2, 3, 4, 5].map((offset) => slotNumber + offset) : [1, 2, 3, 4, 5].map((offset) => slotNumber * 100 + offset);
     supportSlots.forEach((supportSlot, position) => {
       const support = slots.get(String(supportSlot));
       if (!support) return;
-      const [supportName] = idMap.itemBases[support.baseId] || [];
+      const [supportName] = idMap.itemBases[support.baseId] || [], thing = thingOf(supportSlot, name);
       const supportCatalog = supportName && supportByName.get(supportName);
-      if (!supportCatalog) { add(report, "skills", "unresolved", `${describe(supportSlot)}: support ${support.baseId}`, supportName ? `${supportName} is not in the planner's support catalog` : "no name for this id"); return; }
+      if (!supportCatalog) { add(report, "skills", "unresolved", `${describe(supportSlot)}: support ${support.baseId}`, supportName ? `${supportName} is not in the planner's support catalog` : "no name for this id", lost(thing, supportName ? [["support", supportName]] : UNKNOWN.support, "support", { whole: true })); return; }
       const label = `${name} support ${position + 1}`;
-      const config = specialSupportConfig(supportName, support.item, report, label);
+      const config = specialSupportConfig(supportName, support.item, report, label, thing);
       const starSupport = Boolean(specialSupportTierData(supportName) || (progressionSupportTierData(supportName) && progressionSupportHasStars(supportName)));
       const hasStars = Boolean(config?.stars) || starSupport;
       const supportLevel = hasStars ? (supportCatalog.level || 20) : levelOf(support.item, supportCatalog.level || 20);
@@ -1246,7 +1370,7 @@ function resolveSkills(tree, others, idMap, report, state) {
       if (config) skills.specialSupportConfigs[stateKey] = config;
       order[position] = supportName;
       const configText = config?.stars ? `, ${config.stars}★${config.tier != null ? ` T${config.tier}` : ""}` : config?.lines ? `, ${config.lines.filter((line) => line.tier != null).map((line) => `T${line.tier} ${line.rolls.join("/")}`).join(", ")}` : "";
-      if (!support.item) add(report, "skills", "notes", starSupport ? `${label}: ${supportName} stars and roll not logged (the support item is not in the dump); the planner default for this support is kept, set it on the support card` : `${label}: ${supportName} level and rolls not logged (the support item is past the log's 30-entry cut of the skill-item table); imported at Lv ${supportLevel}, the catalog default`);
+      if (!support.item) add(report, "skills", "notes", starSupport ? `${label}: ${supportName} stars and roll not logged (the support item is not in the dump); the planner default for this support is kept, set it on the support card` : `${label}: ${supportName} level and rolls not logged (the support item is past the log's 30-entry cut of the skill-item table); imported at Lv ${supportLevel}, the catalog default`, null, starSupport || isActivationMedium(supportName) ? lost(thing, [["support", supportName]], starSupport ? "supportStars" : "supportTier") : check(thing, [["support", supportName]], "level", { level: supportLevel }));
       add(report, "skills", "imported", `${label}: ${supportName}${hasStars ? "" : ` Lv ${supportLevel}`}${configText}${mergedNote(support)}`);
     });
     skills.supportOrder[key] = order;
@@ -1302,6 +1426,9 @@ export function slateTalentAffix(talentId, idMap, pedigreeSlot = null) {
   return pedigreeSlot == null || isValidPedigreeAffix(pedigreeSlot, value) ? value : null;
 }
 
+/** A slate talent the planner could not read, in the game's own words where a table holds them. */
+const talentWords = (talentId, idMap) => { const found = talentFromId(talentId, idMap), text = found?.node?.description || found?.core?.name || idMap.affixes[talentId]?.[1]; return text ? [["talent", String(text).replaceAll(" | ", " · ")]] : UNKNOWN.talent; };
+
 /**
  * A god-crafted Divinity Slate: ShapeId names one of the god's six shapes, Direction its quarter turns (missing: 0), and the
  * logged cell is the shape's pivot. Fixed talents come from BaseTalentList (2), random ones from EnchantTalentList (3), the
@@ -1311,24 +1438,25 @@ export function slateTalentAffix(talentId, idMap, pedigreeSlot = null) {
 function craftedSlateRecord({ entry, item, id, baseName, idMap, record }) {
   const god = craftedSlateGod(baseName), godKey = plannerGodKey(god), shapeInfo = craftedSlateShapeForId(item.ShapeId);
   const label = `Slate at ${entry.Index} (${baseName}${shapeInfo ? ` ${shapeInfo.code}` : ""})`;
-  if (!godKey) { record.messages.push(["unresolved", label, "the planner has no crafted slates for this god"]); return null; }
-  if (!shapeInfo) { record.messages.push(["unresolved", label, `crafted slate shape id ${item.ShapeId ?? "none"} is not in the shape table yet (src/slate-shape-ids.js)`]); return null; }
+  const thing = record.thing = { name: ["slate", baseName] };
+  if (!godKey) { record.messages.push(["unresolved", label, "the planner has no crafted slates for this god", lost(thing, null, "slate", { whole: true, id })]); return null; }
+  if (!shapeInfo) { record.messages.push(["unresolved", label, `crafted slate shape id ${item.ShapeId ?? "none"} is not in the shape table yet (src/slate-shape-ids.js)`, lost(thing, null, "slate", { whole: true, id })]); return null; }
   const problems = [];
   const talents = (list, count) => {
     const ids = entries(list);
-    if (ids.length > count) problems.push(`${ids.length - count} talent(s) past the planner's ${count} slots`);
-    const values = ids.slice(0, count).map((talentId) => { const value = slateTalentAffix(talentId, idMap); if (!value) problems.push(`talent ${talentId}`); return value || ""; });
+    if (ids.length > count) problems.push([`${ids.length - count} talent(s) past the planner's ${count} slots`, ...ids.slice(count).map((talentId) => talentWords(talentId, idMap))]);
+    const values = ids.slice(0, count).map((talentId) => { const value = slateTalentAffix(talentId, idMap); if (!value) problems.push([`talent ${talentId}`, talentWords(talentId, idMap)]); return value || ""; });
     while (values.length < count) values.push("");
     return values;
   };
   const fixed = talents(item.BaseTalentList, 2), random = talents(item.EnchantTalentList, 3);
-  for (const problem of problems) record.messages.push(["unresolved", `${label}: ${problem}`, "no planner talent at that id"]);
+  for (const [problem, ...words] of problems) for (const line of words) record.messages.push(["unresolved", `${label}: ${problem}`, "no planner talent at that id", lost(thing, line, "slateLine", { id })]);
   const shape = `${godKey}-${shapeInfo.plannerIndex}`;
   const plannerShape = craftedSlateShape(shape, god, god);
   const turn = gameDirectionTurn(item.Direction);
   const crafted = { id, name: god, god, shape, rotation: 0, flipX: 1, flipY: 1, affixes: [...fixed, ...random].filter(Boolean), affixGroups: { fixed, random }, rarity: "magic", icon: craftedSlateIconPath(godKey, shapeInfo.plannerIndex) };
   if (item.Direction == null || item.Direction === "") {
-    record.messages.push(["notes", `${label}: no Direction logged; read as direction ${DEFAULT_GAME_DIRECTION}, the game's default turn`]);
+    record.messages.push(["notes", `${label}: no Direction logged; read as direction ${DEFAULT_GAME_DIRECTION}, the game's default turn`, null, check(thing, null, "slateTurn", { id })]);
     record.provisional.push(CRAFTED_DIRECTION_RULE);
   }
   Object.assign(record, {
@@ -1345,9 +1473,10 @@ function craftedSlateRecord({ entry, item, id, baseName, idMap, record }) {
 function legendarySlateRecord({ entry, item, id, gameName, idMap, record }) {
   const name = GAME_SLATE_NAME_ALIASES[gameName] || gameName;
   const label = `Slate at ${entry.Index} (${gameName})`;
-  if (UNDRAWN_GAME_SLATES[gameName]) { record.messages.push(["unresolved", label, UNDRAWN_GAME_SLATES[gameName]]); return null; }
+  const thing = record.thing = { name: ["slate", gameName] };
+  if (UNDRAWN_GAME_SLATES[gameName]) { record.messages.push(["unresolved", label, UNDRAWN_GAME_SLATES[gameName], lost(thing, null, "slate", { whole: true, id })]); return null; }
   const geometry = LEGENDARY_SLATE_GEOMETRY[name], shape = legendarySlateShapes[name];
-  if (!geometry || !shape) { record.messages.push(["unresolved", label, "the planner has no shape for this slate"]); return null; }
+  if (!geometry || !shape) { record.messages.push(["unresolved", label, "the planner has no shape for this slate", lost(thing, null, "slate", { whole: true, id })]); return null; }
   const isNether = Boolean(geometry.nether);
   const affixes = [], problems = [];
   const talentIds = entries(item.BaseTalentList);
@@ -1363,11 +1492,11 @@ function legendarySlateRecord({ entry, item, id, gameName, idMap, record }) {
       const effect = node?.[0] === "nether-king" ? node[1].replace(/\n/g, " · ") : null;
       const known = effect && ([...netherKingFixedAffixesSs13, ...netherKingUltimateAffixesSs13].some((option) => option.name === node[2] && affixSignature(option.effect) === affixSignature(effect))
         || RETIRED_NETHER_KING_TEXTS.some((text) => affixSignature(text) === affixSignature(effect)));
-      if (!known) { problems.push(`fixed node ${talentId}`); return ""; }
+      if (!known) { problems.push([`fixed node ${talentId}`, talentWords(talentId, idMap)]); return ""; }
       return `Nether King: ${node[2]}: ${effect}`;
     });
     // The Brands in their cells' slot order (netherKingBrandSlotOrder: talentSlotList's effectDevilBlockIdx).
-    const brand = netherKingBrandSlotOrder(item).map((talentId) => { if (!talentId) return ""; const value = netherKingNodeAffix(talentId) || slateTalentAffix(talentId, idMap); if (!value) problems.push(`brand node ${talentId}`); return value || ""; });
+    const brand = netherKingBrandSlotOrder(item).map((talentId) => { if (!talentId) return ""; const value = netherKingNodeAffix(talentId) || slateTalentAffix(talentId, idMap); if (!value) problems.push([`brand node ${talentId}`, talentWords(talentId, idMap)]); return value || ""; });
     while (fixed.length < 2) fixed.push("");
     while (brand.length < 3) brand.push("");
     crafted = { id, name, god: "Nether King", shape: "authority", rotation: 0, flipX: 1, flipY: 1, affixes: [...fixed, ...brand].filter(Boolean), affixGroups: { fixed: fixed.slice(0, 2), brand: brand.slice(0, 3) }, rarity: "legendary", icon: "" };
@@ -1378,15 +1507,15 @@ function legendarySlateRecord({ entry, item, id, gameName, idMap, record }) {
     if (netherKingGrowthFor(growthSlate)) {
       const planned = netherKingGrowCount(growthSlate), brands = netherKingFilledBrands(crafted);
       const logged = item.growCount == null || item.growCount === "" ? 0 : Number(item.growCount);
-      if (logged !== planned) record.messages.push(["notes", `Slate at ${entry.Index} (${name}): logs growCount ${item.growCount ?? "none (0)"}, but its ${brands} filled Brand talent node(s) give growCount ${planned}; the planner draws ${Math.min(planned + 1, shape.length)} cell(s), one per filled Brand (at least the Source)`]);
+      if (logged !== planned) record.messages.push(["notes", `Slate at ${entry.Index} (${name}): logs growCount ${item.growCount ?? "none (0)"}, but its ${brands} filled Brand talent node(s) give growCount ${planned}; the planner draws ${Math.min(planned + 1, shape.length)} cell(s), one per filled Brand (at least the Source)`, null, check(thing, null, "slateSize", { id })]);
     }
   } else {
     const copyRule = item.InfluenceId ? idMap.slateInfluences[item.InfluenceId] : "";
     if (copyRule && /^Copies/.test(copyRule)) affixes.push(copyRule);
-    else talentIds.forEach((talentId, index) => { const value = slateTalentAffix(talentId, idMap, name === "Pedigree of Gods" ? index : null); if (value) affixes.push(value); else { problems.push(`talent ${talentId}`); if (name === "Pedigree of Gods") affixes.push(""); } });
+    else talentIds.forEach((talentId, index) => { const value = slateTalentAffix(talentId, idMap, name === "Pedigree of Gods" ? index : null); if (value) affixes.push(value); else { problems.push([`talent ${talentId}`, talentWords(talentId, idMap)]); if (name === "Pedigree of Gods") affixes.push(""); } });
     crafted = { id, name, template: name, god: "Goddess of Deception", shape: name.startsWith("Sparks") || name.startsWith("When Sparks") ? "single" : "legendary", rotation: 0, flipX: 1, flipY: 1, affixes, ...(copyRule && /^Copies/.test(copyRule) ? { copyRule } : {}), rarity: "legendary", icon: "" };
   }
-  for (const problem of problems) record.messages.push(["unresolved", `Slate at ${entry.Index} (${name}): ${problem}`, "no planner talent at that id"]);
+  for (const [problem, line] of problems) record.messages.push(["unresolved", `Slate at ${entry.Index} (${name}): ${problem}`, "no planner talent at that id", lost(thing, line, "slateLine", { id })]);
   const title = name === gameName ? name : `${name} (game: ${gameName.replace(/^Nether King's Divinity: /, "")})`;
   const boardSlate = { ...crafted, shape };
   const missing = item.Direction == null || item.Direction === "";
@@ -1403,22 +1532,22 @@ function legendarySlateRecord({ entry, item, id, gameName, idMap, record }) {
     // counts hold; Indomitable, Projection and Spell Burst's hit bonus are modeled, the others listed as not modeled).
     if (/^Banishment: /.test(effect || "")) {
       crafted.authorityEffect = effect.replace(/^Banishment: /, "");
-      record.messages.push(["notes", `${title}: logs the ${effect} effect (stored on the slate; the Banishment model reads it, see the open questions)`]);
+      record.messages.push(["notes", `${title}: logs the ${effect} effect (stored on the slate; the Banishment model reads it, see the open questions)`, null, HARMLESS]);
     }
   }
   // Residence of Stars: one of two mirrored shapes by its ShapeId (src/slate-shape-ids.js legendaryShapeReading).
   const shapeReading = legendaryShapeReading(geometry, shape, item.ShapeId);
   if (geometry.mirroredShapeIds) {
-    record.provisional.push(RESIDENCE_ANCHOR_RULE);
+    record.provisional.push(RESIDENCE_ANCHOR_RULE); record.checks.push(["slateNew", thing]);
     record.mirrorNote = `${title}${item.ShapeId ? ` (shape ${item.ShapeId})` : ""}: the mirror image of the planner's drawing, so it is placed flipped`;
   }
-  if (geometry.shapeIds?.length && item.ShapeId != null && item.ShapeId !== "" && !geometry.shapeIds.includes(Number(item.ShapeId))) record.messages.push(["notes", `${title}: logs ShapeId ${item.ShapeId} (${geometry.mirroredShapeIds ? "the client's table has" : "seen so far"}: ${geometry.shapeIds.join(", ")}); placed from the planner's drawing`]);
+  if (geometry.shapeIds?.length && item.ShapeId != null && item.ShapeId !== "" && !geometry.shapeIds.includes(Number(item.ShapeId))) record.messages.push(["notes", `${title}: logs ShapeId ${item.ShapeId} (${geometry.mirroredShapeIds ? "the client's table has" : "seen so far"}: ${geometry.shapeIds.join(", ")}); placed from the planner's drawing`, null, check(thing, null, "slateNew", { id })]);
   if (geometry.parkReason) { record.parkReason = `${geometry.parkReason}; parked beside the board`; return record; }
   const rules = slateTransformRules(boardSlate);
   if (isNether) {
     const turn = netherDirectionTurn(item.Direction);
     if (turn == null) { record.parkReason = `direction ${item.Direction} is not a quarter turn; parked beside the board`; return record; }
-    if (!missing) { record.provisional.push(NETHER_DIRECTION_RULE); record.messages.push(["notes", `${title}: logs Direction ${item.Direction}, never seen on a Nether King slate; read as ${turn}° clockwise`]); }
+    if (!missing) { record.provisional.push(NETHER_DIRECTION_RULE); record.messages.push(["notes", `${title}: logs Direction ${item.Direction}, never seen on a Nether King slate; read as ${turn}° clockwise`, null, check(thing, null, "slateNew", { id })]); }
     record.readings = [{ cells: shape, turn, pivot: geometry.anchor, cost: geometry.anchor && missing ? 0 : 1, preferredRotation: turn }];
   } else if (!rules.rotate && !rules.flip) {
     // Space Rift: the planner never turns it, so only a logged turn that leaves the footprint unchanged (a half turn) can be drawn.
@@ -1441,7 +1570,7 @@ function legendarySlateRecord({ entry, item, id, gameName, idMap, record }) {
       // Never seen yet: read as direction 0; the earlier reading (the drawing unturned) stays as a fallback.
       record.readings.push({ cells: shape, turn: 0, pivot: geometry.anchor, cost: 1, preferredRotation: 0, fallback: true });
       record.provisional.push(LEGENDARY_DIRECTION_RULE);
-      record.messages.push(["notes", `${title}: no Direction logged; read as direction ${DEFAULT_GAME_DIRECTION}`]);
+      record.messages.push(["notes", `${title}: no Direction logged; read as direction ${DEFAULT_GAME_DIRECTION}`, null, check(thing, null, "slateTurn", { id })]);
     }
   }
   return record;
@@ -1473,10 +1602,10 @@ function resolveSlates(tree, idMap, report, state) {
   const records = entries(tree.bag?.dressingTalentBlocks).map((entry, position) => {
     const item = entry.Item || {};
     const id = `game-log-slate-${position + 1}`;
-    const record = { id, entry, position, messages: [], provisional: [], candidates: [], onBoard: 0 };
+    const record = { id, entry, position, messages: [], provisional: [], checks: [], candidates: [], onBoard: 0 };
     const legendaryName = item.UniqueItmId && item.UniqueItmId !== "0" ? idMap.legendaries[item.UniqueItmId] : null;
     const name = legendaryName || idMap.itemBases[item.BaseId]?.[0] || "";
-    if (!name) { record.messages.push(["unresolved", `Slate at ${entry.Index}`, "the slate's item id is not in the game id table"]); return record; }
+    if (!name) { record.messages.push(["unresolved", `Slate at ${entry.Index}`, "the slate's item id is not in the game id table", lost({ name: UNKNOWN.slate[0] }, null, "slate", { whole: true, id })]); return record; }
     // A god's crafted slate ("Goddess of Deception's Divinity", base type "Divinity Slate", no legendary id) is named by its base.
     const godCrafted = !legendaryName && idMap.itemBases[item.BaseId]?.[1] === "Divinity Slate";
     const built = godCrafted ? craftedSlateRecord({ entry, item, id, baseName: name, idMap, record }) : legendarySlateRecord({ entry, item, id, gameName: name, idMap, record });
@@ -1498,9 +1627,10 @@ function resolveSlates(tree, idMap, report, state) {
     });
   })();
   records.forEach((record, index) => {
-    for (const [kind, item, reason] of record.messages) add(report, "slates", kind, item, reason);
+    for (const [kind, item, reason, plain] of record.messages) add(report, "slates", kind, item, reason, plain);
     if (!record.crafted) return;
     for (const text of record.provisional) provisionalOnce(report, text);
+    for (const [outcome, thing] of record.checks) checkRule(report, "slates", thing, outcome, { id: record.id });
     const result = results[index], crafted = record.crafted, title = record.title;
     if (result.status === "placed") {
       const { placement, cost, fallback } = result.candidate;
@@ -1508,10 +1638,10 @@ function resolveSlates(tree, idMap, report, state) {
       placements[record.id] = { column, row, rotation, flipX, flipY };
       Object.assign(crafted, { rotation, flipX, flipY });
       state.equippedSlateIds.push(record.id);
-      if (mirrored) add(report, "slates", "notes", record.mirrorNote);
-      if (fallback) add(report, "slates", "notes", `${title}: direction 0 does not fit the board here; placed with its drawing unturned`);
+      if (mirrored) add(report, "slates", "notes", record.mirrorNote, null, HARMLESS); // the same cells as in game
+      if (fallback) add(report, "slates", "notes", `${title}: direction 0 does not fit the board here; placed with its drawing unturned`, null, check(record.thing, null, "slateFit", { id: record.id }));
       else if (cost > 0) {
-        add(report, "slates", "notes", `${title}: ${record.uncertainReason || "its anchor cell is not calibrated"}; placed at the only position that fits beside the other slates`);
+        add(report, "slates", "notes", `${title}: ${record.uncertainReason || "its anchor cell is not calibrated"}; placed at the only position that fits beside the other slates`, null, check(record.thing, null, "slateFit", { id: record.id }));
         if (!record.uncertainReason) provisionalOnce(report, UNCALIBRATED_ANCHOR_RULE);
       }
       add(report, "slates", "imported", `${title} at column ${column}, row ${row}${rotation ? `, rotated ${rotation}°` : ""}${mirrored ? ", mirrored" : ""}${record.talentSuffix ? `: ${crafted.affixes.length} talents` : ""}`);
@@ -1526,7 +1656,7 @@ function resolveSlates(tree, idMap, report, state) {
     else if (!reason && !record.onBoard) reason = record.calibrated ? "does not fit the board at the computed cell; parked beside the board" : "no position around the logged cell fits the board; parked beside the board";
     else if (!reason) reason = record.calibrated ? "overlaps another slate at the computed cell; parked beside the board" : "every position around the logged cell overlaps another slate; parked beside the board";
     if (!record.calibrated && !record.uncertainReason && !record.parkReason) provisionalOnce(report, UNCALIBRATED_ANCHOR_RULE);
-    add(report, "slates", "unresolved", `${title} placement (game cell ${record.entry.Index}, direction ${record.entry.Item?.Direction ?? "none"})`, reason);
+    add(report, "slates", "unresolved", `${title} placement (game cell ${record.entry.Index}, direction ${record.entry.Item?.Direction ?? "none"})`, reason, lost(record.thing, null, "slateParked", { id: record.id }));
   });
   state.slates.placements = placements;
 }
@@ -1538,6 +1668,7 @@ function resolveSlates(tree, idMap, report, state) {
 // level - 1 for levels 1-11. Levels 12-16 are destiny (fate) slots, which the planner holds as a fate-slot choice instead.
 const POINT_RING = { 1: "inner", 2: "mid", 3: "outer", 4: "destiny" };
 const POINT_KISMET_KIND = { 1: "micro", 2: "medium" };
+const FATE_SLOT_RULE = "Kismets on a pact spirit's Destiny Slots are read as its Undetermined Fate slots, the smallest choice that holds them; not yet seen in a log";
 const levelRange = (from, to) => (from === to ? `${from}` : `${from}–${to}`);
 const levelList = (levels) => levels.reduce((runs, level) => { const last = runs.at(-1); if (last && level === last[1] + 1) last[1] = level; else runs.push([level, level]); return runs; }, []).map(([from, to]) => levelRange(from, to)).join(", ");
 
@@ -1562,55 +1693,67 @@ export function kismetRollsFromGame(entry, args = []) {
   return { reason: `logged values ${args.join(", ") || "none"} do not fit the catalog ranges ${controls.map((control) => `(${control.min}–${control.max})`).join(", ")}` };
 }
 
-function resolvePactBoard(contract, spirits, idMap, report, state, donors = []) {
-  const board = idMap.contractPoints || {};
-  const listed = new Map();
-  for (const point of entries(contract.pointDatas)) {
-    const id = String(point.contractPointId || "");
-    if (!id) continue;
-    if (!board[id]) { add(report, "pacts", "unresolved", `Contract point ${id}`, "not in the game's config_contractPoint table"); continue; }
-    listed.set(id, point);
-  }
-  // Active points: the listed active ones plus their prerequisites (a point cannot be active without its parent).
-  const active = new Map(), conflicts = new Set();
-  const chainBlockedBy = (id) => { for (let parent = String(board[id][3]); parent !== "0" && board[parent]; parent = String(board[parent][3])) if (listed.has(parent) && listed.get(parent).isActive !== "true") return parent; return null; };
-  const activate = (id) => {
-    for (let parent = String(board[id][3]); parent !== "0" && board[parent]; parent = String(board[parent][3])) {
-      if (active.has(parent)) continue;
-      if (listed.has(parent)) { if (!conflicts.has(parent)) add(report, "pacts", "unresolved", `Contract point ${parent}`, `listed as inactive, but active point ${id} depends on it; left inactive`); conflicts.add(parent); break; }
-      active.set(parent, "implied");
-    }
-  };
-  for (const [id, point] of listed) if (point.isActive === "true") active.set(id, "listed");
-  for (const id of [...active.keys()]) activate(id);
-  // The 30-entry cut hides some points in every dump. Active points the chosen dump does not list are taken from the
-  // same character's other dumps (newest first; src/game-log-local.js adds dumps from other log files), when the same
-  // pactspirit sits in that slot and nothing in the chosen dump contradicts them. This dump's own listing always wins.
+const pactParents = (board, id) => { const parents = []; for (let parent = String(board[id][3]); parent !== "0" && board[parent]; parent = String(board[parent][3])) parents.push(parent); return parents; };
+/**
+ * The active points the chosen dump's cut hides, from the same character's other dumps (newest first; src/game-log-local.js adds dumps from other
+ * log files): [{ id, point, from }], when the same pactspirit sits in that slot and nothing the chosen dump lists contradicts them. Its own listing always wins.
+ */
+function donorPactPoints(contract, donors, board) {
+  if (!isCut(contract.pointDatas) && entries(contract.pointDatas).length) return [];
   const servantOf = (source) => Object.fromEntries(entries(source?.ContractDatas).map((entry) => [Number(entry.areaId), entry.servantId]));
-  const ownServants = servantOf(contract);
+  const listed = new Map(entries(contract.pointDatas).map((point) => [String(point.contractPointId || ""), point])), servants = servantOf(contract), found = [];
   for (const donor of donors) {
     const donorServants = servantOf(donor.tree.ContractInfosV2);
     for (const point of entries(donor.tree.ContractInfosV2?.pointDatas)) {
       const id = String(point.contractPointId || "");
       if (!board[id] || listed.has(id) || point.isActive !== "true") continue;
       const area = board[id][0];
-      if (!ownServants[area] || donorServants[area] !== ownServants[area] || chainBlockedBy(id)) continue;
-      listed.set(id, { ...point, mergedFrom: donor.stamp });
-      if (!active.has(id) || active.get(id) === "implied") active.set(id, "merged");
-      activate(id);
+      if (!servants[area] || donorServants[area] !== servants[area] || pactParents(board, id).some((parent) => listed.has(parent) && listed.get(parent).isActive !== "true")) continue;
+      listed.set(id, point);
+      found.push({ id, point, from: donor.stamp });
     }
+  }
+  return found;
+}
+const spiritThing = (spirit) => ({ name: spirit.name ? ["pact", spirit.name] : UNKNOWN.spirit[0] });
+function resolvePactBoard(contract, spirits, idMap, report, state, donors = []) {
+  const board = idMap.contractPoints || {};
+  const listed = new Map();
+  for (const point of entries(contract.pointDatas)) {
+    const id = String(point.contractPointId || "");
+    if (!id) continue;
+    if (!board[id]) { add(report, "pacts", "unresolved", `Contract point ${id}`, "not in the game's config_contractPoint table", lost({ name: { t: "Pacts" } }, [{ t: "A node the planner doesn't know" }], "node")); continue; }
+    listed.set(id, point);
+  }
+  // "Red Umbrella, node 4": the pactspirit holding a contract point and the point's own number on its board.
+  const nodeThing = (id) => { const [area, type, level] = board[id], spirit = spirits.find((entry) => entry.area === area); return { ...spiritThing(spirit || { area }), part: type === 5 ? ["kismet", "Undetermined Fate"] : { t: "node {number}", number: level } }; };
+  // Active points: the listed active ones plus their prerequisites (a point cannot be active without its parent).
+  const active = new Map(), conflicts = new Set();
+  const activate = (id) => {
+    for (let parent = String(board[id][3]); parent !== "0" && board[parent]; parent = String(board[parent][3])) {
+      if (active.has(parent)) continue;
+      if (listed.has(parent)) { if (!conflicts.has(parent)) add(report, "pacts", "unresolved", `Contract point ${parent}`, `listed as inactive, but active point ${id} depends on it; left inactive`, check(nodeThing(parent), null, "nodeOff")); conflicts.add(parent); break; }
+      active.set(parent, "implied");
+    }
+  };
+  for (const [id, point] of listed) if (point.isActive === "true") active.set(id, "listed");
+  for (const id of [...active.keys()]) activate(id);
+  for (const { id, point, from } of donorPactPoints(contract, donors, board)) {
+    listed.set(id, { ...point, mergedFrom: from });
+    if (!active.has(id) || active.get(id) === "implied") active.set(id, "merged");
+    activate(id);
   }
   const cut = isCut(contract.pointDatas);
   for (const spirit of spirits) {
     const areaPoints = [...active.keys()].filter((id) => board[id][0] === spirit.area).sort((a, b) => board[a][2] - board[b][2]);
-    if (!spirit.planner) { if (areaPoints.length) add(report, "pacts", "notes", `Pactspirit slot ${spirit.area}: ${areaPoints.length} active contract point(s) not imported (${spirit.name || spirit.servantId} is not a planner combat slot)`); continue; }
+    if (!spirit.planner) { if (areaPoints.length) add(report, "pacts", "notes", `Pactspirit slot ${spirit.area}: ${areaPoints.length} active contract point(s) not imported (${spirit.name || spirit.servantId} is not a planner combat slot)`, null, spirit.area > 3 ? HARMLESS : lost(spiritThing(spirit), null, "spirit", { whole: true })); continue; } // the spirit has its own entry
     const nodes = orderedPactspiritNodes(pactspiritTreesSs13[spirit.name]);
     const placed = [];
     for (const id of areaPoints) {
       const [, type, level] = board[id];
-      if (type === 5) { add(report, "pacts", "unresolved", `${spirit.name}: destiny slot point ${id} (level ${level})`, "the planner holds destiny slots as a fate-slot choice; set it by hand"); continue; }
+      if (type === 5) continue; // the Destiny Slots behind the Undetermined Fate (below)
       const node = nodes[level - 1];
-      if (!node || node.ring !== POINT_RING[type]) { add(report, "pacts", "unresolved", `${spirit.name}: contract point ${id} (level ${level})`, `the planner's node ${level} is ${node ? `a ${node.ring} node` : "missing"}, the game's point is ${POINT_RING[type] || `type ${type}`}`); continue; }
+      if (!node || node.ring !== POINT_RING[type]) { add(report, "pacts", "unresolved", `${spirit.name}: contract point ${id} (level ${level})`, `the planner's node ${level} is ${node ? `a ${node.ring} node` : "missing"}, the game's point is ${POINT_RING[type] || `type ${type}`}`, lost(nodeThing(id), null, "node")); continue; }
       state.pacts.nativeNodeQuantities[`${spirit.name}:${level - 1}`] = 1;
       placed.push(level);
     }
@@ -1622,11 +1765,12 @@ function resolvePactBoard(contract, spirits, idMap, report, state, donors = []) 
     if (placed.length) add(report, "pacts", "imported", `${spirit.name} board: node${placed.length > 1 ? "s" : ""} ${levelList(placed)} of ${nodes.length}${detail ? ` (${detail})` : ""}`);
     // An implied point is active, but no dump says whether it holds a kismet; it counts as its native node.
     const unknownContents = implied.filter((id) => POINT_KISMET_KIND[board[id][1]]).map((id) => board[id][2]);
-    if (unknownContents.length) add(report, "pacts", "missing", `${spirit.name} node${unknownContents.length > 1 ? "s" : ""} ${levelList(unknownContents)}: kismet or native node`, "active (a listed point depends on it), but past the 30-entry cut in every dump of this character; imported as the native node");
+    if (unknownContents.length) add(report, "pacts", "missing", `${spirit.name} node${unknownContents.length > 1 ? "s" : ""} ${levelList(unknownContents)}: kismet or native node`, "active (a listed point depends on it), but past the 30-entry cut in every dump of this character; imported as the native node", lost({ ...spiritThing(spirit), part: { t: unknownContents.length > 1 ? "nodes {list}" : "node {number}", list: levelList(unknownContents), number: levelList(unknownContents) } }, null, "nodeKismet"));
     const highest = Math.max(0, ...placed);
-    if (cut && highest < nodes.length) add(report, "pacts", "missing", `${spirit.name} board node${highest + 1 < nodes.length ? "s" : ""} ${levelRange(highest + 1, nodes.length)}`, "the log lists only 30 contract points; higher nodes may be active but are past the cut in this dump");
+    if (cut && highest < nodes.length) add(report, "pacts", "missing", `${spirit.name} board node${highest + 1 < nodes.length ? "s" : ""} ${levelRange(highest + 1, nodes.length)}`, "the log lists only 30 contract points; higher nodes may be active but are past the cut in this dump", lost({ ...spiritThing(spirit), part: { t: highest + 1 < nodes.length ? "nodes {list}" : "node {number}", list: levelRange(highest + 1, nodes.length), number: nodes.length } }, null, "nodesCut"));
   }
   // Kismets sit on active points whose contract is set to the kismet (selectContract 2).
+  const fates = [], undetermined = new Set();
   for (const [id, point] of listed) {
     if (!point.tattoInfo) continue;
     const [area, type, level] = board[id];
@@ -1635,28 +1779,51 @@ function resolvePactBoard(contract, spirits, idMap, report, state, donors = []) 
     const args = entries(point.Modifiers).flatMap(argsOf);
     const values = args.length ? args : entries(point.tattoInfo.BaseAffix).flatMap(argsOf);
     const label = `${name || `Kismet ${point.tattoInfo.BaseId}`}${values.length ? ` (${values.join(", ")})` : ""} on contract point ${id}`;
-    if (point.isActive !== "true" || point.selectContract !== "2") { add(report, "pacts", "notes", `${label}: not imported (point ${point.isActive === "true" ? "uses its native effect" : "inactive"})`); continue; }
-    if (!spirit?.planner) { add(report, "pacts", "notes", `${label}: not imported (pactspirit slot ${area} is not a planner combat slot)`); continue; }
+    const known = name && kismetCatalogSs13.find((item) => item.name === name), words = name ? [["kismet", name], ...(known?.affixes || []).slice(0, 1).map((text) => ["kismet", loggedLine(text, values)])] : UNKNOWN.kismet;
+    const plain = lost(nodeThing(id), words, "kismet", { id });
+    if (point.isActive !== "true" || point.selectContract !== "2") { add(report, "pacts", "notes", `${label}: not imported (point ${point.isActive === "true" ? "uses its native effect" : "inactive"})`, null, HARMLESS); continue; } // not in use in game either
+    if (!spirit?.planner) { add(report, "pacts", "notes", `${label}: not imported (pactspirit slot ${area} is not a planner combat slot)`, null, area > 3 ? check(spiritThing(spirit || {}), words, "dropSpirit", { left: true }) : plain); continue; }
+    if (type === 4 && name === "Undetermined Fate") { undetermined.add(spirit); continue; } // read from the Destiny Slots it opens (below)
     const entry = name && kismetCatalogSs13.find((item) => item.name === name);
-    if (!entry) { add(report, "pacts", "unresolved", label, name ? "not in the planner's kismet catalog" : "no name for this item id"); continue; }
-    if (entry.kind !== POINT_KISMET_KIND[type]) { add(report, "pacts", "unresolved", label, `a ${entry.kind} kismet on a ${POINT_RING[type] || `type ${type}`} point`); continue; }
+    if (!entry) { add(report, "pacts", "unresolved", label, name ? "not in the planner's kismet catalog" : "no name for this item id", plain); continue; }
+    if (type === 5) { fates.push({ spirit, entry, values, label, plain }); continue; }
+    if (entry.kind !== POINT_KISMET_KIND[type]) { add(report, "pacts", "unresolved", label, `a ${entry.kind} kismet on a ${POINT_RING[type] || `type ${type}`} point`, plain); continue; }
     const rolls = kismetRollsFromGame(entry, values);
-    if (!rolls.rolls) { add(report, "pacts", "unresolved", label, rolls.reason); continue; }
+    if (!rolls.rolls) { add(report, "pacts", "unresolved", label, rolls.reason, plain); continue; }
     state.pacts.kismetSlots[`${spirit.name}:${level - 1}`] = { name: entry.name, rolls: rolls.rolls };
     filledFrom(report, "pacts", point.mergedFrom);
     add(report, "pacts", "imported", `${entry.name} on ${spirit.name} node ${level}${rolls.rolls.length ? ` (${rolls.rolls.join(", ")})` : ""}${rolls.shared ? "; one logged value fills its identical ranges" : ""}${point.mergedFrom ? `; from the ${timeLabel(point.mergedFrom)} dump` : ""}`);
+  }
+  // The five Destiny Slots of a spirit (point type 5) hold the kismets its Undetermined Fate opens. The planner keeps the choice of slots and
+  // one key per slot (src/fate-slot-unlocks.js): the smallest choice that holds the kismets found there. Slots left empty are not known.
+  for (const spirit of undetermined) if (!fates.some((fate) => fate.spirit === spirit)) add(report, "pacts", "notes", `${spirit.name}: Undetermined Fate with no kismet found in its slots; choose its slots by hand`, null, lost({ ...spiritThing(spirit), part: ["kismet", "Undetermined Fate"] }, null, "fate"));
+  for (const spirit of new Set(fates.map((fate) => fate.spirit))) {
+    const own = fates.filter((fate) => fate.spirit === spirit), count = (kind) => own.filter((fate) => fate.entry.kind === kind).length;
+    const choice = fateSlotChoices.filter((entry) => entry.micro >= count("micro") && entry.medium >= count("medium")).sort((a, b) => a.micro + a.medium - b.micro - b.medium)[0];
+    if (!choice) { for (const { label, plain } of own) add(report, "pacts", "unresolved", label, "no Undetermined Fate choice of the planner has these slots", plain); continue; }
+    state.pacts.fateUnlocks[spirit.name] = choice.id;
+    const open = fateExtraSlots(spirit.name, choice.id);
+    add(report, "pacts", "imported", `${spirit.name}: Undetermined Fate, ${choice.label}`);
+    provisionalOnce(report, FATE_SLOT_RULE);
+    checkRule(report, "pacts", { ...spiritThing(spirit), part: ["kismet", "Undetermined Fate"] }, "fateSlots");
+    for (const { entry, values, label, plain } of own) {
+      const slot = open.splice(open.findIndex((option) => option.kind === entry.kind), 1)[0], rolls = kismetRollsFromGame(entry, values);
+      if (!rolls.rolls) { add(report, "pacts", "unresolved", label, rolls.reason, plain); continue; }
+      state.pacts.kismetSlots[slot.key] = { name: entry.name, rolls: rolls.rolls };
+      add(report, "pacts", "imported", `${entry.name} in ${spirit.name}'s Undetermined Fate ${slot.kind} slot ${slot.index}${rolls.rolls.length ? ` (${rolls.rolls.join(", ")})` : ""}`);
+    }
   }
 }
 
 function resolvePacts(tree, idMap, report, state, pactDonors = []) {
   const contract = tree.ContractInfosV2;
-  if (!contract) { if (!report.gaps.has("ContractInfosV2")) add(report, "pacts", "missing", "Pactspirits", "the ContractInfosV2 section is not in this dump or another dump of the character"); return; }
+  if (!contract) { if (!report.gaps.has("ContractInfosV2")) add(report, "pacts", "missing", "Pactspirits", "the ContractInfosV2 section is not in this dump or another dump of the character", lost({ name: { t: "Pactspirits" } }, null, "pacts", { whole: true })); return; }
   const levels = new Map(entries(tree.ServantInfos?.servantData).map((entry) => [entry.servantId, entry]));
   const spirits = entries(contract.ContractDatas).map((entry) => ({ area: Number(entry.areaId), servantId: entry.servantId, name: idMap.servants[entry.servantId], planner: false })).sort((a, b) => a.area - b.area);
   let levelRuleUsed = false, accountUsed = false;
   for (const spirit of spirits) {
-    if (!spirit.name || !pactspiritCatalogSs13.some((entry) => entry.name === spirit.name)) { add(report, "pacts", "unresolved", `Pactspirit slot ${spirit.area}: ${spirit.name || spirit.servantId}`, "not in the planner's pactspirit catalog"); continue; }
-    if (spirit.area > 3) { add(report, "pacts", "notes", `Pactspirit slot ${spirit.area}: ${spirit.name} (drop pactspirit slots are not modeled by the planner)`); continue; }
+    if (!spirit.name || !pactspiritCatalogSs13.some((entry) => entry.name === spirit.name)) { add(report, "pacts", "unresolved", `Pactspirit slot ${spirit.area}: ${spirit.name || spirit.servantId}`, "not in the planner's pactspirit catalog", spirit.area > 3 ? check(spiritThing(spirit), null, "dropSpirit", { left: true }) : lost(spiritThing(spirit), null, "spirit", { whole: true })); continue; }
+    if (spirit.area > 3) { add(report, "pacts", "notes", `Pactspirit slot ${spirit.area}: ${spirit.name} (drop pactspirit slots are not modeled by the planner)`, null, check(spiritThing(spirit), null, "dropSpirit", { left: true })); continue; }
     spirit.planner = true;
     state.pacts.selectedSpirits[spirit.area - 1] = spirit.name;
     state.pacts.activeSpirits[spirit.name] = true;
@@ -1668,11 +1835,12 @@ function resolvePacts(tree, idMap, report, state, pactDonors = []) {
       add(report, "pacts", "imported", `${spirit.name}: level ${state.pacts.spiritLevels[spirit.name]} (star level ${owned.starLevel}${owned.mergedFrom ? `, from the ${timeLabel(owned.mergedFrom)} dump${owned.fromAccount ? ", same account" : ""}` : ""})`);
     } else {
       add(report, "pacts", "imported", `${spirit.name}`);
-      add(report, "pacts", "missing", `${spirit.name} level`, owned ? "the owned-spirit list has this spirit without a star level" : "its star level is past the log's 30-entry cut of the owned-spirit list in every dump of this account");
+      add(report, "pacts", "missing", `${spirit.name} level`, owned ? "the owned-spirit list has this spirit without a star level" : "its star level is past the log's 30-entry cut of the owned-spirit list in every dump of this account", lost(spiritThing(spirit), null, "spiritLevel"));
+      if (report.missingParts.includes("Pactspirit levels")) report.sections.pacts.missing.at(-1).boxed = true; // the box names them all
     }
   }
-  if (levelRuleUsed) report.provisional.push(PACTSPIRIT_LEVEL_RULE);
-  if (accountUsed) report.provisional.push("Pactspirit star levels are treated as account-wide (a dump of another character or another log file was used)");
+  if (levelRuleUsed) { report.provisional.push(PACTSPIRIT_LEVEL_RULE); checkRule(report, "pacts", { name: { t: "Pactspirits" } }, "spiritLevels"); }
+  if (accountUsed) { report.provisional.push("Pactspirit star levels are treated as account-wide (a dump of another character or another log file was used)"); checkRule(report, "pacts", { name: { t: "Pactspirits" } }, "spiritAccount"); }
   resolvePactBoard(contract, spirits, idMap, report, state, pactDonors);
 }
 
@@ -1698,7 +1866,10 @@ export function memoryAffixLabel(type, kind, text) {
   if (full.length === 1) return full[0].effect;
   const firstLine = String(text).split("\n")[0];
   const partial = pool.filter((entry) => statSignature(entry.effect) === statSignature(firstLine));
-  return partial.length === 1 ? partial[0].effect : null;
+  if (partial.length === 1) return partial[0].effect;
+  // A Tier 0 row that adds a line to a label of several ("Immune to Ignite Damage / -100% Ignite Effect received / +6% additional damage").
+  const longer = pool.filter((entry) => statSignature(text).startsWith(statSignature(entry.effect)));
+  return longer.length === 1 ? longer[0].effect : null;
 }
 
 /** A memory base-stat id (4031 SS Q LL) -> { memory, text: "+# Intelligence" } from the game's config_modifier table, or null. */
@@ -1710,15 +1881,17 @@ export function memoryBaseStatById(id, idMap) {
 }
 
 /**
- * The one roll a memory line stores: the logged value of its first printed range. A line that prints a fixed number first ("+4% additional
- * Attack and Cast Speed for Combo Starters / +(15–19)% …", "-20% All Stats / +(98–100) to All Stats") logs that number first too.
+ * The one roll a memory line stores: the logged value of its first printed range. The log holds the line's fixed numbers too, in the row's own
+ * order ("Loses 15 Life and 30 Energy Shield … +(13–15)% … 50% or higher" logs 15, 30, 50, 13), so the roll is the value whose leftovers are
+ * all numbers of the text or rolls of its other ranges.
  */
 function firstRollOf(text, args) {
-  const range = /\((-?\d+(?:\.\d+)?)\s*[–-]\s*(-?\d+(?:\.\d+)?)\)/.exec(String(text ?? ""));
-  if (!range || args.length < 2) return args[0] ?? null;
-  const fixed = (String(text).replace(RANGE, " ").match(NUMBER) || []).map((value) => Math.abs(Number(value))), low = Math.min(+range[1], +range[2]), high = Math.max(+range[1], +range[2]);
-  const at = args.findIndex((value) => value >= low - 1e-6 && value <= high + 1e-6);
-  return at > 0 && args.slice(0, at).every((value) => fixed.some((number) => Math.abs(number - Math.abs(value)) < 1e-6)) ? args[at] : args[0];
+  const ranges = [...String(text ?? "").matchAll(RANGE)].map((match) => ({ min: Math.min(+match[1], +match[2]), max: Math.max(+match[1], +match[2]) }));
+  if (!ranges.length || args.length < 2) return args[0] ?? null;
+  const fixed = (String(text).replace(RANGE, " ").match(NUMBER) || []).map((value) => Math.abs(Number(value)));
+  const within = (value, range) => value >= range.min - 1e-6 && value <= range.max + 1e-6;
+  const at = args.findIndex((value, own) => within(value, ranges[0]) && args.every((other, index) => index === own || fixed.some((number) => Math.abs(number - Math.abs(other)) < 1e-6) || ranges.slice(1).some((range) => within(other, range))));
+  return args[Math.max(at, 0)];
 }
 
 function resolveMemoryAffix(affix, type, kind, idMap) {
@@ -1726,16 +1899,18 @@ function resolveMemoryAffix(affix, type, kind, idMap) {
   let roll = argsOf(affix)[0] ?? null;
   const observed = observedGameAffixIdsSs13[id];
   if (observed?.family === "memory" && observed.type === type && observed.kind === kind) return { label: observed.label, tier: observed.tier, roll };
-  const familyText = idMap.affixes[id]?.[0] === "memory" ? idMap.affixes[id][1] : idMap.affixes[`${id.slice(0, -2)}00`]?.[0] === "memory" ? idMap.affixes[`${id.slice(0, -2)}00`][1] : null;
+  const familyText = [id, `${id.slice(0, -2)}00`].map((key) => idMap.affixes[key] ?? importRowTextsSs14[key]).find((entry) => entry?.[0] === "memory")?.[1] ?? null;
   if (!familyText) return { reason: "no text for this id or its tier-0 family" };
   const label = memoryAffixLabel(type, kind, familyText);
-  if (!label) return { reason: `"${familyText.replace(/\n/g, " / ")}" has no planner ${kind.toLowerCase()} for ${type}` };
+  if (!label) return { reason: `"${familyText.replace(/\n/g, " / ")}" has no planner ${kind.toLowerCase()} for ${type}`, text: familyText };
   const tier = Number(id.slice(-2));
-  if (!(tier >= 0 && tier <= 3)) return { reason: `tier ${tier} out of range` };
+  if (!(tier >= 0 && tier <= 3)) return { reason: `tier ${tier} out of range`, text: familyText };
   const row = memoryAffixTiersSs13.find((entry) => entry.type === type && entry.kind === kind && entry.tier === tier && statSignature(entry.text) === statSignature(label));
   if (row) roll = firstRollOf(row.text, argsOf(affix));
-  if (row?.ranges?.length && roll != null && !(roll >= row.ranges[0].min && roll <= row.ranges[0].max)) return { reason: `roll ${roll} outside the reference data T${tier} range` };
-  return { label, tier, roll };
+  // A row with two rolls (Combo Starters and Finishers): the planner keeps the first and places the second alike in its range.
+  const other = row?.ranges?.length > 1 && argsOf(affix).length > 1 && !argsOf(affix).every((value) => (rolledMemoryAffixText(row.text, roll).match(NUMBER) || []).some((number) => Math.abs(Math.abs(Number(number)) - Math.abs(value)) < 1e-6));
+  if (row?.ranges?.length && roll != null && !(roll >= row.ranges[0].min && roll <= row.ranges[0].max)) return { reason: `roll ${roll} outside the reference data T${tier} range`, text: row.text };
+  return { label, tier, roll, ...(other ? { note: `logs ${argsOf(affix).join(" and ")}; the planner keeps one roll per memory line and shows "${rolledMemoryAffixText(row.text, roll).replace(/\n/g, " / ")}"` } : {}) };
 }
 
 // Game and catalog names can differ in case only ("Incarnation of the Gods" vs "Incarnation of The Gods").
@@ -1746,7 +1921,7 @@ function resolveHero(tree, idMap, report, state) {
   const purchase = idMap.heroPurchases[heroPurchaseIdOf(tree)];
   const hero = purchase && heroCatalogSs13.find((entry) => sameName(entry.trait, purchase[1]) && String(purchase[0] || "").toLowerCase().includes(String(entry.name).toLowerCase()));
   if (player.Level) { state.hero.characterLevel = clampLevel(player.Level); add(report, "character", "imported", `Level ${state.hero.characterLevel}`); }
-  if (!hero) { if (purchase || !report.gaps.has("player")) add(report, "character", purchase ? "unresolved" : "missing", purchase ? `Hero ${purchase[0]}` : "Hero", purchase ? "not in the planner's hero catalog" : "the player section is not in this dump or another dump of the character"); return; }
+  if (!hero) { if (purchase || !report.gaps.has("player")) add(report, "character", purchase ? "unresolved" : "missing", purchase ? `Hero ${purchase[0]}` : "Hero", purchase ? "not in the planner's hero catalog" : "the player section is not in this dump or another dump of the character", lost({ name: { t: "Hero" } }, purchase ? [["hero", String(purchase[1] || purchase[0]).split("|")[0]]] : null, "hero", { whole: true })); return; }
   state.hero.selectedHeroId = hero.id;
   add(report, "character", "imported", `Hero ${hero.name} · ${hero.trait}`);
   const overview = tree.heroCharacterv3OverView;
@@ -1757,7 +1932,7 @@ function resolveHero(tree, idMap, report, state) {
   for (const traitId of entries(overview?.pointOverView?.activeId)) {
     const name = idMap.heroTraits[traitId];
     const trait = traits.find((entry) => sameName(entry.name, name) && entry.level > 1);
-    if (!trait) { add(report, "hero", "unresolved", `Hero trait ${traitId}`, name ? `${name} is not a ${hero.trait} trait in the planner` : "no name for this id"); continue; }
+    if (!trait) { add(report, "hero", "unresolved", `Hero trait ${traitId}`, name ? `${name} is not a ${hero.trait} trait in the planner` : "no name for this id", lost({ name: { t: "Hero Trait" } }, name ? [["trait", name]] : UNKNOWN.trait, "trait")); continue; }
     if (traitTree) { treePicks.push(trait.name); add(report, "hero", "imported", `Trait path: ${trait.name}`); continue; }
     state.hero.selectedTraits[`level${trait.level}`] = trait.name;
     add(report, "hero", "imported", `Trait Lv ${trait.level}: ${trait.name}`);
@@ -1767,10 +1942,11 @@ function resolveHero(tree, idMap, report, state) {
     if (!entry.detail) continue; // unlocked slot with no memory
     const detail = entry.detail, tier = TRAIT_TIERS[entry.index];
     const [type] = idMap.itemBases[detail.BaseId] || [];
-    if (!tier || !type || !/^Memory of /.test(type)) { add(report, "hero", "unresolved", `Memory in slot ${entry.index}`, "unknown memory type or slot"); continue; }
+    if (!tier || !type || !/^Memory of /.test(type)) { add(report, "hero", "unresolved", `Memory in slot ${entry.index}`, "unknown memory type or slot", lost({ name: type ? ["memory", type] : UNKNOWN.memory[0] }, null, "memory", { whole: true, id: entry.index })); continue; }
     const memory = { id: `game-log-memory-${entry.index}`, name: type, type, rarity: MEMORY_RARITY[detail.RareValue] || "", baseStat: "", enhancementLevel: Math.max(1, Math.min(50, Number(detail.ReminiscenceLevel) || 1)), waxAndWane: false, risingMoon: false, revivedAffix: "", revivedTier: 1, revivedRoll: null, fixedAffixes: [], randomAffixes: [], fixedTiers: [], randomTiers: [], fixedRolls: [], randomRolls: [], traitLevelBonus: 0 };
-    if (!memory.rarity) add(report, "hero", "unresolved", `${type} rarity (game value ${detail.RareValue})`, "only the memory qualities 1–5 are mapped");
-    else if (INFERRED_MEMORY_RARITY.has(String(detail.RareValue)) && !report.provisional.includes(MEMORY_RARITY_RULE)) report.provisional.push(MEMORY_RARITY_RULE);
+    const thing = { name: ["memory", type], part: { t: "Level {level}", level: tier.replace("level", "") } };
+    if (!memory.rarity) add(report, "hero", "unresolved", `${type} rarity (game value ${detail.RareValue})`, "only the memory qualities 1–5 are mapped", lost(thing, null, "memoryRarity", { id: thing.part.level }));
+    else if (INFERRED_MEMORY_RARITY.has(String(detail.RareValue))) { provisionalOnce(report, MEMORY_RARITY_RULE); checkRule(report, "hero", thing, "memoryOrder", { id: thing.part.level }); }
     const label = `${type} (${tier.replace("level", "Lv ")})`;
     // Base stat: by id (the game's config_modifier table names the stat of every 4031SSQLL id; the Help Manual cache lists a
     // few), else the roll must fit exactly one base stat at this enhancement. The logged value is the enhanced value.
@@ -1778,10 +1954,10 @@ function resolveHero(tree, idMap, report, state) {
       const roll = argsOf(affix)[0];
       const candidates = heroMemoryAffixesSs13.filter((option) => option.type === type && option.kind === "Base Stats");
       const byId = memoryBaseStatById(affix.Id, idMap);
-      if (byId && byId.memory !== type) { add(report, "hero", "unresolved", `${label}: base stat ${affix.Id} = ${roll}`, `the game's modifier table gives this id to ${byId.memory}`); continue; }
+      if (byId && byId.memory !== type) { add(report, "hero", "unresolved", `${label}: base stat ${affix.Id} = ${roll}`, `the game's modifier table gives this id to ${byId.memory}`, lost(thing, lineWords("memory", byId.text, argsOf(affix)), "memoryLine", { id: thing.part.level })); continue; }
       const cached = byId?.text || (idMap.affixes[affix.Id]?.[0] === "memory" ? idMap.affixes[affix.Id][1] : null);
       let match = cached ? candidates.filter((option) => statSignature(memoryBaseStatGameText(option.effect)) === statSignature(cached)) : [];
-      if (byId && !match.length) { add(report, "hero", "unresolved", `${label}: base stat ${affix.Id} = ${roll}`, `the game names it "${byId.text.replace("#", roll)}", which is not a planner base stat for ${type}`); continue; }
+      if (byId && !match.length) { add(report, "hero", "unresolved", `${label}: base stat ${affix.Id} = ${roll}`, `the game names it "${byId.text.replace("#", roll)}", which is not a planner base stat for ${type}`, lost(thing, lineWords("memory", byId.text, argsOf(affix)), "memoryLine", { id: thing.part.level })); continue; }
       if (!match.length) match = candidates.filter((option) => Number(String(memoryScaledBaseStat(option.effect, type, memory.enhancementLevel, false, memory.rarity)).match(/-?\d+(?:\.\d+)?/)?.[0]) === roll);
       if (match.length === 1) {
         memory.baseStat = match[0].effect;
@@ -1799,20 +1975,23 @@ function resolveHero(tree, idMap, report, state) {
           const factor = waxAndWaneFactor(memory.rarity, memory.enhancementLevel);
           // The game prints the boosted value as a whole number (642 × 1.6 = 1027.2 logs 1027), so a ratio within one unit of
           // rounding of the planner's factor is a match.
-          if (Math.abs(roll - planned * factor) > Math.max(0.5, planned * 0.005)) add(report, "hero", "notes", `${label}: the game logs ${byId ? byId.text.replace("#", roll) : `${roll}`} with Wax and Wane, ×${Math.round(ratio * 1000) / 1000} the table value ${planned}; the planner applies ×${factor} (${factor === 1.3 ? "the SS13 Wax and Wane, provisional for this rarity" : "Wax and Wane for this rarity"})`);
+          if (Math.abs(roll - planned * factor) > Math.max(0.5, planned * 0.005)) add(report, "hero", "notes", `${label}: the game logs ${byId ? byId.text.replace("#", roll) : `${roll}`} with Wax and Wane, ×${Math.round(ratio * 1000) / 1000} the table value ${planned}; the planner applies ×${factor} (${factor === 1.3 ? "the SS13 Wax and Wane, provisional for this rarity" : "Wax and Wane for this rarity"})`, null, check(thing, lineWords("memory", cached, argsOf(affix)), "memoryValue", { id: thing.part.level }));
         }
-        else if (cached && Number.isFinite(roll) && Number.isFinite(planned) && Math.abs(planned - roll) > 0.05) add(report, "hero", "notes", `${label}: the game logs ${byId ? byId.text.replace("#", roll) : `${roll}`}; the planner's value for ${match[0].effect} at enhancement ${memory.enhancementLevel} is ${planned}`);
+        else if (cached && Number.isFinite(roll) && Number.isFinite(planned) && Math.abs(planned - roll) > 0.05) add(report, "hero", "notes", `${label}: the game logs ${byId ? byId.text.replace("#", roll) : `${roll}`}; the planner's value for ${match[0].effect} at enhancement ${memory.enhancementLevel} is ${planned}`, null, check(thing, lineWords("memory", cached, argsOf(affix)), "memoryValue", { id: thing.part.level }));
       }
-      else add(report, "hero", "unresolved", `${label}: base stat ${affix.Id} = ${roll}`, match.length ? `the value fits ${match.map((option) => option.effect).join(", ")}` : "no text for this id and no base stat with this value");
+      else add(report, "hero", "unresolved", `${label}: base stat ${affix.Id} = ${roll}`, match.length ? `the value fits ${match.map((option) => option.effect).join(", ")}` : "no text for this id and no base stat with this value", lost(thing, lineWords("memory", cached, argsOf(affix)), "memoryLine", { id: thing.part.level }));
     }
     for (const [group, kind, list] of [["fixed", "Fixed Affix", detail.BaseAffix], ["random", "Random Affix", detail.Suffix]]) {
       for (const affix of entries(list)) {
-        const resolved = resolveMemoryAffix(affix, type, kind, idMap);
+        const resolved = resolveMemoryAffix(affix, type, kind, idMap), tier = Number(String(affix.Id).slice(-2)), plain = lost(thing, lineWords("memory", resolved.label ? rolledMemoryAffixText(resolved.label, resolved.roll) : resolved.text, argsOf(affix)), "memoryLine", { id: thing.part.level });
+        if (memory[`${group}Affixes`].length >= 2) { add(report, "hero", "unresolved", `${label}: ${kind.toLowerCase()} ${affix.Id}`, "a memory holds two of them", plain); continue; }
+        // An affix that can't be read keeps its place empty, with a tier and roll the planner can hold.
         memory[`${group}Affixes`].push(resolved.label || "");
-        memory[`${group}Tiers`].push(Number.isInteger(resolved.tier) ? resolved.tier : Number(String(affix.Id).slice(-2)) || 0);
-        memory[`${group}Rolls`].push(Number.isFinite(resolved.roll) ? Math.round(resolved.roll) : null);
+        memory[`${group}Tiers`].push(Number.isInteger(resolved.tier) ? resolved.tier : tier >= 0 && tier <= 3 ? tier : 0);
+        memory[`${group}Rolls`].push(Number.isFinite(resolved.roll) && Math.abs(resolved.roll) <= 1000 ? Math.round(resolved.roll) : null);
+        if (resolved.note) add(report, "hero", "notes", `${label}: ${kind.toLowerCase()} ${affix.Id} ${resolved.note}`, null, check(thing, plain.line, "memoryRoll", { id: thing.part.level }));
         if (resolved.label) add(report, "hero", "imported", `${label}: ${kind.toLowerCase()} ${resolved.label} T${resolved.tier} = ${resolved.roll}`);
-        else add(report, "hero", "unresolved", `${label}: ${kind.toLowerCase()} ${affix.Id}${argsOf(affix).length ? ` = ${argsOf(affix).join(", ")}` : ""}`, resolved.reason);
+        else add(report, "hero", "unresolved", `${label}: ${kind.toLowerCase()} ${affix.Id}${argsOf(affix).length ? ` = ${argsOf(affix).join(", ")}` : ""}`, resolved.reason, plain);
       }
     }
     // Rising Moon ("Increases the tiers of Fixed Affixes"; game text "2 Fixed Affixes Upgraded"): the dump's InherentOffset holds
@@ -1823,11 +2002,11 @@ function resolveHero(tree, idMap, report, state) {
     if (memory.risingMoon) add(report, "hero", "imported", `${label}: Rising Moon${raised ? " (fixed affix tiers raised)" : " (a T0 fixed affix)"}`);
     for (const affix of entries(detail.AwakenAffix)) {
       const revived = memoryRevivalAffixIdsSs13[affix.Id];
-      if (!revived) { add(report, "hero", "unresolved", `${label}: revived affix ${affix.Id}`, "not in the revival table"); continue; }
+      if (!revived) { add(report, "hero", "unresolved", `${label}: revived affix ${affix.Id}`, "not in the revival table", lost(thing, lineWords("memory", rowEntry(idMap, affix)?.[1], argsOf(affix)), "memoryLine", { id: thing.part.level })); continue; }
       memory.revivedAffix = revived.name || normalizeRevivedAffix(revived.text);
       if (!revived.name && revived.tier) memory.revivedTier = Math.max(1, Math.min(3, revived.tier));
       const roll = firstRollOf(revived.text, argsOf(affix));
-      if (Number.isFinite(roll)) memory.revivedRoll = Math.round(roll);
+      if (Number.isFinite(roll) && Math.abs(roll) <= 1000) memory.revivedRoll = Math.round(roll);
       add(report, "hero", "imported", `${label}: revived ${memory.revivedAffix}`);
     }
     state.hero.memoryInventory.push(memory);
@@ -1839,7 +2018,7 @@ function resolveHero(tree, idMap, report, state) {
 
 /** A section filled from a dump logged this many hours before the chosen one is flagged as possibly outdated. */
 export const STALE_DUMP_HOURS = 24;
-const MERGE_SECTION = { player: "character", gear: "gear", talents: "talents", slates: "slates", slateInfluence: "slates", pacts: "pacts", hero: "hero" };
+const MERGE_SECTION = { player: "character", gear: "gear", talents: "talents", slates: "slates", slateInfluence: "slates", skillSlots: "skills", pacts: "pacts", hero: "hero" };
 
 /**
  * Per report section: { chosen: whether the chosen dump supplied it, from: other dumps' stamps that filled it (newest first),
@@ -1904,9 +2083,48 @@ function reportSectionGaps(report, { cutSections = [], droppedSections = [] }, t
     if (present(tree) || (expected && !expected(tree))) continue;
     const label = typeof labelOf === "function" ? labelOf(tree) : labelOf;
     const reason = kind === "cut" ? CUT_SECTION_REASON : DROPPED_SECTION_REASON;
-    add(report, reportSection, "missing", kind === "cut" ? label : `${DROPPED_SECTION_PREFIX}${label}`, effect ? `${reason}. Without it ${effect}` : reason);
+    add(report, reportSection, "missing", kind === "cut" ? label : `${DROPPED_SECTION_PREFIX}${label}`, effect ? `${reason}. Without it ${effect}` : reason, HARMLESS); // named by the "Missing from the log" box, or filled from another table
+    report.gapEntries.push({ label, section: reportSection, entry: report.sections[reportSection].missing.at(-1) });
     report.gaps.add(section);
     report.logGaps.push({ label, kind });
+  }
+}
+
+// The build parts the summary's "Missing from the log" box names, in plain words, for a gap that lost something.
+const WHOLE_PARTS = { "Equipped gear": "Gear", "Talent trees": "Talents", "Equipped slates": "Slates", "Pact board": "Pacts" };
+/**
+ * report.missingParts: what the log lacks after every fill (section gaps, and a login without a level). A reported gap named there is marked
+ * `boxed`, so the summary does not list it a second time; one that cost nothing (the skills came whole from another table) is only listed.
+ */
+function reportMissingParts(report, tree, skills) {
+  const parts = new Set(), skillsLost = skills.missing.length > 0 || [...skills.slots.values()].some((slot) => !slot.item) || (skills.cut && !tree.SkillSlot);
+  for (const { label, section, entry } of report.gapEntries) {
+    const part = section === "skills" ? (!skills.slots.size ? "Skills" : skillsLost ? "Some skill data" : null)
+      : section === "slates" && label === "Slate influence" ? "Some slate data"
+      : section === "pacts" && label === "Pactspirit star levels" ? (tree.ContractInfosV2 ? "Pactspirit levels" : "Pacts") : WHOLE_PARTS[label] || label;
+    if (!part) continue;
+    parts.add(part);
+    entry.boxed = true;
+  }
+  if (!tree.player?.Level && ![...parts].some((part) => /character level$/i.test(part))) parts.add("Character level");
+  report.missingParts = [...parts];
+}
+
+// The build fields each report section fills. A section the planner cannot hold (a value no build may have) is left empty and reported, so it
+// never takes the rest of the character with it.
+const SECTION_FIELDS = { hero: ["hero"], gear: ["equipmentInventory", "equipmentOverrides", "disabledEquipmentSlots"], talents: ["talentRanks", "talents"], skills: ["skills"], slates: ["equippedSlateIds", "slates"], pacts: ["pacts"] };
+function dropSection(state, section, report, error) {
+  const blank = blankPlannerState();
+  for (const field of SECTION_FIELDS[section]) state[field] = blank[field];
+  report.sections[section].imported = [];
+  add(report, section, "unresolved", `The whole ${section} section`, `the log holds something the planner cannot store there (${error?.message || error}); please report it`, lost({ name: { t: IMPORT_TABS[section] } }, null, "tab", { whole: true }));
+}
+function keepValidSections(state, report) {
+  try { validatePlannerState(state); return; } catch { /* find the section below */ }
+  for (const section of Object.keys(SECTION_FIELDS)) {
+    const alone = blankPlannerState();
+    for (const field of SECTION_FIELDS[section]) alone[field] = state[field];
+    try { validatePlannerState(alone); } catch (error) { dropSection(state, section, report, error); }
   }
 }
 
@@ -1920,21 +2138,25 @@ export function importSnapshot(scan, dumpId, idMap, { merge = true } = {}) {
   if (merge) report.merges.push(...merged.merges.map(({ section, from, detail }) => ({ section, from, detail })));
   for (const { section, from } of report.merges) {
     filledFrom(report, MERGE_SECTION[section], from);
-    if (section !== "slateInfluence") report.replaced[MERGE_SECTION[section]] = true;
+    if (section !== "slateInfluence" && section !== "skillSlots") report.replaced[MERGE_SECTION[section]] = true;
   }
   reportSectionGaps(report, merged.chosen, tree);
+  reportMissingParts(report, tree, collectSkillSlots(tree, others));
   const state = blankPlannerState();
-  resolveHero(tree, idMap, report, state);
-  const gear = resolveGear(tree, idMap, report);
-  state.equipmentInventory = gear.inventory;
-  state.equipmentOverrides = gear.overrides;
-  state.disabledEquipmentSlots = state.disabledEquipmentSlots.filter((slot) => !gear.overrides[slot]);
-  resolveTalents(tree, idMap, report, state);
-  resolveSkills(tree, others, idMap, report, state);
-  resolveSlates(tree, idMap, report, state);
-  // The character's other dumps in merge order (older first), then point listings attached from other log files.
-  const pactDonors = merge ? [...others, ...(scan.pointDonors || []).filter((dump) => dump.character === merged.chosen.character).sort((a, b) => (a.stamp < b.stamp ? 1 : -1))].filter((dump) => dump.tree.ContractInfosV2) : [];
-  resolvePacts(tree, idMap, report, state, pactDonors);
+  const resolved = (section, resolve) => { try { resolve(); } catch (error) { dropSection(state, section, report, error); } };
+  resolved("hero", () => resolveHero(tree, idMap, report, state));
+  resolved("gear", () => {
+    const gear = resolveGear(tree, idMap, report);
+    state.equipmentInventory = gear.inventory;
+    state.equipmentOverrides = gear.overrides;
+    state.disabledEquipmentSlots = state.disabledEquipmentSlots.filter((slot) => !gear.overrides[slot]);
+  });
+  resolved("talents", () => resolveTalents(tree, idMap, report, state));
+  resolved("skills", () => resolveSkills(tree, others, idMap, report, state));
+  resolved("slates", () => resolveSlates(tree, idMap, report, state));
+  const pactDonors = merge ? pactDonorsOf(scan, merged) : [];
+  resolved("pacts", () => resolvePacts(tree, idMap, report, state, pactDonors));
+  keepValidSections(state, report);
   validatePlannerState(state);
   const normalized = normalizePlannerState(state);
   validatePlannerState(normalized);
@@ -1944,9 +2166,9 @@ export function importSnapshot(scan, dumpId, idMap, { merge = true } = {}) {
     stamp: merged.chosen.stamp, hero: purchase ? purchase[0] : null, level: player.Level ? Number(player.Level) : null,
     changesAfter: merged.chosen.changesAfter, attributeSnapshotAfter: merged.chosen.attributeSnapshotAfter
   };
-  if (merged.chosen.changesAfter) report.sections.character.notes.push({ item: `${merged.chosen.changesAfter} gear, skill or slate change(s) were logged after this snapshot; the game only dumps the build at login, so re-log in to refresh it` });
+  if (merged.chosen.changesAfter) report.sections.character.notes.push({ item: `${merged.chosen.changesAfter} gear, skill or slate change(s) were logged after this snapshot; the game only dumps the build at login, so re-log in to refresh it`, plain: HARMLESS }); // the summary has its own line for it
   report.sources = sectionSources(report, merged, tree);
-  delete report.filledFrom; delete report.replaced; delete report.gaps;
+  delete report.filledFrom; delete report.replaced; delete report.gaps; delete report.gapEntries;
   report.counts = Object.fromEntries(Object.entries(report.sections).map(([section, value]) => [section, { imported: value.imported.length, unresolved: value.unresolved.length, missing: value.missing.length }]));
   return { state: normalized, report };
 }

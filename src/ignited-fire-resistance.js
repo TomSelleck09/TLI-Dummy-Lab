@@ -77,7 +77,7 @@ export function ignitedFireResistanceLines(modifierTexts = []) {
  * @param {number} [p.elementalExtra] a time-averaged Elemental Resistance (5741) change on the dummy held beside the raise (the follower's
  *   Weakened Elements, record 1033360277: −5 × its uptime), in the same 5741 sum before the cap; none on a fixed Fire Resistance
  * @returns {{ lines, multiplier, reading, applies, unmultipliedPercent, hitPercent, dotPercent, capped, maxPercent, dotFlatChange, elementalRaise, transformsFlat, withoutRaise }}
- *   dotFlatChange(r): the change of the DoT resistance when one more flat 5101 write r (e.g. −8 at max Affliction) holds.
+ *   dotFlatChange(r): the change of the DoT resistance when one more flat 5101 write r (e.g. −8 at max Affliction) holds; hitFlatChange(r) the hits'.
  */
 export function ignitedFireResistance({ modifierTexts = [], ignited = false, ignitedShare = 1, basePercent = 30, reductionPercent = 0, fixed = false, reading = activeReading, maxPercent = DUMMY_MAX_FIRE_RESISTANCE_PERCENT, floorPercent = activeFloorPercent, elementalRaise = null, elementalExtra = 0 } = {}) {
   const lines = ignitedFireResistanceLines(modifierTexts);
@@ -110,6 +110,7 @@ export function ignitedFireResistance({ modifierTexts = [], ignited = false, ign
     unmultipliedPercent: flat, hitPercent: capped(raised(at(flat, false)), false), dotPercent: capped(raised(at(flat, true)), true),
     capped: applies && reading !== "beforeReductions" && flat * multiplier > maxPercent,
     dotFlatChange: (change) => capped(raised(at(flat + change, true)), true) - capped(raised(at(flat, true)), true),
+    hitFlatChange: (change) => capped(raised(at(flat + change, false)), false) - capped(raised(at(flat, false)), false),
     // Whether a flat change (the max-Affliction reduction) reaches the resistance through dotFlatChange rather than as it is.
     transformsFlat: applies || Boolean(raise) || Boolean(extra), elementalRaise: raise,
     ...(extra ? { elementalExtra: extra } : {}),

@@ -1,6 +1,7 @@
 import { calcLines, calcText } from "./calc-text.js";
 import { poolMaximaOf } from "./energy-seal-bars.js";
 import { statSheetModel } from "./stat-sheet.js";
+import { holdsEternityStacks } from "./eternity-stacks.js";
 import { statSheetPanelModel } from "./stat-sheet-panel.js";
 import { formatShortNumber, toggleNumberMarkup } from "./dummy-recount-panel.js";
 import { summarizeRecount } from "./dummy-recount.js";
@@ -67,6 +68,11 @@ export function combinedSpeedRow(row) {
  * offence / defence rows follow the stat sheet's skill (the Main Skill with "All skills").
  */
 export function statsSidebarModel(planner, selectedKey, resources, format) {
+  const view = sidebarModel(planner, selectedKey, resources, format);
+  // The figures' own lines (a stand-in planner keeps the last result's), so the note always belongs to the numbers beside it.
+  return holdsEternityStacks(planner) ? { ...view, eternityStacks: true } : view;
+}
+function sidebarModel(planner, selectedKey, resources, format) {
   let allSkills = selectedKey === undefined || selectedKey === null || selectedKey === "" || selectedKey === ALL_SKILLS;
   const model = statSheetModel(planner, allSkills ? undefined : selectedKey, resources);
   // A saved choice no longer on the board reads as "All skills" (the stat sheet falls back to the Main Skill).
@@ -243,7 +249,7 @@ export function statsSidebarMarkup(view, format, escapeHtml, icon, killTime = nu
   // "More stats" is the phone card's (src/mobile.css; src/app.js showPhoneStats): hidden on every wider window.
   const [hero, ...rest] = view.damage;
   const headingNote = view.notModeled ? ` title="${escapeHtml(noteText(view.notModeled))}"` : "";
-  const damage = `<section class="dummy-recount-panel" aria-label="${t("Estimated damage")}"><header class="dummy-recount-head"><span class="dummy-recount-tab"${headingNote}>${t("Estimated damage (Level 85)")}</span><span class="calc-chip" aria-hidden="true"><i class="calc-chip-spinner"></i>${t("Calculating…")}</span></header><div class="dummy-recount-body">${damageRow(hero, true)}<div class="dummy-recount-pair sidebar-recount-trio">${rest.map((item) => damageRow(item, false)).join("")}</div><button type="button" class="stats-more" data-phone-stats-toggle aria-expanded="false"><span>${t("More stats")}</span><b aria-hidden="true">▾</b></button></div></section>`;
+  const damage = `<section class="dummy-recount-panel" aria-label="${t("Estimated damage")}"><header class="dummy-recount-head"><span class="dummy-recount-tab"${headingNote}>${t("Estimated damage (Level 85)")}</span><span class="calc-chip" aria-hidden="true"><i class="calc-chip-spinner"></i>${t("Calculating…")}</span></header>${view.eternityStacks ? `<p class="sidebar-damage-note">${escapeHtml(t("Includes Eternity stacks"))}</p>` : ""}<div class="dummy-recount-body">${damageRow(hero, true)}<div class="dummy-recount-pair sidebar-recount-trio">${rest.map((item) => damageRow(item, false)).join("")}</div><button type="button" class="stats-more" data-phone-stats-toggle aria-expanded="false"><span>${t("More stats")}</span><b aria-hidden="true">▾</b></button></div></section>`;
   const resistanceGrid = `<div class="resistance-grid sidebar-resistances">${view.resistances.map((item) => `<article class="${item.element.toLowerCase()}"><span><i class="sidebar-element sidebar-element-${item.element.toLowerCase()}" aria-hidden="true"></i>${escapeHtml(t(item.element))}</span><strong>${escapeHtml(`${format(item.value)}%`)}</strong></article>`).join("")}</div>`;
   const offence = view.offence.length ? section("Offence", view.offence.map(row).join("")) : "";
   const defence = section("Defence", view.defence.map(row).join("") + resistanceGrid);

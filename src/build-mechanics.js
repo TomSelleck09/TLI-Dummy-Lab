@@ -1,3 +1,4 @@
+import { eternityReapingRecovery } from "./eternity-stacks.js";
 import { normalizePercentageText } from "./percentage-text.js";
 import { parseCharacterStatClause } from "./character-stats.js";
 import { supportProgressionSs13 } from "./data/skills/support-progression-ss13.generated.js";
@@ -439,9 +440,10 @@ export function collectBuildMechanics({ followerAilmentShares = null, cursedAilm
     if (match) { additionalAfflictionEffect.push({ source: line.source, text, value: number(match[1]) * scale }); mark(line, "Additional Affliction effect (damage over time)"); continue; }
     // "−X% All Resistance when the enemy has max Affliction" (talent affix 371197; src/max-affliction-resistance.js): the Ignite path
     // read it from the talent / slate totals only, so a gear copy (the belt blend; belt blend audit 2026-10-21) was unread.
-    // Every DoT of a resisted type reads the same list (theoretical-sources.js maxAfflictionAllResistance; user decision 2026-10-21).
+    // Every DoT of a resisted type reads the same list (theoretical-sources.js maxAfflictionAllResistance; user decision 2026-10-21), and so does
+    // every hit the dummy takes (src/max-affliction-resistance.js maxAfflictionOnHits; user-approved 2026-12-29).
     match = OTHER_ORIGINS.has(line.origin) ? text.match(/^([+-]\d+(?:\.\d+)?)% All Resistance when the enemy has max Affliction$/i) : null;
-    if (match) { maxAfflictionResistance.push({ source: line.source, text, value: number(match[1]) * scale }); mark(line, "Enemy resistance at max Affliction (Fire, Cold, Lightning and Erosion damage over time, for the time at max)"); }
+    if (match) { maxAfflictionResistance.push({ source: line.source, text, value: number(match[1]) * scale }); mark(line, "Enemy resistance at max Affliction (Fire, Cold, Lightning and Erosion: hits and damage over time, for the time at max)"); }
   }
   // Channeled Skill damage (user decision 2026-10-25, recipe interpreter step 2): the game writes these lines as all-damage with the
   // Channeled skill tag only (101010617 "+X% damage for Channeled Skills", 101010620 "+X% additional Channeled Skill damage",
@@ -646,6 +648,7 @@ export function collectBuildMechanics({ followerAilmentShares = null, cursedAilm
   // A resolved conditional "+X% Affliction Effect" body (src/line-effects.js; the revived Affliction Effect family's "For every enemy
   // within 20 m nearby, …") is increased Affliction Effect like the plain line the talent / gear / memory totals read: it joins the
   // shared "Affliction effect" ledger (src/theoretical-sources.js), which every DoT reads.
+  const eternityRecovery = eternityReapingRecovery(modifierTexts);
   const derivedAfflictionEffect = modifierTexts.filter((line) => line.lineEffect?.conditional).map((line) => ({ line, match: normalizePercentageText(String(line.text)).trim().match(/^\+(\d+(?:\.\d+)?)% Affliction Effect$/i) })).filter((item) => item.match)
     .map(({ line, match }) => ({ source: `${line.source} (${line.lineEffect.conditionText || "condition met"})`, text: line.derivedFrom || line.text, value: number(match[1]) * (line.multiplier ?? 1) }));
   const tormentAddedRecovery = [];
@@ -982,7 +985,7 @@ export function collectBuildMechanics({ followerAilmentShares = null, cursedAilm
     penetration,
     generic,
     grantedSupports,
-    ignite: { increased: igniteIncreased, additional: igniteAdditional, combatAdditional: igniteCombatAdditional, additionalAfflictionEffect, afflictionEffect: derivedAfflictionEffect, additionalReapingRecovery: tormentAddedRecovery, maxAfflictionResistance, grantedSupports, combatTaken, penetration: ignitePenetration, base: igniteScoped.base, chance: [...igniteScoped.chance, ...scopedDamagingChance], igniteBlocked, focusBuff: focusLines.ignite,
+    ignite: { increased: igniteIncreased, additional: igniteAdditional, combatAdditional: igniteCombatAdditional, additionalAfflictionEffect, afflictionEffect: derivedAfflictionEffect, additionalReapingRecovery: tormentAddedRecovery, ...(eternityRecovery.length ? { reapingRecovery: eternityRecovery } : {}), maxAfflictionResistance, grantedSupports, combatTaken, penetration: ignitePenetration, base: igniteScoped.base, chance: [...igniteScoped.chance, ...scopedDamagingChance], igniteBlocked, focusBuff: focusLines.ignite,
       // "-50% additional Ailment Duration" (Approaching Nightfall, record 10140181 row 1: attr 3601 mod 4, no tag): an additional Ignite duration term
       // (the field only where a line carries it).
       ...(() => { const lines = modifierTexts.map((line) => { const match = normalizePercentageText(String(line.text ?? "")).trim().match(/^([+-]?\d+(?:\.\d+)?)% additional (?:Damaging )?Ailment Duration$/i); return match ? { source: line.source, text: line.text, value: Number(match[1]) * (line.multiplier ?? 1) } : null; }).filter(Boolean); return lines.length ? { additionalDuration: lines } : {}; })() },

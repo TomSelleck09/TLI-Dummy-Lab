@@ -346,16 +346,17 @@
     <dialog id="import-game-log-dialog" class="reset-build-confirm import-build-dialog import-game-log-dialog" aria-labelledby="import-game-log-title" data-phone-full>
       <h2 id="import-game-log-title">Import from game</h2>
       <p id="import-game-log-found" class="game-log-found" hidden></p>
-      <p id="import-game-log-auto-privacy" class="game-log-privacy" hidden>Read from the game's log folder on this computer by the planner. Only build data is kept; nothing is uploaded or stored.</p>
+      <p id="import-game-log-auto-privacy" class="game-log-privacy" hidden>Read from the game's log folder on this computer by the planner. Only build data is kept. Nothing is sent unless you choose to include it in a report.</p>
       <p class="game-log-choose" hidden><button type="button" class="game-log-link" data-game-log-choose-file>Choose a different file…</button></p>
       <p class="game-log-picker" hidden>Pick <code>UE_game.log</code> from <code>&lt;Torchlight Infinite&gt;\UE_game\TorchLight\Saved\Logs</code> (with Steam, by default <code>C:\Program Files (x86)\Steam\steamapps\common\Torchlight Infinite\UE_game\TorchLight\Saved\Logs</code>). The game writes your build to it each time you log in to a character.</p>
-      <label class="game-log-picker" hidden>Game log<input id="import-game-log-file" type="file" accept=".log"></label>
-      <p class="game-log-picker game-log-privacy" hidden>The log is read in this browser only. It is not uploaded or stored.</p>
+      <label class="game-log-picker" hidden>Game log<input id="import-game-log-file" type="file" accept=".log" multiple></label>
+      <p class="game-log-picker game-log-privacy" hidden>You can pick several files. Older logs (UE_game-backup-*.log) fill what the newest login of the same character lacks.</p>
+      <p class="game-log-picker game-log-privacy" hidden>The log is read in this browser only. Nothing is sent unless you choose to include it in a report.</p>
       <p id="import-game-log-reason" class="game-log-reason" hidden></p>
       <p id="import-game-log-status" class="game-log-status" role="status" aria-live="polite"></p>
       <div id="import-game-log-snapshots"></div>
       <div id="import-game-log-summary"></div>
-      <div><button type="button" data-cancel-import-game-log>Cancel</button><button type="button" data-import-game-log-build disabled>Import as new build</button></div>
+      <div><button type="button" class="game-log-report" data-report-import-problem>Report an import problem</button><button type="button" data-cancel-import-game-log>Cancel</button><button type="button" data-import-game-log-build disabled>Import as new build</button></div>
     </dialog>
     <dialog id="reset-build-confirm" class="reset-build-confirm" aria-labelledby="reset-build-confirm-title" aria-describedby="reset-build-confirm-message">
       <h2 id="reset-build-confirm-title">Reset this build?</h2>

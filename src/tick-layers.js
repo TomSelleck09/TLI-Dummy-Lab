@@ -23,6 +23,7 @@ import { castFramesOf } from "./random-blessings.js";
 import { devourMissedCasts, devourProgram, devourRatingShare } from "./tick-devour.js";
 import { preparedWalk } from "./salt-casts.js";
 import { AILMENT_BASE_SECONDS } from "./ailment-type-shares.js";
+import { maxAfflictionHitRatios, maxAfflictionLive, maxAfflictionModifier, maxAfflictionText } from "./max-affliction-resistance.js";
 // Your buffs from your unit buff set (W9 step 2, planner.playerBuffs): the Blessings' entries in the Blessing model's shape (name "Focus",
 // stacks, maxStacks, gainSources, consumptionCycle …), and Aim's and Periodic Burst's series (the planner's own model objects); the
 // planner's fields with TLI_BUFF_SET=off.
@@ -63,6 +64,7 @@ export const GENERAL_LAYERS = Object.freeze([
   { key: "trueFlame", label: "True Flame Immolation's Blessing cycle" },
   { key: "othersIgnite", label: "Another unit's Ignite (the not-Ignited chance)" },
   { key: "afflictionFire", label: "True Flame and Magmaskull's Affliction hit lines" },
+  { key: "maxAfflictionResistance", label: "All Resistance at Max Affliction, on hits" },
   { key: "ignitedPenetration", label: "Fire Penetration against Ignited enemies (your Fire skills; on the beam path the other skills)" },
   { key: "ignitedInfiltration", label: "Fire Infiltration from your Fire damage to the Ignited dummy (record 885067264: the beam path's copy on your other Fire skills, or the copy off the beam path)" },
   { key: "incisive", label: "Incisive (Vendetta's casts)" },
@@ -1598,6 +1600,7 @@ export function followerProgram(ctx) {
   const inRing = ctx.options.followerOrder === undefined || ctx.options.followerOrder === "ring";
   const queued = (entry) => ({ queue: "follower", useSeconds: entry.castSeconds, ...(inRing ? { ring: ringSkills.indexOf(entry), ringSize: ringSkills.length } : {}), ...(entry.cooldownSeconds > entry.castSeconds ? { cooldown: { baseSeconds: entry.cooldownSeconds } } : {}) });
   const order = oneActor ? ringSkills : follower.damageSources.map((source) => ({ skill: source.skill }));
+  const followerModifiers = (source) => { const modifier = ctx.followerModifiers?.get(source.key); return modifier ? [modifier] : []; };
   for (const entry of order) {
     const source = sources.get(entry.skill);
     // A skill with no modeled damage still takes the follower's time.
@@ -1610,7 +1613,7 @@ export function followerProgram(ctx) {
       const effects = [], streamKey = `follower-area:${source.key}`;
       const strikeKey = `${source.key}:strike`, dotKey = `${source.key}:dot`, dotTicks = Math.round(area.seconds * 30);
       if (live) {
-        ctx.paths[source.key] = { label: source.name, kind: "hit", parts: [{ key: "hit", type: source.type, base: source.perUse, increasedPercent: 0, additionalFactor: 1 }], modifiers: [], working: { skill: source.skill, text: source.text, perUse: source.perUse, area: area.seconds, strikes: area.strikes?.count ?? 0 } };
+        ctx.paths[source.key] = { label: source.name, kind: "hit", parts: [{ key: "hit", type: source.type, base: source.perUse, increasedPercent: 0, additionalFactor: 1 }], modifiers: followerModifiers(source), working: { skill: source.skill, text: source.text, perUse: source.perUse, area: area.seconds, strikes: area.strikes?.count ?? 0 } };
         if (area.strikes) ctx.paths[strikeKey] = { ...ctx.paths[source.key], key: strikeKey, source: source.key, parts: [{ key: "hit", type: source.type, base: source.perUse * area.strikes.share / area.strikes.count, increasedPercent: 0, additionalFactor: 1 }] };
         if (area.dot) ctx.paths[dotKey] = { ...ctx.paths[source.key], key: dotKey, source: source.key, parts: [{ key: "hit", type: source.type, base: source.perUse * area.dot.share / dotTicks, increasedPercent: 0, additionalFactor: 1 }] };
       }
@@ -1633,7 +1636,7 @@ export function followerProgram(ctx) {
     const every = shockwaves ? 1 / source.usesPerSecond : strikes ? Number(strikes[2]) : 0;
     // A recast replaces the area, so a cast lands the strikes that fit before the next press of the same skill.
     const count = shockwaves ? Math.max(1, Math.round(entry.periodSeconds * source.usesPerSecond)) : strikes && oneActor && entry.periodSeconds > 0 ? Math.min(printed, Math.max(1, Math.round(entry.periodSeconds / every))) : printed;
-    if (live) ctx.paths[source.key] = { label: source.name, kind: "hit", parts: [{ key: "hit", type: source.type, base: source.perUse / printed, increasedPercent: 0, additionalFactor: 1 }], modifiers: [], working: { skill: source.skill, text: source.text, perUse: source.perUse, strikes: count } };
+    if (live) ctx.paths[source.key] = { label: source.name, kind: "hit", parts: [{ key: "hit", type: source.type, base: source.perUse / printed, increasedPercent: 0, additionalFactor: 1 }], modifiers: followerModifiers(source), working: { skill: source.skill, text: source.text, perUse: source.perUse, strikes: count } };
     const strike = live ? { kind: "hit", path: source.key, onHit: onStrike } : { kind: "event", effects: onStrike };
     // Once-per-cast events (the follower's Fervor grant, F1) ride the first strike only.
     const onCast = ctx.followerCastEvents.get(source.skill) || [];
@@ -1785,6 +1788,49 @@ export function afflictionFireLayer(ctx) {
   ctx.reported("afflictionFire").events = [counts.trueFlame ? `True Flame: its value × the rating now ÷ ${Math.round(heldRating * 1000) / 1000} × the dummy Ignited by anyone (${ignitedBy})` : "", counts.magmaskull ? "Magmaskull: in full while the dummy has Affliction" : "", counts.maxAffliction ? "the Max Affliction line: in full while the rating is at 100" : ""].filter(Boolean).join("; ") + "; from a clean dummy (open question tick-affliction-fire-hit-live)";
 }
 
+// "−X% All Resistance when the enemy has max Affliction" on every hit the dummy takes (record 371197: the dummy's own resistance, gated on its state
+// 4000900; user-approved 2026-12-29, P2 of research/build-howling-gale-fire-audit-2026-12-29.md). The planner holds it at the steady share of the time at
+// Max Affliction (planner.maxAfflictionHits); here it is on while the rating stands at 100, as the damage over time's own copy is. Your skill hits go
+// through the resistance step, part by part (points off the resistance work as penetration does); the per-use damage outside the parts (Spell Ripple,
+// Deterioration) follows the parts it comes from. The follower's paths, the Minions' (src/tick-ledger.js) and the beam's (src/tick-ailments.js) take the
+// same two factors. Only where the engine runs the rating.
+export function maxAfflictionResistanceHitLayer(ctx) {
+  if (!ctx.isLive("maxAfflictionResistance") || !ctx.first("maxAfflictionResistance")) return;
+  const onHits = maxAfflictionLive(ctx.planner);
+  if (!onHits) return;
+  const line = maxAfflictionText(onHits), atMax = (world) => (Number(world.affliction?.rating) || 0) >= 100 - 1e-9;
+  let count = 0;
+  for (const target of ctx.targets) {
+    const holders = target.parts.filter((part) => target.componentOf(part)?.maxAfflictionHeld);
+    if (!holders.length) continue;
+    // The per-use damage outside the parts: Deterioration from the Erosion parts, the rest from all of them, each at the parts' damage.
+    const typed = target.parts.filter((part) => target.componentOf(part)).map((part) => { const component = target.componentOf(part); return { type: component.type, value: component.perHit * component.hitsPerUse, ratios: maxAfflictionHitRatios(onHits, component.type, component.resistancePercent - component.penetrationPercent) }; });
+    const mean = (parts, key) => { const total = parts.reduce((sum, part) => sum + part.value, 0); return total > 0 ? parts.reduce((sum, part) => sum + part.value * (part.ratios?.[key] ?? 1), 0) / total : 1; };
+    for (const part of target.parts.filter((item) => !target.componentOf(item))) {
+      const from = String(part.key).startsWith("deterioration") ? typed.filter((item) => item.type === "Erosion") : typed;
+      const ratios = { ratioAtNone: mean(from, "ratioAtNone"), ratioAtFull: mean(from, "ratioAtFull") };
+      if (ratios.ratioAtNone !== 1 || ratios.ratioAtFull !== 1) target.modifiers.push({ ...line, layer: "additional", steadyAmount: 0, maxAffliction: ratios, parts: [part.key] });
+    }
+    for (const type of new Set(holders.map((part) => target.componentOf(part).type))) {
+      const parts = holders.filter((part) => target.componentOf(part).type === type), held = -onHits.held[type], full = -onHits.change[type];
+      for (const part of parts) {
+        const component = target.componentOf(part), net = part.netResistancePercent ?? component.resistancePercent - component.penetrationPercent;
+        part.base *= (100 - net - held) / (100 - net);
+        part.netResistancePercent = net + held;
+      }
+      target.modifiers.push({ ...line, layer: "penetration", amount: (world) => atMax(world) ? full : 0, parts: parts.map((part) => part.key), steadyAmount: held });
+      ctx.reported("maxAfflictionResistance").lines.push({ layer: "penetration", source: line.source, text: `${line.text} (${type})`, value: held });
+      count += 1;
+    }
+  }
+  for (const source of ctx.planner.follower?.damageSources || []) {
+    const ratios = maxAfflictionHitRatios(onHits, source.type, 100 * (1 - source.resistanceFactor));
+    const modifier = maxAfflictionModifier(ctx.planner, ratios);
+    if (modifier) { (ctx.followerModifiers ??= new Map()).set(source.key, modifier); count += 1; }
+  }
+  if (count) ctx.reported("maxAfflictionResistance").events = `on while the dummy's Affliction stands at 100, off below it, from a clean dummy; the sustained figure keeps ${Math.round(onHits.share * 1000) / 10}% of the time`;
+}
+
 // "+X% Fire Penetration against Ignited enemies" (records 101010706 / 391400: attr 5104 mod 1, `mine` empty, the target in state Ignited 4000130) on
 // your other Fire skills on the Scorching Beam path (src/build-mechanics.js ignitedFirePenetrationOtherLines, 6fd090e; listed as
 // planner.ignitedFirePenetration): the planner holds it at the steady Ignited share from the first hit; the windows and the recount start on a
@@ -1919,7 +1965,7 @@ export function ignitedInfiltrationLayer(ctx) {
 }
 
 /** The general builders in their order; the Youga program interleaves its own among them (src/tick-youga-layers.js). */
-export const GENERAL_ORDER = Object.freeze([repentanceLayer, aimLayer, swiftBoltLayer, spellAggressionLayer, periodicBurstLayer, blessingLayer, theaGodsBoonLayer, triggerBusLayer, skillAreaScheduleLayer, trueFlameLayer, tidewellLayer, consumedRecentlyLayer, mercuryLayer, paralysisLayer, frailLayer, frostbiteLayer, numbedLayer, curseLayer, ailmentTypeLayer, markLayer, penetrationLayer, incisiveLayer, othersIgniteLayer, afflictionFireLayer, ignitedPenetrationLayer, ignitedInfiltrationLayer, timedLayer, followerProgram]);
+export const GENERAL_ORDER = Object.freeze([repentanceLayer, aimLayer, swiftBoltLayer, spellAggressionLayer, periodicBurstLayer, blessingLayer, theaGodsBoonLayer, triggerBusLayer, skillAreaScheduleLayer, trueFlameLayer, tidewellLayer, consumedRecentlyLayer, mercuryLayer, paralysisLayer, frailLayer, frostbiteLayer, numbedLayer, curseLayer, ailmentTypeLayer, markLayer, penetrationLayer, incisiveLayer, othersIgniteLayer, afflictionFireLayer, maxAfflictionResistanceHitLayer, ignitedPenetrationLayer, ignitedInfiltrationLayer, timedLayer, followerProgram]);
 
 /** What stays held on purpose on any build, with why. */
 export function generalHeldLayers(ctx) {

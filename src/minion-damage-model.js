@@ -2,6 +2,7 @@ import { wholePercentRoll } from "./whole-percent-roll.js";
 import { skillLevelDamageMultiplier } from "./engine.js";
 import { minionBaseDamage, MINION_BASE_DAMAGE_FROZEN_LEVEL } from "./minion-base-damage.js";
 import { level85DummyDefenses, armourMitigationPercent } from "./target-hit-mitigation.js";
+import { maxAfflictionHitRatios } from "./max-affliction-resistance.js";
 import { MINION_PROFILES } from "./minion-profiles.js";
 import { supportEffectsFor } from "./support-effects.js";
 import { classifyHitLine, scopeApplies } from "./skill-hit-lines.js";
@@ -504,7 +505,7 @@ function combineBuffs(active, skillType, skill = null) {
  * @param {number} p.level summon-skill level (effective)
  * @param {object[]} p.modifierTexts flattened build lines (planner.modifierTexts)
  * @param {object[]} p.traitLines hero trait lines (src/character-stats.js heroTraitStatLines)
- * @param {object} p.target { resistancePercent: { Fire, Cold, Lightning, Erosion }, armourPercent, nonPhysicalArmourPercent }
+ * @param {object} p.target { resistancePercent: { Fire, Cold, Lightning, Erosion }, armourPercent, nonPhysicalArmourPercent, maxAfflictionHits }
  * @param {number} p.timelineSeconds how far the hit schedule is generated (dummy recount timeline)
  * @param {{ setupKey, name }[]} p.setups the catalog setups that activate this Minion
  * @param {"cooldown"|"summon"|"none"} p.traitSkill Trait Skill casts for Nourishment (Iris – Growing Breeze): "cooldown" =
@@ -1145,6 +1146,16 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
       return ((types.includes(wanted) ? primary : 0) + [...addedParts.filter(carries), ...converted, ...gainedParts.filter((part) => part.type === wanted || part.gainedFrom === wanted), ...lineGains.filter((part) => part.scopeTypes.includes(wanted))].reduce((sum, part) => sum + partValue(part), 0)) / total;
     };
     const lightningShare = shareCarrying("Lightning");
+    // "−X% All Resistance when the enemy has max Affliction" on this skill's hit (src/max-affliction-resistance.js maxAfflictionOnHits: the dummy's own
+    // resistance, its steady share in `target`): the hit's factor below and at Max Affliction, each part by its type (the tick loop's switch).
+    const maxAffliction = target.maxAfflictionHits ? (() => {
+      const net = (type) => resistanceOf(type) - sum(lines.penetration.filter((line) => line.types.includes(type)));
+      const parts = [{ type: entry.type, value: beforeTargetNoCrit(null) * taken.factor * armourFactor * resistanceFactor }, ...hitParts.map((part) => ({ type: part.type, value: part.average * part.increasedFactor * part.additionalFactor * part.targetFactor }))]
+        .map((part) => ({ ...part, ratios: maxAfflictionHitRatios(target.maxAfflictionHits, part.type, net(part.type)) }));
+      const total = parts.reduce((all, part) => all + part.value, 0);
+      if (!(total > 0) || !parts.some((part) => part.ratios && part.value > 0)) return null;
+      return Object.fromEntries(["ratioAtNone", "ratioAtFull"].map((key) => [key, parts.reduce((all, part) => all + part.value * (part.ratios?.[key] ?? 1), 0) / total]));
+    })() : null;
     // With a damage-type-scoped support on the summon: each type's share of this skill's hit (a part counts for every type in its chain).
     if (typedSummonSupport) skillTypeShares.set(entry.name, Object.fromEntries(["Physical", ...ELEMENTAL, "Erosion"].map((type) => [type, shareCarrying(type)])));
     const timing = entry.timing;
@@ -1181,7 +1192,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
     const ownBuff = selfBuff ? combineBuffs([{ ...selfBuff, skill: entry.name }], entry.type, { name: entry.name, tags: [...skillTags] }) : null;
     return {
       name: entry.name, role: entry.role, kind: entry.kind, groupId: entry.groupId, type: entry.type, baseType: entry.baseType, converted: Boolean(entry.conversion), conversion: entry.conversion,
-      buffOnly: Boolean(entry.buffOnly), ...(lightningShare > 0 && lightningShare < 1 ? { lightningShare } : {}), doubleDamageChancePercent: doubleChance, doubleDamageFactor: doubleFactor, percent, addedEffectiveness, base, added, addedAverage, ...(addedParts.length ? { addedParts } : {}), ...(gainedParts.length ? { gainedParts, randomElement: { gainPercent: elementalProtocol.gainPercent, share: elementalProtocol.randomShare, source: elementalProtocol.source } } : {}), ...(lineGains.length ? { lineGains } : {}), maxOnly, minOnly, maxFactor, minFactor, rollAverage, increased, additional, penetration, armourPenetration, armourPercent: armour.before, armourPenetrationPercent: armour.penetrationPercent, increasedFactor, additionalFactor, taken: taken.lines, takenFactor: taken.factor, armourFactor, resistancePercent, penetrationPercent, resistanceFactor,
+      buffOnly: Boolean(entry.buffOnly), ...(maxAffliction ? { maxAffliction } : {}), ...(lightningShare > 0 && lightningShare < 1 ? { lightningShare } : {}), doubleDamageChancePercent: doubleChance, doubleDamageFactor: doubleFactor, percent, addedEffectiveness, base, added, addedAverage, ...(addedParts.length ? { addedParts } : {}), ...(gainedParts.length ? { gainedParts, randomElement: { gainPercent: elementalProtocol.gainPercent, share: elementalProtocol.randomShare, source: elementalProtocol.source } } : {}), ...(lineGains.length ? { lineGains } : {}), maxOnly, minOnly, maxFactor, minFactor, rollAverage, increased, additional, penetration, armourPenetration, armourPercent: armour.before, armourPenetrationPercent: armour.penetrationPercent, increasedFactor, additionalFactor, taken: taken.lines, takenFactor: taken.factor, armourFactor, resistancePercent, penetrationPercent, resistanceFactor,
       // A Multistrike sequence per use: the strikes' summed damage (each strike `hitsPerUse` hits).
       hitsPerUse: (stageBonus?.hitsPerUse ?? entry.hitsPerUse ?? 1) * (multistrike?.damagePerCycle ?? 1), multistrike: multistrike ? { ...multistrike, chancePercent: msChance, incrementPercent: msIncrement, incrementAdditionalPercent: msIncrementAdditional, strikesPerUse: 1 + multistrike.expectedExtraAttacks } : null, tags: [...skillTags], hitsBasis: entry.basis, hitsNote: entry.note, persistentSeconds: entry.persistentSeconds || null, ...(entry.strikeTiming ? { strikes: entry.strikeTiming } : {}),
       selfBuff, timing, useTimeSeconds: timing?.useTime ?? null, effectiveUseTimeSeconds: useTime, ...(speedShape ? { speedShape: { extraSpeed: speedShape.extraSpeed, speedMoreEffect: speedShape.speedMoreEffect, ratio: round(shapeRatio) } } : {}), cooldownSeconds: (timing?.cooldown || 0) / cooldownRecoveryFactor, cooldownRecoveryFactor, speedFactor: speed, ...(ultimateSpeed !== 1 ? { ultimateSpeedFactor: ultimateSpeed } : {}),

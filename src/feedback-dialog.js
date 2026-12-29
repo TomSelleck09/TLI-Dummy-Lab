@@ -1,5 +1,5 @@
 import { escapeHtml } from "./html.js";
-import { AUTO_FIELD_IDS, BUILD_CODE_FIELD, TITLE_FIELD, buildCodeIncluded, clearDraft, defaultIssueTitle, dialogHeading, draftKeyFor, draftValues, FOLLOW_UP_FIELD, followUpBlank, followUpText, feedbackForm, feedbackSubmission, missingRequired, prefillValues, readDraft, saveDraft, sendToast } from "./feedback-dialog-model.js";
+import { AUTO_FIELD_IDS, BUILD_CODE_FIELD, TITLE_FIELD, buildCodeIncluded, clearDraft, defaultIssueTitle, dialogHeading, draftKeyFor, draftValues, FOLLOW_UP_FIELD, IMPORT_TEXT_FIELD, followUpBlank, followUpText, feedbackForm, feedbackSubmission, missingRequired, prefillValues, readDraft, saveDraft, sendToast } from "./feedback-dialog-model.js";
 import { compactBuildCode } from "./build-code-compact.js";
 import { DIRECT_SEND_IMAGES_TIMEOUT_MS, DIRECT_SEND_TIMEOUT_MS, IMAGE_REFUSALS, directFailureMessage, directReportPayload, reportInstallId, resolveReportEndpoint, safeIssueUrl, sendDirectReport } from "./feedback-direct-send.js";
 import { IMAGES_NOT_ATTACHED_NOTE, IMAGES_ON_GITHUB_NOTE, MAX_REPORT_IMAGES, PASTE_ON_GITHUB_NOTE, attachImagesMarkup, imageErrorMessage, imageFilesFrom, imageThumbsMarkup, imagesToAdd, shrinkImage } from "./feedback-images.js";
@@ -23,6 +23,9 @@ import { tForm, textForms } from "./i18n-forms.js";
 // report as multipart. A helper that refuses the images (no image storage, daily image cap) gets the text alone and the sent
 // view says the images were not attached. Images never go through the GitHub link: without direct sending, and on the
 // GitHub fallback, one line says to paste them into the issue on GitHub. Images are never kept in the draft.
+// An import problem (2026-12-29; context.importReport from src/game-log-report.js, the "Import from game" dialog's button): the bug form with
+// what the importer read, and in place of the planner's build code a box for the log's build data ("TLBLOG1:"). It is off on every open (never
+// kept in the draft), stands with its note, and "Show what is sent" lists exactly the data. No character in the log: no box, no code at all.
 
 const NOTE = "GitHub opens with everything filled in. Click Create to post it publicly (free GitHub account needed).";
 const fieldDomId = (id) => `feedback-field-${id}`;
@@ -33,16 +36,24 @@ const HEADINGS = textForms("Answer: {title}");
 const headingText = (heading) => tForm(heading, HEADINGS);
 
 /** The muted line above the buttons when the report is sent directly. */
-export function directNote(codeIncluded) {
-  return codeIncluded ? `${t("Reports are public on GitHub.")} ${t("Your build code is included so we can check it.")}` : t("Reports are public on GitHub.");
+export function directNote(codeIncluded, { importReport = false } = {}) {
+  return codeIncluded ? `${t("Reports are public on GitHub.")} ${importReport ? t("The build data from your log is included so we can check it.") : t("Your build code is included so we can check it.")}` : t("Reports are public on GitHub.");
+}
+
+/** The box for the log's build data on an import problem, its note and what it sends; "" when the log had no character. */
+function importDataMarkup({ code = "", preview = "", omitted = [] }) {
+  if (!code) return "";
+  const id = fieldDomId(BUILD_CODE_FIELD);
+  const left = omitted.length ? `<p class="feedback-help">${escapeHtml(t("Left out, the data is too long: {names}", { names: omitted.map((name) => t(name)).join(", ") }))}</p>` : "";
+  return `<div class="feedback-field" data-feedback-field="${BUILD_CODE_FIELD}"><label class="feedback-check"><input type="checkbox" data-feedback-include-code aria-describedby="${id}-help"> ${escapeHtml(t("Include build data from my log"))}</label><p class="feedback-help" id="${id}-help">${escapeHtml(t("Reports are public. Only build data is sent: no names, no account."))}</p><details class="feedback-log-data"><summary>${escapeHtml(t("Show what is sent"))}</summary>${left}<pre tabindex="0" data-feedback-log-preview>${escapeHtml(preview)}</pre></details></div>`;
 }
 
 /**
  * The dialog's inner markup for one form (pure; tests read it). state: { heading, values, buildCode, includeBuildCode,
  * direct (a report helper is set: "Send report" plus "Open on GitHub instead", and the Attach images row), codeIncluded
- * (the note's second sentence), images ([{ url }]: thumbnails already attached) }.
+ * (the note's second sentence), images ([{ url }]: thumbnails already attached), importReport (an import problem: { code, preview, omitted }) }.
  */
-export function feedbackDialogMarkup(formKey, { heading = "", values = {}, buildCode = "", includeBuildCode = false, direct = false, codeIncluded = false, images = [] } = {}) {
+export function feedbackDialogMarkup(formKey, { heading = "", values = {}, buildCode = "", includeBuildCode = false, direct = false, codeIncluded = false, images = [], importReport = null } = {}) {
   const form = feedbackForm(formKey);
   const editable = [];
   const auto = [];
@@ -54,6 +65,7 @@ export function feedbackDialogMarkup(formKey, { heading = "", values = {}, build
     if (AUTO_FIELD_IDS.includes(field.id)) { auto.push(field); continue; }
     const id = fieldDomId(field.id);
     const star = field.required ? ` <span class="feedback-required" aria-hidden="true">*</span>` : "";
+    if (field.id === BUILD_CODE_FIELD && importReport) continue; // its own box, below the import's text
     if (field.id === BUILD_CODE_FIELD) {
       if (formKey === "calculation") {
         editable.push(`<div class="feedback-field" data-feedback-field="${field.id}"><label for="${id}">${escapeHtml(t(field.label))}${star}</label><div class="feedback-code-row"><textarea id="${id}" rows="3" readonly data-feedback-build-code>${escapeHtml(buildCode)}</textarea><button type="button" data-feedback-copy-code>${t("Copy")}</button></div></div>`);
@@ -63,7 +75,8 @@ export function feedbackDialogMarkup(formKey, { heading = "", values = {}, build
       continue;
     }
     const value = values[field.id] ?? "";
-    const label = field.dialogLabel || field.label;
+    const importText = importReport && field.id === IMPORT_TEXT_FIELD;
+    const label = importText ? t("What the import read (filled in by the planner)") : t(field.dialogLabel || field.label);
     const help = field.description ? `<p class="feedback-help" id="${id}-help">${escapeHtml(t(field.description))}</p>` : "";
     const describedBy = [field.description ? `${id}-help` : "", field.required ? `${id}-error` : ""].filter(Boolean).join(" ");
     const attrs = `id="${id}" name="${field.id}" data-feedback-input="${field.id}"${field.required ? ` required aria-required="true"` : ""}${describedBy ? ` aria-describedby="${describedBy}"` : ""}${field.placeholder ? ` placeholder="${escapeHtml(field.placeholder)}"` : ""}`;
@@ -73,7 +86,8 @@ export function feedbackDialogMarkup(formKey, { heading = "", values = {}, build
     else control = `<input type="text" ${attrs} value="${escapeHtml(value)}">`;
     const error = field.required ? `<p class="feedback-error" id="${id}-error" hidden>${t("This field is required.")}</p>` : "";
     const attach = field.id !== SCREENSHOTS_FIELD ? "" : direct ? attachImagesMarkup(images) : `<p class="feedback-help feedback-paste-note">${escapeHtml(t(PASTE_ON_GITHUB_NOTE))}</p>`;
-    editable.push(`<div class="feedback-field" data-feedback-field="${field.id}"><label for="${id}">${escapeHtml(t(label))}${star}</label>${help}${control}${error}${attach}</div>`);
+    editable.push(`<div class="feedback-field" data-feedback-field="${field.id}"><label for="${id}">${escapeHtml(label)}${star}</label>${help}${control}${error}${attach}</div>`);
+    if (importText) editable.push(importDataMarkup(importReport));
   }
   const autoBlock = auto.length ? `<div class="feedback-auto"><p>${t("Included automatically")}</p><dl>${auto.map((field) => `<div><dt>${escapeHtml(t(field.label))}</dt><dd data-feedback-auto="${field.id}">${escapeHtml(values[field.id] || "—")}</dd></div>`).join("")}</dl></div>` : "";
   const head = `<header><h2 id="feedback-dialog-title">${escapeHtml(headingText(heading))}</h2><button type="button" class="feedback-close" data-feedback-close aria-label="${t("Close")}">×</button></header><section class="feedback-body">${editable.join("")}${autoBlock}</section>`;
@@ -96,9 +110,11 @@ const addressSearch = () => { try { return globalThis.location?.search || ""; } 
 
 /**
  * Whether the build code box starts ticked: a draft's explicit choice (a toggle the player made, or a legacy draft that
- * saved it ticked) wins; else ticked on the bug form when there is a code (2026-12-16), unticked on the answer form.
+ * saved it ticked) wins; else ticked on the bug form when there is a code (2026-12-16), unticked on the answer form. The build data of an
+ * import problem always starts unticked.
  */
-export function initialIncludeBuildCode(formKey, buildCode, draft) {
+export function initialIncludeBuildCode(formKey, buildCode, draft, { importReport = false } = {}) {
+  if (importReport) return false;
   if (draft && (draft.codeChoice || draft.includeBuildCode)) return Boolean(draft.includeBuildCode);
   return formKey === "bug" && Boolean(String(buildCode || "").trim());
 }
@@ -109,7 +125,7 @@ export function initialIncludeBuildCode(formKey, buildCode, draft) {
  * localhost "?report-endpoint="), fetchImpl, timeoutMs, cryptoObject, search, shrink (file → shrinkImage's result),
  * createObjectUrl / revokeObjectUrl (thumbnail URLs), onSent({ number, url, title, kind }) → whether it is kept in My reports }.
  * Returns { open(formKey, context) } where context is what prefillValues takes plus { buildCode } and, on the bug form,
- * { followUp }: the number of the report this one answers.
+ * { followUp }: the number of the report this one answers, or { importReport: { text, code, preview, omitted } }: an import problem.
  */
 export function createFeedbackDialog({ dialog, toast = () => {}, openWindow = (url) => window.open(url, "_blank", "noopener,noreferrer"), writeClipboard = (text) => navigator.clipboard.writeText(text), storage = safeStorage(), compactCode = compactBuildCode, reportEndpoint, fetchImpl = (...args) => globalThis.fetch(...args), timeoutMs, cryptoObject = globalThis.crypto, search = addressSearch(), shrink = (file) => shrinkImage(file), createObjectUrl = (blob) => URL.createObjectURL(blob), revokeObjectUrl = (url) => URL.revokeObjectURL(url), onSent = () => false }) {
   let current = null;
@@ -138,7 +154,7 @@ export function createFeedbackDialog({ dialog, toast = () => {}, openWindow = (u
     const github = dialog.querySelector("[data-feedback-github]");
     if (github) github.disabled = blocked;
     const note = dialog.querySelector("[data-feedback-note]");
-    if (note) note.textContent = directNote(buildCodeIncluded(current.formKey, options()));
+    if (note) note.textContent = directNote(buildCodeIncluded(current.formKey, options()), { importReport: current.importReport });
     for (const id of current.shownErrors) if (!missing.includes(id)) { showError(id, false); current.shownErrors.delete(id); }
     return missing;
   }
@@ -148,7 +164,7 @@ export function createFeedbackDialog({ dialog, toast = () => {}, openWindow = (u
     // The follow-up line alone is no draft: untouched, the text is saved as it was before.
     if (current.followUp && kept[FOLLOW_UP_FIELD] === current.followUp.shown) kept[FOLLOW_UP_FIELD] = current.followUp.draft;
     else if (current.followUp && followUpBlank(current.followUp.number, kept[FOLLOW_UP_FIELD])) kept[FOLLOW_UP_FIELD] = "";
-    saveDraft(storage, current.draftKey, { values: draftValues(current.formKey, kept, current.prefilled, current.context), includeBuildCode: current.formKey === "calculation" || !(current.codeChoice || current.legacyInclude) ? false : includeCode(), codeChoice: current.formKey !== "calculation" && current.codeChoice });
+    saveDraft(storage, current.draftKey, { values: draftValues(current.formKey, kept, current.prefilled, current.context), includeBuildCode: current.importReport || current.formKey === "calculation" || !(current.codeChoice || current.legacyInclude) ? false : includeCode(), codeChoice: !current.importReport && current.formKey !== "calculation" && current.codeChoice });
   }
   // ---- Images: kept in memory only (never in the draft); each thumbnail's object URL is released when it goes. ----
   function releaseImages(state) {
@@ -393,21 +409,22 @@ export function createFeedbackDialog({ dialog, toast = () => {}, openWindow = (u
     const prefilled = prefillValues(formKey, context);
     const draftKey = draftKeyFor(formKey, context);
     const draft = readDraft(storage, draftKey);
-    const buildCode = String(context.buildCode || "");
+    const importReport = formKey === "bug" ? context.importReport || null : null;
+    const buildCode = String((importReport ? importReport.code : context.buildCode) || "");
     // The compact code (src/build-code-compact.js) is prepared now so Send opens the tab without waiting on it.
-    const compact = buildCode ? Promise.resolve().then(() => compactCode(buildCode)).catch(() => "") : Promise.resolve("");
+    const compact = importReport ? Promise.resolve(buildCode) : buildCode ? Promise.resolve().then(() => compactCode(buildCode)).catch(() => "") : Promise.resolve("");
     current?.controller?.abort();
     releaseImages(current);
     const heading = dialogHeading(formKey, context);
-    const includeBuildCode = initialIncludeBuildCode(formKey, buildCode, draft);
-    current = { formKey, context, prefilled, draftKey, buildCode, compactCode: compact, heading, codeChoice: Boolean(draft?.codeChoice), legacyInclude: Boolean(draft?.includeBuildCode), titleEdited: Boolean(draft?.values?.[TITLE_FIELD]), shownErrors: new Set(), touched: new Set(), sendAttempted: false, images: [], pendingImages: 0 };
+    const includeBuildCode = initialIncludeBuildCode(formKey, buildCode, draft, { importReport: Boolean(importReport) });
+    current = { formKey, context, importReport: Boolean(importReport), prefilled, draftKey, buildCode, compactCode: compact, heading, codeChoice: Boolean(draft?.codeChoice), legacyInclude: Boolean(draft?.includeBuildCode), titleEdited: Boolean(draft?.values?.[TITLE_FIELD]), shownErrors: new Set(), touched: new Set(), sendAttempted: false, images: [], pendingImages: 0 };
     const shown = { ...prefilled, ...(draft?.values || {}) };
     if (context.followUp && formKey === "bug") {
       const text = shown[FOLLOW_UP_FIELD] || "";
       shown[FOLLOW_UP_FIELD] = followUpText(context.followUp, text);
       current.followUp = { number: context.followUp, draft: text, shown: shown[FOLLOW_UP_FIELD] };
     }
-    dialog.innerHTML = feedbackDialogMarkup(formKey, { heading, values: shown, buildCode, includeBuildCode, direct: Boolean(endpoint), codeIncluded: buildCodeIncluded(formKey, { buildCode, includeBuildCode }) });
+    dialog.innerHTML = feedbackDialogMarkup(formKey, { heading, values: shown, buildCode, includeBuildCode, direct: Boolean(endpoint), codeIncluded: buildCodeIncluded(formKey, { buildCode, includeBuildCode }), importReport });
     // The read-only build code box shows the compact code once it is ready.
     const opened = current;
     compact.then((short) => { const box = short && current === opened ? dialog.querySelector("[data-feedback-build-code]") : null; if (box) box.value = short; });

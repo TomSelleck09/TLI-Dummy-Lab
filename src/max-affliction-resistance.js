@@ -107,3 +107,37 @@ export function maxAfflictionLayerWindowScale(layer, seconds) {
   const steady = at(layer.steadyFraction);
   return steady > 0 ? at(windowMaxAfflictionFraction(layer, seconds)) / steady : 1;
 }
+
+/**
+ * The reduction on what is no damage over time of its own: every hit the dummy takes (your skill hits, Scorching Beam's, your Minions', the
+ * follower's; user-approved 2026-12-29, P2 of research/build-howling-gale-fire-audit-2026-12-29.md). Record 371197 row 2 writes the dummy's own
+ * resistances while it is at Max Affliction, with no damage-over-time tag, so whoever hits it meets the lowered resistance, as Scorch's −20. The steady
+ * figure takes `share` of it (exact: the factor is linear in the resistance); the tick loop puts it on and off with the rating (src/tick-layers.js
+ * maxAfflictionResistanceHitLayer). `changeFor(type)` is the change of that type's resistance at Max Affliction, inside the capped sum (null: fixed).
+ * @returns {{ reductionPercent, share, sources, change, held }|null} `change` by type at Max Affliction, `held` = share × change
+ */
+export function maxAfflictionOnHits({ reductionPercent = 0, sources = [], share = 0, changeFor = () => reductionPercent } = {}) {
+  if (!reductionPercent || !(share > 0)) return null;
+  const change = Object.fromEntries([...ALL_RESISTANCE_TYPES].map((type) => [type, changeFor(type)]).filter(([, value]) => value));
+  if (!Object.keys(change).length) return null;
+  // Each line by its own item (a total's parts).
+  const lines = sources.flatMap((item) => item.parts?.length ? item.parts : [item]).map(({ source, value }) => ({ source, value }));
+  return { reductionPercent, share, sources: lines, change, held: Object.fromEntries(Object.entries(change).map(([type, value]) => [type, share * value])) };
+}
+
+/** The factor on damage of `type` with the dummy below / at Max Affliction, over its steady one; `netPercent` is the steady resistance less penetration. */
+export function maxAfflictionHitRatios(onHits, type, netPercent) {
+  const change = onHits?.change?.[type], held = onHits?.held?.[type];
+  if (!change || !(netPercent < 100)) return null;
+  const at = (points) => Math.max(0, 100 - (netPercent - held + points)) / (100 - netPercent);
+  return { ratioAtNone: at(0), ratioAtFull: at(change) };
+}
+
+// The tick loop's switch (src/tick-layers.js maxAfflictionResistanceHitLayer): only where the engine runs the rating.
+export const maxAfflictionLive = (planner) => planner?.maxAfflictionHits && planner.dummyRecount?.inputs?.options?.afflictionModel === "simulated" ? planner.maxAfflictionHits : null;
+export const maxAfflictionText = (onHits) => ({ source: [...new Set(onHits.sources.map((item) => item.source))].join(", "), text: `${onHits.reductionPercent}% All Resistance while the dummy is at Max Affliction`, liveKey: "maxAfflictionResistance" });
+/** One path's switch by its two factors (the engine's maxAffliction modifier); null without the line or the factors. */
+export function maxAfflictionModifier(planner, ratios) {
+  const onHits = maxAfflictionLive(planner);
+  return onHits && ratios ? { ...maxAfflictionText(onHits), layer: "additional", steadyAmount: 0, maxAffliction: ratios } : null;
+}

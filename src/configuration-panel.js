@@ -5,7 +5,8 @@
 // modeled Reap source; 2026-10-23) and the rarely used number inputs (Advanced, collapsed; only those that apply, 2026-11-12) are shown.
 // Calculations are unchanged; every control writes the same combat state keys as before.
 import { escapeHtml } from "./html.js";
-import { displayGameText, t } from "./i18n.js";
+import { displayGameLine, displayGameText, t } from "./i18n.js";
+import { ETERNITY_STACKS, eternityRowsOf } from "./eternity-stacks.js";
 import { tForm, textForms } from "./i18n-forms.js";
 import { PRESS_SWITCH, PRESS_SWITCH_LABEL, PRESS_SWITCH_HELP, SKILL_USE_MIN_SECONDS, SKILL_USE_MAX_SECONDS, skillUseChoice, skillUseEntryEligible } from "./press-schedule.js";
 import { mobilityTriggeredDamage, holdHintApplies } from "./skill-use-hints.js";
@@ -102,6 +103,16 @@ function projectileHitsHtml(rows, combat, icon) {
   }).join("");
 }
 
+// "Eternity stacks" (user request 2026-12-29): one row per stack the equipped items grant (src/eternity-stacks.js eternityRowsOf), a
+// whole count from 0 to that line's cap in combat.eternityStacks[key] (absent = 0). The dummy is never defeated, so the best case is 0 too.
+function eternityStacksHtml(rows, picture) {
+  const head = `<div class="config-board-head"><span class="config-sub-label">${escapeHtml(t("Gained by defeating enemies, so the dummy gives none. Set them to see your damage while mapping. Each lasts 45 s."))}</span><span class="config-segmented" role="group" aria-label="${escapeHtml(t("Eternity stacks"))}"><button type="button" data-eternity-stacks-all="none">${escapeHtml(t("None"))}</button><button type="button" data-eternity-stacks-all="max">${escapeHtml(t("Max"))}</button></span></div>`;
+  return head + rows.map((row) => {
+    const name = displayGameText("keyword", row.name), effects = ETERNITY_STACKS.find((stack) => stack.key === row.key).effects.map((effect) => displayGameLine("affix", effect.one)).join(" · ");
+    return `<div class="config-choice config-projectile-row config-eternity-row"><span class="config-projectile-skill">${picture({ kind: "item", name: row.source })}<span><strong>${escapeHtml(name)}</strong><small>${escapeHtml(t("Each stack: {effects}", { effects }))}</small></span></span><span class="config-projectile-control"><input type="number" min="0" max="${row.cap}" step="1" inputmode="numeric" data-eternity-stacks="${row.key}" value="${row.stacks}" aria-label="${escapeHtml(t("Stacks of {name}", { name }))}"><span class="config-eternity-cap">${escapeHtml(t("of {cap}", { cap: row.cap }))}</span></span></div>`;
+  }).join("");
+}
+
 // "Skill use" (user decision 2026-11-29: "skills you use yourself, so nothing automated"): one row per skill the press rotation decides
 // (src/press-schedule.js skillUseEntryEligible), with Auto (the rotation's own cadence, the default), Every N s, Never or Hold (user decision
 // 2026-12-20: pressed back to back at the held-key rate, all your time); stored in combat.skillUse[setupKey] (absent = Auto). The Auto text
@@ -188,7 +199,7 @@ function skillUseHtml(rows, combat, icon) {
 // The Advanced number inputs' handler (src/app.js): the browser lets a value outside min / max or a decimal be typed, and the state
 // validator rejects those (src/state-validation.js), which stopped the planner. Clamp to the input's range, round the integer keys,
 // and return null for a value that is not a number (nothing is written).
-const INTEGER_COMBAT_VALUES = new Set(["projectileHits", "auraAffectedAllies", "firesAllureScorchStacks", "aimBattleStacks", "idyllStacks", "extraMaxChanneledStacks", "extraInitialChanneledStacks"]);
+const INTEGER_COMBAT_VALUES = new Set(["projectileHits", "eternityStacks", "auraAffectedAllies", "firesAllureScorchStacks", "aimBattleStacks", "idyllStacks", "extraMaxChanneledStacks", "extraInitialChanneledStacks"]);
 export function clampCombatValue(key, raw, { min = null, max = null } = {}) {
   if (raw === "" || raw == null) return null;
   let value = Number(raw);
@@ -453,12 +464,14 @@ export function configurationPanelMarkup({ planner, combat, probe = null, active
   const bar = timeBarSegments(planner);
   const advanced = advancedHtml(planner, combat, probe);
   const projectileRows = projectileLandingRows(planner).map((row) => planner.standIn && combat.projectileHits?.[row.setupKey] >= 1 ? { ...row, landed: Math.min(combat.projectileHits[row.setupKey], row.fired) } : row);
+  const eternity = eternityRowsOf(planner);
   const board = skills ? boardSkillsSectionBody(planner, skills, { combat, icon, level }) : null;
   const sections = [
     section({ key: "scenario", title: "The fight", open: open.scenario !== false, body: scenario }),
     bar ? section({ key: "time", title: "Your time in the fight", open: open.time !== false, body: timeBarHtml(bar, icon), extraClass: "config-time-section" }) : "",
     board?.count ? section({ key: "board", title: "Skills on the board", count: board.count, open: open.board !== false, body: board.body, extraClass: "config-board-section config-switch-section" }) : "",
     choiceCount ? section({ key: "choices", title: "Your choices", count: choiceCount, open: open.choices !== false, body: choicesBody, extraClass: "config-projectiles config-skill-use config-choices" }) : "",
+    eternity.length ? section({ key: "eternity", title: "Eternity stacks", count: eternity.length, open: open.eternity !== false, body: eternityStacksHtml(eternity, picture), extraClass: "config-projectiles config-eternity" }) : "",
     derived.length ? section({ key: "derived", title: "Worked out from the build", count: derived.length, open: open.derived !== false, body: derived.map((item) => switchRowHtml(item, picture)).join(""), extraClass: "config-switch-section" }) : "",
     assumed.length ? section({ key: "assumptions", title: "Assumed · turn off if it doesn't happen", count: assumed.length, open: open.assumptions !== false, body: assumed.map((item) => switchRowHtml(item, picture)).join(""), extraClass: "best-case-assumptions config-switch-section" }) : "",
     projectileRows.length ? section({ key: "projectiles", title: "Projectiles hitting the dummy", count: projectileRows.length, open: open.projectiles !== false, body: projectileHitsHtml(projectileRows, combat, icon), extraClass: "config-projectiles" }) : "",

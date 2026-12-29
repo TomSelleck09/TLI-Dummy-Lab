@@ -24,6 +24,7 @@
 import { voraxCraftingSs13 } from "./data/gear/vorax-crafting-ss13.generated.js";
 import { legendaryGearSs13 } from "./data/gear/legendary-gear-ss13.generated.js";
 import { placeholderPool } from "./legendary-placeholder-pools.js";
+import { folkloreRingOptions } from "./legendary-ring-options.js";
 import { corrodedLinesFor } from "./legendary-corroded-lines.js";
 import { normalizePercentageText } from "./percentage-text.js";
 
@@ -63,6 +64,8 @@ export function voraxDonorFamilies(donor) {
     // A rolled slot's line by its own roll's row: the reference list of corroded lines is not in the same order (Royal Cycle, Imperious Verdict).
     const ownRolls = pool ? pool.options.filter((option) => option.template && sameText(option.template) === sameText(template)) : [];
     const own = family(donor, `${donor.id}-mod-${index}`, template, ownRolls.length ? ownRolls.map((option) => option.corrodedTemplate) : [corrodedLines[index]], { slotIndex: index });
+    // Folklore of Locking Fingers' rolled slot holds its left and its right Ring line (config_item_gold 113131: groups 5151314 and 5151315).
+    if (legendary?.id === "Folklore_of_Locking_Fingers" && index === 2) return [own, family(donor, `${donor.id}-mod-${index}-right`, folkloreRingOptions.right.normal, [folkloreRingOptions.right.corroded], { slotIndex: index, roll: "right" })];
     if (!pool) return [own];
     const ownShape = shape(template);
     const rolls = pool.options.filter((option) => option.template && (isPlaceholder(template) || shape(option.template) !== ownShape));

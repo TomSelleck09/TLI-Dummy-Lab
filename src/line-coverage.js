@@ -27,6 +27,7 @@ import { SAINTS_ELEMENTS, saintsPerLevelRead } from "./three-saints.js";
 import { skillLevelLineApplies, withoutDisabledLevelTags, emptySlotLevelLine, emptySlotLevelApplies, isDerivedLevelLine, derivedLevelLine } from "./skill-level-bonuses.js";
 import { landingsMove } from "./thunderbolt-overload-landings.js";
 import { fallingAreaMoves } from "./falling-projectiles.js";
+import { stillAtFrameCap } from "./channel-climb.js";
 import { orbitAreaMoves, orbitSpeedMoves, ringLands } from "./orbit-hits.js";
 import { familyOf, hasDamageSignal, isNonDamageBody, residualNonDamageStatus } from "./line-families.js";
 import { grantedCoreLine, nameReadCoreGrant, stripGrantedCore } from "./granted-core-lines.js";
@@ -562,6 +563,24 @@ export function intelligenceLineStatus(planner = context, stats = ["Intelligence
   return plannerContributions(planner).some((entry) => stats.some((stat) => new RegExp(`Total ${stat}|${stat} main stat|Main stats[^(]*\\([^)]*${stat}`, "i").test(`${entry.source} ${entry.text}`)) && entry.value) ? "In calc" : "Counted in stats";
 }
 
+// Whether taking a Strength / Dexterity / Intelligence line out changes what a line in force makes of your attributes against one another: the lowest one and
+// its ties (Goddess of Knowledge's Dirge, record 1033360236), "the highest / lowest stat", "any two equal" (Howling Gale audit P3a, 2026-12-29: +75
+// Dexterity held a three-way tie, ×0.228 without it, while it read Counted in stats).
+const ATTRIBUTE_READINGS = {
+  highestStat: (values) => Math.max(...values),
+  lowestStat: (values) => Math.min(...values),
+  anyTwoStatsEqual: (values) => { const whole = values.map(Math.floor); return new Set(whole).size < 3; },
+  lowestAttributeTied: (values, params) => { const low = Math.floor(Math.min(...values)); return values.filter((value) => Math.floor(value) === low).reduce((factor, value) => factor * (1 + Math.min(params.cap, value / params.every * params.per) / 100), 1); }
+};
+function attributeComparisonMoves(planner, stats, value, percent) {
+  const own = planner?.lineEffects?.state?.stats;
+  if (!own || !(value !== 0)) return false;
+  const names = ["Strength", "Dexterity", "Intelligence"], held = names.map((name) => Math.max(0, Number(own[name.toLowerCase()]) || 0));
+  const without = held.map((total, index) => !stats.includes(names[index]) ? total : Math.max(0, percent ? total / (1 + value / 100) : total - value));
+  return (planner.lineEffects.lines || []).some((line) => line.active && ["In calc", "Provisional"].includes(line.status) && ATTRIBUTE_READINGS[line.condition]
+    && ATTRIBUTE_READINGS[line.condition](held, line.params || {}) !== ATTRIBUTE_READINGS[line.condition](without, line.params || {}));
+}
+
 /** "+X Strength / Dexterity" (and "% Strength / Dexterity"): main-stat damage where a modeled skill has that main stat (chunk 3). */
 export function mainStatLineStatus(text, planner = context) {
   // Legendary audit 2026-10-22: two- and three-attribute lines ("+15 Dexterity and Intelligence", "+25 Strength and Dexterity") and
@@ -570,6 +589,7 @@ export function mainStatLineStatus(text, planner = context) {
   // "+X% All Stats" (Ninth Apostle's Magic Shield; 8 T Ghost Blade audit B2: it moved ×0.948 through Dexterity while it read Counted in stats) too.
   const match = String(text).match(/^[+-][\d.]+%? ((?:Strength|Dexterity|Intelligence)(?:(?:,? and |, )(?:Strength|Dexterity|Intelligence))*)$|^[+-][\d.]+%? (?:to )?All Stats$/i);
   const named = match?.[1] ? match[1].split(/,? and |, /).map((word) => word[0].toUpperCase() + word.slice(1).toLowerCase()) : null;
+  if (match && planner?.activation && attributeComparisonMoves(planner, named || ["Strength", "Dexterity", "Intelligence"], Number(String(text).match(/^[+-][\d.]+/)[0]), /^[+-][\d.]+%/.test(String(text)))) return "In calc";
   if (!match || (named && named.length === 1 && named[0] === "Intelligence")) return null;
   // Without a build (no coverage context) Strength / Dexterity keep their stat-sheet reading.
   if (named && !planner?.activation) return null;
@@ -1995,12 +2015,15 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
     return planner.theoretical.totals.applicationChancePercent >= 100 ? "No DPS effect" : "In calc";
   }
   // Max-Affliction resistance reduction: applied to Ignite, and to every other DoT of a resisted type (Wilt, skill DoTs; user decision
-  // 2026-10-21), for the time the dummy sits at max Affliction.
+  // 2026-10-21), for the time the dummy sits at max Affliction; every hit the dummy takes too (planner.maxAfflictionHits, 2026-12-29).
   if (planner?.theoretical && /^[+-][\d.]+% All Resistance when the enemy has max Affliction$/i.test(text)) {
     const maxAffliction = planner.theoretical.combat?.maxAffliction;
     const ignite = planner.theoretical.totals?.baseIgniteDamage?.max > 0 && Number.isFinite(maxAffliction?.firstMaxSeconds);
     const otherDot = Object.values(planner.ailments || {}).some((ailment) => ailment?.modeled && ailment.maxAfflictionResistance);
-    return ignite || otherDot ? "In calc" : "Inactive";
+    const change = planner.maxAfflictionHits?.change;
+    const hits = Boolean(change) && (Boolean(planner.maxAfflictionHits.beam) || (planner.skillHits || []).some((hit) => hit.modeled && (hit.components || []).some((component) => component.maxAfflictionHeld && component.perHit > 0))
+      || (planner.minions || []).some((minion) => minion.modeled && (minion.skills || []).some((skill) => skill.maxAffliction && skill.steadyDps > 0)) || (planner.follower?.damageSources || []).some((source) => change[source.type] && source.dps > 0));
+    return ignite || otherDot || hits ? "In calc" : "Inactive";
   }
   const line = asLine(text);
   for (const key of ["trauma", "wilt", "ignite"]) {
@@ -2454,6 +2477,23 @@ export function weaponSpeedOnlyBombs(planner) {
   return users.length > 0 && users.every((hit) => hit.rate?.bombs || triggered(hit));
 }
 
+// A Cast Speed line on a build whose only Cast Speed reader already hits on every server frame without it (Howling Gale at 30 hits a second,
+// src/channel-climb.js frameTimerInterval; 2026-12-29): taking it out moves no hit of the full channel (the channel only fills a little later). Anything
+// else on the build that runs on Cast Speed, or on how often the skill is used, keeps the line's own reading.
+const CAST_SPEED_LINE = /^\+([\d.]+)% (additional )?(Attack and )?Cast Speed(?: for Channeled Skills)?$/i;
+const COUNTS_USES = /\b(?:cast|used|consumed)\b[^.]*\brecently\b|bonuses (?:to|for) (?:Attack and )?Cast Speed|Wind Rhythm/i;
+function castSpeedPastFrameCap(text, planner) {
+  const clean = normalizePercentageText(String(text ?? "")).trim(), match = clean.match(CAST_SPEED_LINE);
+  if (!match || !planner?.activation) return false;
+  const hits = (planner.skillHits || []).filter((hit) => hit.modeled), readers = hits.filter((hit) => hit.rate?.speedType === "cast-speed");
+  if (!readers.length || !readers.every((hit) => hit.rate.frameCap && !hit.rate.rotation && !hit.rate.spellBurst)) return false;
+  if (planner.activation.activeNames?.has("Scorching Beam") || (planner.skillDots || []).some((dot) => dot.modeled) || (match[3] && hits.some((hit) => hit.rate?.speedType === "attack-speed"))) return false;
+  if ((planner.lineEffects?.lines || []).some((line) => line.active && COUNTS_USES.test(String(line.text))) || hits.some((hit) => COUNTS_USES.test(String(hit.rate?.trigger?.support ?? "")))) return false;
+  // The value the build holds (a talent's rank, a memory's revival), the largest line of that wording.
+  const value = Math.max(Number(match[1]), ...(planner.modifierTexts || []).filter((line) => normalizePercentageText(String(line.text ?? "")).trim() === clean).map((line) => Number(match[1]) * (line.multiplier ?? 1)));
+  return readers.every((hit) => stillAtFrameCap(hit, match[2] ? { factor: 1 + value / 100 } : { increasedPercent: value }));
+}
+
 // Whether taking a line out of a skill's landing input changes its damage (Thunderbolt Overload: its Skill Area, Projectile Quantity and Splits;
 // src/thunderbolt-overload-landings.js). Null without such a skill.
 function landingLineMoves(planner, change) {
@@ -2568,6 +2608,7 @@ export function refineCoverage(status, text, planner = context, baseForClause = 
   // A plain "+X% Attack Speed" with no reader on the board (15 T Homing Frost Bolt audit B12: Fallen Starlight's on a Spell-only board read In
   // calc, ×1 on leave-one-out): no modeled attack-speed use, Sentry, Spell Burst Attack Speed share, Vendetta or Rehan; it does not reach
   // Minions. Counted in stats.
+  if (["In calc", "Counted in stats"].includes(status) && castSpeedPastFrameCap(text, planner)) return "No DPS effect";
   if (status === "In calc" && /^\+?[\d.]+% Attack Speed$/i.test(String(text || "").trim()) && planner?.activation && !plainAttackSpeedReader(planner)) return "Counted in stats";
   if (["In calc", "Counted in stats", "No DPS effect", "Not modeled", "Partly modeled"].includes(status)) { const block = blockLineStatus(text, planner) ?? sealedCompensationLineStatus(text, planner); if (block) return block; }
   if (["In calc", "Counted in stats", "No DPS effect", "Not modeled", "Partly modeled"].includes(status)) { const blur = blurLineStatus(text, planner) ?? knockbackDistanceLineStatus(text, planner); if (blur) return blur; }

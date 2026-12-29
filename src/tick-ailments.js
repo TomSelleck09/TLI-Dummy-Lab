@@ -26,6 +26,7 @@ import { wholePercentRoll } from "./whole-percent-roll.js";
 import { turbulenceSeries } from "./youga-spacetime.js";
 import { playerBuffSet } from "./unit-buff-set.js";
 import { recountPartFactor, scheduleLevelAt } from "./timed-effects.js";
+import { maxAfflictionModifier } from "./max-affliction-resistance.js";
 
 const EPS = 1e-9;
 // src/tick-engine.js NIGHTFALL_SERIES (the engine keeps no import of this module, nor this module of it).
@@ -587,7 +588,9 @@ export function compileAilmentProgram(planner, readings = {}, timerFields = {}, 
   const reapsOnDot = new Map();
   for (const item of reapSpecs) { const dot = usesOf(item); if (dot) reapsOnDot.set(dot, [...(reapsOnDot.get(dot) || []), item.spec.key]); }
   const beamEffects = [...compiled.values()].flatMap(({ ailment, streams }) => streams.map((stream, index) => stream.key === "beam" ? streamEffect(ailment, stream, index) : null).filter(Boolean));
-  const beam = (inputs.hits || beamEffects.length) ? beamProgram(inputs, beamEffects, timerFields, bus, simulated && affliction ? beamAfflictionFireModifiers(planner.afflictionFireHits?.beam) : [], readings.beamExplosionRoll !== false) : { paths: {}, actions: [], periodics: [] };
+  // "−X% All Resistance when the enemy has max Affliction" on the beam's hits (src/max-affliction-resistance.js; the beam is one merged Fire part here).
+  const maxAfflictionBeam = maxAfflictionModifier(planner, planner.maxAfflictionHits?.beam);
+  const beam = (inputs.hits || beamEffects.length) ? beamProgram(inputs, beamEffects, timerFields, bus, simulated && affliction ? [...beamAfflictionFireModifiers(planner.afflictionFireHits?.beam), ...(maxAfflictionBeam ? [maxAfflictionBeam] : [])] : [], readings.beamExplosionRoll !== false) : { paths: {}, actions: [], periodics: [] };
   const placed = new Set(beamEffects.map((effect) => effect.ailment));
   const timedPeriodics = timedLayers.map((layer) => ({ key: layer.buff, actor: "player", label: "Timed DoT layer", startFrame: Math.max(1, Math.ceil(layer.startSeconds * 30 - EPS)), intervalSeconds: Infinity, effects: [{ kind: "buff", buff: layer.buff, seconds: layer.durationSeconds }] }));
 

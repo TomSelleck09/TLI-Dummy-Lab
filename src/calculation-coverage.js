@@ -6,6 +6,8 @@ import { namedGearAffixLines } from "./named-gear-affixes.js";
 import { collectNormalizedGearModifiers, effectiveGearModifierTexts, splitStatSentences } from "./engine.js";
 import { corrosionRemovesBaseAffixes } from "./gear-base-stats.js";
 import { splitJoinedLegendaryLines } from "./legendary-joined-lines.js";
+import { ETERNITY_STACKS, eternityGrant, eternityRowsOf, eternityStackLines } from "./eternity-stacks.js";
+import { inlineKeywordsSs13 } from "./inline-keywords.js";
 import { legendaryLineReason } from "./legendary-line-status.js";
 import { parseReapingSource } from "./reaping-sources.js";
 import { reapCastLineReason } from "./reap-triggered-casts.js";
@@ -673,8 +675,14 @@ const graftOffReason = (item, text) => inactiveGraftReason(coverageContext()?.eq
 const duplicateCoreReason = (copy) => copy ? `core already active from ${copy.activeFrom}` : "";
 // A "+N additional Curses" line (No DPS effect since 2026-10-21: the curse limit no longer gates the calculation).
 const curseLimitLineReason = (text) => String(text || "").split(/\r?\n|\s+\|\s+|\s+·\s+/).some((part) => CURSE_LIMIT_LINE.test(part.trim().replace(/^[^:|·]+:\s*[^:|·]*Talent[^:|·]*:\s*/i, ""))) ? CURSE_LIMIT_LINE_REASON : "";
+// Why an Eternity line reads as it does: its stacks come from defeating enemies, or the count set on the Config tab.
+export const eternityLineReason = (text) => {
+  const grant = eternityGrant(text), row = grant && eternityRowsOf(coverageContext()).find((entry) => entry.key === grant.key);
+  if (!grant) return "";
+  return row?.stacks > 0 ? `${row.stacks} of ${row.cap} stacks, set on the Config tab (Eternity stacks)` : inlineKeywordsSs13[ETERNITY_STACKS.find((stack) => stack.key === grant.key).name].reason;
+};
 /** The badge title for a gear row that is an inactive duplicate core copy, a curse-limit line, an Inactive legendary-audit line or an Inactive support grant, else "". */
-export const gearLineCoverageReason = (item, text) => graftOffReason(item, text) || duplicateCoreReason(duplicateGearCoreCopy(item, text)) || curseLimitLineReason(text) || (coverageContext() ? rotatingGrantCoverage(text)?.reason || legendaryLineReason(text, coverageContext()) || supportGrantNeutralReason(text, coverageContext()) : "");
+export const gearLineCoverageReason = (item, text) => graftOffReason(item, text) || eternityLineReason(text) || duplicateCoreReason(duplicateGearCoreCopy(item, text)) || curseLimitLineReason(text) || (coverageContext() ? rotatingGrantCoverage(text)?.reason || legendaryLineReason(text, coverageContext()) || supportGrantNeutralReason(text, coverageContext()) : "");
 // A Nether King Authority-conditioned line ("When Judgment is active, for every 1 Divinity Slate along the connecting line, gain: …",
 // the Banishment counts, the Effect Increase Multiplier and Projection Effect lines; slates audit 2026-10-22): its reading in this
 // build (src/nether-king-authority.js authorityLineReading), or null for any other line.
@@ -769,6 +777,13 @@ export const gearCopyReason = (item, text) => {
 const LOCAL_ARMOR = /^[+-][\d.]+% gear Armou?r$/i, OWN_FLAT_ARMOR = /^\+?[\d.]+ gear Armou?r\b/i;
 export function gearLineCoverage(item, text, active, block, lowResources, blurEffects) {
   if (active && (graftOffReason(item, text) || duplicateGearCoreCopy(item, text))) return "Inactive";
+  // An Eternity stack (src/eternity-stacks.js): the dummy gives none, and a count set on the Config tab reads as its effects do, each like the
+  // same line on this item.
+  const eternity = eternityGrant(text);
+  if (eternity) {
+    const held = active ? eternityRowsOf(coverageContext()).find((row) => row.key === eternity.key && row.stacks > 0) : null;
+    return held ? inForceStatus(eternityStackLines([held]).map((line) => gearLineCoverage(item, line.text, active, block, lowResources, blurEffects))) : "Not on dummy";
+  }
   // Sun's Embrace "Additionally increases Ignited enemies' Fire Resistance by X%" (src/ignited-fire-resistance.js, afterReductions since 2026-12-18):
   // In calc while the build keeps the dummy Ignited (Ignite or Scorch) and its Fire Resistance is not fixed.
   if (active && IGNITED_FIRE_RESISTANCE_LINE.test(normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim()) && coverageContext()) {

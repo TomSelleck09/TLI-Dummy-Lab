@@ -38,8 +38,9 @@ import { mainSkillTriggerLines, notCastByYouKeys, PRESS_SWITCH } from "./press-s
 import { saltPreparedTags } from "./sage-traits.js";
 import { withExpandedBareSlateCores } from "./granted-core-lines.js";
 import { normalizePlannerState } from "./planner-state.js";
-import { voraxGraftsOff } from "./vorax-graft-rule.js";
-import { twoHandedOffHandBlock } from "./weapon-damage-model.js";
+import { voraxGraftsOff, withoutInactiveGrafts } from "./vorax-graft-rule.js";
+import { eternityStackRows } from "./eternity-stacks.js";
+import { disabledSlotsInEffect, extraVoraxFacts } from "./one-vorax.js";
 
 const THEA_WISDOM = "thea-wisdom-of-the-gods";
 const skillsByName = new Map([...refdataSkillCatalogSs13.map((entry) => [entry.name, entry]), ...Object.values(ITEM_GRANTED_SKILLS_SS14).map((entry) => [entry.name, entry])]);
@@ -185,16 +186,18 @@ function equippedItems(state, shown) {
   const before = new Map(applyEquipmentOverrides(gear.items, shown.state?.equipmentOverrides).map((item) => [item.slot, item]));
   const calculated = new Map((shown.equipment?.allItems || []).map((item) => [item.slot, item])), changed = new Set();
   const off = (list, slot) => (list || []).includes(slot);
-  const items = applyEquipmentOverrides(gear.items, state.equipmentOverrides).map((item) => {
+  const equipped = applyEquipmentOverrides(gear.items, state.equipmentOverrides);
+  // The slots that count for nothing, as src/planner.js reads them (a blocked Weapon 2, a second Vorax item); the last result's state has its own.
+  const { slots: disabled, extra } = disabledSlotsInEffect(equipped, state.disabledEquipmentSlots);
+  const items = equipped.map((item) => {
     const unchanged = calculated.has(item.slot) && same(before.get(item.slot), item);
-    if (!unchanged || off(shown.state?.disabledEquipmentSlots, item.slot) !== off(state.disabledEquipmentSlots, item.slot)) changed.add(item.slot);
+    if (!unchanged || off(shown.state?.disabledEquipmentSlots, item.slot) !== off(disabled, item.slot)) changed.add(item.slot);
     return unchanged ? calculated.get(item.slot) : item;
   });
   // A Vorax item's grafts go off and on with their Legendary (src/vorax-graft-rule.js): the Vorax item then reads differently too.
-  const disabled = [...(state.disabledEquipmentSlots || []), ...(twoHandedOffHandBlock(items, state.disabledEquipmentSlots)?.stored ? ["secondaryHand"] : [])];
   const grafts = voraxGraftsOff(items, disabled), rowsOf = (list, slot) => (list || []).filter((graft) => graft.slot === slot).map((graft) => graft.index);
   for (const { slot } of items) if (!same(rowsOf(grafts.inactive, slot), rowsOf(shown.equipment?.inactiveGrafts, slot))) changed.add(slot);
-  return { items, changed, grafts };
+  return { items, changed, grafts, disabled, extra };
 }
 
 // The Config tab's calculated lists with the state's own choices in them: a pinned option, a switch.
@@ -296,19 +299,24 @@ function heroMemoriesOf(state) {
  * It has every field of the result plus `standIn: { boardExact, pending }`.
  */
 export function standInPlanner(capturedState, shown) {
-  const state = normalizePlannerState(capturedState), last = shown.state || {};
-  const { items, changed, grafts } = equippedItems(state, shown);
+  const stored = normalizePlannerState(capturedState), last = shown.state || {};
+  const { items, changed, grafts, disabled, extra } = equippedItems(stored, shown);
+  const state = disabled === stored.disabledEquipmentSlots ? stored : { ...stored, disabledEquipmentSlots: disabled };
   const { activation, boardMain, exact } = boardActivation(state, shown);
   const heroMemories = heroMemoriesOf(state);
   const slatesSame = same(state.slates, last.slates) && same(state.equippedSlateIds, last.equippedSlateIds);
   const resolvedSlates = slatesSame ? shown.resolvedSlates : withExpandedBareSlateCores(resolveSlateCandidate(slates, state.equippedSlateIds ?? slates.slates.map((slate) => slate.id), state.slates).setup.slates);
   const prophecyOfRevelation = state.hero?.selectedHeroId === THEA_WISDOM && prophecyOfRevelationInLines(traitLines(state, heroMemories));
   const notCast = state.combat?.skillUse ? notCastByYouKeys(state.combat.skillUse, activation.setups, { mainKey: boardMain?.setupKey ?? null, mainTriggers: mainSkillTriggerLines(shown.modifierTexts || []), saltTags: saltPreparedTags(shown.modifierTexts || []) }) : new Map();
+  const eternityRows = eternityStackRows(items.filter((item) => !(disabled || []).includes(item.slot)).map((item) => withoutInactiveGrafts(item, grafts.inactive)), state.combat?.eternityStacks);
   const fields = {
     state, activation, heroMemories, resolvedSlates, prophecyOfRevelation,
     equipment: { ...shown.equipment, allItems: items, inactiveGrafts: grafts.inactive, uncertainGrafts: grafts.uncertain },
+    extraVorax: extra.length ? extraVoraxFacts(extra) : undefined,
     mainSkill: boardMain && shown.mainSkill?.setupKey === boardMain.setupKey ? { ...shown.mainSkill, ...boardMain } : boardMain,
     notCastByYou: notCast.size ? [...notCast].map(([setupKey, entry]) => ({ setupKey, name: entry.name, castBy: entry.castBy, ...(entry.heldOff ? { heldOff: entry.heldOff } : {}) })) : undefined,
+    // The Config tab's Eternity rows (src/eternity-stacks.js): the shown items' grants and the counts just set.
+    eternityStacks: eternityRows,
     ...configChoices(state, shown),
     standIn: { boardExact: exact && grantsKept(state, last, heroMemories, { items, changedItems: changed, lastItems: shown.equipment?.allItems || [] }), pending: pendingKeys(state, shown, activation.setups, changed), lastSkillUse: last.combat?.skillUse || null }
   };

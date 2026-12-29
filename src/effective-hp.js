@@ -3,6 +3,7 @@ import { normalizePercentageText } from "./percentage-text.js";
 import { PER_ATTRIBUTE, PER_ATTRIBUTE_POOL_KEY as POOL_KEY, stripName } from "./per-attribute-lines.js";
 import { barrierShieldBonus, barrierShieldValue } from "./barrier-sources.js";
 import { characterStatTotals, heldConditionalPoolExtra } from "./character-stats.js";
+import { townPlanner } from "./eternity-stacks.js";
 import { townStatIntake } from "./line-intake.js";
 import { townStatPool, townStatReader, sheetAt, perAttributePoolAt, layeredStatAt } from "./stat-pool.js";
 import { formatRecountInteger, toggleNumberMarkup } from "./dummy-recount-panel.js";
@@ -683,7 +684,8 @@ export function manaBeforeLifeShare(modifierTexts = [], planner = null) {
  * The full model: pools, mitigation layers, per-type EHP and the checklist. `options` override the assumed
  * character level and the reference enemy level (the level-85 dummy by default).
  */
-export function effectiveHpModel(planner, options = {}) {
+export function effectiveHpModel(fullPlanner, options = {}) {
+  const planner = townPlanner(fullPlanner); // Without the Config tab's Eternity stacks (combat only; src/eternity-stacks.js).
   // The build's stored level (the damage side's, src/planner.js buildCharacterLevel), else 100; an explicit option wins.
   const levelOfBuild = storedCharacterLevel(planner?.state);
   const characterLevel = options.characterLevel ?? levelOfBuild.level;

@@ -145,7 +145,7 @@ const DEFINITIONS = [
     ],
     notes: ["Icebound Beam: beam reflections → projectile jumps need other enemies and are not modeled."] },
   { name: "Howling Gale", delivery: "channel-other", useModel: channel(), channel: { perAdditionalMaxStackAdditionalPercent: 21.5 },
-    components: [{ key: "gale", label: "Gale", groupId: 780, perUse: { perTick: 1, intervalSeconds: 1 / 1.5, castSpeedScaled: true }, ...provisional("Reference data: Gale Base Attack Frequency 1.5 (Cast Speed bonuses and additional bonuses also apply); one Gale assumed to stay on the dummy while channeling, so 1.5 × cast speed hits/s") }],
+    components: [{ key: "gale", label: "Gale", groupId: 780, perUse: { perTick: 1, intervalSeconds: 1 / 1.5, castSpeedScaled: true, frameTimer: true }, ...provisional("Reference data: Gale Base Attack Frequency 1.5 (Cast Speed bonuses and additional bonuses also apply); one Gale assumed to stay on the dummy while channeling, so 1.5 × cast speed hits/s, at most 30 (its timer hits once a server frame)") }],
     notes: ["Howling Gale: the Gale's duration (+2.5 s per channeled stack) only matters after the channel ends; continuous channeling is assumed. The game description for group 780 reads as another skill's (fan-shaped attack, attack-speed stacks) and is not used."] },
   { name: "Ring of Blades", delivery: "channel-other", useModel: channel(), channel: { perAdditionalMaxStackAdditionalPercent: 21.5 }, useRefdataTiming: true,
     timingFallback: { useTime: 0.333, speedType: "cast-speed", cooldown: 0, cdTimes: 0, source: "Reference data cast speed 0.333 s (the inventory's Split link 795922 is Bombard's attack file, 1 s attack-speed, and is not used)" },

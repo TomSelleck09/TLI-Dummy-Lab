@@ -6,7 +6,7 @@ import { OPEN_QUESTIONS, openQuestionsFor, openQuestionsText } from "./open-ques
 import { bugAreaForView, platformName } from "./feedback-links.js";
 import { createFeedbackDialog } from "./feedback-dialog.js";
 import { createMyReports } from "./my-reports-dialog.js";
-import { compactBuildCode, expandBuildCode } from "./build-code-compact.js";
+import { compactBuildCode, expandBuildCode, isImportReportCode } from "./build-code-compact.js";
 import { calculationReportContext } from "./feedback-report-context.js";
 import { APP_VERSION } from "./app-version.js";
 import { createPlannerCache, damagePathPlanner } from "./planner-cache.js";
@@ -36,7 +36,7 @@ import { configurationPanelMarkup, clampCombatValue } from "./configuration-pane
 import { setBoardSkillsEnabled, setSkillsUsed } from "./config-board-skills.js";
 import { SKILL_USE_MIN_SECONDS, SKILL_USE_MAX_SECONDS } from "./press-schedule.js";
 import { sageScentSlotStatus } from "./sage-traits.js";
-import { coverageBadge, gearCopyReason, gearJoinedLineParts, gearLineCoverage, gearLineCoverageReason, talentEffectCoverage, talentLineCoverage, slateLineCoverage, slateLineCoverageReason, prismAffixCoverage, prismAffixCoverageReason, hazeClauseReason, heroTraitCoverage, heroTraitCoverageReason } from "./calculation-coverage.js";
+import { coverageBadge, eternityLineReason, gearCopyReason, gearJoinedLineParts, gearLineCoverage, gearLineCoverageReason, talentEffectCoverage, talentLineCoverage, slateLineCoverage, slateLineCoverageReason, prismAffixCoverage, prismAffixCoverageReason, hazeClauseReason, heroTraitCoverage, heroTraitCoverageReason } from "./calculation-coverage.js";
 import { hazeCoreSectionHtml } from "./prism-core-hover.js";
 import { scorchingBeamBaseHits, strippedBeamHitCoefficient } from "./scorching-beam-base-hit.js";
 import { damagePathControlsMarkup, renderStatSheet } from "./stat-sheet.js";
@@ -50,6 +50,7 @@ import { minionSkillRatesHtml, summonMinionSkillRates } from "./minion-skill-rat
 import { fireHitMitigation, mitigateScorchingBeamCycle } from "./target-hit-mitigation.js";
 import { canDropGearInSlot } from "./gear-drag.js";
 import { TWO_HANDED_WEAPON_TYPES, isTwoHandedItem, twoHandedOffHandBlock } from "./weapon-damage-model.js";
+import { extraVorax, isVoraxItem, takeOffOtherVorax } from "./one-vorax.js";
 import { folkloreRingModifier, folkloreRingOptionFromModifiers } from "./legendary-ring-options.js";
 import { escapeHtml } from "./html.js"; import { normalizePercentageText } from "./percentage-text.js"; import { traitKeywordTextHtml, traitKeywordDetailsHtml, traitGrantNoteHtml } from "./trait-keyword-markup.js";
 import { isRenameKey, resolveBuildRename } from "./build-tab-rename.js";
@@ -61,7 +62,7 @@ import { followerPanelMarkup, tooltipHeadIcon, followerPickerMarkup, followerSki
 import { followerById, followerRarityById, followerSelection, tartarusSkillByName } from "./follower-model.js";
 import { maxActiveDivinityKey, resolveTalentCandidate } from "./candidate-sources.js";
 import { withProphecyReplacements } from "./prophecy-of-revelation.js";
-import { calculateSelenaTownBaseline, calculateTalentSlateCandidate, calculatePactCandidate, calculateEquipmentCandidate, compareObservedDamageStates, calculateAuraLedger, calculateAvailableEnergy, allocateSkillEnergy, applyCapturedEnergyCosts, energyCostForSupportSlots, energyCostForSupportPositions, collectNormalizedGearModifiers, aggregateNormalizedModifiers } from "./engine.js";
+import { calculateSelenaTownBaseline, calculateTalentSlateCandidate, calculatePactCandidate, applyEquipmentOverrides, calculateEquipmentCandidate, compareObservedDamageStates, calculateAuraLedger, calculateAvailableEnergy, allocateSkillEnergy, applyCapturedEnergyCosts, energyCostForSupportSlots, energyCostForSupportPositions, collectNormalizedGearModifiers, aggregateNormalizedModifiers } from "./engine.js";
 import { corrosionRemovesBaseAffixes } from "./gear-base-stats.js";
 import { legendaryGameBaseLines, missingLegendaryBaseLines } from "./legendary-base-lines.js";
 import { leveledSkillDamage } from "./skill-damage-progression.js";
@@ -167,8 +168,9 @@ import { restoreLatestRevision } from "./planner-state.js";
 import { selectorBaseLevel } from "./skill-level-input.js";
 import { clearPlannerState, createBuild, defaultPlannerState, deleteAllBuilds, deleteBuild, duplicateActiveBuild, encodePlannerState, importBuildCode, libraryLoadIssues, loadBuildLibrary, loadPlannerState, plannerLibraryStorageKey, plannerStorageIssue, plannerStorageStatus, reconcileExternalLibraryChange, restoreBuildsFromBackup, savePlannerState, setActiveBuild, openBuildChangedElsewhere, dismissOpenBuildChange, markPlannerStateClean, startNewLibrary, takeRecoveredUnsavedBuilds, updateActiveBuildMetadata } from "./planner-state.js";
 import { carinoSpecialAmmoOptions } from "./carino-special-ammo.js";
-import { importReportText, importSnapshot, listSnapshots, loadGameIdMap, readGameLogFile } from "./game-log-import.js";
-import { gameLogAutoSnapshots, gameLogBuildName, gameLogFileStatusMarkup, gameLogFoundMarkup, gameLogListFailedMarkup, gameLogSnapshotListMarkup, gameLogSummaryMarkup } from "./game-log-import-view.js";
+import { gameLogFileFacts, importReportText, importSnapshot, listSnapshots, loadGameIdMap, readGameLogFiles } from "./game-log-import.js";
+import { importProblem } from "./game-log-report.js";
+import { gameLogAutoSnapshots, gameLogBuildName, gameLogChosenSnapshots, gameLogFileStatusMarkup, gameLogFilesStatusMarkup, gameLogFoundMarkup, gameLogListFailedMarkup, gameLogSnapshotListMarkup, gameLogSummaryMarkup } from "./game-log-import-view.js";
 import { Tob1CodeError, decodeTob1Build, isTob1Code } from "./tob1-code.js";
 import { importTob1BuildAsync, tob1BuildName, tob1ReportText } from "./tob1-import.js";
 import { exportTob1Code } from "./tob1-export.js";
@@ -1948,13 +1950,15 @@ function overviewBlock(title, tab, label, body, extraClass = "") {
 }
 function overviewGearMarkup() {
   const items = currentEquipmentImpact().allItems;
-  const blocked = twoHandedOffHandBlock(items, disabledEquipmentSlots);
+  const blocked = twoHandedOffHandBlock(items, disabledEquipmentSlots), extra = new Set(extraVorax(items, disabledEquipmentSlots).map((entry) => entry.slot));
   return `<div id="overview-gear" class="overview-gear-grid">${equipmentSlots.map(([slot, fallback]) => {
     const label = OVERVIEW_SLOT_NAMES[slot] || fallback;
     if (slot === "secondaryHand" && blocked) { const title = blockedOffHandTitle(blocked, false); return `<div class="overview-gear-cell" data-overview-slot="${slot}"><span class="equipment-item ov-item two-handed-blocked" aria-disabled="true" aria-label="${escapeHtml(`${label}: ${title}`)}" title="${escapeHtml(title)}"><b>${blockedOffHandIcon(blocked)}</b></span></div>`; }
     const item = items.find((entry) => entry.slot === slot), empty = !item || disabledEquipmentSlots.has(slot);
     // A curse on this item past the curse limit: the Gear tab's red outline and OVER LIMIT badge (user request 2026-12-01).
     const curse = empty ? "" : curseItemOffReason(item);
+    // A second worn Vorax item of a saved build: greyed under the "no" glyph, not counted (src/one-vorax.js).
+    if (extra.has(slot)) return `<div class="overview-gear-cell" data-overview-slot="${slot}"><span class="equipment-item ov-item two-handed-blocked vorax-extra" tabindex="0" data-equipment-slot="${slot}" aria-label="${escapeHtml(`${t(label)}: ${displayGameText("item",item.name)}. ${extraVoraxNote()}`)}"><b>${blockedSlotIcon(item)}</b><strong>${t("1 Vorax max")}</strong></span></div>`;
     const tile = empty
       ? `<span class="overview-gear-empty" aria-label="${t("{label}: empty", { label: escapeHtml(label) })}"></span>`
       : `<span class="equipment-item ov-item rarity-${itemCardRarity(itemDisplayRarity(item), item)}${sixAffixClass(item)}${pricelessClass(item)}${itemLevel100Class(item)}${curse ? " curse-limit-item" : ""}" tabindex="0" data-equipment-slot="${slot}" aria-label="${escapeHtml(`${t(label)}: ${displayGameText("item",item.name)}${curse ? ` (${curse})` : ""}`)}">${curse ? curseOffBadge(curse) : ""}<b><img src="${gearIcon(item)}" alt=""></b></span>`;
@@ -2545,6 +2549,12 @@ async function copyTob1Code() {
 // Import accepts the original code and the compact "TLB4:", "TLB3:" and "TLB2:" codes (src/build-code-compact.js), which expand to the former,
 // and Torch of Building's "TOB1:" share codes (src/tob1-code.js, src/tob1-import.js).
 async function importBuildText(text) {
+  if (isImportReportCode(text)) {
+    // The toast sits under an open dialog, so Import code says it in its own status line.
+    if ($("#import-build-dialog").open) $("#import-build-status").textContent = t("This is build data from an import report, not a build code");
+    else showToast("This is build data from an import report, not a build code");
+    return;
+  }
   const code = await expandBuildCode(text);
   if (isTob1Code(code)) return importTob1Text(code);
   persistPlannerState();
@@ -2626,12 +2636,12 @@ $("[data-import-build-code]").addEventListener("click", () => {
 // /api/game-log/snapshots, or the desktop bridge); both return only sanitised build dumps (src/game-log-local.js).
 // Without it, or when the user asks, the picked log is read in the page. Everything is dropped with the dialog, and an
 // import always adds a new library entry.
-let gameLogSources=new Map(), gameLogRows=[], gameLogImport=null, gameLogReadToken=0;
+let gameLogSources=new Map(), gameLogRows=[], gameLogImport=null, gameLogSelected=null, gameLogFacts=[], gameLogReadToken=0;
 const gameLogLocalServer=()=>/^https?:$/.test(location.protocol)&&["localhost","127.0.0.1","[::1]"].includes(location.hostname);
 const autoGameLogUnavailable=()=>gameLogLocalServer()||typeof window.tliDesktop?.gameLogSnapshots==="function"
   ?t("Automatic lookup needs the planner's local server (node scripts/serve.js) or the desktop app.")
   :t("Choose your UE_game.log.");
-function clearGameLogResults(){ gameLogSources=new Map(); gameLogRows=[]; gameLogImport=null; $("#import-game-log-snapshots").innerHTML=""; $("#import-game-log-summary").innerHTML=""; $("[data-import-game-log-build]").disabled=true; }
+function clearGameLogResults(){ gameLogSources=new Map(); gameLogRows=[]; gameLogImport=null; gameLogSelected=null; gameLogFacts=[]; $("#import-game-log-snapshots").innerHTML=""; $("#import-game-log-summary").innerHTML=""; $("[data-import-game-log-build]").disabled=true; }
 function showGameLogPicker(show){ document.querySelectorAll("#import-game-log-dialog .game-log-picker").forEach((node)=>{ node.hidden=!show; }); }
 function resetGameLogImport(){ gameLogReadToken+=1; clearGameLogResults(); $("#import-game-log-file").value=""; $("#import-game-log-status").textContent=""; $("#import-game-log-found").hidden=true; $("#import-game-log-found").innerHTML=""; $("#import-game-log-auto-privacy").hidden=true; $("#import-game-log-dialog .game-log-choose").hidden=true; $("#import-game-log-reason").hidden=true; $("#import-game-log-reason").textContent=""; showGameLogPicker(false); }
 async function requestGameLogSnapshots(){
@@ -2649,11 +2659,14 @@ async function findGameLog(){
   try { result=await requestGameLogSnapshots(); } catch { result=null; }
   if(token!==gameLogReadToken) return;
   $("#import-game-log-status").textContent="";
+  gameLogFacts=Array.isArray(result?.logs)?result.logs:[];
+  const unreadable=gameLogFilesStatusMarkup((result?.unreadable||[]).map((name)=>({name,status:"unreadable"})));
   const auto=result?.found&&Array.isArray(result.files)?gameLogAutoSnapshots(result.files):null;
   if(!auto?.rows.length){
     showGameLogPicker(true);
     $("#import-game-log-reason").textContent=result&&result.found===false&&result.reason?result.reason:autoGameLogUnavailable();
     $("#import-game-log-reason").hidden=false;
+    $("#import-game-log-status").innerHTML=unreadable;
     return;
   }
   gameLogSources=auto.sources; gameLogRows=auto.rows;
@@ -2661,9 +2674,11 @@ async function findGameLog(){
   $("#import-game-log-found").hidden=false; $("#import-game-log-auto-privacy").hidden=false;
   $("#import-game-log-dialog .game-log-choose").hidden=false;
   await selectGameLogSnapshot(gameLogRows[0].id);
+  if(token===gameLogReadToken&&gameLogImport) $("#import-game-log-status").innerHTML=unreadable;
 }
 async function selectGameLogSnapshot(id){
   const source=gameLogSources.get(id), token=gameLogReadToken; if(!source) return;
+  gameLogSelected=id;
   $("#import-game-log-snapshots").innerHTML=gameLogSnapshotListMarkup(gameLogRows,id);
   try {
     const idMap=await loadGameIdMap();
@@ -2679,25 +2694,44 @@ $("[data-cancel-import-game-log]").addEventListener("click", () => $("#import-ga
 $("#import-game-log-dialog").addEventListener("close", resetGameLogImport);
 $("[data-game-log-choose-file]").addEventListener("click", () => { $("#import-game-log-dialog .game-log-choose").hidden=true; showGameLogPicker(true); $("#import-game-log-file").focus(); });
 $("#import-game-log-file").addEventListener("change", async (event) => {
-  const file=event.target.files?.[0], token=++gameLogReadToken;
+  const files=[...(event.target.files||[])], token=++gameLogReadToken, stopped=()=>token!==gameLogReadToken;
   clearGameLogResults();
-  if(!file){ $("#import-game-log-status").textContent=""; return; }
+  if(!files.length){ $("#import-game-log-status").textContent=""; return; }
   $("#import-game-log-found").hidden=true; $("#import-game-log-auto-privacy").hidden=true; $("#import-game-log-reason").hidden=true;
-  $("#import-game-log-status").textContent=t("Reading the log…");
-  // Read in this browser only (readGameLogFile never throws; its status says which problem it was); nothing is
+  // Read in this browser only, one file after another (never throws; a file's status says which problem it was); nothing is
   // uploaded or stored. A failure after a good read (id map, listing) is the planner's, not the file's.
   const idMapPromise=loadGameIdMap(); idMapPromise.catch(()=>{});
-  const read=await readGameLogFile(file);
-  if(token!==gameLogReadToken) return;
-  if(read.status!=="ok"){ $("#import-game-log-status").innerHTML=gameLogFileStatusMarkup(read,file.name); return; }
+  const onFile=(file,index)=>{ $("#import-game-log-status").textContent=files.length>1?t("Reading {file} ({index} of {count})…",{file:file.name,index:index+1,count:files.length}):t("Reading the log…"); };
+  const reads=await readGameLogFiles(files,{onFile,stopped});
+  if(!reads||stopped()) return;
+  gameLogFacts=reads.map(gameLogFileFacts);
+  const single=reads.length===1?reads[0]:null, status=()=>single?gameLogFileStatusMarkup(single,single.name):gameLogFilesStatusMarkup(reads);
+  if(!reads.some((read)=>read.status==="ok")){ $("#import-game-log-status").innerHTML=status(); return; }
   try {
-    const idMap=await idMapPromise, scan=read.scan;
-    if(token!==gameLogReadToken) return;
-    gameLogSources=new Map(scan.dumps.map((dump)=>[dump.id,{scan,dumpId:dump.id}]));
-    gameLogRows=listSnapshots(scan,idMap).sort((a,b)=>(a.stamp<b.stamp?1:-1));
-    $("#import-game-log-status").innerHTML=gameLogFileStatusMarkup(read,file.name);
-    $("#import-game-log-snapshots").innerHTML=gameLogSnapshotListMarkup(gameLogRows);
-  } catch(error) { if(token===gameLogReadToken){ clearGameLogResults(); $("#import-game-log-status").innerHTML=gameLogListFailedMarkup(error,file.name); } }
+    const idMap=await idMapPromise;
+    if(stopped()) return;
+    if(single){
+      gameLogSources=new Map(single.scan.dumps.map((dump)=>[dump.id,{scan:single.scan,dumpId:dump.id}]));
+      gameLogRows=listSnapshots(single.scan,idMap).sort((a,b)=>(a.stamp<b.stamp?1:-1));
+      $("#import-game-log-snapshots").innerHTML=gameLogSnapshotListMarkup(gameLogRows);
+    } else {
+      ({sources:gameLogSources,rows:gameLogRows}=gameLogChosenSnapshots(reads,idMap));
+      await selectGameLogSnapshot(gameLogRows[0].id);
+      if(stopped()||!gameLogImport) return;
+    }
+    $("#import-game-log-status").innerHTML=status();
+  } catch(error) { if(!stopped()){ clearGameLogResults(); gameLogFacts=reads.map(gameLogFileFacts); $("#import-game-log-status").innerHTML=gameLogListFailedMarkup(error,single?.name||""); } }
+});
+// "Report an import problem": the bug report with what the importer read, and the login's build data if the player ticks it
+// (src/game-log-report.js). The import dialog stays open below it. Without a chosen login the newest one is described.
+$("[data-report-import-problem]").addEventListener("click", async (event) => {
+  const button=event.currentTarget, token=gameLogReadToken, source=gameLogSources.get(gameLogSelected??gameLogRows[0]?.id);
+  button.disabled=true;
+  const idMap=await loadGameIdMap().catch(()=>null);
+  const importReport=await importProblem({scan:source?.scan,dumpId:source?.dumpId,report:gameLogSelected?gameLogImport?.report:null,logs:gameLogFacts,idMap});
+  button.disabled=false;
+  if(token!==gameLogReadToken||!$("#import-game-log-dialog").open) return;
+  feedbackDialog.open("bug",{area:"Import from game",importReport,version:APP_VERSION,platform:platformName(window)});
 });
 $("#import-game-log-snapshots").addEventListener("click", (event) => {
   const choice=event.target.closest("[data-game-log-snapshot]"); if(!choice) return;
@@ -4028,7 +4062,26 @@ function offHandBlock(){ return twoHandedOffHandBlock(editEquipmentItems(), disa
 function activeMainHandItem(){ return disabledEquipmentSlots.has("mainHand")?null:editEquipmentItems().find((entry)=>entry.slot==="mainHand")||null; }
 function blockedOffHandTitle(block,unequipHint=true){ const stored=block.stored?{name:displayGameText("item",block.stored.name)}:null; return `${t("Blocked: {name} is two-handed",{name:displayGameText("item",block.mainHand.name)})}${stored?`\n${unequipHint?t("{name} kept in Weapon 2 but not counted: Weapon 1 is two-handed (right-click to unequip it)",stored):t("{name} kept in Weapon 2 but not counted: Weapon 1 is two-handed",stored)}`:""}`; }
 const BLOCKED_SLOT_GLYPH = '<svg class="two-handed-blocked-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><line x1="5.6" y1="18.4" x2="18.4" y2="5.6" stroke="currentColor" stroke-width="2"/></svg>';
-function blockedOffHandIcon(block){ return `<img src="${gearIcon(block.mainHand)}" alt="">${BLOCKED_SLOT_GLYPH}`; }
+function blockedSlotIcon(item){ return `<img src="${gearIcon(item)}" alt="">${BLOCKED_SLOT_GLYPH}`; }
+function blockedOffHandIcon(block){ return blockedSlotIcon(block.mainHand); }
+// Only one Vorax item can be worn (user decision 2026-12-29; src/one-vorax.js). Equipping one takes the other one off; a saved build that wears
+// more keeps them, and every one past the first in slot order counts for nothing. Its tile has the blocked look but stays a worn item: a click
+// opens it, a right-click unequips it and it can be dragged.
+function extraVoraxNote(){ return t("Not counted: only one Vorax item can be equipped"); }
+/** Whether the item a tooltip shows (a worn one by its slot, or an Inventory item by its id) is a worn Vorax item that counts for nothing. */
+function isExtraVorax(item,inventoryId=null){ const extra=extraVorax(editEquipmentItems(),disabledEquipmentSlots); if(!extra.length)return false; const slot=inventoryId?equippedSlotForInventoryItem(item):item?.slot; return extra.some((entry)=>entry.slot===slot); }
+function extraVoraxTile(label,item){
+  return `<button type="button" class="equipment-item disabled two-handed-blocked vorax-extra${item.slot===selectedEquipmentSlot?" selected":""}" data-equipment-slot="${item.slot}" aria-label="${escapeHtml(`${t(label)}: ${displayGameText("item",item.name)}. ${extraVoraxNote()}`)}" title="${escapeHtml(t("Right-click to unequip"))}"><span>${t(label)}</span><b>${blockedSlotIcon(item)}</b><strong>${t("1 Vorax max")}</strong><small>${t("Not counted")}</small></button>`;
+}
+/** Takes every other worn Vorax item off for `item` in `slot` (its own earlier slot already emptied); returns the toast that says so, "" when nothing came off. */
+function takeOffWornVorax(item,slot){
+  // Read from the state, not the planner: the edit is under way, and asking for its planner would calculate it here.
+  const items=applyEquipmentOverrides(selenaScorchingBeamGearSs13.items,plannerState.equipmentOverrides);
+  const {disabledEquipmentSlots:off,equipmentInventory,takenOff}=takeOffOtherVorax({...plannerState,disabledEquipmentSlots:[...disabledEquipmentSlots]},item,slot,items);
+  if(!takenOff.length)return "";
+  off.forEach((entry)=>disabledEquipmentSlots.add(entry)); plannerState.equipmentInventory=equipmentInventory;
+  return t("{name} unequipped: only one Vorax item can be equipped",{name:toastText([...new Set(takenOff.map((entry)=>displayGameText("item",entry.name)))].join(", "))});
+}
 function blockedOffHandTile(label, block){
   const title=blockedOffHandTitle(block);
   return `<button type="button" class="equipment-item disabled two-handed-blocked${block.stored?" two-handed-stored":""}" data-blocked-equipment-slot="secondaryHand" aria-disabled="true" aria-label="${escapeHtml(`${t(label)}: ${title}`)}" title="${escapeHtml(title)}"><span>${t(label)}</span><b>${blockedOffHandIcon(block)}</b><strong>${t("Two-handed")}</strong><small>${t(block.stored?"Not counted":"Blocked")}</small></button>`;
@@ -4036,11 +4089,11 @@ function blockedOffHandTile(label, block){
 function renderEquipment() {
   const equipmentImpact = currentEquipmentImpact();
   const items = equipmentImpact.allItems;
-  const blocked = twoHandedOffHandBlock(items, disabledEquipmentSlots);
+  const blocked = twoHandedOffHandBlock(items, disabledEquipmentSlots), extra = new Set(extraVorax(items, disabledEquipmentSlots).map((entry) => entry.slot));
   if(blocked&&selectedEquipmentSlot==="secondaryHand")selectedEquipmentSlot="mainHand";
   const activeItems = items.filter((item) => !disabledEquipmentSlots.has(item.slot));
   const equipmentCount = document.querySelector("#equipment-count"); if (equipmentCount) equipmentCount.textContent = `${activeItems.length}/10`; /* not shown since 2026-10-29 */
-  liveView("#equipment-grid").html = equipmentSlots.map(([slot,label]) => { if(slot==="secondaryHand"&&blocked)return blockedOffHandTile(label,blocked); const item=items.find((entry)=>entry.slot===slot); const empty=!item||disabledEquipmentSlots.has(slot); return `<button type="button" class="equipment-item ${slot===selectedEquipmentSlot?"selected":""}${!empty&&curseItemOffReason(item)?" curse-limit-item":""} ${empty?"disabled":`rarity-${itemCardRarity(itemDisplayRarity(item),item)}${sixAffixClass(item)}${pricelessClass(item)}${itemLevel100Class(item)}${/scepter/i.test(item.base||"")?" scepter-icon":""}${/\bwand\b/i.test(item.base||"")?" wand-icon":""}`}" data-equipment-slot="${slot}" title="${t(empty?"Select this slot, then choose an Inventory item":"Right-click to unequip")}">${!empty&&curseItemOffReason(item)?curseOffBadge(curseItemOffReason(item)):""}<span>${t(label)}</span><b>${empty?"+":`<img src="${gearIcon(item)}" alt="">`}</b><strong>${empty?t("Empty"):gameName("item",item.name)}</strong><small>${empty?t("Select slot"):`Lv.${item.level||100}`}</small></button>`; }).join("");
+  liveView("#equipment-grid").html = equipmentSlots.map(([slot,label]) => { if(slot==="secondaryHand"&&blocked)return blockedOffHandTile(label,blocked); const item=items.find((entry)=>entry.slot===slot); if(extra.has(slot))return extraVoraxTile(label,item); const empty=!item||disabledEquipmentSlots.has(slot); return `<button type="button" class="equipment-item ${slot===selectedEquipmentSlot?"selected":""}${!empty&&curseItemOffReason(item)?" curse-limit-item":""} ${empty?"disabled":`rarity-${itemCardRarity(itemDisplayRarity(item),item)}${sixAffixClass(item)}${pricelessClass(item)}${itemLevel100Class(item)}${/scepter/i.test(item.base||"")?" scepter-icon":""}${/\bwand\b/i.test(item.base||"")?" wand-icon":""}`}" data-equipment-slot="${slot}" title="${t(empty?"Select this slot, then choose an Inventory item":"Right-click to unequip")}">${!empty&&curseItemOffReason(item)?curseOffBadge(curseItemOffReason(item)):""}<span>${t(label)}</span><b>${empty?"+":`<img src="${gearIcon(item)}" alt="">`}</b><strong>${empty?t("Empty"):gameName("item",item.name)}</strong><small>${empty?t("Select slot"):`Lv.${item.level||100}`}</small></button>`; }).join("");
   const inventory=inventoryItems();
   const inventoryCount=document.querySelector("#inventory-count"); if(inventoryCount)inventoryCount.textContent=`(${inventory.length})`; /* not shown since 2026-10-29 */
   collectInventoryDamage(inventory,items);
@@ -4128,9 +4181,10 @@ function equipInventoryItem(item,targetSlot=null){
   if(previousSlot&&previousSlot!==slot)disabledEquipmentSlots.add(previousSlot);
   // Equipping a two-hander into Weapon 1 unequips Weapon 2 (game behaviour); its item stays in the Inventory.
   if(slot==="mainHand"&&isTwoHandedItem(item))disabledEquipmentSlots.add("secondaryHand");
+  const voraxToast=takeOffWornVorax(item,slot);
   const {id,source:sourceUrl,slot:sourceSlot,remoteIcon,...override}=item;
   for(const [equippedSlot,equipped] of Object.entries(plannerState.equipmentOverrides||{}))if(equippedSlot!==slot&&equipped.sourceInventoryId===id)delete plannerState.equipmentOverrides[equippedSlot];
-  plannerState.equipmentOverrides[slot]={...structuredClone(override),sourceInventoryId:id}; disabledEquipmentSlots.delete(slot); selectedEquipmentSlot=slot; persistPlannerState(); renderCandidateViews(); showToast(t("{name} equipped", { name: toastText(item.name) }));
+  plannerState.equipmentOverrides[slot]={...structuredClone(override),sourceInventoryId:id}; disabledEquipmentSlots.delete(slot); selectedEquipmentSlot=slot; persistPlannerState(); renderCandidateViews(); showToast(voraxToast||t("{name} equipped", { name: toastText(item.name) }));
 }
 function editingLegendaryModifierTemplate(source,index){ const corroded=editingCorrodedModifierIndices.has(index), choice=placeholderOption(source.id,index,editingPlaceholderChoices.get(index)); if(choice)return placeholderOptionTemplate(choice,corroded); if(source.id==="Folklore_of_Locking_Fingers"&&index===2)return folkloreRingModifier(editingFolkloreRingOption,corroded); const tierTemplate=corroded?null:legendaryTierTemplate(source.id,index,editingTierChoices.get(index)); if(tierTemplate)return tierTemplate; return corroded?(corrodedLinesFor(source)[index]||source.modifiers[index]):source.modifiers[index]; }
 // Legendary (and captured legendary) items edit their catalog lines only; base implicits and other non-catalog lines are
@@ -4213,7 +4267,7 @@ function gearJoinedPartsMarkup(parts){ return parts.map((part)=>`<span class="ke
 // blend's bracketed name or a core talent named on its own (src/core-talent-keywords.js; Alt lists its description, unbadged)
 // shows its keyword in the revived-memory keyword style; holding Alt (body.revival-alt-held, setRevivalAltDetails) expands it into its effect lines, each with its own badge when `lineStatus` (line -> status) is given, else inline "Keyword: effect"; the lines after the keyword (a joined "Stray Bird +50% …", split by src/legendary-joined-lines.js, a donor's "+13% Block Ratio") stay shown, each with its own badge when `lineStatus` is given. Other lines are plain text.
 // `rolled` (the crafter cards): the places of the numbers its sliders set, drawn green (src/rolled-numbers.js).
-function modifierTextMarkup(text,lineStatus=null,rolled=null){ const clean=String(text??"").replace(/(\d)\s+%/g,"$1%"), parts=keywordRollParts(clean), line=rolled?.length?rolledPieceMarker(clean,rolled,(piece)=>displayGameLine("affix",piece)):(piece)=>gameLineHtml("affix",piece); if(!parts)return line(clean); const effect=lineStatus?`<span class="keyword-roll-effect keyword-roll-lines">${parts.effect.map((line,lineIndex)=>{ if(parts.description)return `<span class="keyword-roll-line"><span>${gameLineHtml("affix",line)}</span></span>`; const fixed=parts.statuses?.[lineIndex], status=fixed?.status||lineStatus(line); return `<span class="keyword-roll-line"><span>${gameLineHtml("affix",line)}</span><b class="${status==="In calc"?"calculated":neutralStatuses.has(status)?"neutral":"pending"}"${fullTextTitle(fixed?.reason)}>${escapeHtml(t(status))}</b></span>`; }).join("")}</span>`:`<span class="keyword-roll-effect">${parts.inline?` · ${gameName("keyword",parts.keyword)}`:""}: ${line(parts.effect.join("\n"))}</span>`; if(parts.inline){ const around=rolled?.length?rolledPieceMarker(clean,rolled):escapeHtml; return `<span class="keyword-roll">${around(parts.inline.before)}<span class="keyword-roll-name">${gameName("keyword",parts.keyword)}</span>${around(parts.inline.after)}<small class="keyword-roll-hint">${t("Hold Alt for details")}</small>${effect}</span>`; } return `<span class="keyword-roll"><span class="keyword-roll-name">${gameName("keyword",parts.keyword)}</span>${effect}</span>${parts.rest.map((rest)=>{ if(!lineStatus)return `\n${line(rest)}`; const status=lineStatus(rest); return `<span class="keyword-roll-line"><span>${gameLineHtml("affix",rest)}</span><b class="${status==="In calc"?"calculated":neutralStatuses.has(status)?"neutral":"pending"}">${escapeHtml(t(status))}</b></span>`; }).join("")}`; }
+function modifierTextMarkup(text,lineStatus=null,rolled=null){ const clean=String(text??"").replace(/(\d)\s+%/g,"$1%"), parts=keywordRollParts(clean), line=rolled?.length?rolledPieceMarker(clean,rolled,(piece)=>displayGameLine("affix",piece)):(piece)=>gameLineHtml("affix",piece); if(!parts)return line(clean); const effect=lineStatus?`<span class="keyword-roll-effect keyword-roll-lines">${parts.effect.map((line,lineIndex)=>{ if(parts.description)return `<span class="keyword-roll-line"><span>${gameLineHtml("affix",line)}</span></span>`; const stacks=parts.statuses?eternityLineReason(clean):"", fixed=stacks?{status:lineStatus(clean),reason:stacks}:parts.statuses?.[lineIndex], status=fixed?.status||lineStatus(line); return `<span class="keyword-roll-line"><span>${gameLineHtml("affix",line)}</span><b class="${status==="In calc"?"calculated":neutralStatuses.has(status)?"neutral":"pending"}"${fullTextTitle(fixed?.reason)}>${escapeHtml(t(status))}</b></span>`; }).join("")}</span>`:`<span class="keyword-roll-effect">${parts.inline?` · ${gameName("keyword",parts.keyword)}`:""}: ${line(parts.effect.join("\n"))}</span>`; if(parts.inline){ const around=rolled?.length?rolledPieceMarker(clean,rolled):escapeHtml; return `<span class="keyword-roll">${around(parts.inline.before)}<span class="keyword-roll-name">${gameName("keyword",parts.keyword)}</span>${around(parts.inline.after)}<small class="keyword-roll-hint">${t("Hold Alt for details")}</small>${effect}</span>`; } return `<span class="keyword-roll"><span class="keyword-roll-name">${gameName("keyword",parts.keyword)}</span>${effect}</span>${parts.rest.map((rest)=>{ if(!lineStatus)return `\n${line(rest)}`; const status=lineStatus(rest); return `<span class="keyword-roll-line"><span>${gameLineHtml("affix",rest)}</span><b class="${status==="In calc"?"calculated":neutralStatuses.has(status)?"neutral":"pending"}">${escapeHtml(t(status))}</b></span>`; }).join("")}`; }
 // A dropdown of the rolls a "<Random …>" placeholder line can take; empty when the line is not a resolved placeholder.
 // A tier dropdown for a tiered legendary line (src/legendary-affix-tiers.js, e.g. Ice Pulse's Spell Damage); it sets the line's
 // roll range. Empty for every other line, and while the line is corroded (the corroded form has its own range).
@@ -6068,6 +6122,7 @@ function configSourceIcon(source) {
   const hero = heroById(plannerState.hero?.selectedHeroId);
   switch (source?.kind) {
     case "skill": case "aura": return frame(tliArt.skills[name]);
+    case "item": { const item = (currentPlanner().equipment?.allItems || []).find((entry) => entry.name === name); return item ? frame(gearIcon(item)) : ""; }
     case "followerSkill": return frame(tartarusSkillByName(name)?.icon) || frame(followerByDisplayName(source.follower)?.portrait);
     case "follower": return frame(followerByDisplayName(source.follower || name)?.portrait);
     case "trait": return frame((allHeroTraitsSs13[hero?.id]?.traits || []).find((trait) => trait.name === name)?.icon) || frame(hero?.image);
@@ -6399,11 +6454,11 @@ function gearTooltipContent(element) {
   const item=inventoryId?inventoryItems().find((entry)=>entry.id===inventoryId):currentEquipmentImpact().allItems.find((entry)=>entry.slot===element.dataset.equipmentSlot);
   if(!item||(!inventoryId&&disabledEquipmentSlots.has(item.slot))) return null;
   const rarity=titleCase(itemDisplayRarity(item));
-  const active=inventoryId?isItemEquipped(item):!disabledEquipmentSlots.has(item.slot);
+  const extra=isExtraVorax(item,inventoryId), active=!extra&&(inventoryId?isItemEquipped(item):!disabledEquipmentSlots.has(item.slot));
   const impact=currentEquipmentImpact();
   const kindCodes={Implicit:"I","Implicit · Corroded":"I","Base Affix":"BA","Belt Blend":"BL","TOWER Sequence":"TS",Prefix:"P",Suffix:"S","Legendary Mod":"L","Corrosion Implicit":"C",Affix:"A"};
-  const sections=itemModifierSections(item).map((section)=>({...section,entries:section.entries.map((entry)=>{ const corroded=isCorrodedLine(item,entry), legendary=entry.tone==="legendary"||entry.badge==="L"; const graftOff=active?inactiveGraftRowReason(impact,item,entry.index):""; if(graftOff)return {...entry,legendary,status:"Inactive",parts:null,curseReason:"",coreReason:graftOff,tone:corroded?"corrosion":"pending",kind:corroded?"C":kindCodes[section.label]||"A"}; const status=gearLineCoverage(item,entry.text,active,currentPlanner().block,currentPlanner().lowResources,currentPlanner().blurEffects), curseReason=active?curseLineLeftOutReason(entry.text,item):"", coreReason=active&&(status==="Inactive"||status==="No DPS effect")?gearLineCoverageReason(item,entry.text):(active?uncertainGraftRowReason(impact,item,entry.index)||gearCopyReason(item,entry.text):"");const parts=keywordRollParts(String(entry.text??"").replace(/(\d)\s+%/g,"$1%"))?null:gearJoinedLineParts(item,entry.text,active,currentPlanner().block,currentPlanner().lowResources,currentPlanner().blurEffects);return {...entry,legendary,status,parts,curseReason,coreReason,tone:corroded?"corrosion":status==="In calc"?"calculated":"pending",kind:corroded?"C":kindCodes[section.label]||"A"}; })}));
-  return {title:item.name,rarity:itemCardRarity(rarity.toLowerCase(),item).split(" ")[0],sixAffix:hasSixCraftAffixes(item),priceless:Boolean(pricelessClass(item)),itemLevel100:Boolean(itemLevel100Class(item)),html:`${aemberOriginBadge(item)}<div class="gear-tooltip-head"><img src="${gearIcon(item)}" alt=""><strong>${gameName("item",item.name)}</strong><div><span>${gameName("itemType",item.base||titleCase(item.slot))}</span><em class="${rarity.toLowerCase()}">${escapeHtml(t(rarity))}</em></div>${saintsLevelsHtml(item)}</div><div class="gear-tooltip-body">${curseLimitNoteHtml(sections.flatMap((section)=>section.entries).find((row)=>row.curseReason)?.curseReason)}<span class="gear-level">${escapeHtml(t("Require Lv {level}",{level:item.level||1}))}</span>${item.energy&&equipmentEnergyAllowed(item.slot)?`<span class="gear-energy">${item.energy} ${escapeHtml(t("Equipment Energy"))}</span>`:""}<div class="tooltip-mod-sections">${sections.map((section)=>`<section><h4>${escapeHtml(t(section.label))}${section.detail?`<small>${gameLineHtml("item",section.detail)}</small>`:""}</h4>${section.entries.length?`<ul>${section.entries.map((row)=>`<li class="${row.legendary?"legendary-affix ":""}${row.tone==="corrosion"?"corrosion-affix":""}">${row.badge?itemLineBadge(row):`<i>${row.kind}</i>`}${row.parts?`<span>${gearJoinedPartsMarkup(row.parts)}</span>`:`<span>${modifierTextMarkup(row.text,(line)=>gearLineCoverage(item,line,active,currentPlanner().block,currentPlanner().lowResources,currentPlanner().blurEffects))}</span><b class="${row.status==="In calc"?"calculated":neutralStatuses.has(row.status)?"neutral":"pending"}"${row.curseReason||row.coreReason?` title="${escapeHtml(`${t(row.status)}: ${row.curseReason||row.coreReason}`)}"`:""}>${escapeHtml(t(row.status))}</b>`}</li>`).join("")}</ul>`:""}</section>`).join("")||`<p>${t("No modifiers configured")}</p>`}</div>${/* not the planner search's reading of the tooltip */inventoryId&&element.nodeType===1&&inventoryDamage.has(inventoryId)?`<section class="damage-tooltip" data-damage-tooltip="${escapeHtml(inventoryId)}">${itemDamageTooltip(inventoryId)}</section>`:""}</div><small>${t(inventoryId?"Click to manage · Right-click to equip":"Click to inspect · Right-click to unequip")}</small>`};
+  const sections=itemModifierSections(item).map((section)=>({...section,entries:section.entries.map((entry)=>{ const corroded=isCorrodedLine(item,entry), legendary=entry.tone==="legendary"||entry.badge==="L"; const graftOff=extra?extraVoraxNote():active?inactiveGraftRowReason(impact,item,entry.index):""; if(graftOff)return {...entry,legendary,status:"Inactive",parts:null,curseReason:"",coreReason:graftOff,tone:corroded?"corrosion":"pending",kind:corroded?"C":kindCodes[section.label]||"A"}; const status=gearLineCoverage(item,entry.text,active,currentPlanner().block,currentPlanner().lowResources,currentPlanner().blurEffects), curseReason=active?curseLineLeftOutReason(entry.text,item):"", coreReason=active&&(status==="Inactive"||status==="No DPS effect")?gearLineCoverageReason(item,entry.text):(active?eternityLineReason(entry.text)||uncertainGraftRowReason(impact,item,entry.index)||gearCopyReason(item,entry.text):"");const parts=keywordRollParts(String(entry.text??"").replace(/(\d)\s+%/g,"$1%"))?null:gearJoinedLineParts(item,entry.text,active,currentPlanner().block,currentPlanner().lowResources,currentPlanner().blurEffects);return {...entry,legendary,status,parts,curseReason,coreReason,tone:corroded?"corrosion":status==="In calc"?"calculated":"pending",kind:corroded?"C":kindCodes[section.label]||"A"}; })}));
+  return {title:item.name,rarity:itemCardRarity(rarity.toLowerCase(),item).split(" ")[0],sixAffix:hasSixCraftAffixes(item),priceless:Boolean(pricelessClass(item)),itemLevel100:Boolean(itemLevel100Class(item)),html:`${extra?`<p class="vorax-extra-note">${escapeHtml(extraVoraxNote())}</p>`:""}${aemberOriginBadge(item)}<div class="gear-tooltip-head"><img src="${gearIcon(item)}" alt=""><strong>${gameName("item",item.name)}</strong><div><span>${gameName("itemType",item.base||titleCase(item.slot))}</span><em class="${rarity.toLowerCase()}">${escapeHtml(t(rarity))}</em></div>${saintsLevelsHtml(item)}</div><div class="gear-tooltip-body">${curseLimitNoteHtml(sections.flatMap((section)=>section.entries).find((row)=>row.curseReason)?.curseReason)}<span class="gear-level">${escapeHtml(t("Require Lv {level}",{level:item.level||1}))}</span>${item.energy&&equipmentEnergyAllowed(item.slot)?`<span class="gear-energy">${item.energy} ${escapeHtml(t("Equipment Energy"))}</span>`:""}<div class="tooltip-mod-sections">${sections.map((section)=>`<section><h4>${escapeHtml(t(section.label))}${section.detail?`<small>${gameLineHtml("item",section.detail)}</small>`:""}</h4>${section.entries.length?`<ul>${section.entries.map((row)=>`<li class="${row.legendary?"legendary-affix ":""}${row.tone==="corrosion"?"corrosion-affix":""}">${row.badge?itemLineBadge(row):`<i>${row.kind}</i>`}${row.parts?`<span>${gearJoinedPartsMarkup(row.parts)}</span>`:`<span>${modifierTextMarkup(row.text,(line)=>gearLineCoverage(item,line,active,currentPlanner().block,currentPlanner().lowResources,currentPlanner().blurEffects))}</span><b class="${row.status==="In calc"?"calculated":neutralStatuses.has(row.status)?"neutral":"pending"}"${row.curseReason||row.coreReason?` title="${escapeHtml(`${t(row.status)}: ${row.curseReason||row.coreReason}`)}"`:""}>${escapeHtml(t(row.status))}</b>`}</li>`).join("")}</ul>`:""}</section>`).join("")||`<p>${t("No modifiers configured")}</p>`}</div>${/* not the planner search's reading of the tooltip */inventoryId&&element.nodeType===1&&inventoryDamage.has(inventoryId)?`<section class="damage-tooltip" data-damage-tooltip="${escapeHtml(inventoryId)}">${itemDamageTooltip(inventoryId)}</section>`:""}</div><small>${t(inventoryId?"Click to manage · Right-click to equip":"Click to inspect · Right-click to unequip")}</small>`};
 }
 function sageScentTooltipContent(element){
   const kind=element.dataset.sageScentTooltip, isElixir=kind==="elixir"||kind==="specialElixir";
@@ -7908,13 +7963,15 @@ document.addEventListener("click", (event) => {
     else if(equipmentCraftMode==="legendary") { const selected=legendaryGearSs13[selectedLegendaryIndex]; if(!selected){ showToast("Select a legendary item first"); return; } if(legendaryVariantUnpicked){ showToast(t("Pick a Blessing first")); /* after this click, which closes an open panel */ setTimeout(()=>{ openCardPicker=setCardPicker($("#equipment-crafter-body"),"lmod-0"); }); return; } item=legendaryCardItem(); }
     else item=currentCraftPreview();
     item=definedItemFields(item);
-    const editingItem=editingCraftItemId?plannerState.equipmentInventory.find((entry)=>entry.id===editingCraftItemId):null, editedBefore=editingItem?structuredClone(editingItem):null, overridesBefore=structuredClone(plannerState.equipmentOverrides||{});
+    const editingItem=editingCraftItemId?plannerState.equipmentInventory.find((entry)=>entry.id===editingCraftItemId):null, editedBefore=editingItem?structuredClone(editingItem):null, overridesBefore=structuredClone(plannerState.equipmentOverrides||{}), offBefore=[...disabledEquipmentSlots], inventoryBefore=plannerState.equipmentInventory; let voraxToast="";
     if(editingItem){ const id=editingItem.id; Object.keys(editingItem).forEach((key)=>delete editingItem[key]); Object.assign(editingItem,item,{id}); for(const [slot,override] of Object.entries(plannerState.equipmentOverrides||{})){ if(override.sourceInventoryId===id){ const {id:ignored,source,slot:sourceSlot,remoteIcon,...updatedOverride}=editingItem; plannerState.equipmentOverrides[slot]={...structuredClone(updatedOverride),sourceInventoryId:id}; } } }
     else { item.id=`gear-${Date.now()}-${Math.random().toString(36).slice(2,7)}`; plannerState.equipmentInventory.push(item); }
+    // A worn item edited into a Vorax one takes the other worn Vorax item off, as equipping it would.
+    if(editingItem&&isVoraxItem(editingItem)&&!isVoraxItem(editedBefore)) for(const [slot,override] of Object.entries(plannerState.equipmentOverrides||{})) if(override.sourceInventoryId===editingItem.id&&!disabledEquipmentSlots.has(slot)) voraxToast=takeOffWornVorax(editingItem,slot)||voraxToast;
     // A save the state check refuses (an item field the saved shape does not hold) takes the item back out, so it cannot block every
     // later save of this tab; the dialog stays open with the reason.
-    try{ persistPlannerState(); }catch(error){ if(editingItem){ const at=plannerState.equipmentInventory.findIndex((entry)=>entry.id===editedBefore.id); if(at>=0)plannerState.equipmentInventory[at]=editedBefore; } else plannerState.equipmentInventory=plannerState.equipmentInventory.filter((entry)=>entry.id!==item.id); plannerState.equipmentOverrides=overridesBefore; console.error(error); showToast(t("The item could not be saved: {reason}",{reason:error?.message||String(error)})); return; }
-    const edited=Boolean(editingItem); editingCraftItemId=null; legendaryCardEdit=null; $("#equipment-crafter").close(); renderCandidateViews(); showToast(edited?t("{name} updated",{name:toastText(displayGameText("item",item.name))}):t("{name} added to Inventory",{name:toastText(displayGameText("item",item.name))}));
+    try{ persistPlannerState(); }catch(error){ if(editingItem){ disabledEquipmentSlots.clear(); offBefore.forEach((slot)=>disabledEquipmentSlots.add(slot)); plannerState.equipmentInventory=inventoryBefore; const at=plannerState.equipmentInventory.findIndex((entry)=>entry.id===editedBefore.id); if(at>=0)plannerState.equipmentInventory[at]=editedBefore; } else plannerState.equipmentInventory=plannerState.equipmentInventory.filter((entry)=>entry.id!==item.id); plannerState.equipmentOverrides=overridesBefore; console.error(error); showToast(t("The item could not be saved: {reason}",{reason:error?.message||String(error)})); return; }
+    const edited=Boolean(editingItem); editingCraftItemId=null; legendaryCardEdit=null; $("#equipment-crafter").close(); renderCandidateViews(); showToast(voraxToast||(edited?t("{name} updated",{name:toastText(displayGameText("item",item.name))}):t("{name} added to Inventory",{name:toastText(displayGameText("item",item.name))})));
   }
   const inventoryButton=event.target.closest("[data-equip-inventory]");
   if(inventoryButton&&!event.target.closest("[data-quick-edit-item],[data-duplicate-item]")){ const item=inventoryItems().find((entry)=>entry.id===inventoryButton.dataset.equipInventory); if(item){ hidePlannerTooltip(); selectedInventoryItemId=item.id; inventoryItemEditing=false; renderInventoryItemDialog(); $("#inventory-item-dialog").showModal(); } }
@@ -8239,7 +8296,7 @@ document.addEventListener("pointerdown",(event)=>{
     return;
   }
   const inventoryGear=!touch&&event.target.closest("#equipment-inventory .inventory-item-main[data-equip-inventory]");
-  const equippedGear=!touch&&event.target.closest("#equipment-grid .equipment-item:not(.disabled)[data-equipment-slot]");
+  const equippedGear=!touch&&event.target.closest("#equipment-grid .equipment-item:is(:not(.disabled),.vorax-extra)[data-equipment-slot]");
   if((inventoryGear||equippedGear)&&event.button===0){
     const slot=equippedGear?.dataset.equipmentSlot;
     const equipped=slot?editEquipmentItems().find((entry)=>entry.slot===slot):null;
@@ -8670,6 +8727,19 @@ document.addEventListener("click", (event) => {
   }
   if (equip.length) writeBoardSkills(equip, on);
 });
+// "Eternity stacks" (src/configuration-panel.js; user request 2026-12-29): the counts above 0, left out of the state when none is; None and
+// Max set every row shown.
+const writeEternityStacks = (counts) => {
+  const next = Object.fromEntries(Object.entries(counts).filter(([, count]) => count > 0));
+  if (Object.keys(next).length) plannerState.combat.eternityStacks = next; else delete plannerState.combat.eternityStacks;
+  persistPlannerState(); renderCandidateViews();
+};
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-eternity-stacks-all]");
+  if (!button) return;
+  const inputs = button.dataset.eternityStacksAll === "max" ? [...button.closest("[data-config-section]").querySelectorAll("[data-eternity-stacks]")] : [];
+  writeEternityStacks(Object.fromEntries(inputs.map((input) => [input.dataset.eternityStacks, Number(input.max)])));
+});
 // "Projectiles hitting the dummy" (src/configuration-panel.js; 2026-11-12): Auto clears the setup's count (the automatic best case).
 document.addEventListener("click", (event) => {
   const button = event.target.closest("[data-projectile-hits-reset]");
@@ -8870,6 +8940,11 @@ document.addEventListener("change", (event) => {
     if (value == null) delete next[key]; else next[key] = value;
     if (Object.keys(next).length) plannerState.combat.projectileHits = next; else delete plannerState.combat.projectileHits;
     persistPlannerState(); renderConfiguration();
+  }
+  // "Eternity stacks": a whole count clamped to 0..the line's cap (src/eternity-stacks.js); empty or 0 stores nothing.
+  if (event.target.matches("[data-eternity-stacks]")) {
+    const key = event.target.dataset.eternityStacks;
+    writeEternityStacks({ ...(plannerState.combat.eternityStacks || {}), [key]: clampCombatValue("eternityStacks", event.target.value, { min: 0, max: event.target.max }) || 0 });
   }
   if (event.target.matches("[data-combat-value]")) {
     const key = event.target.dataset.combatValue;

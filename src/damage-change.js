@@ -6,6 +6,7 @@
 // a new state, which the result cache could not recognise.
 import { canDropGearInSlot } from "./gear-drag.js";
 import { isTwoHandedItem } from "./weapon-damage-model.js";
+import { isVoraxItem, takeOffOtherVorax } from "./one-vorax.js";
 import { applyEquipmentOverrides } from "./engine.js";
 import { selenaScorchingBeamGearSs13 as capturedGear } from "./data/gear/selena-scorching-beam-ss13.js";
 import { selenaScorchingBeamSlatesSs13 as capturedSlates } from "./data/slates/selena-scorching-beam-ss13.js";
@@ -57,7 +58,8 @@ export function slotForItem(state, item, selectedSlot = null) {
 
 /**
  * The state wearing `item` (an inventory item, or a crafter's item in the same shape) in `slot` (equipInventoryItem). It leaves the slot it was worn in, and a
- * two-handed weapon empties Weapon 2. Null where the item cannot go in the slot.
+ * two-handed weapon empties Weapon 2; a Vorax item takes the other worn one off (src/one-vorax.js), unless it is the worn item itself, edited in place.
+ * Null where the item cannot go in the slot.
  */
 export function withItem(state, item, slot = slotForItem(state, item)) {
   const worn = wornItems(state), mainHandItem = worn.find((entry) => entry.slot === "mainHand") || null;
@@ -72,7 +74,9 @@ export function withItem(state, item, slot = slotForItem(state, item)) {
   off.delete(slot);
   const equipmentOverrides = Object.fromEntries(before.filter(([key, entry]) => key === slot || entry.sourceInventoryId !== id));
   equipmentOverrides[slot] = { ...defined(override), sourceInventoryId: id };
-  return { ...state, equipmentOverrides, disabledEquipmentSlots: [...off] };
+  const editedVorax = previousSlot === slot && isVoraxItem(worn.find((entry) => entry.slot === slot));
+  const { disabledEquipmentSlots, equipmentInventory = state.equipmentInventory } = editedVorax ? { disabledEquipmentSlots: [...off] } : takeOffOtherVorax({ ...state, disabledEquipmentSlots: [...off] }, item, slot, worn);
+  return { ...state, equipmentOverrides, disabledEquipmentSlots, ...(equipmentInventory !== state.equipmentInventory ? { equipmentInventory } : {}) };
 }
 
 /** The state with nothing worn in `slot` (Unequip: the item stays stored). */

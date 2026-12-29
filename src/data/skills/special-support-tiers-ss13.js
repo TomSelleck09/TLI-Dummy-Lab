@@ -131,6 +131,8 @@ export function activationMediumGameRolls(option, template, args = [], { prefix 
     const placeholder = gameSlots[index]?.[1];
     const isRange = slot[1] != null;
     if (placeholder == null) { if (isRange) return null; continue; }
+    // A row whose number is a constant logs no value for it (Track's "Always Locks On enemies within 20m").
+    if (!isRange && args[Number(placeholder) - 1] === undefined) continue;
     const value = Number(args[Number(placeholder) - 1]);
     if (!Number.isFinite(value)) return null;
     if (isRange) {

@@ -40,7 +40,7 @@ const sameText = (text) => normalizePercentageText(text).replace(/&#0?39;/g, "'"
 const legendariesByName = new Map();
 for (const entry of legendaryGearSs13) legendariesByName.set(entry.name.toLowerCase(), [...(legendariesByName.get(entry.name.toLowerCase()) || []), entry]);
 /** A donor's catalog legendary: the entry of its name with its lines (the three Unholy Prayer rings share one name), else the name's last. */
-function donorLegendary(donor) {
+export function voraxDonorEntry(donor) {
   const entries = legendariesByName.get(String(donor?.name || "").toLowerCase()) || [];
   return entries.find((entry) => (donor.modifiers || []).every((line, index) => sameText(line) === sameText(entry.modifiers[index]))) || entries.at(-1) || null;
 }
@@ -57,7 +57,7 @@ const family = (donor, id, template, corrodedForms, extra = {}) => ({ id, label:
 
 /** Every graftable donor line of one donor: its catalog lines, and each other roll of a rolled or placeholder slot. */
 export function voraxDonorFamilies(donor) {
-  const legendary = donorLegendary(donor), corrodedLines = corrodedLinesFor(legendary);
+  const legendary = voraxDonorEntry(donor), corrodedLines = corrodedLinesFor(legendary);
   return (donor?.modifiers || []).flatMap((template, index) => {
     const pool = legendary ? placeholderPool(legendary.id, index) : null;
     // A rolled slot's line by its own roll's row: the reference list of corroded lines is not in the same order (Royal Cycle, Imperious Verdict).

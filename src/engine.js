@@ -11,6 +11,7 @@ import { pactspiritLevelsSs13 } from "./data/pacts/pactspirit-levels-ss13.js";
 import { kismetCatalogSs13 } from "./data/pacts/kismet-catalog-ss13.js";
 import { corrosionRemovesBaseAffixes, missingBaseStatImplicits } from "./gear-base-stats.js";
 import { withLegendaryBaseLines } from "./legendary-base-lines.js";
+import { voraxGraftsOff, withoutInactiveGrafts } from "./vorax-graft-rule.js";
 import { splitJoinedLegendaryLines } from "./legendary-joined-lines.js";
 import { slateTalentLines } from "./nether-king-authority.js";
 const round = (value, places = 2) => Number(value.toFixed(places));
@@ -573,7 +574,9 @@ export function applyEquipmentOverrides(items, overrides = {}) {
 // resolveCoreCopies); the candidate items carry them, so effectiveGearModifierTexts drops them for every reader.
 export function calculateEquipmentCandidate(baselineItems, overrides, snapshot, disabledSlots = [], inactiveCoreLines = null) {
   const allItems = (applyEquipmentOverrides(baselineItems, overrides).map((item) => inactiveCoreLines?.get(item.slot)?.size ? { ...item, inactiveCoreLines: [...inactiveCoreLines.get(item.slot)] } : item)).map(withLegendaryBaseLines);
-  const candidateItems = allItems.filter((item) => !disabledSlots.includes(item.slot));
+  // A Vorax item's grafts are off while their Legendary is worn (src/vorax-graft-rule.js): candidateItems lose those rows, allItems keep them.
+  const grafts = voraxGraftsOff(allItems, disabledSlots);
+  const candidateItems = allItems.filter((item) => !disabledSlots.includes(item.slot)).map((item) => grafts.inactive.length ? withoutInactiveGrafts(item, grafts.inactive) : item);
   const baselineModifiers = collectNormalizedGearModifiers(baselineItems.map(withLegendaryBaseLines));
   const candidateModifiers = collectNormalizedGearModifiers(candidateItems);
   const baseline = aggregateNormalizedModifiers(baselineModifiers);
@@ -615,7 +618,7 @@ export function calculateEquipmentCandidate(baselineItems, overrides, snapshot, 
   const recognizedTexts = new Set(candidateModifiers.map((modifier) => `${modifier.slot}:${modifier.text}`));
   const unrecognized = candidateItems.flatMap((item) => effectiveGearModifierTexts(item).filter((text) => !recognizedTexts.has(`${item.slot}:${text}`)).map((text) => ({ slot: item.slot, source: item.name, text })));
   const nonLimitDamageMultiplier = increasedDamageFactor * baseIgniteFactor * additionalIgniteFactor;
-  return { allItems, candidateItems, baseline, candidate, delta, defenses, equipmentEnergy: energy, baselineGearIgniteLimit, candidateGearIgniteLimit, additionalIgniteStacksDelta, factors: { increasedDamageFactor: round(increasedDamageFactor, 6), baseIgniteFactor: round(baseIgniteFactor, 6), additionalIgniteFactor: round(additionalIgniteFactor, 6), nonLimitDamageMultiplier: round(nonLimitDamageMultiplier, 6) }, recognizedCount: candidateModifiers.length, unrecognized };
+  return { allItems, candidateItems, ...(grafts.inactive.length ? { inactiveGrafts: grafts.inactive } : {}), ...(grafts.uncertain.length ? { uncertainGrafts: grafts.uncertain } : {}), baseline, candidate, delta, defenses, equipmentEnergy: energy, baselineGearIgniteLimit, candidateGearIgniteLimit, additionalIgniteStacksDelta, factors: { increasedDamageFactor: round(increasedDamageFactor, 6), baseIgniteFactor: round(baseIgniteFactor, 6), additionalIgniteFactor: round(additionalIgniteFactor, 6), nonLimitDamageMultiplier: round(nonLimitDamageMultiplier, 6) }, recognizedCount: candidateModifiers.length, unrecognized };
 }
 
 export function aggregateTalentEffects(talentSetup, ranks = {}) {

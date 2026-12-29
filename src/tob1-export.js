@@ -510,7 +510,9 @@ function voraxCraft(item, label, skipped, idMap) {
 
 function gearPart(state, planner, build, skipped, idMap = null) {
   const disabled = new Set(state.disabledEquipmentSlots || []);
-  const candidates = planner?.equipment?.candidateItems || Object.entries(state.equipmentOverrides || {}).map(([slot, item]) => ({ ...item, slot }));
+  // The worn items as they are: candidateItems lack a Vorax item's grafts that are off (src/vorax-graft-rule.js), which are still on the item.
+  const whole = new Map((planner?.equipment?.inactiveGrafts ? planner.equipment.allItems : []).map((item) => [item.slot, item]));
+  const candidates = planner?.equipment?.candidateItems?.map((item) => whole.get(item.slot) || item) || Object.entries(state.equipmentOverrides || {}).map(([slot, item]) => ({ ...item, slot }));
   const bySlot = new Map(candidates.filter((item) => item?.name && !disabled.has(item.slot)).map((item) => [item.slot, item]));
   const inventory = [], equipped = {}, items = [];
   for (const slotKey of [...ITEM_ORDER, ...[...bySlot.keys()].filter((key) => !ITEM_ORDER.includes(key))]) {

@@ -2190,7 +2190,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // B1, F7: before, an equipped but unplaced Pedigree core still fixed the Support Mana Multiplier).
   const offTheBeatenTrackSlate = slate.setup.slates.some((item) => equipped.includes(item.id) && (state.slates.placements || slates.capturedPlacements)?.[item.id] && slateTalentLines(item).some((effect) => /off the beaten track/i.test(effect)));
   const levelSources = {
-    gear: equipment.allItems.filter((item) => !state.disabledEquipmentSlots.includes(item.slot)),
+    gear: equipment.candidateItems, // the worn items, without a Vorax item's grafts that are off (src/vorax-graft-rule.js)
     talents: talent.setup.panels.map((panel) => {
       const source = catalogue[panel.name];
       const allocatedNodes = panel.allocatedNodes.map((node) => {

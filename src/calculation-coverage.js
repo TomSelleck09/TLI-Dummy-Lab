@@ -17,6 +17,7 @@ import { baseTraitDescriptionForLevel, endsArtificialMoonSection } from "./hero-
 import { artificialMoonGate } from "./hero-memory-rules.js";
 import { heroTraitSlotLevel } from "./character-stats.js";
 import { armorLineStatus, blurLineStatus, rotatingGrantCoverage, heldStatLineStatus, refineCoverage, engineLineStatus, neutralStatuses, routeStatus, coverageContext, combineStatuses, inForceStatus, dazeStatus, heroModuleLineStatus, skillLevelLineStatus, intelligenceLineStatus, mainStatLineStatus, nameReadCoreStatus, weaponSpeedOnlyBombs, isSupportGrantLine, supportGrantNeutralReason, CURSE_LIMIT_LINE, CURSE_LIMIT_LINE_REASON } from "./line-coverage.js";
+import { inactiveGraftReason } from "./vorax-graft-rule.js";
 import { isNameReadCoreClause, nameReadCoreGrant, slateCoreName, talentGrantLines } from "./granted-core-lines.js";
 import { matchTalentTextClause, talentKeyRoute } from "./talent-text-effects.js";
 import { prismMutationDownside, signedPrismEffect } from "./prism-crafting.js";
@@ -667,11 +668,13 @@ function duplicateSlateCoreCopy(text, slateId = null) {
   // Without the slate's id, a slate copy is the duplicate only when the kept copy is not a slate's.
   return duplicates.length && planner.coreCopies.active?.[name]?.kind !== "slate" ? duplicates[0] : null;
 }
+// A Vorax item's graft that is off while its Legendary is worn (src/vorax-graft-rule.js).
+const graftOffReason = (item, text) => inactiveGraftReason(coverageContext()?.equipment, item, text);
 const duplicateCoreReason = (copy) => copy ? `core already active from ${copy.activeFrom}` : "";
 // A "+N additional Curses" line (No DPS effect since 2026-10-21: the curse limit no longer gates the calculation).
 const curseLimitLineReason = (text) => String(text || "").split(/\r?\n|\s+\|\s+|\s+·\s+/).some((part) => CURSE_LIMIT_LINE.test(part.trim().replace(/^[^:|·]+:\s*[^:|·]*Talent[^:|·]*:\s*/i, ""))) ? CURSE_LIMIT_LINE_REASON : "";
 /** The badge title for a gear row that is an inactive duplicate core copy, a curse-limit line, an Inactive legendary-audit line or an Inactive support grant, else "". */
-export const gearLineCoverageReason = (item, text) => duplicateCoreReason(duplicateGearCoreCopy(item, text)) || curseLimitLineReason(text) || (coverageContext() ? rotatingGrantCoverage(text)?.reason || legendaryLineReason(text, coverageContext()) || supportGrantNeutralReason(text, coverageContext()) : "");
+export const gearLineCoverageReason = (item, text) => graftOffReason(item, text) || duplicateCoreReason(duplicateGearCoreCopy(item, text)) || curseLimitLineReason(text) || (coverageContext() ? rotatingGrantCoverage(text)?.reason || legendaryLineReason(text, coverageContext()) || supportGrantNeutralReason(text, coverageContext()) : "");
 // A Nether King Authority-conditioned line ("When Judgment is active, for every 1 Divinity Slate along the connecting line, gain: …",
 // the Banishment counts, the Effect Increase Multiplier and Projection Effect lines; slates audit 2026-10-22): its reading in this
 // build (src/nether-king-authority.js authorityLineReading), or null for any other line.
@@ -693,10 +696,11 @@ function joinedLineStatus(statuses) {
 
 /**
  * A joined legendary line's parts for the gear tooltip, each with its own badge ({ text, status, reason }), or null when the line is not
- * split or is judged whole before the split (a duplicate core copy, a curse-limit line, a two-sentence stat line, a named affix): the
+ * split or is judged whole before the split (a switched-off graft, a duplicate core copy, a curse-limit line, a two-sentence stat line, a named affix): the
  * tooltip then keeps its one row badge. The parts are the ones gearLineCoverage combines.
  */
 export function gearJoinedLineParts(item, text, active, block, lowResources, blurEffects) {
+  if (active && graftOffReason(item, text)) return null;
   const raw = String(text || "");
   const part = (row) => {
     const status = gearLineCoverage(item, row, active, block, lowResources, blurEffects);
@@ -764,7 +768,7 @@ export const gearCopyReason = (item, text) => {
 
 const LOCAL_ARMOR = /^[+-][\d.]+% gear Armou?r$/i, OWN_FLAT_ARMOR = /^\+?[\d.]+ gear Armou?r\b/i;
 export function gearLineCoverage(item, text, active, block, lowResources, blurEffects) {
-  if (active && duplicateGearCoreCopy(item, text)) return "Inactive";
+  if (active && (graftOffReason(item, text) || duplicateGearCoreCopy(item, text))) return "Inactive";
   // Sun's Embrace "Additionally increases Ignited enemies' Fire Resistance by X%" (src/ignited-fire-resistance.js, afterReductions since 2026-12-18):
   // In calc while the build keeps the dummy Ignited (Ignite or Scorch) and its Fire Resistance is not fixed.
   if (active && IGNITED_FIRE_RESISTANCE_LINE.test(normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim()) && coverageContext()) {

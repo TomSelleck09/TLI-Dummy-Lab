@@ -38,6 +38,8 @@ import { mainSkillTriggerLines, notCastByYouKeys, PRESS_SWITCH } from "./press-s
 import { saltPreparedTags } from "./sage-traits.js";
 import { withExpandedBareSlateCores } from "./granted-core-lines.js";
 import { normalizePlannerState } from "./planner-state.js";
+import { voraxGraftsOff } from "./vorax-graft-rule.js";
+import { twoHandedOffHandBlock } from "./weapon-damage-model.js";
 
 const THEA_WISDOM = "thea-wisdom-of-the-gods";
 const skillsByName = new Map([...refdataSkillCatalogSs13.map((entry) => [entry.name, entry]), ...Object.values(ITEM_GRANTED_SKILLS_SS14).map((entry) => [entry.name, entry])]);
@@ -188,7 +190,11 @@ function equippedItems(state, shown) {
     if (!unchanged || off(shown.state?.disabledEquipmentSlots, item.slot) !== off(state.disabledEquipmentSlots, item.slot)) changed.add(item.slot);
     return unchanged ? calculated.get(item.slot) : item;
   });
-  return { items, changed };
+  // A Vorax item's grafts go off and on with their Legendary (src/vorax-graft-rule.js): the Vorax item then reads differently too.
+  const disabled = [...(state.disabledEquipmentSlots || []), ...(twoHandedOffHandBlock(items, state.disabledEquipmentSlots)?.stored ? ["secondaryHand"] : [])];
+  const grafts = voraxGraftsOff(items, disabled), rowsOf = (list, slot) => (list || []).filter((graft) => graft.slot === slot).map((graft) => graft.index);
+  for (const { slot } of items) if (!same(rowsOf(grafts.inactive, slot), rowsOf(shown.equipment?.inactiveGrafts, slot))) changed.add(slot);
+  return { items, changed, grafts };
 }
 
 // The Config tab's calculated lists with the state's own choices in them: a pinned option, a switch.
@@ -291,7 +297,7 @@ function heroMemoriesOf(state) {
  */
 export function standInPlanner(capturedState, shown) {
   const state = normalizePlannerState(capturedState), last = shown.state || {};
-  const { items, changed } = equippedItems(state, shown);
+  const { items, changed, grafts } = equippedItems(state, shown);
   const { activation, boardMain, exact } = boardActivation(state, shown);
   const heroMemories = heroMemoriesOf(state);
   const slatesSame = same(state.slates, last.slates) && same(state.equippedSlateIds, last.equippedSlateIds);
@@ -300,7 +306,7 @@ export function standInPlanner(capturedState, shown) {
   const notCast = state.combat?.skillUse ? notCastByYouKeys(state.combat.skillUse, activation.setups, { mainKey: boardMain?.setupKey ?? null, mainTriggers: mainSkillTriggerLines(shown.modifierTexts || []), saltTags: saltPreparedTags(shown.modifierTexts || []) }) : new Map();
   const fields = {
     state, activation, heroMemories, resolvedSlates, prophecyOfRevelation,
-    equipment: { ...shown.equipment, allItems: items },
+    equipment: { ...shown.equipment, allItems: items, inactiveGrafts: grafts.inactive, uncertainGrafts: grafts.uncertain },
     mainSkill: boardMain && shown.mainSkill?.setupKey === boardMain.setupKey ? { ...shown.mainSkill, ...boardMain } : boardMain,
     notCastByYou: notCast.size ? [...notCast].map(([setupKey, entry]) => ({ setupKey, name: entry.name, castBy: entry.castBy, ...(entry.heldOff ? { heldOff: entry.heldOff } : {}) })) : undefined,
     ...configChoices(state, shown),

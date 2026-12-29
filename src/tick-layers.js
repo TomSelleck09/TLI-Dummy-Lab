@@ -1124,9 +1124,12 @@ export function frostbiteLayer(ctx) {
   // First Flake of Strange Snow on the trigger bus (W10 step 2a): the Frostbite line's Cold Damage taken is linear in the rating, so it reads the
   // deemed rating on this tick ÷ the planner's (exactly 1 while the deemed bonus is the planner's), while Frostbite is held.
   const firstFlake = ctx.bus?.owned.firstFlake ? ctx.bus : null;
+  // One only the follower keeps, part of the time: the lines hold their share of it, so each is put back to its full value for the time its casts keep it.
+  const followerShare = Math.min(1, ctx.planner.lineEffects?.state?.followerAilmentUptime?.Frostbite ?? 1);
   for (const target of ctx.targets) for (const line of target.claim("frostbite", (line) => /^Frostbite\b/.test(line.source) || /against Frozen enemies/.test(line.text))) {
-    if (firstFlake && /^Frostbite \(keyword 735/.test(line.source) && /Cold Damage taken$/.test(line.text)) target.addModifier(line, { requires: ["frostbite"], percent: line.value, amount: (world) => line.value * firstFlake.firstFlakeScale(world), steadyAmount: line.value });
-    else target.addModifier(line, { buff: "frostbite", percent: line.value, steadyAmount: line.value });
+    const full = /^Support: /.test(line.source) ? line.value : line.value / followerShare;
+    if (firstFlake && /^Frostbite \(keyword 735/.test(line.source) && /Cold Damage taken$/.test(line.text)) target.addModifier(line, { requires: ["frostbite"], percent: full, amount: (world) => full * firstFlake.firstFlakeScale(world), steadyAmount: line.value });
+    else target.addModifier(line, { buff: "frostbite", percent: full, steadyAmount: line.value });
     any = true;
   }
   // Freeze comes with the Frostbite (its rating at 100 or more), so a part that needs a Frozen dummy waits for the first hit that inflicts it.
@@ -1146,8 +1149,8 @@ export function frostbiteLayer(ctx) {
     return;
   }
   addAilmentEvent(ctx, "Frostbite", frostbiteEvent, "Cold");
-  // The DoTs' copies of "against Frozen / Frostbitten enemies", fixed at each application (R4; src/tick-ailments.js).
-  driveDotState(ctx, "frostbite", "frostbite", DOT_STATE_WORDS.frostbite);
+  // The DoTs' copies of "against Frozen / Frostbitten enemies", fixed at each application (R4; src/tick-ailments.js); part-time ones keep their share.
+  if (followerShare >= 1) driveDotState(ctx, "frostbite", "frostbite", DOT_STATE_WORDS.frostbite);
   ctx.reported("frostbite").events = "the first Cold hit inflicts the fixed rating (manual), so Frozen too at 100+; each hit renews it";
 }
 

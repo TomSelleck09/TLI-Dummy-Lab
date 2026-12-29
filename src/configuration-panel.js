@@ -313,7 +313,7 @@ function choiceGroupsHtml(assumptions, format) {
       const selected = option.label === item.chosen;
       return `<button type="button" class="${selected ? "active" : ""}" aria-pressed="${selected}" data-config-choice="${escapeHtml(item.group)}" data-choice-index="${index}">${choiceIcon(option)}${escapeHtml(configLabelText(option.label))}${option.label === best ? `<em>${t("best")}</em>` : ""}</button>`;
     }).join("");
-    return `<div class="config-choice config-choice-group" title="${escapeHtml(title)}"><span><strong>${escapeHtml(configLabelText(item.group))}</strong><small>${escapeHtml(t("Best: {option}", { option: configLabelText(best) }))}</small>${item.compared.filter((option) => option.turnsOff?.length).map((option) => `<small>${escapeHtml(`${configLabelText(option.label)} · ${turnsOffText(option)}`)}</small>`).join("")}</span><div class="config-segmented" role="group" aria-label="${escapeHtml(configLabelText(item.group))}">${buttons}</div></div>`;
+    return `<div class="config-choice config-choice-group" title="${escapeHtml(title)}"><span><strong>${escapeHtml(configLabelText(item.title ?? item.group))}</strong><small>${escapeHtml(t("Best: {option}", { option: configLabelText(best) }))}</small>${item.compared.filter((option) => option.turnsOff?.length).map((option) => `<small>${escapeHtml(`${configLabelText(option.label)} · ${turnsOffText(option)}`)}</small>`).join("")}</span><div class="config-segmented" role="group" aria-label="${escapeHtml(configLabelText(item.title ?? item.group))}">${buttons}</div></div>`;
   }).join("");
 }
 

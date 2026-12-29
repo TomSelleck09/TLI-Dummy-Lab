@@ -7,7 +7,7 @@ import { followerNameText, tForm, textForms } from "./i18n-forms.js";
 /** The options' and switches' labels (src/calc-text.js reads them too, for the Best-case choices). */
 export const CONFIG_LABELS = textForms(
   "{meters} m away (Distant; within {near} m)", "{meters} m or more (Caged Fury's speed half)", "Clockwork Core {meters} m from the dummy (Distant projectile travel)", "Clockwork Core next to the dummy", "Clockwork Core distance",
-  "Divine Realm position", "Inside the Divine Realm", "Mobility presses while standing still", "Not pressed (standing still kept)", "Full Mana", "Full Life", "copy {number}", "Pressed", "Outside the Divine Realm",
+  "Divine Realm position", "Inside the Divine Realm", "Mobility presses while standing still", "Not pressed (standing still kept)", "Full Mana", "Full Life", "copy {number}", "Pressed", "Outside the Divine Realm", "How often {skill} is used", "Cast every {seconds} s",
   "Aegis of Fire active (Effective HP)", "Armor shred on the dummy", "Dummy always Marked", "Centralize: not hit (no Fervor consumed)", "Synthetic Troop Minions at their max", "Current Life from the Life balance (consumes against Regain)",
   "Bard Song cadence (Sing with the Tide)", "Ill Omen with Reap Purification (every stack, a Boss included)", "Trait Skill pressed on cooldown (Nourishment)", "Trait Skills pressed on cooldown ({names})", "Recalled projectiles hit the dummy",
   "Chains of Enslavement also hit the enemy that took the damage", "Clockwork Core: every Tangle triggers the skill", "Every activated Tangle triggers its Spell", "Command held (Command per second)", "Warcries cast on cooldown (Storm's Command)",
@@ -21,7 +21,7 @@ const nameText = (value) => value.split(", ").map((name) => ["skill", "trait", "
 
 /** A row's or option's label: its own entry or form, else part by part ("Charging Warcry: Attack Speed": the skill's name and the effect's). */
 export function configLabelText(label) {
-  const english = String(label ?? ""), text = tForm(english, CONFIG_LABELS, (value, name) => (name === "names" ? nameText(value) : value));
+  const english = String(label ?? ""), text = tForm(english, CONFIG_LABELS, (value, name) => (name === "names" || name === "skill" ? nameText(value) : value));
   return text === english ? tParts(english) : text;
 }
 

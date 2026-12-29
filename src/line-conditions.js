@@ -916,7 +916,7 @@ function resolveKey(condition, state) {
   // A group-state reader ("enemies with Elemental Ailments", "affected by Ailments"; target states 4000570 / 4000580) over the ailments
   // on the dummy: held when one of yours is there, else at the share your Minions keep one of them (1 − Π(1 − uptime); wiring audit
   // gap 2e, 2026-11-03; src/minion-ailment-types.js, provisional).
-  // (The follower's Ignite, Trauma or Wilt, where nothing of yours holds it, at the time its casts keep it there: src/ailment-type-shares.js, 2026-12-28.)
+  // (The follower's Ignite, Trauma, Wilt or Frostbite, where nothing of yours holds it, at the time its casts keep it there: src/ailment-type-shares.js, 2026-12-28.)
   const uptimeOf = (name) => state.enemyAilmentUptime?.[name] ?? state.followerAilmentUptime?.[name];
   const keeper = (names) => names.some((name) => state.followerAilmentUptime?.[name] != null) ? "the follower keeps" : "your Minions keep";
   const groupShare = (names) => {

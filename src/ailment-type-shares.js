@@ -7,8 +7,10 @@
 import { normalizePercentageText } from "./percentage-text.js";
 
 export const AILMENT_BASE_SECONDS = Object.freeze({ Ignite: 4, Trauma: 4, Wilt: 1.5 });
+// (Frostbite's field 2006804 and buff 112: 4 s; a Freeze is as long as its Frostbite.)
+const FOLLOWER_AILMENT_SECONDS = Object.freeze({ ...AILMENT_BASE_SECONDS, Frostbite: 4 });
 const COUNT_LINE = /for (?:every|each) type of (?:Elemental |Damaging )?Ailment|per (?:type of )?Ailment on enem/i;
-const FOLLOWER_LINE = /^The Follower inflicts (Trauma|Wilt|Ignite) on the dummy$/i;
+const FOLLOWER_LINE = /^The Follower inflicts (Trauma|Wilt|Ignite|Frostbite) on the dummy$/i;
 const FOLLOWER_SKILL = /^Follower: (.+?) [IVX]+\b/;
 
 /** Whether anything on the build counts ailment types. */
@@ -36,14 +38,14 @@ export function followerAilmentShare(source, seconds, chance = 1) {
 const markerOf = (line) => normalizePercentageText(String(line?.text ?? "")).trim().match(FOLLOWER_LINE)?.[1] ?? null;
 const markerShare = (line, name, followerSources) => {
   const skill = String(line.source || "").match(FOLLOWER_SKILL)?.[1], source = followerSources.find((item) => item.skill === skill);
-  return source ? followerAilmentShare(source, AILMENT_BASE_SECONDS[name], CAST_CHANCE[skill]) : 1;
+  return source ? followerAilmentShare(source, FOLLOWER_AILMENT_SECONDS[name], CAST_CHANCE[skill]) : 1;
 };
 export const followerMarkerKey = (line, name) => `${line?.source ?? ""}|${name}`;
-/** Whether the follower puts Ignite, Trauma or Wilt on the dummy. */
+/** Whether the follower puts Ignite, Trauma, Wilt or Frostbite on the dummy. */
 export const followerInflictsAilment = (lines = []) => lines.some((line) => markerOf(line));
 /**
- * The share of the time each follower skill keeps its Ignite, Trauma or Wilt on the dummy, by its marker line ({ "<source>|Ignite": 0.93 }): the measuring
- * pass's reading for src/enemy-ailments.js. (Numbed is a stack count of its own, src/numbed-stacks.js; Frostbite is read as held.)
+ * The share of the time each follower skill keeps its Ignite, Trauma, Wilt or Frostbite on the dummy, by its marker line ({ "<source>|Ignite": 0.93 }): the
+ * measuring pass's reading for src/enemy-ailments.js. (Numbed is a stack count of its own, src/numbed-stacks.js.)
  */
 export function followerMarkerShares({ lines = [], followerSources = [] } = {}) {
   return Object.fromEntries(lines.flatMap((line) => { const name = markerOf(line); return name ? [[followerMarkerKey(line, name), Math.round(markerShare(line, name, followerSources) * 1e6) / 1e6]] : []; }));
@@ -60,7 +62,8 @@ export function ailmentTypeShares({ own = {}, lines = [], followerSources = [] }
   const missing = Object.fromEntries(Object.entries(own).map(([name, share]) => [name, 1 - Math.max(0, Math.min(1, share))]));
   for (const line of lines) {
     const name = markerOf(line);
-    if (name) missing[name] = (missing[name] ?? 1) * (1 - markerShare(line, name, followerSources));
+    // (Frostbite's share is the dummy's buff list's own: src/enemy-ailments.js.)
+    if (name && name !== "Frostbite") missing[name] = (missing[name] ?? 1) * (1 - markerShare(line, name, followerSources));
   }
   return Object.fromEntries(Object.entries(missing).filter(([, gap]) => gap > 1e-9).map(([name, gap]) => [name, Math.round((1 - gap) * 1e6) / 1e6]));
 }

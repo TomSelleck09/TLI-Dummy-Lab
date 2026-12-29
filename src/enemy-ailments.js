@@ -118,7 +118,7 @@ export function collectEnemyAilments({ cursedAilments = [], setups = [], activeN
   const types = new Map();
   const set = createUnitBuffSet("dummy");
   const add = (name, damaging, source, reason, extra = null) => {
-    set.add({ name, damaging, source, reason, inflictedBy: extra?.byFollower ? "follower" : "you", stage: "model", ...(extra?.share < 1 ? { share: extra.share } : {}), ...(extra?.setupKey ? { setupKey: extra.setupKey } : {}) });
+    set.add({ name, damaging, source, reason, inflictedBy: extra?.byFollower ? "follower" : "you", stage: "model", ...(extra?.share < 1 ? { share: extra.share } : {}), ...(extra?.within ? { within: extra.within } : {}), ...(extra?.setupKey ? { setupKey: extra.setupKey } : {}) });
     if (!types.has(name)) types.set(name, { name, damaging, source, reason, ...(extra || {}) });
   };
   const hits = ownHits !== false, damage = ownDamage !== false;
@@ -285,13 +285,12 @@ export function collectEnemyAilments({ cursedAilments = [], setups = [], activeN
     if (dealer) add(name, false, recipeSource("chance", key), `${dealer.name} deals Hit ${type} Damage with a ${name} chance (game field ${key === "frostbite" ? 2006490 : 2006530})`);
   }
   // The follower's skills (src/follower-model.js FOLLOWER_MARKERS, 2026-10-17): "The Follower inflicts <Ailment> on the dummy" —
-  // the dummy carries an ailment the follower inflicts whoever deals the main damage. Its Ignite, Trauma and Wilt hold for the time its casts keep them
-  // there (`followerShares`: the measuring pass's, src/ailment-type-shares.js followerMarkerShares; held before it, and for one with no cadence).
+  // the dummy carries an ailment the follower inflicts whoever deals the main damage. Its Ignite, Trauma, Wilt and Frostbite hold for the time its casts
+  // keep them there (`followerShares`: the measuring pass's, src/ailment-type-shares.js followerMarkerShares; held before it, and for one with no cadence).
   for (const line of modifierTexts) {
     const match = normalizePercentageText(String(line.text)).trim().match(/^The Follower inflicts (Trauma|Wilt|Ignite|Numbed|Frostbite) on the dummy$/i);
     if (match) { const name = match[1][0].toUpperCase() + match[1].slice(1).toLowerCase(); const share = followerShares?.[followerMarkerKey(line, name)] ?? 1; add(name, damagingAilments.includes(name), line.source, "inflicted by the follower's skill", { byFollower: true, ...(share < 1 ? { share } : {}) }); }
   }
-  for (const type of types.values()) if (type.share < 1) { delete type.share; const uptime = set.share(type.name, { by: ["follower"] }); if (uptime < 1) type.uptime = uptime; }
   // Gemma – Frostbitten Heart (hero trait audit B3, 2026-10-19; src/gemma-traits.js): "When dealing Cold Damage, triggers Cold
   // Pulse at the enemy's location. Interval: 4 s" and "Inflicts Frostbite when Cold Pulse hits an enemy": an active skill that
   // deals Cold Damage (its tag, added Cold, a conversion to Cold) keeps the dummy Frostbitten (held between pulses, as every
@@ -302,6 +301,7 @@ export function collectEnemyAilments({ cursedAilments = [], setups = [], activeN
     const dealer = setups.find((setup) => setup.enabled !== false && activeNames.has(setup.name) && setup.role !== "aura" && setup.role !== "support" && deals(setup, "Cold"));
     if (dealer) add("Frostbite", false, "Hero trait: Frostbitten Heart (Cold Pulse)", `Cold Pulse: ${dealer.name} deals Cold Damage`);
   }
+  for (const type of types.values()) if (type.share < 1) { delete type.share; const uptime = set.share(type.name, { by: ["follower"] }); if (uptime < 1 && !set.holds(type.name, { by: ["you"] })) type.uptime = uptime; }
   if (types.has("Frostbite")) {
     // The rating the combat pass holds (src/combat-states.js): Prophet's Dirge's "+20 to Max Frostbite Rating for each damage type … dealt recently"
     // at the types your own damage deals (`dealtDamageTypes`, src/own-dealt-types.js, the hit pass's once measured), and First Flake's deemed rating
@@ -309,7 +309,11 @@ export function collectEnemyAilments({ cursedAilments = [], setups = [], activeN
     // a dummy they alone would freeze is Frozen for that pass's readers only.
     const onDummy = new Set([...types.keys(), ...(minionTypes || []).filter((item) => item?.uptime > 0).map((item) => item.name)].filter((name) => !buildWideAilmentBlock(modifierTexts, name)));
     const rating = inflictedFrostbiteRating(modifierTexts, { typeGroups: damageTypeGroups(dealtDamageTypes) }) + deemedFrostbiteRating(modifierTexts, onDummy.size + new Set(curses).size);
-    if (rating >= BUFF_VALUES.frostbiteFreezeAt) add("Frozen", false, types.get("Frostbite").source, `Frostbite Rating ${rating} ≥ ${BUFF_VALUES.frostbiteFreezeAt}`, types.get("Frostbite").byFollower ? { byFollower: true } : null);
+    const frostbite = types.get("Frostbite");
+    // (A Freeze ends with its Frostbite, so the follower's lasts as long: one share.)
+    if (rating >= BUFF_VALUES.frostbiteFreezeAt) add("Frozen", false, frostbite.source, `Frostbite Rating ${rating} ≥ ${BUFF_VALUES.frostbiteFreezeAt}`, frostbite.byFollower ? { byFollower: true, ...(frostbite.uptime < 1 ? { share: frostbite.uptime, within: "Frostbite" } : {}) } : null);
+    const frozen = types.get("Frozen");
+    if (frozen?.share < 1) { frozen.uptime = frozen.share; delete frozen.share; delete frozen.within; }
   }
   // Build-wide "Cannot inflict X" (src/ailment-blocks.js) removes that ailment from the dummy.
   for (const name of [...types.keys()]) if (buildWideAilmentBlock(modifierTexts, name === "Frozen" ? "Freeze" : name)) { types.delete(name); set.remove(name); }

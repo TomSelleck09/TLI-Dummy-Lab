@@ -1,8 +1,9 @@
 // Heat Up: "+X% additional Sentry Damage if Sentry Skill has been cast recently" (record 178625: trigger 1000069 on the Sentry tag 6000360, node 306 mode 2,
 // a 4 s buff on you, attr 57191 on the Sentry tag). Every cast instance of a Sentry-tagged skill of yours raises 1000069, a triggered one too, so the line
 // holds for the time those casts keep the 4 s up: min(1, 4 s × casts a second) for one skill cast at even intervals (user-approved 2026-12-28; it was
-// held all the time). The rates are the planner's own (the hit pass's uses, an Empower or Defensive skill's cast period); an Activation Medium casts a
-// Sentry again when it runs out, 8 s (user decision; open question sentry-recast-heat-up).
+// held all the time). The rates are the planner's own (the hit pass's uses, an Empower or Defensive skill's cast period). An Activation Medium casts a
+// Sentry again when it runs out, 8 s (user decision; open question sentry-recast-heat-up). One you cast yourself you cast again before the 4 s end (user
+// statement 2026-12-28), where that is worth the time it takes (src/press-schedule.js recastForSentryCast; the planner's choice "How often a Sentry is cast").
 //
 // Several Sentry skills: the union of their casts' 4 s, on the casts' own times (two skills one trigger casts together add nothing to each other). The
 // 5 s / 20 s windows and the 60 s run follow the same casts from engagement: 0 until the first one.

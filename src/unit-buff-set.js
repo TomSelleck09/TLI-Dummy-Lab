@@ -146,6 +146,10 @@ const round6 = (value) => Math.round(value * 1e6) / 1e6;
 const byList = (by) => (by == null ? null : Array.isArray(by) ? by : [by]);
 // 1 − Π(1 − share) over the holders; a held one (share 1) gives 1 exactly.
 const unionShare = (holders) => !holders.length ? 0 : holders.some((entry) => entry.share >= 1) ? 1 : 1 - holders.reduce((rest, entry) => rest * (1 - entry.share), 1);
+// The holds that are one and the same: a Freeze that comes and goes with its own Frostbite (`within`: the follower's part-time one, src/enemy-ailments.js),
+// and the crowd control stage's second entry of an ailment another stage already holds for the same inflicter.
+const apart = (holders) => holders.length < 2 || holders.every((entry) => entry.share >= 1) ? holders
+  : holders.filter((entry) => !holders.some((other) => other !== entry && other.inflictedBy === entry.inflictedBy && (other.name === entry.within || (entry.stage === "cc" && other.stage !== "cc" && other.name === entry.name))));
 /**
  * The share of the time exactly 0, 1, 2 … buffs are held: `shares` each on its own timer (independent), `together` ones cast at the same moment (a
  * constellation Flash's, src/constellation-flash.js), so a shorter one is only ever up while the longer ones are.
@@ -243,8 +247,8 @@ export class UnitBuffSet {
   setTypeShares(shares) { if (shares && Object.keys(shares).length) this.typeShares = { ...shares }; return this; }
   /** One ailment type's share of the time for a per-type count: that share beside your Minions' own, else its holders'. */
   typeShareOf(name, holders = this.entries(name)) {
-    const share = this.typeShares?.[name];
-    return share == null ? unionShare(holders) : Math.min(unionShare(holders), 1 - (1 - share) * (1 - unionShare(holders.filter((entry) => entry.inflictedBy === "minion"))));
+    const share = this.typeShares?.[name], held = unionShare(apart(holders));
+    return share == null ? held : Math.min(held, 1 - (1 - share) * (1 - unionShare(holders.filter((entry) => entry.inflictedBy === "minion"))));
   }
 
   /** Drops every entry a producer stage (or a view) added, so a pass can put its holds back (W8 step 2). */
@@ -319,7 +323,7 @@ export class UnitBuffSet {
   holds(key, options = {}) { return this.entries(key, options).length > 0; }
 
   /** The steady share of time the state is held: 1 − Π(1 − share) over its holders (a held one gives 1). */
-  share(key, options = {}) { return unionShare(this.entries(key, options)); }
+  share(key, options = {}) { return unionShare(apart(this.entries(key, options))); }
 
   /** Whether only the given inflicters hold it (an ailment only your Minions keep on the dummy). */
   heldOnlyBy(key, by, options = {}) {

@@ -1344,6 +1344,10 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // rating is the Minion's own (the Frost Magus's field 2007015: your Frostbite Rating through Summon Frost Magus's 11905909, + Nature's
   // Party's 5 per Nourishment stack), held at its share; its Cold Damage taken and schedules come with it.
   const minionFrostbite = frostbitten && state.minionFrostbite?.applied && (buffs ? buffs.heldOnlyBy("Frostbite", "minion") : Object.prototype.hasOwnProperty.call(state.enemyAilmentUptime || {}, "Frostbite")) ? state.minionFrostbite : null;
+  // One only the follower keeps, at the time its casts keep it there (src/ailment-type-shares.js followerMarkerShares, 2026-12-28): its Cold Damage taken,
+  // its Freeze and both crowd control types take that share. (The loop reads the casts themselves: src/tick-layers.js frostbiteLayer.)
+  const frostbiteShare = frostbitten && !minionFrostbite && state.followerAilmentUptime?.Frostbite < 1 ? state.followerAilmentUptime.Frostbite : 1;
+  const followerFreeze = frostbiteShare < 1 ? { inflictedBy: "follower", share: frostbiteShare, within: "Frostbite" } : null;
   debuffs.frostbiteRating = minionFrostbite ? minionFrostbite.rating : frostbitten ? inflictedFrostbiteRating(modifierTexts, { typeGroups: frostbiteTypeGroups }) : 0;
   // Frostbite only from Discord of the Second Will: buff 112 on its turn in the rotation, so Cold Damage taken and the crowd control
   // count take that uptime (chunk 2, 2026-11-01). Readers of the Frostbitten state itself keep it held.
@@ -1358,7 +1362,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   if (debuffs.frozen && Array.isArray(state.enemyAilments) && !state.enemyAilments.includes("Frozen")) {
     state.enemyAilments.push("Frozen");
     const foreign = buffs && !buffs.holds("Frostbite", { by: BY_YOU }) ? buffs.entries("Frostbite").find((item) => item.inflictedBy !== "you")?.inflictedBy : null;
-    state.enemyBuffs?.add?.({ name: "Frozen", source: "Frostbite Rating (src/combat-states.js)", reason: `Frostbite Rating ${debuffs.frostbiteRating} ≥ ${BUFF_VALUES.frostbiteFreezeAt} with ${frostbiteTypeGroups} damage type group${frostbiteTypeGroups === 1 ? "" : "s"} dealt`, inflictedBy: foreign || "you", stage: "combat" });
+    state.enemyBuffs?.add?.({ name: "Frozen", source: "Frostbite Rating (src/combat-states.js)", reason: `Frostbite Rating ${debuffs.frostbiteRating} ≥ ${BUFF_VALUES.frostbiteFreezeAt} with ${frostbiteTypeGroups} damage type group${frostbiteTypeGroups === 1 ? "" : "s"} dealt`, inflictedBy: foreign || "you", ...(followerFreeze || {}), stage: "combat" });
   }
   // First Flake of Strange Snow (B3): deemed Frostbite Rating per type of Crowd Control Effect, Ailment and Curse on the dummy.
   // Types: the dummy's ailments (Frostbite and Freeze one type each), Paralysis, and each curse (the curse skills, or one "Curse"
@@ -1385,7 +1389,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
           state.enemyAilments.push("Frozen");
           // The same Frozen on the line-condition state's unit buff set (src/unit-buff-set.js), as a combat-pass entry: the list readers
           // see it, the per-type count (stage "model") does not, as before (W8 step 1).
-          state.enemyBuffs?.add?.({ name: "Frozen", source: deemedLines[0].source, reason: "deemed Frostbite Rating ≥ 100 (First Flake of Strange Snow)", inflictedBy: "you", stage: "combat" });
+          state.enemyBuffs?.add?.({ name: "Frozen", source: deemedLines[0].source, reason: "deemed Frostbite Rating ≥ 100 (First Flake of Strange Snow)", inflictedBy: "you", ...(followerFreeze || {}), stage: "combat" });
         }
       }
       deemedFrostbite = { per, cap, types: [...names], bonus };
@@ -1878,9 +1882,9 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   }
   // Cold Damage taken = rating × (1 + Frostbite Effect) % (user-confirmed 2026-10-13; the creator's calc v0.3 multiplies the two instead).
   if (frostbitten && !minionFrostbite) {
-    const frostbiteUptime = discordFrostbiteLine ? sustainedLevel(discordSchedule(discordInterval(discordFrostbiteLine), 1)) : 1;
+    const frostbiteUptime = discordFrostbiteLine ? sustainedLevel(discordSchedule(discordInterval(discordFrostbiteLine), 1)) : frostbiteShare;
     const taken = round(debuffs.frostbiteRating * BUFF_VALUES.frostbiteTakenPerRating * (1 + frostbiteEffect / 100) * frostbiteEffectAdditional * frostbiteUptime);
-    derive(`+${taken}% additional Cold Damage taken`, "Frostbite (keyword 735: +1% additional Cold Damage taken per Frostbite Rating)", `Frostbite Rating ${debuffs.frostbiteRating} on the dummy${frostbiteEffect ? `, ${crowdControlEffect && frostbiteEffect < 0 ? "" : "+"}${crowdControlEffect ? round(frostbiteEffect) : frostbiteEffect}% Frostbite Effect applied to it (user-confirmed 2026-10-13${crowdControlEffect ? `; ${crowdControlEffect > 0 ? "+" : ""}${round(crowdControlEffect)}% of it Crowd Control Effect` : ""})` : ""}${frostbiteUptime < 1 ? `, at ${round(frostbiteUptime * 100)}% uptime (Discord of the Second Will's turn)` : ""}`, frostbiteEffect > 0 || frostbiteUptime < 1);
+    derive(`+${taken}% additional Cold Damage taken`, "Frostbite (keyword 735: +1% additional Cold Damage taken per Frostbite Rating)", `Frostbite Rating ${debuffs.frostbiteRating} on the dummy${frostbiteEffect ? `, ${crowdControlEffect && frostbiteEffect < 0 ? "" : "+"}${crowdControlEffect ? round(frostbiteEffect) : frostbiteEffect}% Frostbite Effect applied to it (user-confirmed 2026-10-13${crowdControlEffect ? `; ${crowdControlEffect > 0 ? "+" : ""}${round(crowdControlEffect)}% of it Crowd Control Effect` : ""})` : ""}${frostbiteUptime < 1 ? `, at ${round(frostbiteUptime * 100)}% uptime (${discordFrostbiteLine ? "Discord of the Second Will's turn" : "your follower's casts"})` : ""}`, frostbiteEffect > 0 || frostbiteUptime < 1);
   }
   for (const line of find(PATTERNS.maxFrostbite)) entry(line, frostbitten, minionFrostbite ? `your Max Frostbite Rating reaches the ${minionFrostbite.minion}'s Frostbite (Summon Frost Magus, game affix 11905909: +1 per +1): Frostbite Rating ${debuffs.frostbiteRating} held on the dummy (${minionFrostbite.ratingRule}; provisional)` : frostbitten ? `Frostbite Rating ${debuffs.frostbiteRating} (10 base + Max Frostbite Rating, max 120; provisional reading of the inflicted amount)` : "the build inflicts no Frostbite", { provisional: true });
   for (const line of find(PATTERNS.frostbiteEffect)) entry(line, frostbitten && !minionFrostbite, minionEffectReason ?? (frostbitten ? "scales Frostbite's Cold Damage taken: rating × (1 + Frostbite Effect) (user-confirmed 2026-10-13)" : "the build inflicts no Frostbite"));
@@ -1900,7 +1904,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     const effect = sum(values(PATTERNS.condensedFrostEffect));
     const points = Math.min(BUFF_VALUES.condensedFrostMaxPoints, Math.max(0, debuffs.frostbiteRating - BUFF_VALUES.frostbiteMaxRating));
     const active = condensed.length > 0 && frostbitten && points > 0;
-    const taken = round(points * BUFF_VALUES.condensedFrostPerPoint * (1 + effect / 100));
+    const taken = round(points * BUFF_VALUES.condensedFrostPerPoint * (1 + effect / 100) * frostbiteShare);
     const why = !condensed.length ? "no Condensed Frost on the dummy" : !frostbitten ? "the build inflicts no Frostbite" : `the dummy's Frostbite Rating ${debuffs.frostbiteRating} is not over 120`;
     if (active) derive(`+${taken}% additional Cold Damage taken`, "Condensed Frost (buff 81233: +0.35% additional Cold Damage taken per Frostbite Rating over 120, up to +28%)", `${round(points)} points over 120 × 0.35%${effect ? ` × (1 + ${effect}% Condensed Frost Effect)` : ""}`);
     for (const line of condensed) entry(line, active, active ? `+${taken}% additional Cold Damage taken: ${round(points)} points of Frostbite Rating over 120 × 0.35%${effect ? ` × (1 + ${effect}% Condensed Frost Effect)` : ""} (game record 3166437)` : why);
@@ -2081,8 +2085,9 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // A Minion's Frostbite (src/minion-frostbite.js) counts at its held share, Freeze at its rating-100 share, both your Minions'.
   if (minionFrostbite) { holdCc("Frostbite", minionFrostbite.schedules.held, { foreign: true, by: "minion" }); if (debuffs.frozen) holdCc("Freeze", minionFrostbite.schedules.frozen, { foreign: true, by: "minion" }); }
   else {
-    if (frostbitten) holdCc("Frostbite", discordFrostbiteLine ? discordSchedule(discordInterval(discordFrostbiteLine), 1) : { kind: "full" }, { foreign: Boolean(ownAilmentList) && !ownAilmentList.includes("Frostbite"), by: foreignAilmentBy("Frostbite") });
-    if (debuffs.frozen) holdCc("Freeze", { kind: "full" }, { foreign: Boolean(ownAilmentList) && !ownAilmentList.includes("Frostbite"), by: foreignAilmentBy("Frostbite") });
+    const held = frostbiteShare < 1 ? { kind: "full", level: frostbiteShare } : { kind: "full" };
+    if (frostbitten) holdCc("Frostbite", discordFrostbiteLine ? discordSchedule(discordInterval(discordFrostbiteLine), 1) : held, { foreign: Boolean(ownAilmentList) && !ownAilmentList.includes("Frostbite"), by: foreignAilmentBy("Frostbite") });
+    if (debuffs.frozen) holdCc("Freeze", held, { foreign: Boolean(ownAilmentList) && !ownAilmentList.includes("Frostbite"), by: foreignAilmentBy("Frostbite") });
   }
   if (paralysisHeld) holdCc("Paralysis", { kind: "full" });
   // Dual Kismet: Bounded Holy Maiden (record 908139264: 1000033 once a frame, node 301 on buffs 230 / 20060 / 270 / 260 / 280 at level 1 for each

@@ -47,7 +47,8 @@ export function amEventFacts({ setups = [], activeNames = new Set(), skillHits =
   const listeners = { spellBurst: 0, demolisher: 0, resonance: 0, lockOn: 0, instruction: 0, burstFull: 0 };
   const hitOf = (key) => skillHits.find((hit) => hit.modeled && hit.setupKey === key) || null;
   for (const hit of skillHits.filter((item) => item.modeled)) {
-    const burst = hit.rate?.spellBurst?.activationsPerSecond || 0;
+    // (Bing: before Ingenuity Overload's restarts of the charge, as measured without its casts.)
+    const burst = hit.rate?.spellBurst?.unsharedActivationsPerSecond ?? hit.rate?.spellBurst?.activationsPerSecond ?? 0;
     if (burst > 0) sources.spellBurst[hit.setupKey] = burst;
     // Charges consumed per second = gained while every use cannot take one (the share per use × the skill's uses; 10 T Hammer of Ash G4).
     const consumed = hit.rate?.demolisherConsumedPerSecond ?? (hit.rate?.demolisherShare || 0) * (hit.rate?.usesPerSecond || 0);

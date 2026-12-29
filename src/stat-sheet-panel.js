@@ -212,10 +212,10 @@ export function statSheetPanelModel(model, planner, format) {
   ];
 
   const choices = (planner.assumptions || []).map((item) => ({
-    label: item.group,
+    label: item.title ?? item.group,
     value: item.chosen,
     title: (item.compared || []).map((option) => `${option.label}: ${format(Math.round(option.twentySecondDps))} DPS (20 s)`).join("\n"),
-    drill: item.compared?.length ? { formula: `${item.group} · the alternative with the higher 20 s dummy figure is assumed`, notes: [], groups: [{ name: "Compared", total: "", lines: item.compared.map((option) => ({ text: option.label, value: `${format(Math.round(option.twentySecondDps))} DPS` })) }] } : null
+    drill: item.compared?.length ? { formula: `${item.title ?? item.group} · the alternative with the higher 20 s dummy figure is assumed`, notes: [], groups: [{ name: "Compared", total: "", lines: item.compared.map((option) => ({ text: option.label, value: `${format(Math.round(option.twentySecondDps))} DPS` })) }] } : null
   }));
   const target = [
     ...byTab(defenseCards, "target"),

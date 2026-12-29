@@ -133,6 +133,7 @@ import { minionAilmentRatesNeeded, resolveMinionAilmentTypes } from "./minion-ai
 import { attackLuckyChance } from "./crit-time-states.js";
 import { CHANCE_TO_DAMAGE } from "./ailment-model.js";
 import { calculateWeaponAttack, classifyWeaponAttackLine, weaponLocalLineKind, twoHandedOffHandBlock } from "./weapon-damage-model.js";
+import { RATE_SETTLE_MAX_PASSES, RATE_SETTLE_TOLERANCE, settleRates } from "./rate-settle.js";
 import { calculateVendettaTriggers, alternatingSpeedLine, hitCritChances, triggerAtPressShare } from "./vendetta-model.js";
 import { felineFigureState, vendettaStingState, VENDETTAS_STING } from "./erika-traits.js";
 import { motoIrisState, minionHeroTraits, mergingStreamOrigins } from "./moto-iris-traits.js";
@@ -174,7 +175,7 @@ import { configFields, noteFrom } from "./config-chips.js";
 import { mobilityUseSet, shortestMobilityWindow } from "./mobility-use.js";
 import { turnedOffByOption } from "./choice-effects.js";
 import { shortJumpUseShare } from "./jump-distance.js";
-import { blessingUseWindow, castOnDummy, pressRotation, pressedTimeLeft, collectPressInputs, mobilityNeeds, mobilityWindowSplit, mobilityWindowMovesDamage, mobilityPressInterval, setupTrigger, useTrigger, PRESS_SWITCH, resolveSkillUse, notCastByYouKeys, mainSkillTriggerLines, skillUseText, withHeldUseTime, heldPressInterval } from "./press-schedule.js";
+import { blessingUseWindow, castOnDummy, pressRotation, pressedTimeLeft, collectPressInputs, mobilityNeeds, mobilityWindowSplit, mobilityWindowMovesDamage, mobilityPressInterval, setupTrigger, useTrigger, PRESS_SWITCH, resolveSkillUse, notCastByYouKeys, mainSkillTriggerLines, skillUseText, pressInputsAtFinalHits } from "./press-schedule.js";
 import { idleBuffReason } from "./skill-coverage.js";
 import { scorchingBeamCritical, critLineReading, CRIT_NO_EXTRA_DAMAGE_LINE } from "./scorching-beam-critical.js";
 import { critRecipeAdjuster, scopedAttackSpeedAdjuster, speedRecipeAdjuster } from "./recipe-hit-aggregates.js";
@@ -238,7 +239,8 @@ import { settleSummonMediumBadges, settleSummonSupportBadges, summonAilmentBlock
 import { summonCastGains, summonMediumCasts } from "./summon-casts.js";
 import { castOutOfCombat } from "./gain-start.js";
 import { triggeredCastsWithoutHit } from "./main-skill-casts.js";
-import { SENTRY_CAST_LINE, sentryCasts } from "./sentry-casts.js";
+import { SENTRY_CAST_LINE, SENTRY_CAST_SECONDS, castHold, sentryCasts } from "./sentry-casts.js";
+import { longestRefreshGap } from "./blessing-layers.js";
 import { COPY_ALTERNATIVES, COPY_GROUPS, copyCondition, restCopyClauses, summonCopies } from "./summon-copies.js";
 import { chunk8BuildLines, chunk8EnemyLines, weaponBaseDamage, CHUNK8_RATE_SUPPORTS } from "./support-chunk8.js";
 import { pureHeartWithPresses, resolvePureHeart } from "./pure-heart.js";
@@ -432,6 +434,20 @@ const exclusiveConditionGroups = [
       overrides: { lowManaAssumed: true },
       possible: (planner) => !planner.lowResources?.lowMana && Boolean(planner.lineEffects?.groups?.has("mana"))
     }]
+  },
+  {
+    // A Sentry you cast yourself, cast again before Heat Up's 4 s from a Sentry cast end (user statement 2026-12-28; src/press-schedule.js
+    // recastForSentryCast) or only when its 8 s run out: the casts take your time from the other skills you press and keep "if Sentry Skill is not used
+    // in the last N s" lines off for longer, so the better one is kept.
+    label: "How often a Sentry is cast",
+    title: (planner) => `How often ${planner.hitRateFacts.pressInputs.sentryRecast.name} is used`,
+    defaultLabel: (planner) => `Cast every ${Math.round(planner.hitRateFacts.pressInputs.sentryRecast.intervalSeconds)} s`,
+    alternatives: [{
+      label: "Cast when it runs out",
+      labelOf: (planner) => `Cast every ${planner.hitRateFacts.pressInputs.sentryRecast.lifeSeconds} s`,
+      overrides: { sentryRecast: false },
+      possible: (planner) => Boolean(planner.hitRateFacts?.pressInputs?.sentryRecast)
+    }]
   }
 ];
 
@@ -457,6 +473,8 @@ function hasNotHitRecentlyLine(planner) {
 // 1000060 and never 1000074; a Multistrike repeat of your own use is a release, 1000074 (that each repeat runs the release step is inferred), and a
 // repeat of a triggered use raises neither. So the 1000060 readers count rate.usesBySource.triggered (W2 counted the repeats there, uses − your
 // uses), and the 1000074 readers that counted your presses add the repeats of your uses. Spell Burst's automatic casts stay as each reader had them.
+// A hit's Spell Burst activations before Ingenuity Overload restarts its charge (Bing: the Whimsy walk gives the share left, a second pass's hit holds it).
+const ownBurstActivations = (hit) => Number(hit?.rate?.spellBurst?.unsharedActivationsPerSecond ?? hit?.rate?.spellBurst?.activationsPerSecond) || 0;
 export const ownMultistrikeRepeats = (hit) => (Number(hit?.rate?.playerUsesPerSecond) || 0) > 0 ? Number(hit.rate.usesBySource?.multistrikeRepeat) || 0 : 0;
 export const triggeredUsesOf = (hit) => { const uses = hit?.rate?.usesPerSecond || 0; const player = Number.isFinite(hit?.rate?.playerUsesPerSecond) ? hit.rate.playerUsesPerSecond : uses; return hit?.rate?.usesBySource ? Number(hit.rate.usesBySource.triggered) || 0 : Math.max(0, uses - player); };
 // Mobility Skills installed and enabled on the skill board (catalog Mobility tag), for "after using Mobility Skills" lines
@@ -1088,7 +1106,7 @@ function buildLineConditionState({ state, requestedConditions, conditions, lowRe
     // for the "when inflicting" readers; and each Minion-held ailment's uptime share, for readers that settle a share.
     enemyAilmentsInflicted: mechanics.enemyAilments.types.filter((type) => !type.byMinions).map((type) => type.name),
     enemyAilmentUptime: Object.fromEntries(mechanics.enemyAilments.types.filter((type) => type.byMinions).map((type) => [type.name, type.uptime])),
-    // The follower's Ignite, Trauma or Wilt where nothing of yours holds it and its casts leave gaps (your Minions' share beside it).
+    // The follower's Ignite, Trauma, Wilt or Frostbite (and Freeze) where nothing of yours holds it and its casts leave gaps (your Minions' share beside it).
     ...(mechanics.enemyAilments.types.some((type) => type.byFollower && type.uptime < 1) ? { followerAilmentUptime: Object.fromEntries(mechanics.enemyAilments.types.filter((type) => type.byFollower && type.uptime < 1).map((type) => [type.name, type.uptime])) } : {}),
     // The source that keeps each ailment on the dummy (the first one the enemy-ailment model found), for source lines' badges.
     enemyAilmentSources: Object.fromEntries(mechanics.enemyAilments.types.map((type) => [type.name, type.source])),
@@ -1495,7 +1513,7 @@ function withRecountConditionAssumptions(recount, groups, planner) {
   const flag = (id, label, detail = "") => ({ id: `condition:${id}`, value: Boolean(conditions[id]), text: `${label}: ${conditions[id] ? "active" : "inactive"}${detail}.` });
   return { ...recount, assumptions: [...recount.assumptions,
     { id: "conditionMode", value: combat.conditionMode === "manual" ? "manual" : "automatic", text: `Combat conditions: ${combat.conditionMode === "manual" ? "manual" : "automatic"} mode.` },
-    ...groups.map((group) => ({ id: `exclusive:${group.group}`, value: group.chosen, text: `${group.group}: ${group.chosen} (${group.pinned ? `chosen on the Config tab; best case: ${group.best}` : "best case on the 20 s dummy figure"}).` })),
+    ...groups.map((group) => ({ id: `exclusive:${group.group}`, value: group.chosen, text: `${group.title ?? group.group}: ${group.chosen} (${group.pinned ? `chosen on the Config tab; best case: ${group.best}` : "best case on the 20 s dummy figure"}).` })),
     // "Within 3 s after Blur ends" cannot hold while Blur is active (blur-effects.js ignores it then).
     flag("blur", "Blur"), { ...flag("blurRecentlyEnded", "Within 3 s after Blur ends"), ...(conditions.blur && conditions.blurRecentlyEnded ? { value: false, text: "Within 3 s after Blur ends: inactive (Blur is active)." } : {}) },
     // Blur lost and held again (user decision 2026-12-07, src/blur-effects.js): with a remover the after-end damage holds beside Blur active.
@@ -1900,18 +1918,18 @@ export function calculatePlanner(input) {
         if (!result) continue;
         // The matching alternative with the most overrides (the Distance group's 10 m option carries nearTarget false too).
         const pinnedAlternative = result.compared.slice(1).filter((option) => Object.entries(option.overrides).every(([key, value]) => pins[key] === value)).sort((a, b) => Object.keys(b.overrides).length - Object.keys(a.overrides).length)[0];
-        assumptions.push({ group: group.label, chosen: (pinnedAlternative || result.compared[0]).label, best: result.best.label, pinned: true, compared: result.compared });
+        assumptions.push({ group: group.label, ...(group.title ? { title: group.title(base) } : {}), chosen: (pinnedAlternative || result.compared[0]).label, best: result.best.label, pinned: true, compared: result.compared });
         continue;
       }
       const result = compareExclusiveGroup(group, planner, state, chosenOverrides);
       if (!result) continue;
-      const { best, compared } = result;
+      const { best, compared } = result, title = group.title ? { title: group.title(planner) } : {};
       chosenOverrides = { ...chosenOverrides, ...best.overrides };
       // The winning candidate is the same pass as a recompute with chosenOverrides (same inputs); only its display-only tail (the 5 s
       // variation and the recount timeline), skipped in the comparison, still has to run (planner performance 2026-11-08), after the last
       // group (pendingTail): the later groups compare on the pass itself, which the tail does not change.
       if (best.planner !== planner) planner = pendingTail = best.planner;
-      assumptions.push({ group: group.label, chosen: best.label, best: best.label, compared });
+      assumptions.push({ group: group.label, ...title, chosen: best.label, best: best.label, compared });
     }
   }
   if (pendingTail && planner === pendingTail) planner = withDisplayTail(planner);
@@ -2075,96 +2093,34 @@ function withDisplayTail(planner) {
   return run();
 }
 
-// The consumption settled at the planner's own final uses (F1 of research/build-4t-berserking-audit-2026-11-29.md, user-approved
-// 2026-11-29). Every "… consumed recently" reader and the Life balance read the uses the hit pass measured (hitRateFacts.resource, and
-// hitRateFacts.rehan for the Seething Spirit's casts and the Rage cycle), and that pass has no consumption state. A build whose consumption
-// feeds its own use rate (the Vorax neck's "+X% Attack Speed for every N Life consumed recently", record 850123584: node 612 on data type
-// 10000000, node 306 of attr 60011 mod 3, linear) then read them below its own final rate. So a second pass re-measures its consume uses on
-// its own final hits (consumeRemeasures: the hit pass's measurement, on the hits as they stand at the end of the pass) and, when they move,
-// runs again on them until they stop moving. A build whose facts hold no consumption (no hitRateFacts.resource) is never re-measured, and
-// one whose re-measured use rates agree with the ones it read keeps its first second pass exactly. The test is on the use rates the
-// consumption, the Life balance and the Seething Spirit read (consumeUseRate); the whole measurement is fed back, so the Rage cycle's
-// rates stay paired with the Attack Speed they were measured at.
-// The tolerance is the measurement's own floor, not a tight one: the Life balance places each consume on whole 30 Hz frames with one
-// accumulator per stream (src/life-balance.js), so the settled Life level, and with it the consumption and the use rate, steps by about
-// 1e-4 relative as the rates move, and the iteration wanders there (2026-11-29: 10 T Frost Spike's use rates between 5e-5 and 6e-4 from the
-// fifth pass, 4 T Berserking's between 1e-5 and 4e-4), so 1e-9 is out of reach.
-// The passes contract about ×0.1 (4 T Berserking) to ×0.3 (10 T Frost Spike) each, so the first pass within CONSUME_SETTLE_TOLERANCE
-// stands; at most CONSUME_SETTLE_MAX_PASSES second passes. Each second pass of such a build defers its display-only tail, which runs once,
-// on the pass that stands; a pass that stands after the loop ran carries `consumeSettle` (the passes and each pass's largest relative change).
-const consumeRemeasures = new WeakMap();
-const CONSUME_SETTLE_TOLERANCE = 1e-3;
-const CONSUME_SETTLE_MAX_PASSES = 8;
-// The use rates the agreement reads: every value of the resource facts (resourceUseFacts) and the Rehan facts' use rates, not the crit
-// share, Burst's crit chance or the Attack Speed they were measured at.
-const CONSUME_REHAN_USE_KEYS = new Set(["meleeCasts", "channelStacks", "skillUses", "rangedUses", "attackUses", "hitUses", "mainUses", "spiritMainUses", "attackSteps", "mainStepsPerUse"]);
-const consumeUseRate = (path) => path.startsWith(".resource") || path === ".keepItUp.stacks" || (path.startsWith(".rehan.") && CONSUME_REHAN_USE_KEYS.has(path.slice(".rehan.".length)));
-// The numbers of a consume-use measurement by path (Maps by key, arrays by index), and its shape (paths, and the non-numeric values but strings).
-function consumeLeaves(value, path = "", out = { numbers: new Map(), shape: [] }) {
-  if (typeof value === "number") { out.numbers.set(path, value); out.shape.push(path); }
-  else if (value instanceof Map) { out.shape.push(`${path}:map`); for (const [key, item] of value) consumeLeaves(item, `${path}<${String(key)}>`, out); }
-  else if (Array.isArray(value)) { out.shape.push(`${path}:array`); value.forEach((item, index) => consumeLeaves(item, `${path}[${index}]`, out)); }
-  else if (value && typeof value === "object") { for (const key of Object.keys(value)) consumeLeaves(value[key], `${path}.${key}`, out); }
-  else out.shape.push(typeof value === "string" ? `${path}:string` : `${path}=${String(value)}`);
-  return out;
-}
-// The largest relative change between the use rates a pass read and the ones re-measured on its final hits (Infinity when the shapes differ).
-export function consumeUseChange(read, measured) {
-  const a = consumeLeaves(read), b = consumeLeaves(measured);
-  if (a.shape.length !== b.shape.length || a.shape.some((item, index) => item !== b.shape[index])) return Infinity;
-  let largest = 0;
-  for (const [path, x] of a.numbers) {
-    if (!consumeUseRate(path)) continue;
-    const y = b.numbers.get(path);
-    if (Number.isNaN(x) && Number.isNaN(y)) continue;
-    const change = Math.abs(x - y) / Math.max(1, Math.abs(x), Math.abs(y));
-    largest = Number.isNaN(change) ? Infinity : Math.max(largest, change);
-  }
-  return largest;
-}
-// `run(facts, settling)`: the second pass on those facts (settling: with its display-only tail deferred). `fullTail`: the caller asked for it.
-// `tailLater` (calculatePlanner's first pass, whose display-only tail waits until the exclusive groups are compared): the pass that stands keeps
-// its tail pending, and the settle's own fields are written on the planner that tail gives, as the full tail path writes them.
-function settleConsumeUses(facts, run, { fullTail = false, tailLater = false } = {}) {
-  // Only a build whose facts hold consumption is re-measured; its first second pass defers its display-only tail too, which then runs once,
-  // on the pass that stands (the deferred tail gives the planner a full pass would have returned).
-  // (Keep It Up's stacks settle at the final hits' own crit events the same way: src/keep-it-up.js.)
-  if (!facts.resource && !facts.keepItUp) return run(facts, false);
-  const finish = (chosen, after = null) => {
-    if (tailLater) {
-      const tail = displayTails.get(chosen);
-      if (after && tail) displayTails.set(chosen, () => after(tail()));
-      else if (after) after(chosen);
-      return chosen;
-    }
-    const result = fullTail ? withDisplayTail(chosen) : chosen;
-    return after ? after(result) : result;
-  };
-  const first = run(facts, true);
-  let measured = consumeRemeasures.get(first);
-  if (!measured) return finish(first);
-  const read = (values) => ({ ...(values.resource ? { resource: values.resource } : {}), ...(values.rehan ? { rehan: values.rehan } : {}), ...(values.keepItUp ? { keepItUp: values.keepItUp } : {}) });
-  // The first second pass stands when its use rates did not move: every such build's result is the one it had before the loop.
-  let change = consumeUseChange(read(facts), measured);
-  if (change <= CONSUME_SETTLE_TOLERANCE) return finish(first);
-  const changes = [change];
-  let settled = null, latest = null, passes = 1;
-  while (passes < CONSUME_SETTLE_MAX_PASSES) {
-    const values = { ...read(facts), ...measured };
-    const result = run({ ...facts, ...values }, true);
-    passes += 1;
-    latest = result;
-    measured = consumeRemeasures.get(result);
-    change = measured ? consumeUseChange(values, measured) : Infinity;
-    changes.push(Number.isFinite(change) ? change : null);
-    if (change <= CONSUME_SETTLE_TOLERANCE) { settled = result; break; }
-    if (!measured) break;
-  }
-  return finish(settled || latest, (result) => {
-    result.consumeSettle = { passes, settled: Boolean(settled), tolerance: CONSUME_SETTLE_TOLERANCE, changes };
-    if (!settled) result.warnings = [...(result.warnings || []), `The consumption and the use rate it feeds did not settle within ${CONSUME_SETTLE_MAX_PASSES} second passes (relative changes ${changes.map((value) => value === null ? "n/a" : value.toExponential(2)).join(", ")}); the last pass is shown.`];
-    return result;
+// The measurement of a finished second pass that atOwnRates runs (calculatePlannerOnce `remeasure`): result → { facts, rates }, taken once.
+const remeasurements = new WeakMap();
+/**
+ * The second pass at its own rates (src/rate-settle.js settleRates): one loop for every measured fact (uses, hits, crits, events, the consumption and the
+ * Seething Spirit's casts, a held key's frames, the Full Life share, the movement speed, Keep It Up's stacks). `run(given, settling)`: the second pass on a
+ * measurement (settling: its display-only tail deferred, and itself measured). `fullTail`: the caller asked for the display-only tail, which runs once, on
+ * the pass that stands; `tailLater` (calculatePlanner's first pass): that pass keeps it pending. A pass that stands after a further one carries `rateSettle`.
+ */
+function atOwnRates(first, run, { fullTail = false, tailLater = false } = {}) {
+  const { result, ...settle } = settleRates(first, (given) => {
+    const pass = run(given, true), measured = remeasurements.get(pass);
+    remeasurements.delete(pass);
+    return { result: pass, measured };
   });
+  const after = settle.passes > 1 ? (planner) => {
+    planner.rateSettle = { ...settle, tolerance: RATE_SETTLE_TOLERANCE };
+    if (!settle.settled) planner.warnings = [...(planner.warnings || []), settle.round
+      ? `This build changes between ${settle.round} states (its use and hit rates turn an effect of its own on and off): the figures are at the average of their rates.`
+      : `The build's use and hit rates did not settle within ${RATE_SETTLE_MAX_PASSES} passes: the figures are at the average of the last two.`];
+    return planner;
+  } : (planner) => planner;
+  if (tailLater) {
+    const tail = displayTails.get(result);
+    if (tail) displayTails.set(result, () => after(tail()));
+    else after(result);
+    return result;
+  }
+  return after(fullTail ? withDisplayTail(result) : result);
 }
 
 /**
@@ -2177,37 +2133,9 @@ function mercuryFacts(hitRateFacts) {
   return rosa?.heldUses && seconds > 0 ? { ...rosa, attackUses: 1 / seconds } : rosa;
 }
 
-// Hold (Config tab, Skill use; user decision 2026-12-20): the held skill's whole-frame interval from the second pass's own hit. `facts` is the
-// measuring pass's (its press classification is replaced, so later passes, the consume settle's included, read the settled interval);
-// `passFacts` the facts this second pass runs on. At most HELD_SETTLE_MAX_PASSES extra passes; a warning when the frames do not settle.
-const HELD_SETTLE_MAX_PASSES = 3;
-// A pass whose own Full Life share or movement speed is not the one it assumed runs again (runPass in calculatePlannerOnce).
-const SETTLE_AGAIN_PASSES = 3, SETTLE_AGAIN_TOLERANCE = 1e-4;
 const METRES_MOVED_LINE = /\b[\d.]+ ?m\b[^.]*\bmov(?:e|ed|es|ing|ement)\b|\bmov(?:e|ed|es|ing|ement)\b[^.]*\b[\d.]+ ?m\b/i;
-function settleHeldUse(facts, passFacts, settling, run) {
-  let current = passFacts, result = run(current, settling), passes = 0;
-  const finalHit = (planner, key) => (planner?.skillHits || []).find((hit) => castOnDummy(hit) && hit.setupKey === key);
-  while (passes < HELD_SETTLE_MAX_PASSES) {
-    const held = current.pressInputs?.held, hit = held && finalHit(result, held.key);
-    const useSeconds = Number(hit?.rate?.effectiveUseTimeSeconds) || 0;
-    if (!held || !(useSeconds > 0)) return result;
-    const cooldown = Number(hit.rate?.effectiveCooldownSeconds) || 0;
-    const rule = heldPressInterval(useSeconds, { hit, cooldownSeconds: cooldown, action: held.action ?? null });
-    // Settled: the pass ran on its own final use time's interval (the A shown is the final hit's).
-    if (held.useSource === "final" && Math.abs(rule.intervalSeconds - held.intervalSeconds) < 1e-12) return result;
-    const pressInputs = withHeldUseTime(current.pressInputs, useSeconds, cooldown, hit);
-    facts.pressInputs = pressInputs;
-    current = { ...current, pressInputs };
-    result = run(current, settling);
-    passes += 1;
-  }
-  const held = current.pressInputs?.held, hit = held && finalHit(result, held.key);
-  const last = hit ? heldPressInterval(Number(hit.rate?.effectiveUseTimeSeconds) || 0, { hit, cooldownSeconds: Number(hit.rate?.effectiveCooldownSeconds) || 0, action: held.action ?? null }) : null;
-  if (last && Math.abs(last.intervalSeconds - held.intervalSeconds) > 1e-12) result.warnings = [...(result.warnings || []), `${held.name} held: its whole-frame interval did not settle within ${HELD_SETTLE_MAX_PASSES} passes (${held.frames} frames used, its final use time gives ${last.frames}); the last pass is shown.`];
-  return result;
-}
 
-function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = false, debuffHitRates = null, hitRateFacts = null, deferDisplayTail = false, tailLater = false, turnPasses = new Map(), sustainedOnly = false } = {}) {
+function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = false, debuffHitRates = null, hitRateFacts = null, deferDisplayTail = false, tailLater = false, turnPasses = new Map(), sustainedOnly = false, remeasure = false } = {}) {
   const requestedSkipVariation = skipVariation;
   // The damage types each modeled hit really deals, measured by the hit pass (null on the first pass: the profiles' types are read).
   // The press rotation the hit pass's rates set (pressRotation; null on the first pass).
@@ -3258,7 +3186,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   const earlyMoveSpeed = earlyMovement ? playerMoveSpeed({ increasedPercent: Number(earlyMovement.value) || 0, additionalFactor: Number(earlyMovement.additional) || 1 }) : earlyMoveRead ? hitRateFacts?.combatMoveSpeed ?? null : null;
   const earlyBarrierHold = barrierHoldAt(earlyMoveSpeed);
   // (Full Life before the line state exists, by the same rule. A Life balance that settles further on takes its share of the time from the pass before:
-  // runPass below runs once more when it is not what this pass assumed.)
+  // atOwnRates below runs once more when it is not what this pass assumed.)
   const fullLifeOf = (lineState) => fullLifeHold(lineState, { enabled: requestedConditions.fullLife !== false });
   const earlyFullLife = fullLifeOf({ life: lowResources.lowLife || requestedConditions.lowLifeAssumed === true ? "low" : "full", lifeRemainingPercent: aura.lifeRemainingPercent, lifeBalance: hitRateFacts?.fullLifeBalance ?? null });
   const earlyBlessings = calculateBlessings({ fullLife: earlyFullLife, barrierHold: earlyBarrierHold, regain: earlyRegain, miraculousFill: miraculousFillOf(hitRateFacts?.miraculousGain), spellBurstConsumptionsPerSecond: spellBurstConsumptions(), durationSeconds: blessingDurations(modifierTexts), dealsDot: ownEventSources.dot, consumptionCycle: trueFlameCycleInput, nightFeatherMax, minionsDealDamage: damageSources.some((source) => source.status === "modeled" && source.profile?.engine === "minion"), elixirCasts: setups.some((setup) => setup.enabled !== false && activeNames.has(setup.name) && (setup.tags || []).includes("Elixir")), extraLines: [...(theaInputs?.lines || []), ...nightFeatherGainLines, ...followerBlessingLines(followerSelection(state), requestedConditions)], capRules: theaInputs?.capRules || null, mobilityUsed, tangleCasts: tangles.setups.length > 0, hitRecently: requestedConditions.blockedRecently !== false, ownUseOf, pactState: state.pacts, talentState: state.talents, equipment, talents: levelSources.talents, slates: levelSources.slates, barrierSources, hasReaping: collectAllReapingSources(modifierTexts).length > 0 || cycleResistReaps(modifierTexts, resolvedMain, activeNames), block, moving: conditions.moving, canHit: activeNames.has("Scorching Beam") || skillHitSources.length > 0, canCrit: activeNames.has("Scorching Beam") || skillHitSources.length > 0, enemyAilments: mechanics.enemyAilments.types.map((type) => type.name), enemyBuffs: mechanics.enemyAilments.set, igniteOnTarget: enemyBuffSet(mechanics.enemyAilments)?.holds("Ignite") ?? mechanics.enemyAilments.types.some((type) => type.name === "Ignite") });
@@ -3865,7 +3793,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   const shockwaveRates = setups.some((setup) => setup.enabled !== false && activeNames.has(setup.name) && (setup.supports || []).some((support) => support?.enabled !== false && support?.name === "Scorching Beam: Shockwave (Magnificent)"));
   const sentryCastRates = modifierTexts.some((line) => line.origin !== "derived" && SENTRY_CAST_LINE.test(String(line.text ?? "").trim()));
   if (sentryCastRates && hitRateFacts?.sentryCasts) lineConditionState.sentryCasts = hitRateFacts.sentryCasts;
-  // The follower's Ignite, Trauma or Wilt on the dummy: how long its casts keep it there (src/ailment-type-shares.js).
+  // The follower's Ignite, Trauma, Wilt or Frostbite on the dummy: how long its casts keep it there (src/ailment-type-shares.js).
   const followerAilments = followerInflictsAilment(modifierTexts);
   const probeDebuffHitRates = !debuffHitRates && (shockwaveRates || sentryCastRates || followerAilments || areaDebuffRates || barrierBuffRates || sacrificeRates || reapRecentRates || blurLossRates || crowdControlBlurRates || ailmentTypesCounted || channelFullRates || pressRates || dealtTypeRates || firstPassFacts || miraculousRates || revivedNumbedRates ||motoRates || amEventRates || empowerRates || censusSupportRates || lineConditionState.chanceParalysis.length > 0 || critNumbedBuffs.entries.length > 0 || multistrikeTriggered || consumptionCores || Boolean(repentanceNeeds) || governanceRates || rateDebuffCores || frostfireCasts || yougaIllusionRates || erikaRates || sageRates || carinoRates || rehanRates || rosaRates || bingRates || resourceRates || recentEventRates || ccChanceRates || minionAilmentRates || minionFrostbiteRates || minionNumbedRates || useSourceRates || stormRates || spellBurstBlessingRates || mainCastRates || nextMainSkillRates || spellBurstRefillRates || demolisherGainRates || Boolean(trueFlameSetup));
   if (probeDebuffHitRates) skipVariation = true;
@@ -5711,6 +5639,10 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // (the hit pass's Spell Burst refill) keeps them (P1 of research/remediation-plumbing-2026-11-21.md, 2026-11-22). A copy of a source (`extraOrigin`,
   // a Special Ammo variant) is the fresh hit the fold is computed from, so it takes none.
   const streamFolds = new Map();
+  // A second pass's own inputs of the Demolisher Charges' walk, for its measurement (the measuring pass's hits carry them as rate.demolisherWalk).
+  const demolisherWalks = new Map();
+  // The Main Skill's hit before the Seething Spirit's casts join it, by setup: the measurement of a finished pass reads your own (measureRates).
+  const beforeSpirit = new Map();
   const registerStreamFold = (source, fold) => { streamFolds.set(source, [...(streamFolds.get(source) || []), fold]); };
   const computeSkillHit = (source, ownExtra = {}, options = {}) => {
     lastHitArgs = null;
@@ -5858,8 +5790,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     if (hitRateFacts?.demolisherUseStreams && source.profile?.demolisher) common.demolisherChargeGains = demolisherChargeGains(demolisherGainLines, conditions.standStillBroken === true ? hitRateFacts.demolisherUseStreams.map((stream) => stream.autoRecastSeconds > 0 ? { ...stream, usesPerSecond: 0 } : stream) : hitRateFacts.demolisherUseStreams);
     // The walk of the Demolisher Charges and the casts they trigger (src/demolisher-events.js): this pass's feedback (Raging Warcry's restoration).
     if (demolisherEventListener && source.profile?.demolisher) {
-      if (!hitRateFacts) common.demolisherWalk = true;
-      else if (hitRateFacts.demolisherEvents) common.demolisherEvents = { skills: hitRateFacts.demolisherEvents.skills, feedback: demolisherFeedback(empowerEffects.entries) };
+      // (Yours only: the Seething Spirit's copy of the Main Skill's source and a Special Ammo variant are no source of the walk.)
+      common.demolisherWalk = !hitRateFacts || (allHitSources.includes(source) ? (walk) => demolisherWalks.set(setup.setupKey, walk) : false);
+      if (hitRateFacts?.demolisherEvents) common.demolisherEvents = { skills: hitRateFacts.demolisherEvents.skills, feedback: demolisherFeedback(empowerEffects.entries) };
     }
     // Miraculous Gain's casts of the Main Skill (src/miraculous-gain.js): extra triggered uses. Its record's cast checks the cooldown and a channel is not
     // retriggered, as the triggers below (src/main-skill-retriggers.js).
@@ -6273,6 +6206,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
         // A fold (registerStreamFold): the Spirit's casts join the Main Skill's stored hit, and a later computation of it keeps them (P1, 2026-11-22).
         const spiritOwn = hit;
         const fold = (hit) => {
+          beforeSpirit.set(hit.setupKey, { ...hit });
           const playerUses = hit.rate?.usesPerSecond || 0, totalUses = playerUses + usesPerSecond, dps = (hit.combat?.dps || 0) + spiritHit.dps;
           hit.rehanSpirit = { ...spiritHit, playerUsesPerSecond: playerUses, hitsPerUse: spiritOwn.rate?.hitsPerUse || 0 };
           hit.rate = { ...hit.rate, usesPerSecond: totalUses, hitsPerSecond: (hit.rate?.hitsPerSecond || 0) + usesPerSecond * (spiritOwn.rate?.hitsPerUse || 0) };
@@ -6893,7 +6827,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // moving penalty. With none of them, or when every source's uses take your time and no line takes time to come back, no broken pass.
     const readers = (lineEffects.lines || []).some((entry) => entry.condition === "standingStill" && entry.active && !entry.params?.outlastsBreak)
       || setups.some((setup) => (setup.supportEffects?.clauses || []).some((clause) => clause.condition === "standingStill" && clause.multiplies && clause.active))
-      || modeledSkillHits.some((hit) => hit.rate?.autoRecast)
+      || modeledSkillHits.some((hit) => hit.rate?.autoRecast && !hit.rate.autoRecast.pressed)
       || Boolean(lineConditionState.bing?.blastNova?.bombsActive && modifierTexts.some((line) => /additional Bomb Throwing Speed while moving$/i.test(String(line.text ?? "").trim())));
     if (!readers || (!(after.seconds > 0) && !anyFree)) return () => ({ after, sources: [] });
     const brokenPass = (mode) => calculatePlannerOnce(input, { ...conditionOverrides, standStillBroken: mode }, { skipVariation: true, debuffHitRates, hitRateFacts, deferDisplayTail: true, sustainedOnly });
@@ -7054,7 +6988,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     if (notPressedMobilityKeys.has(source.setupKey)) return 0;
     // A skill set to "every N s" on the Config tab (Skill use) casts at most once per N s (its cooldown already in the interval).
     if (skillUse.every.has(source.setupKey)) return Math.min(dotCastsPerSecondOwn(source), 1 / skillUse.every.get(source.setupKey));
-    const own = dotCastsPerSecondOwn(source);
+    const own = dotCastsPerSecondOwn(source), beside = pressRotationState?.bySetup?.get(source.setupKey);
+    // (Beside a Sentry filler cast again for a recent Sentry cast: those casts' share of your time, src/press-schedule.js pressRotation.)
+    if (beside?.beside) return own * beside.share;
     if (!(mainPressShare < 1) || source.setupKey !== pressFillerKey || source.profile.refreshPerSecond != null || windRhythmFor(source) || (activationMediumTerra.active && source.profile.recast)) return own;
     if (!source.profile.recast) return own * mainPressShare;
     const timing = skillTimingSs13[source.setup?.name] || skillTimingSs13[source.name];
@@ -7806,7 +7742,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Rehan (hero trait audit B10): the uses per second the Rage cycle reads (Melee Attack casts and channel stacks, every skill use
   // and hitting use, Ranged and Attack uses with their crits, the Main Skill's uses), Burst's crit chance and the Attack Speed bonus
   // they were measured at (the Rage share of it is corrected per phase).
-  // Measured on the hit pass's hits (the facts block below) and again on a second pass's final hits (settleConsumeUses).
+  // Measured on the hit pass's hits (measureRates below) and again on a second pass's final hits (settleRates).
   // Hysteria's "Rage when taking damage" (record 737968) on the build's own self-damage (src/self-damage.js): the damage a second it deals you,
   // from this pass's ailment results (a reflected ailment's held stacks, base and layers) and your own damage-over-time mitigation (the Effective
   // HP view's readers, src/effective-hp.js ownDotTakenFactor). Measured only on a Rehan build with that line and an active source.
@@ -7864,7 +7800,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   };
   // Mana / Life consumed recently (census #4, src/resource-consumption.js): each setup's player-cast uses per second; triggered
   // DoT casts (Wind Rhythm, Activation Mediums, Activation Medium: Terra) pay no cost (provisional).
-  // Measured on the hit pass's hits (the facts block below) and again on a second pass's final hits (settleConsumeUses); `pressSkills`
+  // Measured on the hit pass's hits (measureRates below) and again on a second pass's final hits (settleRates); `pressSkills`
   // is the press rotation's skills (pressInputs.skills) the pass read.
   const measureResourceUses = (pressSkills) => {
     // A support's triggered skill DoT (Ice Lances: Permafrost's Frost Terra, src/permafrost-terra.js: node 2320, a triggered cast) is no use of yours.
@@ -7900,7 +7836,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     return resourceUseFacts({ skillHits, skillDots: skillDots || [], beamSetupKey: activeNames.has("Scorching Beam") ? setups.find((setup) => setup.name === "Scorching Beam")?.setupKey ?? null : null, beamCastsPerSecond: beamCastRate.castsPerSecond || 0, triggeredKeys,
       main: resolvedMain ? { setupKey: resolvedMain.setupKey ?? null, name: resolvedMain.name, usesPerSecond: mainResourceUses } : null, attackUses, skillUses, castUses });
   };
-  if (probeDebuffHitRates) {
+  // Every rate a reader takes, from this pass's own hits. `given`: the facts a second pass ran on, for its measurement of itself (settleRates): the same
+  // quantities the measuring pass measures, so a value that holds its own effect by then is read without it (each where it is measured below).
+  const measureRates = (given = null) => {
     // Other active skills pressed on the dummy (src/press-schedule.js, castOtherSkills): each one classified from this pass's models, and
     // how the Main Skill uses your time (a beam or DoT channel, a cast skill, a cooldown- or Terra-bound one, or not cast by you). Computed first
     // (the Spell Burst refill below reads the pressed skills), set on the facts where it always was.
@@ -7919,7 +7857,12 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
         cooldownFor: (setup) => { const profile = inferDamageProfile(setup); return (profile ? skillHitTiming(profile)?.cooldownSeconds : null) ?? 0; },
         maxSpellBurst: maxSpellBurstAt(statPool, "amEvents", modifierTexts) });
     };
-    const pressInputs = (() => {
+    // Heat Up reads every cast of your Sentry-tagged skills (src/sentry-casts.js), an Empower or Defensive one's at its own cast period.
+    const sentryCastsNow = () => sentryCasts({ skillHits, setups: setups.filter((setup) => setup.enabled !== false && activeNames.has(setup.name)),
+      buffs: [...(empowerEffects.entries || []).filter((entry) => entry.active && !entry.superseded && !entry.item && entry.euphoria).map((entry) => ({ ...entry.euphoria, setupKey: entry.setupKey, skill: entry.skill })), ...defensiveBuffs.filter((entry) => !entry.held)],
+      // (A constellation Flash's own casts, going on before the fight: one at engagement.)
+      itemCasts: (flash?.active ? flash.skills : []).filter((name) => (catalogSkillsByName.get(name)?.tags || []).includes("Sentry")).map((name) => ({ name, perSecond: 1 / flash.everySeconds, firstSeconds: 0 })) });
+    const ownPressInputs = (() => {
       // How a skill uses your time (a beam or DoT channel, a cast skill, a cooldown- or Terra-bound one, or not cast by you).
       const useOf = (key) => {
         const setup = setups.find((item) => item.setupKey === key);
@@ -7960,19 +7903,21 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
         // Config → Skill use (user decision 2026-12-20): the held skill and a Main Skill set to Never are pressed by your choice, not the filler.
         && setup.setupKey !== skillUse.hold?.key && setup.setupKey !== skillUse.mainNever?.key
         && !setupTrigger(setup, tangleSet) && ["beam", "hit", "dot"].includes(useOf(setup.setupKey)?.kind) && !cooldownBound(setup.setupKey));
-      const mainKey = fillerSetup?.setupKey ?? resolvedMain?.setupKey ?? null;
+      // (A second pass keeps the measuring pass's: how each skill is pressed stays as that pass found it, and a filler the presses leave no time for is
+      // none on its own hits, which put the next skill in its place and left that one at the measuring pass's use time.)
+      const mainKey = given?.pressInputs ? given.pressInputs.fillerKey ?? resolvedMain?.setupKey ?? null : fillerSetup?.setupKey ?? resolvedMain?.setupKey ?? null;
       const main = useOf(mainKey);
       // A Mobility skill whose Activation Medium never fires here (this pass's measured events) is yours to press where a damage window needs it
       // (src/mobility-presses.js, 2026-12-27). Its Skill use choice applies from here on too, so it is resolved again.
       let events = null;
       const measuredEvents = { multistrikeEventsPerSecond: skillHits.filter((hit) => hit.modeled).reduce((sum, hit) => sum + (hit.rate?.multistrike?.maxCountEventsPerSecond || 0), 0), amEvents: () => (events ||= measureAmEvents()) };
-      const idleTriggers = hitRateFacts?.pressInputs?.idleTriggers ?? Object.fromEntries((requestedConditions.mobilitySkillUsed === false ? [] : setups).filter((setup) => setup && setup.enabled !== false && activeNames.has(setup.name) && setup.role !== "support" && setup.role !== "aura" && setupBoardTab(setup) === "skills"
+      const idleTriggers = given ? given.pressInputs?.idleTriggers ?? {} : Object.fromEntries((requestedConditions.mobilitySkillUsed === false ? [] : setups).filter((setup) => setup && setup.enabled !== false && activeNames.has(setup.name) && setup.role !== "support" && setup.role !== "aura" && setupBoardTab(setup) === "skills"
         && !/^(?:trait:|item-trigger)/.test(String(setup.setupKey || "")) && setup.setupKey !== mainKey && setup.setupKey !== resolvedMain?.setupKey && skillTagsWithSupportChanges(setup.tags || [], setup).has("Mobility") && !tangleSet.has(setup.setupKey)).flatMap((setup) => {
         const idle = idleTriggerOf(setup, measuredEvents);
         return idle && mobilityWindowSplit(setup, { ...mobilityWindowInputs, moves: mobilityMoves }).windows.length ? [[setup.setupKey, idle]] : [];
       }));
       const anyIdle = Object.keys(idleTriggers).length > 0;
-      if (anyIdle) markIdleTriggers(setups, idleTriggers);
+      if (anyIdle && !given) markIdleTriggers(setups, idleTriggers);
       const pressChoices = anyIdle && state.combat?.skillUse ? withPressIntervals(resolveSkillUse(state.combat.skillUse, setups, { mainKey: resolvedMain?.setupKey ?? null, tangleKeys: tangleSet, cooldownFor: skillUseCooldown })) : skillUse;
       // Charges the channel puts back on your Mobility skills (record 801995904): one per P1 of your channel steps a second.
       const chargeLines = channelChargeLines(modifierTexts);
@@ -7990,15 +7935,18 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       // An Empower or Curse Skill left to Sage's Pungent Stimulant Salt (src/salt-casts.js) is not pressed; a Mobility one keeps its press windows.
       for (const entry of lineConditionState.sage?.saltPlan?.skills || []) if ((entry.aim ? aim?.prepared?.mode === "salt" && !aim.prepared.ownTrigger : entry.mode === "salt" && !(entry.ownEverySeconds > 0)) && !(setups.find((setup) => setup.setupKey === entry.setupKey)?.tags || []).includes("Mobility")) freeKeys.set(entry.setupKey, "cast by Pungent Stimulant Salt");
       // `fillerKey` only where the filler is not the Main Skill (the other builds' results are unchanged).
-      return { main, ...(anyIdle ? { idleTriggers } : {}), ...(mainKey !== (resolvedMain?.setupKey ?? null) ? { fillerKey: mainKey } : {}), ...collectPressInputs({ chargeGain, setups, activeNames, mainKey, skillHits, empowerEntries: empowerEffects?.entries || [], aim, elixirSetups: lineEffects.combat?.elixir?.setups || [], periodicBurst: periodicBurst?.entries || [],
+      return { main, ...(anyIdle ? { idleTriggers } : {}), ...(mainKey !== (resolvedMain?.setupKey ?? null) ? { fillerKey: mainKey } : {}), ...collectPressInputs({ chargeGain, main, setups, activeNames, mainKey, skillHits, empowerEntries: empowerEffects?.entries || [], aim, elixirSetups: lineEffects.combat?.elixir?.setups || [], periodicBurst: periodicBurst?.entries || [],
         mobilityNeeds: mobilityWindowInputs.needs, pureHeart, mobilityItemTriggers, tangleKeys: new Set((tangles.setups || []).map((item) => item.setupKey)), ownTimeKeys: new Set((triggerSkills || []).map((item) => item.setupKey ?? item.key).filter(Boolean)), skillDots: skillDots || [], freeKeys, inactiveReasons: new Map(damageSources.filter((source) => source.status === "inactive" && source.setupKey).map((source) => [source.setupKey, source.reason || "inactive"])),
         // A buff skill whose buff nothing reads (the skill badge's rule, src/skill-coverage.js idleBuffReason) is not pressed.
         idleBuff: (name, options) => idleBuffReason({ activation: { activeNames, setups }, skillHits, skillDots, minions, ailments, theoretical, mechanics, mark, aim, igniteAppliers, empowerEffects }, name, options), modifierTexts, castSpeedFactor: beamCastRate.baseRate > 0 ? beamCastRate.castsPerSecond / beamCastRate.baseRate / (beamCastRate.pressShare || 1) : 1,
         // The damage-window rule for the Mobility skills (switch on; user decision 2026-11-23): each window judged by the readers above.
         damageWindows: pressSwitchOn, moves: mobilityMoves, mobilitySetupNeeds: mobilityWindowInputs.setupNeeds, ...(pressChoices.any || pressChoices.mainNever ? { skillUse: pressChoices } : {}),
+        // Heat Up: a Sentry you cast yourself is cast again before its 4 s end, the last whole frame (recastForSentryCast; the choice's off keeps the 8 s).
+        ...(sentryCastRates && pressSwitchOn && mainKey && requestedConditions.sentryRecast !== false ? { sentryRecast: { seconds: longestRefreshGap(SENTRY_CAST_SECONDS), othersHold: (keys) => castHold(sentryCastsNow().filter((cast) => !keys.has(cast.setupKey)), SENTRY_CAST_SECONDS).share >= 1 } } : {}),
         // The share of the time Vendetta's casts take, for a Main Skill set to Never (src/press-schedule.js triggerCastShare).
         ...(skillUse.mainNever ? { triggerCasts: Math.min(1, triggerSkills.filter((trigger) => trigger.modeled && trigger.main?.setupKey === skillUse.mainNever.key && trigger.rate?.cycleSeconds > 0).reduce((sum, trigger) => { const cast = trigger.rate.sequenceSeconds * (trigger.rate.pressShare ?? 1); return sum + cast / Math.max(cast, trigger.rate.effectiveCooldownSeconds || 0); }, 0)) } : {}) }) };
     })();
+    const pressInputs = given ? pressInputsAtFinalHits(given.pressInputs, ownPressInputs, skillHits) : ownPressInputs;
     // The press rotation the second pass applies (2 T Whirlwind audit G3, user-approved 2026-11-22): this pass computed the hits without it,
     // so a pressed Main Skill's uses, hits and crits read its full manual rate (Whirlwind 8.4355 attacks/s for the 7.0296 it keeps with Blink
     // pressed every 6 s), and every fact the second pass reads from them (Rehan's Burst trigger and Rage, Burning Touch, the consume and gain
@@ -8006,7 +7954,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // share is the same number) is set here, and each hit it changes is computed again with it (its extras and folds kept) before any fact
     // reads the hits. `bySetup[...].press` keeps the full manual rate (`fullManualUsesPerSecond`), the rotation's own input. A beam or DoT Main
     // Skill's casts are not rescaled here (no fixture presses beside one; listed as a residual in the note).
-    if (!pressRotationState) {
+    if (!given && !pressRotationState) {
       const factRotation = pressRotation({ setups, mainKey: pressInputs?.fillerKey ?? resolvedMain?.setupKey ?? null, inputs: pressInputs, main: pressInputs?.main ?? null, enabled: requestedConditions[PRESS_SWITCH] !== false });
       if (factRotation?.bySetup?.size) {
         pressRotationState = factRotation;
@@ -8022,7 +7970,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     let playerUseStreams = null;
     if (spellBurstRefillRates) {
       playerUseStreams = playerSkillUses(triggeredDotKeys(), pressInputs?.skills || []).filter((use) => use.usesPerSecond > 0).map((use) => ({ setupKey: use.setupKey, name: use.name, usesPerSecond: use.usesPerSecond * (use.stepsPerUse || 1), from: use.from }));
-      skillHits = skillHits.map((hit, index) => hit?.modeled && hit.rate?.spellBurst && allHitSources[index] ? computeSkillHit(allHitSources[index], { spellBurstUseStreams: playerUseStreams }) : hit);
+      if (!given) skillHits = skillHits.map((hit, index) => hit?.modeled && hit.rate?.spellBurst && allHitSources[index] ? computeSkillHit(allHitSources[index], { spellBurstUseStreams: playerUseStreams }) : hit);
     }
     // Demolisher Charges gained on your uses of a tagged skill (src/demolisher-charge-gains.js; 10 T Hammer of Ash audit G2, user-approved
     // 2026-12-04): the uses above that raise 1000074 (a using Activation Medium's casts are yours: Motionless, user-confirmed 2026-11-11), each
@@ -8032,8 +7980,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const standStillPresses = conditions.moving === false ? breakingPresses(pressInputs?.skills || [], setups, { isMobility: (setup) => skillTagsWithSupportChanges(setup.tags || [], setup).has("Mobility") }) : [];
     let demolisherUseStreams = null;
     if (demolisherGainRates) {
-      demolisherUseStreams = playerSkillUses(triggeredDotKeys(), pressInputs?.skills || []).filter((use) => use.usesPerSecond > 0).map((use) => { const setup = setups.find((item) => item.setupKey === use.setupKey); const recast = skillHits.find((hit) => hit?.modeled && hit.setupKey === use.setupKey)?.rate?.autoRecast; return { setupKey: use.setupKey, name: use.name, usesPerSecond: use.usesPerSecond * (use.stepsPerUse || 1), tags: [...skillTagsWithSupportChanges(setup?.tags || [], setup)], ...(recast && standStillPresses.length ? { autoRecastSeconds: recast.intervalSeconds } : {}) }; });
-      skillHits = skillHits.map((hit, index) => hit?.modeled && hit.profile?.demolisher && allHitSources[index] ? computeSkillHit(allHitSources[index], { demolisherChargeGains: demolisherChargeGains(demolisherGainLines, demolisherUseStreams) }) : hit);
+      demolisherUseStreams = playerSkillUses(triggeredDotKeys(), pressInputs?.skills || []).filter((use) => use.usesPerSecond > 0).map((use) => { const setup = setups.find((item) => item.setupKey === use.setupKey); const recast = skillHits.find((hit) => hit?.modeled && hit.setupKey === use.setupKey)?.rate?.autoRecast; return { setupKey: use.setupKey, name: use.name, usesPerSecond: use.usesPerSecond * (use.stepsPerUse || 1), tags: [...skillTagsWithSupportChanges(setup?.tags || [], setup)], ...(recast && !recast.pressed && standStillPresses.length ? { autoRecastSeconds: recast.intervalSeconds } : {}) }; });
+      if (!given) skillHits = skillHits.map((hit, index) => hit?.modeled && hit.profile?.demolisher && allHitSources[index] ? computeSkillHit(allHitSources[index], { demolisherChargeGains: demolisherChargeGains(demolisherGainLines, demolisherUseStreams) }) : hit);
     }
     const rates = new Map(lineConditionState.chanceParalysis.map((item) => {
       const hit = skillHits.find((entry) => entry.setupKey === item.setupKey && entry.modeled);
@@ -8079,7 +8027,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       // A skill's own buff gained on its Steep Strikes (Berserking Blade's 947447, src/support-conditional-batch4.js): the hit's Steep Strike share.
       ...(Number.isFinite(hit.steepStrike?.share) ? { steepShare: hit.steepStrike.share } : {}),
       // Psychic Surge (census item #2): the setup's Spell Burst activations per second.
-      spellBurstActivationsPerSecond: hit.rate?.spellBurst?.activationsPerSecond || 0,
+      spellBurstActivationsPerSecond: ownBurstActivations(hit),
       // Turmoil Burst (record 3195285 row 2: 1000303 adds |Δ Spell Burst Charge| stacks of buff 11921): the charge each activation consumes.
       spellBurstStacksPerActivation: hit.rate?.spellBurst?.maxSpellBurst || 0
     }]));
@@ -8119,7 +8067,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
         }
       }
       facts.numbedLightningDps = base;
-      facts.numbedLightningPerStack = perStack;
+      // (A pass that holds no stack shows no share per stack: the one it was given, at its own Lightning Damage.)
+      facts.numbedLightningPerStack = given && !(passStacks > 0) && given.numbedLightningDps > 0 ? (given.numbedLightningPerStack || 0) * base / given.numbedLightningDps : perStack;
       // This pass's Numbed Effect and the crit buffs it held before they were measured (Thunder Spike: Tremble, src/crit-numbed-buff.js): the next
       // pass rescales the per-stack share to its measured buffs.
       facts.numbedEffectPercent = Number(lineEffects.combat?.debuffs?.numbedEffectPercent) || 0;
@@ -8153,14 +8102,15 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // Census items #8 / #12 (src/activation-medium-events.js): each setup's Activation Medium event rates and Spell Burst activations.
     if (amEventRates) {
       facts.amEvents = measureAmEvents();
-      statOracle?.observe("maxSpellBurst", "amEvents", maxSpellBurstTotal(modifierTexts), { list: modifierTexts, mods: [1, 4, 5], total: "final", playerBuffs });
+      if (!given) statOracle?.observe("maxSpellBurst", "amEvents", maxSpellBurstTotal(modifierTexts), { list: modifierTexts, mods: [1, 4, 5], total: "final", playerBuffs });
     }
     // The Demolisher Charges as events (src/demolisher-events.js): only where every source's charge runs on the loop; else the listeners keep their
     // cooldown reading (a proc pressed once per charge).
     if (demolisherEventListener) {
       const charged = skillHits.filter((hit) => hit?.modeled && hit.rate?.demolisherShare > 0);
-      if (charged.length && charged.every((hit) => hit.rate.demolisherWalk && demolisherChargeOnLoop(hit))) {
-        facts.demolisherEvents = { skills: charged.map((hit) => ({ ...hit.rate.demolisherWalk, name: hit.name, tags: [...skillTagsWithSupportChanges(setups.find((setup) => setup.setupKey === hit.setupKey)?.tags || [], setups.find((setup) => setup.setupKey === hit.setupKey))] })) };
+      const walkOf = (hit) => given ? demolisherWalks.get(hit.setupKey) : hit.rate.demolisherWalk;
+      if (charged.length && charged.every((hit) => walkOf(hit) && demolisherChargeOnLoop(hit))) {
+        facts.demolisherEvents = { skills: charged.map((hit) => ({ ...walkOf(hit), name: hit.name, tags: [...skillTagsWithSupportChanges(setups.find((setup) => setup.setupKey === hit.setupKey)?.tags || [], setups.find((setup) => setup.setupKey === hit.setupKey))] })) };
         Object.defineProperty(facts.demolisherEvents, "feedback", { value: demolisherFeedback(empowerEffects.entries) });
       }
     }
@@ -8449,7 +8399,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     }
     // Carino (hero trait audit B9): every modeled Projectile skill's uses per second (one ammo per cast, Q-H8), measured without the
     // ammo factor (this pass applies none).
-    if (rehanRates) facts.rehan = measureRehanUses();
+    // (With Disarmed, Ritual of Offering's rehanPlayer, a second pass's Attack hits carry its own use-rate factor and player-phase lines, which the Rage
+    // cycle applies again to the rates it reads: its facts stay the measuring pass's. No fixture has it.)
+    if (rehanRates) facts.rehan = given?.rehan && rehanPlayer ? given.rehan : measureRehanUses();
     if (governanceRates) facts.governanceStacks = yougaUltimateOne?.governanceStacks || 0;
     const mobilityLines = mobilityCooldownLines(modifierTexts);
     if (mobilityLines.length) facts.mobilityCooldownLines = mobilityLines;
@@ -8457,13 +8409,15 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // and their Elemental hit damage per second by type (Mercury Baptism's record and its Infiltration), measured without the Realm.
     // Game records 408551264, 581621760: both open on trigger 1000074 alone, a player's use (triggered uses are 1000060; chunk 1 note).
     if (rosaRates) {
+      const realmAttackSpeed = (({ realm = [], moonSpeed = [] } = {}) => [...realm, ...moonSpeed].reduce((factor, text) => factor * (1 + (Number(text.match(/^\+([\d.]+)% additional Attack Speed$/)?.[1]) || 0) / 100), 1))(lineConditionState.rosa?.mercury?.bodies);
       const rosa = { attackUses: 0, elementalByType: { Fire: 0, Cold: 0, Lightning: 0 } };
       for (const hit of skillHits.filter(castOnDummy)) {
         const tags = setups.find((setup) => setup.setupKey === hit.setupKey)?.tags || hit.profile?.tags || [];
         if (!mercuryAttack(tags, hit.profile?.useModel?.kind)) continue;
         // A held skill (Config tab, Skill use: Hold) is the only one you press: its uses come from the held interval in the second pass (mercuryFacts).
         const uses = mercuryUsesOf(hit, tags);
-        rosa.attackUses += uses;
+        // (A second pass's presses run at the Realm's own averaged Attack Speed, which the cycle these uses set gives: left out, but for a press on an interval.)
+        rosa.attackUses += given && !(hit.rate?.rotation?.pressEverySeconds > 0) ? uses / realmAttackSpeed : uses;
         if (uses > 0 && hit.setupKey && hit.setupKey === facts.pressInputs?.held?.key) rosa.heldUses = true;
         const total = (hit.components || []).reduce((sum, component) => sum + (Number(component.perUse) || 0), 0);
         for (const component of hit.components || []) if (component.type in rosa.elementalByType && total > 0) rosa.elementalByType[component.type] += (hit.combat?.dps || 0) * (Number(component.perUse) || 0) / total;
@@ -8475,16 +8429,19 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // (Ingenuity Overload), measured without the Overload casts (this pass applies none).
     if (bingRates) {
       const mainHit = skillHits.find((hit) => hit.setupKey && hit.setupKey === resolvedMain?.setupKey) || null;
+      // (A second pass's hit holds Overload's casts, the machines' and the restarts of the charge its own Whimsy walk gives: left out here.)
+      const burst = mainHit?.rate?.spellBurst, burstExtras = burst ? (burst.automaticCastsPerActivation || 0) + (burst.chargeTrigger ? 1 : 0) : 0;
+      const restarted = burst ? Math.max(0, ownBurstActivations(mainHit) - (burst.activationsPerSecond || 0)) * burstExtras : 0;
       facts.bing = {
         bombCritChance: mainHit ? Math.max(0, Math.min(100, mainHit.crit?.chancePercent || 0)) / 100 : null, bombBonusFactor: mainHit?.rate?.bombs?.bonusFactor ?? null,
-        main: mainHit ? { name: mainHit.name, usesPerSecond: mainHit.rate?.usesPerSecond || 0, canSpellBurst: !mainHit.rate?.overloadBurstBlock && Boolean(mainHit.modeled), spellBurstBlock: mainHit.modeled ? mainHit.rate?.overloadBurstBlock || null : mainHit.inactiveReason || "it deals no modeled hit",
-          burstActivationsPerSecond: mainHit.rate?.spellBurst?.activationsPerSecond || 0, burstStacks: mainHit.rate?.spellBurst?.maxSpellBurst || 0 } : null,
+        main: mainHit ? { name: mainHit.name, usesPerSecond: (mainHit.rate?.usesPerSecond || 0) - (mainHit.rate?.overload?.usesPerSecond || 0) - (mainHit.rate?.machines?.usesPerSecond || 0) + restarted, canSpellBurst: !mainHit.rate?.overloadBurstBlock && Boolean(mainHit.modeled), spellBurstBlock: mainHit.modeled ? mainHit.rate?.overloadBurstBlock || null : mainHit.inactiveReason || "it deals no modeled hit",
+          burstActivationsPerSecond: ownBurstActivations(mainHit), burstStacks: mainHit.rate?.spellBurst?.maxSpellBurst || 0 } : null,
         // Mind Domain's Whimsy from 0 on the loop (census C3): your first Spell hit and the Spell hits' keys, which the Whimsy's timed part reaches.
         firstSpellHitSeconds: (() => { const firsts = skillHits.filter((hit) => hit.modeled && (hit.profile?.tags || []).includes("Spell")).map((hit) => hit.rate?.firstUseSeconds).filter(Number.isFinite); return firsts.length ? Math.min(...firsts) : null; })(),
         spellHitKeys: skillHits.filter((hit) => hit.modeled && (hit.profile?.tags || []).includes("Spell")).map((hit) => hit.key)
       };
     }
-    if (carinoRates) facts.carino = { projectileUsesPerSecond: skillHits.filter((hit) => hit.modeled && (setups.find((setup) => setup.setupKey === hit.setupKey)?.tags || []).includes("Projectile")).reduce((sum, hit) => sum + (hit.rate?.usesPerSecond || 0), 0) };
+    if (carinoRates) facts.carino = { projectileUsesPerSecond: skillHits.filter((hit) => hit.modeled && (setups.find((setup) => setup.setupKey === hit.setupKey)?.tags || []).includes("Projectile")).reduce((sum, hit) => sum + (hit.rate?.usesPerSecond || 0) / (given ? carinoRateEffects(setups.find((setup) => setup.setupKey === hit.setupKey))?.rateFactor ?? 1 : 1), 0) };
     // Consumption cores (src/consumption-procs.js): the Main Skill's cast rate and the event rates their stack gains read.
     // True Flame Immolation (src/true-flame-blessing-cycle.js): its casts per second and its own Cooldown Recovery Speed, which set the
     // Blessing cycle the second pass holds.
@@ -8521,7 +8478,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       const beamHits = activeNames.has("Scorching Beam") ? beamHitEvents(beamCastRate) : 0;
       const reapSources = damagePaths?.sustained?.reaping?.sources || theoretical.combat.reaping?.sources || [];
       return {
-        mainUsesPerSecond: mainUsesPerSecond || 0,
+        mainUsesPerSecond: (mainUsesPerSecond || 0) - (given && scheduleHit?.rehanSpirit ? scheduleHit.rate.usesPerSecond - scheduleHit.rehanSpirit.playerUsesPerSecond : 0),
         hitsPerSecond: beamHits + modeledHits.reduce((sum, hit) => sum + (hit.rate.hitsPerSecond || 0), 0),
         critHitsPerSecond: beamHits * Math.max(0, Math.min(100, beamCritical?.criticalChancePercent || 0)) / 100 + [...bySetup.values()].reduce((sum, item) => sum + item.critHitsPerSecond, 0),
         reapsPerSecond: reapSources.reduce((sum, source) => sum + (source.reapsPerSecond || 0), 0),
@@ -8543,7 +8500,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
           }, 0) } : {})
       };
     };
-    if (consumptionCores) facts.consumption = blessingEventFacts(new Set(lineConditionState.consumption.agilityNeeds || []));
+    if (consumptionCores || given?.consumption) facts.consumption = blessingEventFacts(new Set(lineConditionState.consumption.agilityNeeds || []));
     // Repentance (src/repentance.js): the same facts for every Blessing's gains, your own Reaps and your first hit or DoT application.
     if (repentanceNeeds) {
       const reaps = damagePaths?.sustained?.reaping?.sources || theoretical.combat.reaping?.sources || [];
@@ -8563,40 +8520,18 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     if (miraculousGain) facts.miraculousGain = miraculousGain;
     if (resourceRates) facts.resource = measureResourceUses(facts.pressInputs?.skills || []);
     if (keepItUpLine) facts.keepItUp = measureKeepItUp();
-    // Heat Up reads every cast of your Sentry-tagged skills (src/sentry-casts.js), an Empower or Defensive one's at its own cast period.
-    facts.combatMoveSpeed = lineConditionState.playerMoveSpeed;
-    if (followerAilments) facts.followerAilmentShares = followerMarkerShares({ lines: modifierTexts, followerSources: lineEffects.follower?.damageSources || [] });
-    if (sentryCastRates) facts.sentryCasts = sentryCasts({ skillHits, setups: setups.filter((setup) => setup.enabled !== false && activeNames.has(setup.name)),
-      buffs: [...(empowerEffects.entries || []).filter((entry) => entry.active && !entry.superseded && !entry.item && entry.euphoria).map((entry) => ({ ...entry.euphoria, setupKey: entry.setupKey, skill: entry.skill })), ...defensiveBuffs.filter((entry) => !entry.held)],
-      // (A constellation Flash's own casts, going on before the fight: one at engagement.)
-      itemCasts: (flash?.active ? flash.skills : []).filter((name) => (catalogSkillsByName.get(name)?.tags || []).includes("Sentry")).map((name) => ({ name, perSecond: 1 / flash.everySeconds, firstSeconds: 0 })) });
-    // The consumption settles at the second pass's own uses (settleConsumeUses): a build whose consumption feeds its own use rate (the
-    // Vorax neck's Attack Speed per Life consumed) is computed again on its final uses until they stop moving; every other build returns
-    // the first second pass unchanged.
-    const onePass = (passFacts, settling) => calculatePlannerOnce(input, conditionOverrides, settling ? { skipVariation: true, debuffHitRates: rates, hitRateFacts: passFacts, deferDisplayTail: true, turnPasses, sustainedOnly } : { skipVariation: requestedSkipVariation, debuffHitRates: rates, hitRateFacts: passFacts, deferDisplayTail, turnPasses, sustainedOnly });
-    // Two readings come before the part of a pass that gives them: the early Blessing pass takes the share of the time at Full Life the Life balance gives
-    // (671712384), and the per-metre readers before the line resolver take the final movement speed, which the Blur they feed can move. A pass that
-    // assumed another value runs again on its own, only on a build with such a line, until the value stands still.
+    // Read before the part of a pass that gives them, so only on a build with such a line: the per-metre readers before the line resolver take the final
+    // movement speed, which the Blur they feed can move, and the early Blessing pass the share of the time at Full Life the Life balance gives (671712384).
     const lineRead = (pattern) => modifierTexts.some((line) => line.origin !== "derived" && pattern.test(String(line.text ?? "")));
-    const fullLifeGained = lineRead(FULL_LIFE_GAIN), metresRead = lineRead(METRES_MOVED_LINE);
-    const runPass = (passFacts, settling) => {
-      let given = passFacts, result = onePass(given, settling);
-      for (let again = 0; again < SETTLE_AGAIN_PASSES; again += 1) {
-        const state = result.lineEffects?.state, next = {}, moved = (now, before) => Math.abs(now - before) > SETTLE_AGAIN_TOLERANCE * Math.max(Math.abs(now), Math.abs(before));
-        const share = fullLifeGained && state?.lifeBalance?.settled ? state.lifeBalance.fullLifeShare : null, speed = metresRead ? state?.playerMoveSpeed : null;
-        if (share !== null && moved(share, given.fullLifeBalance?.fullLifeShare ?? earlyFullLife.share)) next.fullLifeBalance = { settled: true, fullLifeShare: share };
-        if (speed && moved(speed.metersPerSecond, given.combatMoveSpeed.metersPerSecond)) next.combatMoveSpeed = speed;
-        if (!Object.keys(next).length) break;
-        Object.assign(facts, next);
-        given = { ...given, ...next };
-        result = onePass(given, settling);
-      }
-      return result;
-    };
-    // A held skill (Config tab, Skill use: Hold) is pressed every heldPressInterval(A) (whole frames of its held action) with A its own FINAL use time (the second pass's hit,
-    // which holds what the measuring pass does not: the Realm of Mercury's +20% on Rosa), so the second pass runs again on that A until the
-    // whole frames stop moving (settleHeldUse); a build with no Hold runs as before.
-    return settleConsumeUses(facts, facts.pressInputs?.held ? (passFacts, settling) => settleHeldUse(facts, passFacts, settling, runPass) : runPass, { fullTail: !requestedSkipVariation && !deferDisplayTail, tailLater });
+    facts.combatMoveSpeed = given && !lineRead(METRES_MOVED_LINE) ? given.combatMoveSpeed : lineConditionState.playerMoveSpeed;
+    const balance = given ? lineEffects?.state?.lifeBalance ?? lineConditionState.lifeBalance : null;
+    if (balance?.settled && lineRead(FULL_LIFE_GAIN) && (given.fullLifeBalance || Math.abs(balance.fullLifeShare - earlyFullLife.share) > RATE_SETTLE_TOLERANCE)) facts.fullLifeBalance = { settled: true, fullLifeShare: balance.fullLifeShare };
+    if (followerAilments) facts.followerAilmentShares = followerMarkerShares({ lines: modifierTexts, followerSources: lineEffects.follower?.damageSources || [] });
+    if (sentryCastRates) facts.sentryCasts = sentryCastsNow();
+    return { facts, rates };
+  };
+  if (probeDebuffHitRates) {
+    return atOwnRates(measureRates(), (values, settling) => calculatePlannerOnce(input, conditionOverrides, { skipVariation: settling || requestedSkipVariation, debuffHitRates: values.rates, hitRateFacts: values.facts, deferDisplayTail: settling || deferDisplayTail, turnPasses, sustainedOnly, remeasure: settling }), { fullTail: !requestedSkipVariation && !deferDisplayTail, tailLater });
   }
   // Skills an item (or a support) triggers whose value the calculation reads at their level (user decision 2026-11-16, itemSkillLevel): the
   // level-line badges count them as users (src/line-coverage.js). Listed only when the build has one, so other results stay as they were.
@@ -8662,11 +8597,12 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   ] } : null;
   const result = { ...(flash ? { constellationFlash: flash } : {}), ...(barrierHeld ? { barrierHold: barrierHeld } : {}), ...(threeSaints ? { threeSaints } : {}), ...(ignoreArmor.length ? { ignoreArmor: ignoreArmor.map((item) => ({ ...item, takenBy: item.held ? [...skillHits.filter((hit) => hit.modeled && hit.primary?.ignoresArmor?.includes(item.source)).map((hit) => hit.name), ...(beamIgnoresArmor.includes(item) ? ["Scorching Beam"] : [])] : [] })) } : {}), ...(outOfCombatCasts.length ? { outOfCombatCasts } : {}), ...(lineConditionState.devour ? { devour: lineConditionState.devour } : {}), ...(mobilityUse ? { mobilityUseSet: mobilityUse } : {}), ...(copies.groups.length ? { summonCopies: copies.groups } : {}), ...(rotatingSummary ? { rotatingSupports: rotatingSummary } : {}), ...(standStillSummary ? { standStillBreak: standStillSummary } : {}), ...(chargingArmor ? { followerChargingArmor: chargingArmor } : {}), ...(offHandBlock?.stored ? { offHandBlocked: { mainHand: offHandBlock.mainHand.name, stored: offHandBlock.stored.name, reason: `${offHandBlock.stored.name} kept in Weapon 2 but not counted: Weapon 1 (${offHandBlock.mainHand.name}) is two-handed` } } : {}), ...(skillHitDebuffs.entries.length ? { skillHitDebuffs: skillHitDebuffs.entries } : {}), ...(heartOfTheStorm ? { heartOfTheStorm: (({ lines, ...rest }) => ({ ...rest, lines: lines.map((line) => line.text) }))(heartOfTheStorm) } : {}), ...(returnChance ? { projectileReturnChance: returnChance } : {}), ...((() => { const readers = [...(heartOfTheStorm?.readsDistance ? ["Heart of the Storm"] : []), ...(lineConditionState.carino?.returning?.readsDistance && lineConditionState.carino.returning.on ? ["Evil Ouroboros"] : [])]; return readers.length ? { standingDistanceReaders: readers } : {}; })()), pressRotation: pressRotationState ? { assumptions: pressRotationState.assumptions, bySetup: Object.fromEntries(pressRotationState.bySetup) } : null, state, playerBuffs, playerMoveSpeed: lineConditionState.playerMoveSpeed || null, prophecyOfRevelation, minionAilmentTypes, ...(minionFrostbite ? { minionFrostbite: (({ schedules, types, ...rest }) => rest)(minionFrostbite) } : {}), beamTypedTypes: [...new Set(beamTypedAdded.flatMap((part) => part.chain))], levelFacts: hitRateFacts?.levelFacts || null,pactLimits: pactLimitsSummary, moduleProtocols: moduleProtocols.modules, coreCopies: { active: Object.fromEntries([...coreCopies.active].map(([name, copy]) => [name, { kind: copy.kind, source: copy.source, label: copy.label }])), duplicates: coreCopies.duplicates.map(({ name, kind, source, activeFrom, affix, lines, slot, slateId }) => ({ name, kind, source, activeFrom, affix: affix ?? null, lines: lines ?? null, slot: slot ?? null, slateId: slateId ?? null })) }, damageTypeRestriction, enemyDebuffCores, weaponToSpells, critNumbedBuffs, periodicBurst, hitRateFacts, modifierTexts, lineEffects, follower: lineEffects.follower, mechanics: mechanicsSummary, supportEffects, afflictionRating, initialAffliction, cataclysmAilments: cataclysmAilments.setups, afflictionFireHits: { state: afflictionFireState, bySetup: { ...Object.fromEntries(skillHits.filter((hit) => hit.setupKey).map((hit) => { const setup = setups.find((item) => item.setupKey === hit.setupKey); return [hit.setupKey, setup ? afflictionFireHitLines(afflictionFireState, { ownAdditionalPercent: cataclysmEffectPercent(setup), label: setup.name }).entries : []]; })), ...(beamAfflictionFire?.entries.length && main?.setupKey ? { [main.setupKey]: beamAfflictionFire.entries } : {}) }, ...(beamAfflictionFire?.entries.length ? { beam: { setupKey: main?.setupKey ?? null, entries: beamAfflictionFire.entries, typedParts: beamTypedParts.some((part) => part.added?.min > 0 || part.added?.max > 0) } } : {}) }, ailments, igniteAppliers, igniteAttemptsPerSecond, skillDots, skillHits, triggerSkills, minions, minionCores: { commanderGambit, spiritMagiLimit, darkGate: lineConditionState.darkGate, bond: { canObtain: minionBond.canObtain, maxStacks: minionBond.maxStacks, intervalSeconds: minionBond.intervalSeconds, prebuilt: minionBond.prebuilt, any: minionBond.any, lineCounts: Object.fromEntries(Object.entries(minionBond.sources).map(([key, list]) => [key, list.length])) }, summonCastSpeed: minionSummonCast, overlyModified, isomorphicArms: isomorphicArms ? { weapon: isomorphicArms.weapon, read: isomorphicArms.read || [], unread: isomorphicArms.unread, lines: isomorphicArms.lines.length, reason: isomorphicArms.reason } : null, comradeship: comradeship ? { belt: comradeship.belt, read: comradeship.read, unread: comradeship.unread, ...(comradeship.neutral?.length ? { neutral: comradeship.neutral } : {}), lines: comradeship.lines.length, reason: comradeship.reason } : null, command: minionCommand ? { perSecond: minionCommand.perSecond, returnPerSecond: minionCommand.returnPerSecond, returnPerPoint: minionCommand.returnPerPoint, full: minionCommand.full, points: minionCommand.points, value: minionCommand.value, sources: minionCommand.sources.map((item) => item.source), gated: minionCommand.gated || [] } : null }, weaponAttack, damageSources, mainSkill: resolvedMain, timedDotLayers, fullLife, damagePaths, dummyRecount, firesAllure, lowResources, resistances, curseLimit, resolvedSlates: slate.setup.slates, netherKingAuthority: slate.setup.netherKingAuthority || null, blessings, aim, block, barrierSources, blurSources, blurEffects, effectiveTargetFireResistancePercent: damageCombat.targetFireResistancePercent, ...(ignitedResistance.lines.length ? { ignitedFireResistance: { applies: ignitedResistance.applies, ignited: ignitedResistance.ignited, reading: ignitedResistance.reading, multiplier: ignitedResistance.multiplier, unmultipliedPercent: ignitedResistance.unmultipliedPercent, dotPercent: ignitedResistance.dotPercent, hitPercent: ignitedResistance.hitPercent, capped: ignitedResistance.capped } } : {}), coreTalents, murmursTideEffectPercent, seaFoamNocturne, tideEffectFactor, singWithTheTide, danceOfTheDeep, windStalker, yougaUltimateOne: yougaPlainState(yougaUltimateOne), mark, pureHeart: pureHeartWithPresses(pureHeart, hitRateFacts?.pressInputs?.skills), activationMediumTerra, cycleResist, ...(reapTriggeredCasts ? { reapTriggeredCasts } : {}), illOmen, tangles, miraculousGain, igniteIllOmen, windRhythmTerra: Object.fromEntries([...windRhythmTerra].filter(([, value]) => value)), dotTriggers: Object.fromEntries([...dotTriggers].filter(([, value]) => value)), empowerEffects, defensiveBuffs, ...(terrainCurses.length ? { terrainCurses, curseState: { share: curseState.share, terrainOnly: curseState.terrainOnly } } : {}), heroMemories, support, townSupportPrediction, talentSlate, equipment, pact, activation, aura, igniteLimit, igniteRecipe: ignitePatchSummary(ignitePatch), skillLevelFactor, sourceDamageMultiplier, theoretical, directHit, beamCastRate, beamCritical, beamAddedDamage, nativeHitCycle, bardDelivery, beamDelivery, combatProjection, recountFiveSeconds, recountOpening, recountVariation, configured, conditions, ...(auraAllies.derived && safetyInNumbersActive ? { auraAllies } : {}), ...(itemTriggeredSkills.length ? { itemTriggeredSkills } : {}), ...(notCastByYou.size ? { notCastByYou: [...notCastByYou].map(([setupKey, entry]) => ({ setupKey, name: entry.name, castBy: entry.castBy, ...(entry.heldOff ? { heldOff: entry.heldOff } : {}) })) } : {}), ...(ignitedFirePenetration ? { ignitedFirePenetration } : {}), ...(ignitedFireInfiltration ? { ignitedFireInfiltration } : {}), ...(mercuryInfiltration ? { mercuryInfiltration } : {}), ...(beamAilmentCrit && activeNames.has("Scorching Beam") ? { beamAilmentCrit } : {}), ...(heroTraitSlot ? { heroTraitSlot: { heroId: heroTraitSlot.heroId, skill: heroTraitSlot.skill, stone: heroTraitSlot.stone, tags: heroTraitSlot.tags, support: heroTraitSlot.supportName, baseLevel: heroTraitSlot.support?.baseLevel ?? null, effectiveLevel: heroTraitSlot.support?.effectiveLevel ?? null, fits: heroTraitSlot.fits, active: heroTraitSlot.active, reason: heroTraitSlot.reason, barrierHeld: Boolean(heroTraitSlot.barrierHeld), barrierReaders: heroTraitSlot.barrierReaders || [] } } : {}), warnings: [...new Set(warnings)] };
   if (threeSaints) settleModuleResistanceParts(result.moduleProtocols, { reads: saintsReadsResistances(result), reason: `${threeSaints.source} takes element levels from your Elemental Resistance` });
-  // A second pass of a build whose consumption the hit pass measured: its consume uses again, on its own final hits (settleConsumeUses). With
-  // Disarmed (Ritual of Offering, rehanPlayer) the player's Attack hits carry this pass's own use-rate factor and player-phase lines, which the
-  // Rage cycle applies again to the rates it reads, so its Rehan facts stay the hit pass's (no fixture has it; the Disarmed uses are the
-  // consumption's own, so the resource facts are re-measured).
-  if (hitRateFacts?.resource || hitRateFacts?.keepItUp) consumeRemeasures.set(result, { ...(hitRateFacts.resource ? { resource: measureResourceUses(hitRateFacts.pressInputs?.skills || []) } : {}), ...(hitRateFacts.resource && hitRateFacts.rehan ? { rehan: rehanPlayer ? hitRateFacts.rehan : measureRehanUses() } : {}), ...(hitRateFacts.keepItUp ? { keepItUp: measureKeepItUp() } : {}) });
+  // This pass measured again, for settleRates: on your own hits (the Seething Spirit's casts are its own, as on the measuring pass, which has none).
+  if (remeasure) {
+    const finalHits = skillHits;
+    skillHits = skillHits.map((hit) => (hit.rehanSpirit && beforeSpirit.get(hit.setupKey)) || hit);
+    try { remeasurements.set(result, measureRates(hitRateFacts)); } finally { skillHits = finalHits; }
+  }
   recountRuns.set(result, mainUsesPerSecond > 0); // (collectDummyRecountInputs: no recount without a use rate)
   // A pass for the sustained figure alone (sustainedPass): the mixes above in their order, on the pass that stands only (a settling build's other
   // second passes need none of them).

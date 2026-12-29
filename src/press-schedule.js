@@ -20,6 +20,7 @@
 //     no press time, its own hits and damage over time deal nothing (`notPressed`; pressRotation gives its hits a share of 0);
 //   - split: a skill whose only role is damage, with no cooldown, keeps the planner's own rate beside the Main Skill and takes none of
 //     its time (unchanged; it would otherwise eat all of it);
+//     (a Sentry you cast yourself, with a "if Sentry Skill has been cast recently" line, is cast again before that line's 4 s end: recastForSentryCast);
 //   - its own model: a skill whose model already takes the Main Skill time it costs (Vendetta, Endless Vendetta);
 //   - not needed: a skill nothing on the dummy needs (a Mobility skill no line reads, a restoring Elixir, a buff skill whose buff is
 //     inactive or read by nothing: the skill badge's rule, src/skill-coverage.js idleBuffReason; an inactive damage source): never pressed.
@@ -200,7 +201,7 @@ export function skillUseSetupEligible(setup, { mainKey = null, tangleKeys = new 
 /** Whether a press-rotation entry gets a Skill use row: its setup qualifies, the rotation decides it, and a non-Mobility skill deals damage. */
 export function skillUseEntryEligible(setup, entry, { mainKey = null, hasDamage = false } = {}) {
   if (!entry || !skillUseSetupEligible(setup, { mainKey })) return false;
-  if (entry.userSet) return hasTag(setup, "Mobility") || hasDamage;
+  if (entry.userSet) return entry.userSet === "never" || hasTag(setup, "Mobility") || hasDamage;
   if (entry.kind === "triggered" || entry.kind === "held") return false;
   if (hasTag(setup, "Mobility")) return true;
   return hasDamage && (entry.kind === "pressed" || entry.kind === "split");
@@ -462,7 +463,7 @@ function headerUseTime(name, castSpeedFactor) {
  *   pressSeconds, reason, demolisher, cadence, notPressed, windows, droppedWindows }
  */
 export function collectPressInputs(inputs = {}) {
-  const { triggerCasts = 0, setups = [], activeNames = new Set(), mainKey = null, skillHits = [], empowerEntries = [], aim = null, elixirSetups = [], periodicBurst = [], mobilityNeeds = [], pureHeart = null, mobilityItemTriggers = [], tangleKeys = new Set(), ownTimeKeys = new Set(), skillDots = [], inactiveReasons = new Map(), freeKeys = new Map(), idleBuff = () => null, modifierTexts = [], castSpeedFactor = 1, damageWindows = false, moves = null, mobilitySetupNeeds = null, skillUse = null, chargeGain = null } = inputs;
+  const { triggerCasts = 0, setups = [], activeNames = new Set(), mainKey = null, skillHits = [], empowerEntries = [], aim = null, elixirSetups = [], periodicBurst = [], mobilityNeeds = [], pureHeart = null, mobilityItemTriggers = [], tangleKeys = new Set(), ownTimeKeys = new Set(), skillDots = [], inactiveReasons = new Map(), freeKeys = new Map(), idleBuff = () => null, modifierTexts = [], castSpeedFactor = 1, damageWindows = false, moves = null, mobilitySetupNeeds = null, skillUse = null, chargeGain = null, sentryRecast = null, main = null } = inputs;
   const skills = [];
   // The Mobility skills a line counting Mobility casts has pressed (a "counter" window), for sharePressCounters below.
   const counted = new Map();
@@ -666,7 +667,9 @@ export function collectPressInputs(inputs = {}) {
       const setup = choice && setups.find((item) => item?.setupKey === entry.key);
       const hit = setup && skillHits.find((item) => item.setupKey === entry.key && castOnDummy(item));
       const hasDamage = Boolean(hit?.modeled) || skillDots.some((item) => item.setupKey === entry.key);
-      if (!choice || !skillUseEntryEligible(setup, entry, { mainKey, hasDamage })) continue;
+      // (Never on a skill of its own rate: the measuring pass already casts it no more, so it has no hit left to be classified by.)
+      const alreadyOff = choice?.mode === "never" && entry.kind === "notNeeded" && skillHits.some((item) => item?.setupKey === entry.key && item.rate?.rotation?.notPressed) && skillUseSetupEligible(setup, { mainKey });
+      if (!choice || (!alreadyOff && !skillUseEntryEligible(setup, entry, { mainKey, hasDamage }))) continue;
       if (choice.mode === "never") { skills[index] = { key: entry.key, name: entry.name, kind: "notNeeded", notPressed: true, userSet: "never", ...(choice.heldOff ? { heldOff: choice.heldOff } : {}), reason: skillUseText(entry.name, choice) }; continue; }
       const name = setup.name;
       const header = headerUseTime(name, castSpeedFactor);
@@ -682,12 +685,16 @@ export function collectPressInputs(inputs = {}) {
         continue;
       }
       const manualRate = Number(hit?.rate?.fullManualUsesPerSecond) || 0;
-      // A press cannot come before the last one ends: the interval is at least the press time.
+      // A press cannot come before the last one ends: the interval is at least the press time. At its fastest a timed key is the held one: its action
+      // takes the same whole frames (heldPressInterval; the user's recordings, research/held-jump-rule-2026-12-20.md) and so all your time. Pressed less
+      // often than that, a press costs the use time an Auto press does.
+      const frames = instant ? null : heldPressInterval(useSeconds, { action: heldActionOfSetup(setup) }), pressTime = Math.max(pressSeconds, frames?.heldSeconds || 0);
       // (Charges gained as you channel come on top of its cooldown, as above.)
       const recharged = charges && cooldown > useSeconds + 1e-9 ? charges.perSecond : 0;
-      const intervalSeconds = Math.max(choice.seconds, recharged ? 1 / (1 / cooldown + recharged) : cooldown, manualRate > 0 ? 1 / (manualRate + recharged) : 0, pressSeconds);
-      const limit = intervalSeconds > choice.seconds + 1e-9 ? ` (held to ${round(intervalSeconds)} s by its ${recharged && intervalSeconds + 1e-9 < cooldown ? "cooldown and the charges you gain" : cooldown >= intervalSeconds - 1e-9 ? `${round(cooldown)} s cooldown` : pressSeconds >= intervalSeconds - 1e-9 ? `${round(pressSeconds)} s press time` : "fastest manual use"})` : "";
-      skills[index] = { key: entry.key, name: entry.name, kind: "pressed", ...(hit ? { cadence: true, ...(recharged ? { chargesPerSecond: recharged } : {}) } : {}), intervalSeconds, pressSeconds, useNote, ...(recharged && intervalSeconds + 1e-9 < cooldown ? { charged: true } : {}), userSet: "every", userSeconds: choice.seconds, reason: `${skillUseText(entry.name, choice)}${limit}` };
+      const intervalSeconds = Math.max(choice.seconds, recharged ? 1 / (1 / cooldown + recharged) : cooldown, manualRate > 0 ? 1 / (manualRate + recharged) : 0, pressTime);
+      const limit = intervalSeconds > choice.seconds + 1e-9 ? ` (held to ${round(intervalSeconds)} s by its ${recharged && intervalSeconds + 1e-9 < cooldown ? "cooldown and the charges you gain" : cooldown >= intervalSeconds - 1e-9 ? `${round(cooldown)} s cooldown` : pressTime >= intervalSeconds - 1e-9 ? `${round(pressTime)} s press time` : "fastest manual use"})` : "";
+      const backToBack = intervalSeconds <= pressTime + 1e-9 && pressTime > pressSeconds;
+      skills[index] = { key: entry.key, name: entry.name, kind: "pressed", ...(hit ? { cadence: true, ...(recharged ? { chargesPerSecond: recharged } : {}) } : {}), intervalSeconds, pressSeconds: backToBack ? pressTime : pressSeconds, useNote: backToBack ? `${useNote}, ${frames.frames} frames` : useNote, ...(recharged && intervalSeconds + 1e-9 < cooldown ? { charged: true } : {}), userSet: "every", userSeconds: choice.seconds, reason: `${skillUseText(entry.name, choice)}${limit}` };
     }
   }
   // Hold: the other skills you would press that have no row are not pressed either: their press time and hits are off (`notPressed`). A buff,
@@ -728,8 +735,36 @@ export function collectPressInputs(inputs = {}) {
     const by = [...new Set(entry.windows.map((window) => keeperOf(window).name))].join(", ");
     skills[index] = { key: entry.key, name: entry.name, kind: "notNeeded", notPressed: true, reason: `a Mobility skill not pressed: ${entry.idleEmpower}, and the windows it would renew (${entry.windows.map((window) => `${window.source}: ${round(window.seconds)} s`).join("; ")}) are already kept by ${by}'s presses (user decision 2026-11-23: Mobility skills are used only as often as keeps the damage buffs and lines they feed), so it takes none of your time and its own hits and damage over time deal nothing` };
   }
-  return { skills, ...(held ? { held } : {}), ...(skillUse?.mainNever ? { mainNever: { key: skillUse.mainNever.key, name: skillUse.mainNever.name, ...(triggerCasts > 0 ? { castShare: triggerCasts } : {}) } } : {}), ...((skillUse?.mainNever || held) && mainSkillKey ? { mainSkillKey } : {}) };
+  const recast = sentryRecast ? recastForSentryCast(skills, { recast: sentryRecast, setups, skillHits, mainKey, main, mainFree: Boolean(held || skillUse?.mainNever?.key === mainKey) }) : null;
+  return { skills, ...(recast ? { sentryRecast: recast } : {}), ...(held ? { held } : {}), ...(skillUse?.mainNever ? { mainNever: { key: skillUse.mainNever.key, name: skillUse.mainNever.name, ...(triggerCasts > 0 ? { castShare: triggerCasts } : {}) } } : {}), ...((skillUse?.mainNever || held) && mainSkillKey ? { mainSkillKey } : {}) };
 }
+
+/**
+ * Heat Up ("+X% additional Sentry Damage if Sentry Skill has been cast recently": 4 s from a Sentry cast) with a Sentry you cast yourself: you cast it
+ * again before the 4 s end (user statement 2026-12-28: "You would recast it often moving through a map"), not only when its 8 s run out. One Sentry is
+ * enough, the one whose cast takes the least of your time, and none where the other Sentry skills' casts hold the 4 s already (`recast.othersHold`). The
+ * cast replaces the Sentry that stands (src/skill-hit-model.js autoRecast) and costs its use time like any press. Your own Skill use choice stays, and so
+ * does a Sentry something else casts; one whose cooldown is longer than the 4 s is cast when it can be, as before. Changes `skills` in place (the Main
+ * Skill, the press filler, has no entry: pressRotation reads the result).
+ * @returns {{ key, name, intervalSeconds, pressSeconds, lifeSeconds, useNote, main?: true }|null}
+ */
+function recastForSentryCast(skills, { recast, setups, skillHits, mainKey, main, mainFree }) {
+  const candidates = setups.flatMap((setup) => {
+    const hit = setup && hasTag(setup, "Sentry") && skillHits.find((item) => item?.setupKey === setup.setupKey && castOnDummy(item)), rate = hit?.rate;
+    if (!/^sentry/.test(String(rate?.useModel || "")) || rate.trigger || rate.bombs || !(rate.fullManualUsesPerSecond > 0) || !(rate.terraDurationSeconds > recast.seconds) || (rate.autoRecast && !rate.autoRecast.pressed)) return [];
+    const index = skills.findIndex((item) => item.key === setup.setupKey), entry = skills[index];
+    const filler = setup.setupKey === mainKey && index < 0;
+    if (filler ? mainFree || main?.kind !== "hit" : !entry || entry.userSet || entry.notPressed || entry.manualOff || entry.heldOff || !["split", "pressed", "notNeeded"].includes(entry.kind)) return [];
+    const instant = isInstantSetup(setup), useSeconds = Number(rate.effectiveUseTimeSeconds) || 0;
+    if ((Number(rate.effectiveCooldownSeconds) || 0) > recast.seconds + 1e-9 || useSeconds >= recast.seconds) return [];
+    return [{ index, filler, key: setup.setupKey, name: setup.name, intervalSeconds: recast.seconds, pressSeconds: instant ? 0 : useSeconds, lifeSeconds: rate.terraDurationSeconds, useNote: instant ? "instant" : `${round(useSeconds)} s use time` }];
+  });
+  if (!candidates.length || recast.othersHold?.(new Set(candidates.map((item) => item.key)))) return null;
+  const { index, filler, ...chosen } = candidates.reduce((best, item) => (item.pressSeconds < best.pressSeconds - 1e-9 ? item : best));
+  if (!filler) skills[index] = { key: chosen.key, name: chosen.name, kind: "pressed", cadence: true, intervalSeconds: chosen.intervalSeconds, pressSeconds: chosen.pressSeconds, useNote: chosen.useNote, reason: SENTRY_RECAST_REASON };
+  return { ...chosen, ...(filler ? { main: true } : {}) };
+}
+const SENTRY_RECAST_REASON = "cast again before the 4 s of \"if Sentry Skill has been cast recently\" end, each cast replacing the Sentry that stands";
 
 /**
  * A line counting Mobility casts ("for every Mobility Skill cast recently … up to N") needs N casts per its seconds from all your Mobility skills
@@ -932,9 +967,32 @@ export function pressRotation({ setups = [], mainKey = null, bySetup = null, inp
     rotation.set(mainKey, { share, text: mainText, timeBound: main?.timeBound !== false });
     assumptions.unshift({ id: "pressRotation", value: round(share), text: `Other active skills pressed on the dummy: ${mainName} keeps ${round(share * 100)}% of your time; ${parts.join("; ")} (rotation estimate, provisional).` });
   }
-  const unresolved = skills.filter((item) => item.kind === "split");
+  // The filler is the Sentry cast again for a recent Sentry cast (recastForSentryCast): its casts come every few seconds instead of when it runs out, as
+  // often as the time the other presses leave allows, and the skills that share your time with it lose what those casts take.
+  const recast = inputs?.sentryRecast?.main && inputs.sentryRecast.key === mainKey && share > 0 ? inputs.sentryRecast : null;
+  if (recast) {
+    const every = Math.max(recast.intervalSeconds, recast.pressSeconds / share), taken = recast.pressSeconds / every;
+    rotation.set(mainKey, { pressEverySeconds: every, pressSeconds: recast.pressSeconds, share, timeBound: false, text: `pressed every ${round(every)} s (${SENTRY_RECAST_REASON}), ${round(recast.pressSeconds)} s a press (${recast.useNote}): ${round(taken * 100)}% of your time (rotation estimate, provisional)` });
+    for (const skill of skills.filter((item) => item.kind === "split")) rotation.set(skill.key, { share: Math.max(0, 1 - taken), beside: true, text: `${round((1 - taken) * 100)}% of its own rate: ${mainName}'s casts every ${round(every)} s take the rest (rotation estimate, provisional)` });
+    assumptions.push({ id: `pressRotation:${mainKey}`, value: round(taken), text: `${mainName}: pressed every ${round(every)} s, ${round(taken * 100)}% of your time (${SENTRY_RECAST_REASON}; ${recast.useNote}; rotation estimate, provisional).` });
+  }
+  const unresolved = recast ? [] : skills.filter((item) => item.kind === "split");
   if (unresolved.length) assumptions.push({ id: "pressRotation:unresolved", value: unresolved.map((item) => item.name).join(", "), text: `${unresolved.map((item) => item.name).join(", ")}: no press interval is derived from its effects, so it keeps its own rate beside ${mainName} and takes none of its action time (provisional).` });
   const free = skills.filter((item) => ["triggered", "held", "notNeeded"].includes(item.kind) && !item.heldOff && !item.manualOff);
   if (free.length && (busy > 0 || inputs)) assumptions.push({ id: "pressRotation:free", value: free.map((item) => item.name).join(", "), text: `Not pressed during the fight: ${free.map((item) => `${item.name} (${item.reason})`).join("; ")}.` });
   return rotation.size || assumptions.length ? { bySetup: rotation, assumptions, share: busy > 0 && main?.kind !== "free" ? share : 1, busy: round(busy), skills } : null;
+}
+
+/**
+ * The press inputs of a finished second pass (src/planner.js measureRates): `given` with its times at that pass's own hits (`measured`, collectPressInputs
+ * again on them). How each skill is pressed stays as the measuring pass found it: only an entry of the same kind takes the new use time, cooldown and
+ * interval. The held skill's whole frames come from its own final hit, which holds what the measuring pass does not (the Realm of Mercury's Attack Speed).
+ */
+export function pressInputsAtFinalHits(given, measured, skillHits = []) {
+  if (!given) return given;
+  const now = new Map((measured?.skills || []).map((entry) => [entry.key, entry]));
+  const same = (a, b) => b && ["kind", "userSet"].every((key) => a[key] === b[key]) && ["notPressed", "cadence", "demolisher"].every((key) => Boolean(a[key]) === Boolean(b[key]));
+  const inputs = { ...given, ...(given.sentryRecast && measured?.sentryRecast?.key === given.sentryRecast.key ? { sentryRecast: measured.sentryRecast } : {}), skills: (given.skills || []).map((entry) => entry.userSet !== "hold" && same(entry, now.get(entry.key)) ? now.get(entry.key) : entry) };
+  const hit = given.held && skillHits.find((item) => castOnDummy(item) && item.setupKey === given.held.key), useSeconds = Number(hit?.rate?.effectiveUseTimeSeconds) || 0;
+  return useSeconds > 0 ? withHeldUseTime(inputs, useSeconds, Number(hit.rate.effectiveCooldownSeconds) || 0, hit) : inputs;
 }

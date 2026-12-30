@@ -26,7 +26,7 @@
 //             above. Where a source's charges are not on the loop (a proc pressed once per charge) and on every other event medium (Spell
 //             Burst, Resonance, Lock On, Instruction) the skill is read as before: cast whenever its cooldown is ready.
 //
-// One enemy is affected on the dummy, so "for each enemy affected" buffs hold 1 stack. Provisional readings are listed in
+// Fixate and the Warcries count the Boss dummy as 5 enemies (src/boss-enemy-count.js affectedEnemies). Provisional readings are listed in
 // src/open-questions.js (`empower-buff-*`, `warcry-buff-*`).
 import { mobilityCooldownLines } from "./mobility-cooldown.js";
 import { SKILL_BUFFS } from "./data/game/skill-game-values.generated.js";
@@ -39,6 +39,7 @@ import { warcryShares } from "./storm-command.js";
 import { bankedBuffPoints, bankedCastTimes } from "./max-charges.js";
 import { scheduleEdges, scheduleLevelAt, sustainedLevel } from "./timed-effects.js";
 import { castsOnGains, castsSchedule, castsUptime, createEventCaster, walkDemolisherCharges } from "./demolisher-events.js";
+import { BOSS_ENEMY_COUNT, affectedEnemies, enemyCountText } from "./boss-enemy-count.js";
 import { MIRACULOUS_GAIN_SHARE, miraculousUptime } from "./miraculous-gain.js";
 
 const N = "([+-]?\\d+(?:\\.\\d+)?)";
@@ -190,6 +191,8 @@ export function buffTiming({ name, clauses = [], modifierTexts = [], durationSec
 // "mark", "numbed", "lucky", "growth"; plus the parts it does not model ("unmodeled") and why it is inactive ("inactive").
 // Durations: the reference data / game skill descriptions ("Lasts 6s", "The Sentry lasts 5s", "The Projectile lasts for 4s").
 const spec = (durationSeconds, durationSource, effects, extra = {}) => ({ durationSeconds, durationSource, effects, ...extra });
+// Fixate's Split holds the enemies its area counts between 1 and 10.
+const FIXATE_ENEMIES = Object.freeze({ floor: 1, limit: 10, count: affectedEnemies({ floor: 1, limit: 10 }) });
 export const EMPOWER_BUFF_SPECS = Object.freeze({
   "Bull's Rage": spec(6, "skill text: Lasts 6s", (level) => ({ lines: [{ kind: "damage", value: skillBuffValue("Bull's Rage", 200000285, level), text: (v) => `+${v}% additional Melee Skill Damage`, reach: "hit", scope: "Melee skills' hits" }] })),
   "Secret Origin Unleash": spec(6, "skill text: Lasts 6s", (level, ctx) => {
@@ -225,9 +228,10 @@ export const EMPOWER_BUFF_SPECS = Object.freeze({
       { kind: "movement", value: 10, empower: false, text: (v) => `+${v}% Movement Speed`, label: "Attack Aggression", scope: "Attack Aggression (buff 3411, affix 200000402: +10% Movement Speed)" }] : [])
   ], notes: [ctx.hasAttackAggression ? "its Attack Aggression: the build already holds Attack Aggression" : null, "+100% chance to refresh Duration on defeat: Not on dummy", "Physique (field 2010019) is the body's size: No DPS effect"].filter(Boolean) }),
   { refresh: { id: 299204, label: "+10% chance to refresh the skill's Duration upon hitting an Elite (the dummy is a Boss, so an Elite)" } }),
+  // Each value is per enemy affected, up to 10; its Split counts at least 1, so the first cast of a fight, made before it, counts 1.
   "Fixate": spec(6, "skill text: Lasts 6s", (level) => ({ lines: [
-    { kind: "damage", value: skillBuffValue("Fixate", 880031744, level), text: (v) => `+${v}% additional damage`, reach: "all", scope: "all your damage (1 enemy affected: 1 stack)" },
-    { kind: "mark", value: skillBuffValue("Fixate", 853114432, level), text: (v) => `+${v}% Mark Effect`, scope: "Mark Effect (1 enemy affected: 1 stack)" }
+    { kind: "damage", value: skillBuffValue("Fixate", 880031744, level), enemies: FIXATE_ENEMIES, text: (v) => `+${v}% additional damage`, reach: "all", scope: `all your damage (${FIXATE_ENEMIES.count} stacks: the Boss dummy counts as ${FIXATE_ENEMIES.count} enemies)` },
+    { kind: "mark", value: skillBuffValue("Fixate", 853114432, level), enemies: FIXATE_ENEMIES, text: (v) => `+${v}% Mark Effect`, scope: `Mark Effect (${FIXATE_ENEMIES.count} stacks)` }
   ] }), { marks: true }),
   // Record 848323 (chunk 9): a Boss entering the circle adds 1 + 4 stacks of buff 10752 (rows 1 and 3; a Rare monster 1 + 1), up to 15, so the dummy gives 5
   // stacks, not 1. The value per stack is in no buff record (10752 has no affix): reference data's level table.
@@ -391,7 +395,7 @@ export function empowerBuffEntry({ name, level, levels = null, clauses = [], eff
   // buff (`partTimeGrowth`, read by src/minion-damage-model.js spiritMagusState). Until then it was read only when the buff was always up.
   const partGrowth = uptime < 1 - 1e-9 ? { partTimeGrowth: true } : {};
   const lines = (read.lines || []).filter((line) => Number.isFinite(line.value)).map((line) => {
-    const scale = line.empower === false ? 1 : factor;
+    const scale = (line.empower === false ? 1 : factor) * (line.enemies?.count ?? 1);
     const full = round(line.value * scale);
     // A per-cast gain (Dark Gate's Command) averages over the period, not the uptime.
     const share = onEvents && line.kind === "damage" && readsEventSkills(line.text(1), ctx.demolisherEvents.skills) ? onEvents.stats.atUses.uptime : timing?.uptimeExact ?? uptime;
@@ -399,7 +403,7 @@ export function empowerBuffEntry({ name, level, levels = null, clauses = [], eff
     return { ...line, full, average, text: line.kind === "lucky" ? "Lucky Damage" : line.text(line.kind === "lucky" ? 0 : average), fullText: line.kind === "lucky" ? "Lucky Damage" : line.text(full) };
   });
   const label = (line) => `${name}: ${line.label || "Euphoria"}`;
-  const sourceOf = (line) => `${label(line)} (${line.kind === "lucky" ? "uptime 1" : `${round(line.value)}${line.kind === "growth" || line.kind === "command" ? "" : "%"}${line.empower === false ? "" : ` × ${round(factor)} Empower Effect`} × ${uptime} uptime`}${item ? `; ${item.source}` : ""})`;
+  const sourceOf = (line) => `${label(line)} (${line.kind === "lucky" ? "uptime 1" : `${round(line.value)}${line.kind === "growth" || line.kind === "command" ? "" : "%"}${line.enemies ? ` × ${enemyCountText(line.enemies.count, line.enemies.floor)}` : ""}${line.empower === false ? "" : ` × ${round(factor)} Empower Effect`} × ${uptime} uptime`}${item ? `; ${item.source}` : ""})`;
   const lucky = lines.find((line) => line.kind === "lucky");
   if (lucky) lucky.active = uptime >= 1 - 1e-9;
   const derived = lines.filter((line) => ["damage", "speed", "minion", "growth", "mark", "command"].includes(line.kind) && line.average !== 0).map((line) => ({ text: line.text, source: sourceOf(line), origin: "buff", multiplier: 1, empower: true, empowerBuff: name, ...(line.exceptSetupKey ? { exceptSetupKey: line.exceptSetupKey } : {}), ...(line.kind === "growth" ? partGrowth : {}), kind: line.kind, derivedFrom: sourceOf(line), lineEffect: { conditional: true, key: "empowerBuff", conditionText: `${name} up ${uptime} of the time (time-averaged; provisional)`, provisional: true } }));
@@ -409,7 +413,10 @@ export function empowerBuffEntry({ name, level, levels = null, clauses = [], eff
   // The skill tooltip's uptime windows keep reading the buff's own on / off schedule (`uptimeSchedule`, src/skill-uptime.js).
   // Cast with no enemy near too (`outOfCombat`, src/gain-start.js castOutOfCombat; user rule 2026-12-23): the stacks are at the cap at engagement.
   const wellFought = !outOfCombat && !onEvents && empowerScaled && timing ? wellFoughtSteps(effect, baseSchedule, bank ? bank.times(PER_CAST_HORIZON_SECONDS) : periodicCastTimes(timing), timing.durationSeconds) : null;
-  const timed = lines.filter((line) => isTimedLine(line) && timing).map((line) => ({ percent: line.full, reach: line.reach, sourcePrefix: label(line), ...(onEvents ? { eventCast: eventCast.buff } : {}), schedule: onEvents ? castsSchedule(onEvents.castRuns[0], eventCast.durationSeconds, { sustained: line.average / line.full }) : line.empower !== false && wellFought ? wellFought : baseSchedule, ...(!onEvents && line.empower !== false && wellFought ? { uptimeSchedule: baseSchedule } : {}) }));
+  // Cast before the fight as in it (yours or a Flash's): that cast found no enemy, so its buff holds the floor's stacks until the next one.
+  const secondCast = (outOfCombat || item?.outOfCombat) && timing ? (bank ? bank.times(PER_CAST_HORIZON_SECONDS) : periodicCastTimes(timing))?.[1] ?? Infinity : null;
+  const fromFloor = (line, schedule) => line.enemies && secondCast ? castBeforeFight(schedule, secondCast, line.enemies.floor / line.enemies.count) : schedule;
+  const timed = lines.filter((line) => isTimedLine(line) && timing).map((line) => ({ percent: line.full, reach: line.reach, sourcePrefix: label(line), ...(onEvents ? { eventCast: eventCast.buff } : {}), schedule: onEvents ? castsSchedule(onEvents.castRuns[0], eventCast.durationSeconds, { sustained: line.average / line.full }) : line.empower !== false && wellFought ? wellFought : fromFloor(line, baseSchedule), ...(!onEvents && ((line.empower !== false && wellFought) || (line.enemies && secondCast)) ? { uptimeSchedule: baseSchedule } : {}) }));
   const unmodeled = read.unmodeled || [];
   const modeled = lines.filter((line) => MODELED_KINDS.has(line.kind) && (line.kind !== "lucky" || line.active));
   const active = !read.inactive && modeled.length > 0 && uptime > 0;
@@ -419,6 +426,13 @@ export function empowerBuffEntry({ name, level, levels = null, clauses = [], eff
   const text = read.inactive ? `${name}${item ? ` (${item.source})` : ""} ${levelText(level, levels)}: inactive (${read.inactive}).`
     : `${name}${item ? ` (${item.source})` : ""} ${levelText(level, levels)} Euphoria${factorText}: ${lineText || "nothing modeled"}${timing ? `; lasts ${read.held ? "while Mana lasts" : `${timing.durationSeconds} s`}${timing.refreshPerSecond ? ` (6 s, refreshed by ${round(timing.refreshPerSecond)} Elite-hit refreshes/s)` : ""} (${definition.durationSource}); ${timing.cadence}; ${read.held && !onEvents && !timing.schedule ? "held from its first cast on (no timer): uptime " : `uptime ${onEvents || timing.schedule ? "" : `min(1, ${timing.durationSeconds} ÷ ${timing.periodSeconds}) = `}`}${uptime}; ${timing.schedule ? (item?.random?.casts || []).some((cast) => cast.outOfCombat) ? "its Elixirs are cast before the fight too, so the same chance to be up from engagement" : "from 0 at engagement in the 5 s / 20 s windows, built by the first Elixir casts" : `first use at ${timing.firstUseSeconds} s in the 5 s / 20 s windows`}` : ""}${(read.notes || []).length ? `; ${read.notes.join("; ")}` : ""}${unmodeled.length ? `; not modeled: ${unmodeled.join("; ")}` : ""} (provisional).`;
   return { setupKey, skill: name, kind: "euphoria", ...(eventCast ? { eventCast } : {}), ...levelFields(levels), ...(charges && charges.total > 1 ? { maxCharges: { base: charges.base, extra: charges.extra, total: charges.total, ...(bank ? { storedCasts: bank.casts } : {}) } } : {}), projectileFixed: Boolean(read.projectileFixed) && uptime >= 1 - 1e-9, item: item ? { source: item.source, chancePercent: item.chancePercent ?? null, cooldownSeconds: item.cooldownSeconds ?? item.intervalSeconds ?? null, ...(item.random ? { random: true } : {}), ...(item.flash ? { flash: true } : {}), text: item.text } : null, level, base: lines[0]?.value ?? 0, factor: round(factor), value: lines[0]?.average ?? 0, full: lines[0]?.full ?? 0, uptime, active, status, reason: text, empowerScaled, sources: effect.sources || [], euphoria: timing ? { ...timing, level, base: lines[0]?.value ?? 0, value: lines[0]?.full ?? 0, average: lines[0]?.average ?? 0 } : null, lines, derived, timed, unmodeled, marks: Boolean(definition.marks) && active, text };
+}
+
+// A schedule whose first cast was made before the fight: `share` of its level until the second. Its long-run level is the schedule's own.
+function castBeforeFight(schedule, secondCast, share) {
+  if (!(share < 1)) return schedule;
+  const edges = [...new Set([0, ...scheduleEdges(schedule).filter((at) => at < PER_CAST_HORIZON_SECONDS), ...(Number.isFinite(secondCast) ? [secondCast] : [])])].sort((a, b) => a - b);
+  return { kind: "steps", points: edges.map((at) => [at, scheduleLevelAt(schedule, at) * (at < secondCast - 1e-9 ? share : 1)]), sustained: sustainedLevel(schedule) };
 }
 
 // (A line of one damage type has no part of its own in the windows, where a part scales whole hits: it keeps its average there.)
@@ -458,7 +472,7 @@ export function joinBuffEntries(kept, other) {
 
 // ---------------------------------------------------------------------------------------------------------------------------
 // Warcry Skills' own buffs (game buffs 10350 / 10390 / 11350 / 11800; reference data texts "Lasts 3s" / "3.5s"). Each grants its bonus per
-// enemy affected, up to 8: 1 on the dummy. Value × Warcry Effect × uptime, cast whenever the cooldown is ready (the Warcry engine of
+// enemy affected, up to 8: the Boss dummy counts as 5 (warcryEnemiesAffected). Value × Warcry Effect × uptime, cast whenever the cooldown is ready (the Warcry engine of
 // src/storm-command.js: 8 s, Fearless Warcry has no record: 8 s; switch warcriesOnCooldown).
 export const WARCRY_BUFF_SPECS = Object.freeze({
   "Fearless Warcry": { durationSeconds: 3, lines: (level) => [
@@ -529,11 +543,12 @@ export function warcryCooldownLines(modifierTexts = []) {
 
 // The enemies a Warcry counts (chunk 9): its Split's area clamps them between addFloor (0, field 2403110) and addLimit (8, field 2403111). "+N to the minimum number of
 // enemies affected by Warcry" (recipe 628528704) raises the floor, "For each different Warcry cast, +N … for T s" (606769024) does so per Warcry held, "Doubles Max Warcry
-// Skill Effects" (277108064) raises the limit by 8. One dummy: max(1, floor), at most the limit.
+// Skill Effects" (277108064) raises the limit by 8. The Boss dummy is 5 enemies: max(5, floor), at most the limit (user-confirmed 2026-12-03: 8 on builds
+// whose lines raise the floor); in town none, so the floor.
 const WARCRY_FLOOR = /^\+?(\d+(?:\.\d+)?) to the minimum number of enemies affected by Warcry$/i;
 const WARCRY_FLOOR_PER_CAST = /^For each different Warcry cast, \+?(\d+(?:\.\d+)?) to the minimum number of enemies affected by Warcry for [\d.]+ ?s$/i;
 const WARCRY_LIMIT_DOUBLED = /^Doubles Max Warcry Skill Effects$/i;
-export function warcryEnemiesAffected(modifierTexts = [], warcriesHeld = 1) {
+export function warcryEnemiesAffected(modifierTexts = [], warcriesHeld = 1, { near = true } = {}) {
   let floor = 0, limit = 8;
   for (const line of modifierTexts) {
     if (line.origin === "derived") continue;
@@ -542,7 +557,7 @@ export function warcryEnemiesAffected(modifierTexts = [], warcriesHeld = 1) {
     if (perCast) floor += Number(perCast[1]) * (line.multiplier ?? 1) * warcriesHeld;
     if (WARCRY_LIMIT_DOUBLED.test(text)) limit = 16;
   }
-  return Math.min(limit, Math.max(1, floor));
+  return affectedEnemies({ floor, limit, near });
 }
 
 // A support's own-Effect stacks on the Warcry it supports (Lion's Roars; Thea Groundshaker audit F3, research/blessing-refresh-recheck-2026-12-13.md §5).
@@ -571,7 +586,7 @@ export function ownEffectStacks(clauses = [], modifierTexts = []) {
 export function warcryBuffEntry({ name, level, levels = null, setupKey = null, clauses = [], modifierTexts = [], effect: baseEffect = { factor: 1, sources: [] }, item = null, warcriesHeld = 1, hastyHowl = null, charges = null, demolisherEvents = null }) {
   const definition = WARCRY_BUFF_SPECS[name];
   if (!definition) return null;
-  const enemies = warcryEnemiesAffected(modifierTexts, warcriesHeld);
+  const enemies = warcryEnemiesAffected(modifierTexts, warcriesHeld), enemiesInTown = warcryEnemiesAffected(modifierTexts, warcriesHeld, { near: false });
   const extra = warcryCooldownLines(modifierTexts);
   // The Warcry engine's cooldown (src/storm-command.js warcryShares: 8 s, or the game record) with the Warcry-scoped lines.
   const share = item ? null : warcryShares({ warcries: [{ name, setupKey, cooldownClauses: [...clauses.filter((clause) => clause.family === "cooldown" && Number.isFinite(clause.value)).map((clause) => ({ source: clause.source, text: clause.text, value: clause.value, additional: Boolean(clause.additional) })), ...extra] }], modifierTexts, windowSeconds: definition.durationSeconds })[0];
@@ -604,15 +619,15 @@ export function warcryBuffEntry({ name, level, levels = null, setupKey = null, c
   const shareOf = (line) => onEvents ? (readsEvents(line) ? onEvents.stats.atUses : onEvents.stats).level / effect.factor : timing.uptimeExact;
   const lines = base.map((line) => { const full = round(line.value * enemies * effect.factor); const average = round(full * shareOf(line)); return { ...line, full, average, text: line.text(average), fullText: line.text(full) }; });
   const unmodeled = definition.unmodeled ? definition.unmodeled(level) : [];
-  const sourceOf = (line) => `${name}: Warcry buff (${round(line.value)}% × ${enemies} enemy affected × ${round(effect.factor)} Warcry Effect × ${timing.uptime} uptime${item ? `; ${item.source}` : ""})`;
+  const sourceOf = (line) => `${name}: Warcry buff (${round(line.value)}% × ${enemyCountText(enemies, enemiesInTown)} × ${round(effect.factor)} Warcry Effect × ${timing.uptime} uptime${item ? `; ${item.source}` : ""})`;
   const derived = lines.filter((line) => line.average !== 0).map((line) => ({ text: line.text, source: sourceOf(line), origin: "buff", multiplier: 1, warcryBuff: name, kind: line.minion ? "minion" : "damage", derivedFrom: sourceOf(line), ...(onEvents && readsEvents(line) ? { eventLevels: eventLevelsOf(onEvents, effect.factor), eventFull: line.full } : {}), ...(line.reach === "demolisher" ? { restorationState: { fullPercent: line.full, uptime: timing.uptimeExact, ...(onEvents ? { event: eventCast.event } : {}) } } : {}), lineEffect: { conditional: true, key: "empowerBuff", conditionText: `${name} up ${timing.uptime} of the time (time-averaged; provisional)`, provisional: true } }));
   const periodic = { kind: "periodic", durationSeconds: timing.durationSeconds, periodSeconds: timing.periodSeconds, startSeconds: timing.firstUseSeconds };
   const schedule = onEvents ? { kind: "steps", points: perCast.points, sustained: onEvents.stats.uptime } : perCast ? { kind: "steps", points: perCast.points, sustained: bank ? bank.schedule.sustained : sustainedPeriodic(periodic) } : bank ? bank.schedule : periodic;
   const uptimeSchedule = onEvents ? castsSchedule(onEvents.castRuns[0].map((cast) => ({ ...cast, level: 1 })), timing.durationSeconds, { sustained: onEvents.stats.uptime }) : bank ? bank.schedule : periodic;
   const timed = lines.filter((line) => !line.minion && line.reach !== "demolisher" && line.full !== 0).map((line) => ({ percent: line.full, reach: line.reach, sourcePrefix: `${name}: Warcry buff`, ...(onEvents ? { eventCast: eventCast.buff } : {}), schedule: onEvents ? { ...schedule, sustained: shareOf(line) } : schedule, ...(perCast ? { uptimeSchedule } : {}) }));
   const cooldownText = item || onEvents ? timing.cadence : `cast whenever its ${timing.cooldownSeconds} s cooldown is ready (${share?.cooldownSourced ? "game skill data" : "no game cooldown record: read as 8 s"}; best case, switch "Warcries cast on cooldown"${eventMediumNote(clauses) ? `; ${eventMediumNote(clauses)}` : ""})`;
-  const text = `${name}${item ? ` (${item.source})` : ""} ${levelText(level, levels)}: ${lines.map((line) => `${line.fullText} for ${line.scope}`).join("; ")} (per enemy affected: ${enemies} on the dummy) × Warcry Effect ${round(effect.factor)}; lasts ${timing.durationSeconds} s (skill text); ${cooldownText}; uptime ${timing.uptime} → ${lines.map((line) => line.text).join("; ")} on average; first cast at ${timing.firstUseSeconds} s in the 5 s / 20 s windows${perCast?.text ? `; ${perCast.text}` : ""}${unmodeled.length ? `; not modeled: ${unmodeled.join("; ")}` : ""} (provisional).`;
-  return { setupKey, skill: name, kind: "warcry", ...(eventCast ? { eventCast } : {}), ...levelFields(levels), ...((bank || onEvents) && charges?.total > 1 ? { maxCharges: { base: charges.base, extra: charges.extra, total: charges.total, ...(bank ? { storedCasts: bank.casts } : {}) } } : {}), item: item ? { source: item.source, intervalSeconds: item.intervalSeconds, text: item.text } : null, level, base: lines[0]?.value ?? 0, factor: round(effect.factor), value: lines[0]?.average ?? 0, full: lines[0]?.full ?? 0, uptime: timing.uptime, active: lines.length > 0 && timing.uptime > 0, status: unmodeled.length ? "Partly modeled" : "In calc", empowerScaled: false, sources: effect.sources, euphoria: timing, lines, derived, timed, unmodeled, ...(perCast?.hastyHowl ? { hastyHowl: perCast.hastyHowl } : {}), ...(perCast?.ownStacks ? { ownStacks: perCast.ownStacks } : {}), text };
+  const text = `${name}${item ? ` (${item.source})` : ""} ${levelText(level, levels)}: ${lines.map((line) => `${line.fullText} for ${line.scope}`).join("; ")} (per enemy affected: the Boss dummy counts as ${enemies}${enemies > BOSS_ENEMY_COUNT ? ", by the lines that raise the minimum" : ""}) × Warcry Effect ${round(effect.factor)}; lasts ${timing.durationSeconds} s (skill text); ${cooldownText}; uptime ${timing.uptime} → ${lines.map((line) => line.text).join("; ")} on average; first cast at ${timing.firstUseSeconds} s in the 5 s / 20 s windows${perCast?.text ? `; ${perCast.text}` : ""}${unmodeled.length ? `; not modeled: ${unmodeled.join("; ")}` : ""} (provisional).`;
+  return { setupKey, skill: name, kind: "warcry", ...(eventCast ? { eventCast } : {}), ...levelFields(levels), ...((bank || onEvents) && charges?.total > 1 ? { maxCharges: { base: charges.base, extra: charges.extra, total: charges.total, ...(bank ? { storedCasts: bank.casts } : {}) } } : {}), item: item ? { source: item.source, intervalSeconds: item.intervalSeconds, text: item.text } : null, level, base: lines[0]?.value ?? 0, factor: round(effect.factor), value: lines[0]?.average ?? 0, full: lines[0]?.full ?? 0, uptime: timing.uptime, active: lines.length > 0 && timing.uptime > 0, status: unmodeled.length ? "Partly modeled" : "In calc", empowerScaled: false, enemies, sources: effect.sources, euphoria: timing, lines, derived, timed, unmodeled, ...(perCast?.hastyHowl ? { hastyHowl: perCast.hastyHowl } : {}), ...(perCast?.ownStacks ? { ownStacks: perCast.ownStacks } : {}), text };
 }
 
 // Well-Fought Battle (src/empower-effects.js `perCast`: "The supported skill X% Effect every time it is cast, stacking up to N time(s)"): a stack per

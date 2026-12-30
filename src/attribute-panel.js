@@ -27,6 +27,7 @@ import { townStatPool, townStatReader, maxSpellBurstAt } from "./stat-pool.js";
 import { MAX_RESISTANCE_DEFAULT_PERCENT } from "./game-attribute-defaults.js";
 import { townResistanceEntriesAt } from "./resistance-model.js";
 import { luckyCritChance } from "./lucky-damage.js";
+import { townValueOf } from "./boss-enemy-count.js";
 
 export const TAGS = Object.freeze({ SPELL: 6001100, ATTACK: 6001090, HIT: 6001060, DOT: 6001170, MINION: 6000340, DOT_STATE: 5100309, AILMENT_STATE: 5100001, IGNITE_STATE: 5100003, TRAUMA_STATE: 5100006, WILT_STATE: 5100007 });
 export const TYPE_ATTRIBUTES = Object.freeze({ Physical: 5002, Lightning: 5108, Cold: 5109, Fire: 5107, Erosion: 5402 });
@@ -255,8 +256,8 @@ export function panelInputs(planner) {
   } else if (context.hit?.primary) {
     const primary = context.hit.primary;
     // A line with its own town reading (`townValue`: the charge-consumed joint factor of a Demolisher skill, whose own bonus the town panel
-    // leaves out; 10 T Hammer of Ash audit G5) enters at it, as the planner's town additional factor takes it.
-    const lines = [...valueLines(townMaxSpellBurstLines(planner, primary.increased), "increased"), ...valueLines((primary.additional || []).map((line) => Number.isFinite(line?.townValue) ? { ...line, value: line.townValue } : line), "additional")];
+    // leaves out; 10 T Hammer of Ash audit G5) enters at it, as the planner's town additional factor takes it; Fixate and the Warcries at no enemy near.
+    const lines = [...valueLines(townMaxSpellBurstLines(planner, primary.increased), "increased"), ...valueLines((primary.additional || []).map((line) => ({ ...line, value: Number.isFinite(line?.townValue) ? line.townValue : townValueOf(line) })), "additional")];
     setDamageContext(store, aggregateDamage(lines, excluded, "hit"), "", `skillHits[${context.hit.name}].primary (town lines)`);
     // The skill hit's combat-only layer (Aim) is already outside the planner value these rows read (townAdditionalFactor), so it is
     // listed under its own context and not divided out of the "hit" split again (2026-10-18: the Youga / Homing Frost Bolt fixture,

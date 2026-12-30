@@ -78,6 +78,7 @@ import { legendaryLineStatus } from "./legendary-line-status.js";
 import { TROOP_FAMILIES } from "./moto-iris-traits.js";
 import { MAGMASKULL_AFFLICTION_FIRE_LINE, MAX_AFFLICTION_FIRE_LINE, TRUE_FLAME_CORE_LINE } from "./affliction-fire-hits.js";
 import { isFocusRateProfile } from "./focus-speed.js";
+import { transcendenceLineReading } from "./focus-pool.js";
 import { nightfallLineStatus } from "./approaching-nightfall.js";
 import { mobilityPressInterval } from "./press-schedule.js";
 import { BASE_BLESSING_SECONDS } from "./blessing-layers.js";
@@ -776,7 +777,7 @@ export function movementSpeedLineStatus(text, planner = context) {
 export function heldStatLineStatus(text, planner = context) {
   const clean = normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim();
   // A Focus skill that gains Focus Pts per metre moved (Thunder Focus, Precise: Thunder Focus: `profile.focus.pointsPerMeter`) reads the player's
-  // movement speed, the increased sum and each additional factor (src/skill-hit-model.js movementFocusProfile, src/dummy-target.js
+  // movement speed, the increased sum and each additional factor (src/focus-pool.js, src/dummy-target.js
   // playerMoveSpeed; badge movement probe 2026-11-15: Mountain Howling's "-20 % Movement Speed" and Furious Man's Body's "-20 % additional
   // Movement Speed" moved Erika's Precise: Thunder Focus while they read Counted in stats).
   const perMetre = () => (planner?.skillHits || []).some((hit) => hit.modeled && Number(hit.profile?.focus?.pointsPerMeter) > 0);
@@ -1134,6 +1135,9 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
   if (/^\+?[\d.]+% additional (?:Attack and )?Cast Speed$/i.test(text) && planner?.activation && (planner.activation.activeNames?.has("Scorching Beam") || (planner.skillHits || []).some((hit) => hit.modeled && !["attack-speed", "fixed"].includes(hit.rate?.speedType)))) return "In calc";
   // Reactive Rainbow's offensive half is read by src/combat-states.js (reactiveRainbowReversal; chunk 2, 2026-11-01).
   if (/chance to inflict Elemental Resistance Reversal on enemies/i.test(text) && planner?.activation) return (Number(planner.lineEffects?.state?.stats?.elementalAilmentAvoidance) || 0) > 100 ? "In calc" : "Inactive";
+  // Mortal's Reverie's Transcendence (src/focus-pool.js): In calc while a modeled Focus skill's own Pts reach it, else Inactive.
+  const transcendence = transcendenceLineReading(text, planner);
+  if (transcendence) return transcendence.status;
   // Focus Speed scales the Focus skills' gain-bound rate (src/focus-speed.js): In calc while one is modeled, else it reaches nothing.
   if (/^\+[\d.]+% Focus Speed$/i.test(text) && planner?.activation) return (planner.skillHits || []).some((hit) => hit.modeled && isFocusRateProfile(hit.profile)) ? "In calc" : "Inactive";
   // Shadowdancer 6,0 (src/passive-support-lines.js): In calc while it takes a Physical conversion off a modeled hit.
@@ -1339,6 +1343,8 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
   // the time or their stacks sit below the cap they read, and its cadence Cooldown Recovery Speed where the cooldown, not the Focus refill, binds.
   const boon = planner?.lineEffects?.state?.thea?.wisdom;
   if (aimTiming && boon?.cycle && (/Duration/i.test(aimTiming[2]) ? boon.cycle.uptime < 1 || (boon.boonLayers && boon.boonLayers.layers < boon.boonLayers.max) || [boon.reincarnation, boon.farewell].some((buff) => buff && buff.stacks < buff.capWithPurity) : boon.cooldownBinds)) return "In calc";
+  // Transcendence (src/focus-pool.js): its 4 s read Skill Effect Duration (tag 5100310), which moves a build where it lapses.
+  if (aimTiming && /Duration/i.test(aimTiming[2]) && (planner?.skillHits || []).some((hit) => hit.rate?.focusPlan?.up < 1 - 1e-9)) return "In calc";
   // The badge probe of chunk 2 (2026-11-01) found both moving under Counted in stats: Moto's and Iris's trait skill clocks read them
   // (src/moto-iris-traits.js facts), and Skill Effect Duration lengthens Empower and Warcry buffs up part-time (src/empower-buffs.js) and a Terra.
   // A Terra skill, not another skill's Terra part ("Flame Jet: Flame Terra" keeps its own hit count: badge movement probe 2026-11-15).

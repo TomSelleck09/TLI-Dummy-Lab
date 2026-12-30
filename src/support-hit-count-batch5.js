@@ -225,6 +225,7 @@ export const BATCH5_RULES = [
   rule(new RegExp(`^${N}\\s*s to the cooldown of the supported skill$`, "i"), (m) => ({ kind: "addCooldown", value: num(m[1]) })),
   // Thunder Focus: Haste / Overflow, Acuteness Focus: Piercing Agony / Dull Pain (166478464 / 712912384: fields 2600462 / 2600431).
   rule(new RegExp(`^${N} Focus Pts required to trigger the supported skill$`, "i"), (m) => ({ kind: "focusRequired", value: num(m[1]), recipe: 166478464 })),
+  rule(new RegExp(`^${N} Max Focus Pts for the supported skill$`, "i"), (m) => ({ kind: "focusMax", value: num(m[1]) })),
   // Acuteness Focus: Dull Pain: Acute Smash on up to 1 enemy instead of the Acute Strike, at +X% additional Hit Damage.
   rule(new RegExp(`^The supported skill no longer casts Acute Strike\. Instead it casts Acute Smash on up to 1 enemy\. ${N}% additional Hit Damage dealt by Smash$`, "i"), (m) => ({ kind: "smash", value: num(m[1]) })),
   // Sparkle: Strobe (45197912: field 2600111) and Whirlwind Blade: Swift Slash (24750512: field 2600121; 113254192: label 3100171).
@@ -286,6 +287,7 @@ const NEEDS = {
   attackOnce: { Bombard: "explosions" }, triggerable: { Bombard: "explosions" }, setCooldown: { "Burning Shot": "shot" }, addCooldown: { "Shadow Shot": "hit" },
   smash: { "Acuteness Focus": "strike", "Precise: Acuteness Focus": "strike" },
   focusRequired: { "Thunder Focus": "thunderstrike", "Precise: Thunder Focus": "thunderstrike", "Acuteness Focus": "strike", "Precise: Acuteness Focus": "strike" },
+  focusMax: { "Thunder Focus": "thunderstrike", "Precise: Thunder Focus": "thunderstrike", "Acuteness Focus": "strike", "Precise: Acuteness Focus": "strike" },
   damageInterval: { Sparkle: "hit", "Whirlwind Blade": "hit" }, intervalCastSpeed: { "Whirlwind Blade": "hit" }, eruptionFixed: { "Flame Jet": "bombs" }, frequencyPerStack: { "Howling Gale": "gale" }, extraClouds: { Thundercloud: "strikes" },
   durationStacks: { "Lightning Storm": "hit" }, projectileDurationStacks: { "Whirlwind Blade": "hit" }, maxProjectiles: { "Ring of Blades": "blades" }, allAtOnce: { "Ring of Blades": "blades" },
   steepForced: { "Focused Slash": "steep", Whirlwind: "steep", "Icy Blade": "steep" }, steepPerChance: { "Icy Blade": "steep" }
@@ -339,7 +341,8 @@ const READINGS = {
   setCooldown: "the cooldown caps the use rate (penalty)",
   addCooldown: "added to the skill's cooldown, which caps the use rate (penalty)",
   smash: "the trigger casts one Acute Smash on the dummy instead of the Acute Strike, read with the Acute Strike's damage row (Acute Smash's own row is not decoded) at +X% additional Hit Damage",
-  focusRequired: "Focus Pts per triggered strike: uses per second = Focus Pts gained per second ÷ (100 + N)",
+  focusRequired: "Focus Pts per triggered strike: the strikes a second its capped pool gives at 100 + N (src/focus-pool.js)",
+  focusMax: "the Focus Pts the skill's pool holds, 100 + N: Pts past it are lost, and a trigger that needs more than it holds never comes (src/focus-pool.js)",
   damageInterval: "added to the projectile's damage interval: hits per projectile = duration ÷ interval",
   intervalCastSpeed: "the projectile's damage interval ÷ the Cast Speed factor",
   frequencyPerStack: "the Gale's hits a second × (1 + X% × the channeled stacks held), beside its Cast Speed (client: the Gale's own timer, linear in the stacks)",
@@ -745,9 +748,10 @@ export function applyBatch5ProfileEdits(profile, effects, { weapon = null, chain
     const focus = next.focus;
     if (!focus || !(focus.pointsPerSecond > 0) || focus.pointsPerUse !== 100) continue;
     const required = Math.max(1, focus.pointsPerUse + clause.value);
+    // (The rate at that cost is the skill's Focus Pts pool's: src/focus-pool.js.)
     next.focus = { ...focus, pointsPerUse: required };
-    next.useModel = { ...next.useModel, usesPerSecond: focus.pointsPerSecond / required, firstUseSeconds: required / focus.pointsPerSecond, note: `${next.useModel?.note || ""}; ${clause.support}: ${required} Focus Pts per strike` };
-    note(clause, `${required} Focus Pts per strike: ${round(focus.pointsPerSecond / required)} strikes/s at ${round(focus.pointsPerSecond)} Pts/s`);
+    next.useModel = { ...next.useModel, note: `${next.useModel?.note || ""}; ${clause.support}: ${required} Focus Pts per strike` };
+    note(clause, `${required} Focus Pts per strike`);
   }
   if (first("smash")) { const clause = first("smash"), strike = find("strike"); strike.extraAdditional.push({ source: clause.source, text: `Acute Smash: +${clause.value}% additional Hit Damage dealt by Smash (read on the Acute Strike's row; provisional)`, value: clause.value }); note(clause, `one Acute Smash per trigger at +${clause.value}% (the Acute Strike's damage row)`); }
   for (const clause of kinds.get("damageInterval") || []) {

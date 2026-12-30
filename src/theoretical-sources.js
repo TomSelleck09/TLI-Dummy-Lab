@@ -1,4 +1,5 @@
 import { cursedChanceRoll, wholePercentRoll } from "./whole-percent-roll.js";
+import { townValueOf } from "./boss-enemy-count.js";
 import { firesAllureDurationSources } from "./fires-allure.js";
 import { blessingRecoverySources } from "./blessing-gear-effects.js";
 import { normalizePercentageText } from "./percentage-text.js";
@@ -375,7 +376,7 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
     + gearAfflictionFromEffect + coreAfflictionRateSources.reduce((sum, line) => sum + line.value, 0);
   const passiveAfflictionPerSecond = rawPassiveAfflictionPerSecond;
   const projectedTooltipAffliction = projectTooltipAfflictionRating(Math.max(0, passiveAfflictionPerSecond));
-  const townTooltip = calculateTheoreticalIgnite({ ...commonInput, afflictionRating: projectedTooltipAffliction, targetResistancePercent: 0, penetrationPercents: [] });
+  const townTooltip = calculateTheoreticalIgnite({ ...commonInput, additionalDamagePercents: additionalSources.map(townValueOf), afflictionRating: projectedTooltipAffliction, targetResistancePercent: 0, penetrationPercents: [] });
   const active = (id) => conditions[id] !== false;
   const tideActive = heroId === "selena-sing-with-the-tide" && active("tideContact");
   const idyllStacks = Math.max(0, Math.min(15, combat.idyllStacks || 0));

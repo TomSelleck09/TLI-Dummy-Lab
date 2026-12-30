@@ -15,6 +15,7 @@
 // option `bus`) owns trigger 1000033's and 1000030's listeners: each hit path of yours carries its event, each DoT record of yours raises one on
 // its ticks (the engine asks the bus whose it is), the engine dispatches them, and the layers yield the holds the bus owns (src/tick-layers.js
 // triggerBusLayer, placeHitGains, paralysisLayer, frostbiteLayer; the timed corrections on the DoT, beam and Minion paths).
+import { focusLandings } from "./focus-pool.js";
 import { TICK_LAYERS, TICK_LAYER_KEYS, compileYougaProgram, yougaCoreHit } from "./tick-youga-layers.js";
 import { GENERAL_LAYERS, GENERAL_ORDER, addTarget, createLayerContext, dotStateGates, finishTarget, generalHeldLayers, minionTypeModifiers } from "./tick-layers.js";
 import { areaEffects, compilePlainProgram, lingerReactivationLayer, ownPerUse, plainUseKind, repeatEffects, timerField, withOnHit } from "./tick-plain-skills.js";
@@ -153,8 +154,10 @@ function hitPath(hit, { ownUse = false } = {}) {
 // One action per stream: a rate component of N per casting interval is N streams, each one use per N ÷ rate seconds. Forking Thunder
 // with Clockwork Core: Max Tangle Quantity Tangles, each firing it at the casting interval, all in lockstep from the same first use
 // (provisional: the Tangles' phase is not known; the planner's rate and its first use at one casting interval hold).
-function hitActions(hit) {
+// (A Focus skill in Transcendence: each of its landings on its own frame, the pool's walk from engagement over the whole run, src/focus-pool.js.)
+function hitActions(hit, seconds) {
   const rate = hit.rate;
+  if (rate.focusPlan) return [{ key: `${hit.key}:focus`, label: `${hit.name} uses`, timeline: focusLandings(rate.focusPlan.plan, rate.focusPlan.key, seconds).map(({ frame, weight }) => ({ frame, effects: [{ kind: "hit", path: hit.key, ...(weight !== 1 ? { count: weight } : {}) }] })) }];
   const components = rate.rateComponents?.length ? rate.rateComponents : [{ key: "use", label: `${hit.name} uses`, usesPerSecond: rate.usesPerSecond, perInterval: 1 }];
   // A plain stream starts at the planner's first use; a Tangle's first use stays one casting interval in.
   const first = !rate.rateComponents?.length && Number.isFinite(rate.firstUseSeconds) && rate.firstUseSeconds >= 0 ? { firstUseSeconds: rate.firstUseSeconds } : {};
@@ -213,7 +216,7 @@ function withCurseOnDamage(items = [], curse) {
     if (effect.effects) return [{ ...effect, effects: place(effect.effects) }];
     return [effect];
   });
-  return items.map((item) => (item.actor ?? "player") !== "player" ? item : { ...item, ...(item.effects ? { effects: place(item.effects) } : {}), ...(item.steps ? { steps: item.steps.map((step) => ({ ...step, effects: place(step.effects) })) } : {}) });
+  return items.map((item) => (item.actor ?? "player") !== "player" ? item : { ...item, ...(item.effects ? { effects: place(item.effects) } : {}), ...(item.steps ? { steps: item.steps.map((step) => ({ ...step, effects: place(step.effects) })) } : {}), ...(item.timeline ? { timeline: item.timeline.map((tick) => ({ ...tick, effects: place(tick.effects) })) } : {}) });
 }
 
 export function compileTickLedger(planner, { seconds = 54, live = TICK_LAYER_KEYS, readings = {}, bus: compiledBus = null } = {}) {
@@ -236,7 +239,7 @@ export function compileTickLedger(planner, { seconds = 54, live = TICK_LAYER_KEY
     if (core) { layerContext.core = addTarget(layerContext, core, paths[core.key], { speedKey: "cast", core: true }); layerContext.youga = planner.yougaUltimateOne; }
     for (const hit of hits) if (hit !== core) addTarget(layerContext, hit, paths[hit.key]);
   }
-  const program = core ? compileYougaProgram(layerContext, hitActions(core), options) : null;
+  const program = core ? compileYougaProgram(layerContext, hitActions(core, seconds), options) : null;
   if (!program && layerContext) for (const build of GENERAL_ORDER) build(layerContext);
   if (program) paths[core.key] = { ...program.path, working: { ...program.path.working, timeVarying: program.path.modifiers.map(({ source, text, layer, percent }) => ({ source, text, layer, percent })) } };
   const layered = new Map((layerContext?.targets || []).filter((target) => !target.core).map((target) => { const finished = finishTarget(target); return [target.hit.key, { ...finished, path: { ...finished.path, working: { ...finished.path.working, timeVarying: finished.path.modifiers.map(({ source, text, layer, percent }) => ({ source, text, layer, percent })) } } }]; }));
@@ -289,14 +292,15 @@ export function compileTickLedger(planner, { seconds = 54, live = TICK_LAYER_KEY
     const path = demolisher?.path ?? (live ? live.path : paths[hit.key]);
     const lingering = lingerReactivationLayer(hit, path, demolisher?.buff);
     const area = areaStream(hit);
-    if (!live && !lingering && !demolisher && !area) return hitActions(hit);
+    if (!live && !lingering && !demolisher && !area) return hitActions(hit, seconds);
     paths[hit.key] = lingering ? lingering.path : path;
     if (lingering) assumptions.push({ id: `tick:lingering:${hit.setupKey ?? hit.key}`, value: lingering.report.events, text: `${lingering.report.label}: ${lingering.report.events} (provisional: open question groundshaker-collapse).` });
     const onHit = [...(lingering?.onHit || []), ...(demolisher?.onHit || []), ...(live?.onHit || [])], onUse = live?.onUse || [], after = [...(live?.after || []), ...(lingering?.after || [])];
     const landing = area ? areaEffects(hit, paths[hit.key], readings.areaTicks ?? "planner", paths) : null;
     if (landing) assumptions.push({ id: `tick:areaStream:${hit.setupKey ?? hit.key}`, value: readings.areaTicks ?? "planner", text: `${hit.name}: each use (${Math.round(hit.rate.usesPerSecond * 1e4) / 1e4} a second, from ${Math.round((hit.rate.firstUseSeconds ?? 0) * 1e4) / 1e4} s) lands a ${hit.rate.terraDurationSeconds} s area, its ticks over its life. ${landing.text} (open question tick-area-ticks).` });
     const strike = (effect) => landing ? landing.effects.map((tick) => onHit.length ? withOnHit(tick, onHit) : tick) : [{ ...effect, ...(onHit.length ? { onHit: [...(effect.onHit || []), ...onHit] } : {}) }];
-    return hitActions(hit).map((action) => ({ ...action, effects: [...onUse, ...action.effects.flatMap((effect) => effect.kind === "hit" ? strike(effect) : [effect]), ...after] }));
+    const landed = (effects) => [...onUse, ...effects.flatMap((effect) => effect.kind === "hit" ? strike(effect) : [effect]), ...after];
+    return hitActions(hit, seconds).map((action) => action.timeline ? { ...action, timeline: action.timeline.map((tick) => ({ ...tick, effects: landed(tick.effects) })) } : { ...action, effects: landed(action.effects) });
   };
   const allActions = [...hits.flatMap((hit) => hit === core ? contextActions : placed.has(hit) ? [] : layeredStream(hit)), ...(core ? [] : contextActions), ...(plain?.actions || []), ...(ailmentProgram?.actions || []), ...(minions?.actions || [])];
   const allPeriodics = [...(general?.periodics || []), ...(plain?.periodics || []), ...(ailmentProgram?.periodics || [])];

@@ -10,6 +10,7 @@ import { specialSupportTierData, progressionSupportTierData, progressionSupportT
 import { EMPOWER_MODELED_SKILLS, EMPOWER_BUFF_SKILLS } from "./empower-effects.js";
 import { EMPOWER_BUFF_NAMES, WARCRY_BUFF_NAMES } from "./empower-buffs.js";
 import { readsFocusBuffRecord } from "./focus-buffs.js";
+import { focusEconomies } from "./focus-pool.js";
 import { supportDataMode, supportGameLine, supportLineAffix, supportStoneAffixes, skillBuffValue, supportHasStarDamage } from "./game-skill-data.js";
 // Movement rate for per-metre support lines (Hunting Tempo, 2026-10-15 patch update): the player's movement speed, src/dummy-target.js
 // playerMoveSpeed (6.5 m/s base × the build's Movement Speed; user decision 2026-11-10), passed in the support state as `playerMoveSpeed`.
@@ -1845,14 +1846,16 @@ function resolveCensusCondition(clause, full, siblings, setupKey) {
     }
     case "focusPtsConsumed":
     case "focusPtsGained": {
-      const focus = full.profile?.focus;
+      // The skill's settled Focus Pts (src/focus-pool.js): its cost with every support's "+N Focus Pts required", its gain with its Focus Speed.
+      const focus = state.focusEconomies?.get(full.statusSetupKey) ?? (full.profile?.focus ? focusEconomies({ setups: [{ setupKey: "focus", name: full.profile.name, supportEffects: { clauses: [...(full.setupClauseTexts?.() || []).map((text) => ({ text })), clause] } }], profileFor: () => full.profile }).get("focus") : null);
       if (!focus) return off("the supported skill is not a modeled Focus skill (no Focus Pts economy)");
       if (clause.condition === "focusPtsConsumed") {
-        const steps = Math.floor(focus.pointsPerUse / clause.every + 1e-9);
-        return steps > 0 ? on(`each use consumes ${focus.pointsPerUse} Focus Pts (${full.skillName} profile): ${steps} × ${clause.value}% on that use (game recipe ${clause.recipe}: the next action after the consumption; whole steps: provisional)`, { appliedValue: r(clause.value * steps), provisional: true }) : off(`each use consumes ${focus.pointsPerUse} Focus Pts, under ${clause.every}`);
+        const steps = Math.floor(focus.cost / clause.every + 1e-9);
+        return steps > 0 ? on(`each use consumes ${focus.cost} Focus Pts${focus.required ? ` (${focus.cost - focus.required} ${focus.required > 0 ? "+" : "−"} ${Math.abs(focus.required)} from the supports)` : ""}: ${steps} × ${clause.value}% on that use, whole steps (game recipe ${clause.recipe})`, { appliedValue: r(clause.value * steps), provisional: true }) : off(`each use consumes ${focus.cost} Focus Pts, under ${clause.every}`);
       }
-      const stacks = Math.min(clause.cap, focus.pointsPerSecond * clause.seconds / clause.every);
-      return stacks > 0 ? on(`${r(focus.pointsPerSecond)} Focus Pts/s (${full.skillName} profile) × ${clause.seconds} s ÷ ${clause.every} = ${r(stacks)} stacks held (each ${clause.seconds} s; up to ${clause.cap}; game recipe ${clause.recipe}; provisional)`, { appliedValue: r(clause.value * stacks), provisional: true }) : off("the skill gains no Focus Pts");
+      // (On the frame walk: the stacks its landings find, from the Pts its pool took.)
+      const gained = focus.walked?.gainedPerSecond ?? focus.pointsPerSecond, stacks = focus.walked ? focus.walked.stacks : Math.min(clause.cap, gained * clause.seconds / clause.every);
+      return stacks > 0 ? on(`${r(gained)} Focus Pts gained a second, Focus Speed ×${r(focus.speed.factor)} included, ÷ ${clause.every}, each stack ${clause.seconds} s: ${r(stacks)} held (up to ${clause.cap}; game recipe ${clause.recipe}; provisional)`, { appliedValue: r(clause.value * stacks), provisional: true }) : off("the skill gains no Focus Pts");
     }
     case "fissureSpreads": {
       if (!(full.profile?.components || []).some((component) => component.fissureTag)) return off("the supported skill creates no modeled fissure");

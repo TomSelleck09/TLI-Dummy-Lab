@@ -19,6 +19,7 @@ import { baseTraitDescriptionForLevel, endsArtificialMoonSection } from "./hero-
 import { artificialMoonGate } from "./hero-memory-rules.js";
 import { heroTraitSlotLevel } from "./character-stats.js";
 import { armorLineStatus, blurLineStatus, rotatingGrantCoverage, heldStatLineStatus, refineCoverage, engineLineStatus, neutralStatuses, routeStatus, coverageContext, combineStatuses, inForceStatus, dazeStatus, heroModuleLineStatus, skillLevelLineStatus, intelligenceLineStatus, mainStatLineStatus, nameReadCoreStatus, weaponSpeedOnlyBombs, isSupportGrantLine, supportGrantNeutralReason, CURSE_LIMIT_LINE, CURSE_LIMIT_LINE_REASON } from "./line-coverage.js";
+import { transcendenceLineReading } from "./focus-pool.js";
 import { inactiveGraftReason } from "./vorax-graft-rule.js";
 import { isNameReadCoreClause, nameReadCoreGrant, slateCoreName, talentGrantLines } from "./granted-core-lines.js";
 import { matchTalentTextClause, talentKeyRoute } from "./talent-text-effects.js";
@@ -682,7 +683,7 @@ export const eternityLineReason = (text) => {
   return row?.stacks > 0 ? `${row.stacks} of ${row.cap} stacks, set on the Config tab (Eternity stacks)` : inlineKeywordsSs13[ETERNITY_STACKS.find((stack) => stack.key === grant.key).name].reason;
 };
 /** The badge title for a gear row that is an inactive duplicate core copy, a curse-limit line, an Inactive legendary-audit line or an Inactive support grant, else "". */
-export const gearLineCoverageReason = (item, text) => graftOffReason(item, text) || eternityLineReason(text) || duplicateCoreReason(duplicateGearCoreCopy(item, text)) || curseLimitLineReason(text) || (coverageContext() ? rotatingGrantCoverage(text)?.reason || legendaryLineReason(text, coverageContext()) || supportGrantNeutralReason(text, coverageContext()) : "");
+export const gearLineCoverageReason = (item, text) => graftOffReason(item, text) || eternityLineReason(text) || transcendenceLineReading(text, coverageContext())?.reason || duplicateCoreReason(duplicateGearCoreCopy(item, text)) || curseLimitLineReason(text) || (coverageContext() ? rotatingGrantCoverage(text)?.reason || legendaryLineReason(text, coverageContext()) || supportGrantNeutralReason(text, coverageContext()) : "");
 // A Nether King Authority-conditioned line ("When Judgment is active, for every 1 Divinity Slate along the connecting line, gain: …",
 // the Banishment counts, the Effect Increase Multiplier and Projection Effect lines; slates audit 2026-10-22): its reading in this
 // build (src/nether-king-authority.js authorityLineReading), or null for any other line.
@@ -784,6 +785,9 @@ export function gearLineCoverage(item, text, active, block, lowResources, blurEf
     const held = active ? eternityRowsOf(coverageContext()).find((row) => row.key === eternity.key && row.stacks > 0) : null;
     return held ? inForceStatus(eternityStackLines([held]).map((line) => gearLineCoverage(item, line.text, active, block, lowResources, blurEffects))) : "Not on dummy";
   }
+  // Mortal's Reverie's Transcendence lines, each read whole (src/focus-pool.js).
+  const transcendence = active ? transcendenceLineReading(text, coverageContext()) : null;
+  if (transcendence) return transcendence.status;
   // Sun's Embrace "Additionally increases Ignited enemies' Fire Resistance by X%" (src/ignited-fire-resistance.js, afterReductions since 2026-12-18):
   // In calc while the build keeps the dummy Ignited (Ignite or Scorch) and its Fire Resistance is not fixed.
   if (active && IGNITED_FIRE_RESISTANCE_LINE.test(normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim()) && coverageContext()) {

@@ -5,6 +5,7 @@
 // "effectiveness of added damage" for spells) and typed min/max entries. Levels 1–20 only: past Lv.20 the base is
 // frozen and the skill gains the generic +10% / +8% additional damage per level (src/engine.js
 // skillLevelDamageMultiplier). Read by src/skill-hit-model.js through src/skill-hit-profiles.js.
+// weaponPercent (rows 601 / 602, added 2026-12-30 from the 2026-10-31 extraction): the weapon damage %, where it is not the effectiveness.
 export const skillHitDamageSs13 = {
  "Chain Lightning": {
   "refdata": "",
@@ -13557,101 +13558,121 @@ export const skillHitDamageSs13 = {
      "1": {
       "kind": "hit",
       "effectiveness": 389,
+      "weaponPercent": 355,
       "entries": []
      },
      "2": {
       "kind": "hit",
       "effectiveness": 396,
+      "weaponPercent": 361,
       "entries": []
      },
      "3": {
       "kind": "hit",
       "effectiveness": 403,
+      "weaponPercent": 368,
       "entries": []
      },
      "4": {
       "kind": "hit",
       "effectiveness": 410,
+      "weaponPercent": 374,
       "entries": []
      },
      "5": {
       "kind": "hit",
       "effectiveness": 417,
+      "weaponPercent": 381,
       "entries": []
      },
      "6": {
       "kind": "hit",
       "effectiveness": 424,
+      "weaponPercent": 388,
       "entries": []
      },
      "7": {
       "kind": "hit",
       "effectiveness": 432,
+      "weaponPercent": 394,
       "entries": []
      },
      "8": {
       "kind": "hit",
       "effectiveness": 439,
+      "weaponPercent": 401,
       "entries": []
      },
      "9": {
       "kind": "hit",
       "effectiveness": 446,
+      "weaponPercent": 407,
       "entries": []
      },
      "10": {
       "kind": "hit",
       "effectiveness": 453,
+      "weaponPercent": 414,
       "entries": []
      },
      "11": {
       "kind": "hit",
       "effectiveness": 460,
+      "weaponPercent": 420,
       "entries": []
      },
      "12": {
       "kind": "hit",
       "effectiveness": 467,
+      "weaponPercent": 427,
       "entries": []
      },
      "13": {
       "kind": "hit",
       "effectiveness": 475,
+      "weaponPercent": 433,
       "entries": []
      },
      "14": {
       "kind": "hit",
       "effectiveness": 482,
+      "weaponPercent": 440,
       "entries": []
      },
      "15": {
       "kind": "hit",
       "effectiveness": 489,
+      "weaponPercent": 446,
       "entries": []
      },
      "16": {
       "kind": "hit",
       "effectiveness": 496,
+      "weaponPercent": 453,
       "entries": []
      },
      "17": {
       "kind": "hit",
       "effectiveness": 503,
+      "weaponPercent": 459,
       "entries": []
      },
      "18": {
       "kind": "hit",
       "effectiveness": 510,
+      "weaponPercent": 466,
       "entries": []
      },
      "19": {
       "kind": "hit",
       "effectiveness": 517,
+      "weaponPercent": 473,
       "entries": []
      },
      "20": {
       "kind": "hit",
       "effectiveness": 525,
+      "weaponPercent": 479,
       "entries": []
      }
     }
@@ -13676,101 +13697,121 @@ export const skillHitDamageSs13 = {
      "1": {
       "kind": "hit",
       "effectiveness": 389,
+      "weaponPercent": 355,
       "entries": []
      },
      "2": {
       "kind": "hit",
       "effectiveness": 396,
+      "weaponPercent": 361,
       "entries": []
      },
      "3": {
       "kind": "hit",
       "effectiveness": 403,
+      "weaponPercent": 368,
       "entries": []
      },
      "4": {
       "kind": "hit",
       "effectiveness": 410,
+      "weaponPercent": 374,
       "entries": []
      },
      "5": {
       "kind": "hit",
       "effectiveness": 417,
+      "weaponPercent": 381,
       "entries": []
      },
      "6": {
       "kind": "hit",
       "effectiveness": 424,
+      "weaponPercent": 388,
       "entries": []
      },
      "7": {
       "kind": "hit",
       "effectiveness": 432,
+      "weaponPercent": 394,
       "entries": []
      },
      "8": {
       "kind": "hit",
       "effectiveness": 439,
+      "weaponPercent": 401,
       "entries": []
      },
      "9": {
       "kind": "hit",
       "effectiveness": 446,
+      "weaponPercent": 407,
       "entries": []
      },
      "10": {
       "kind": "hit",
       "effectiveness": 453,
+      "weaponPercent": 414,
       "entries": []
      },
      "11": {
       "kind": "hit",
       "effectiveness": 460,
+      "weaponPercent": 420,
       "entries": []
      },
      "12": {
       "kind": "hit",
       "effectiveness": 467,
+      "weaponPercent": 427,
       "entries": []
      },
      "13": {
       "kind": "hit",
       "effectiveness": 475,
+      "weaponPercent": 433,
       "entries": []
      },
      "14": {
       "kind": "hit",
       "effectiveness": 482,
+      "weaponPercent": 440,
       "entries": []
      },
      "15": {
       "kind": "hit",
       "effectiveness": 489,
+      "weaponPercent": 446,
       "entries": []
      },
      "16": {
       "kind": "hit",
       "effectiveness": 496,
+      "weaponPercent": 453,
       "entries": []
      },
      "17": {
       "kind": "hit",
       "effectiveness": 503,
+      "weaponPercent": 459,
       "entries": []
      },
      "18": {
       "kind": "hit",
       "effectiveness": 510,
+      "weaponPercent": 466,
       "entries": []
      },
      "19": {
       "kind": "hit",
       "effectiveness": 517,
+      "weaponPercent": 473,
       "entries": []
      },
      "20": {
       "kind": "hit",
       "effectiveness": 525,
+      "weaponPercent": 479,
       "entries": []
      }
     }

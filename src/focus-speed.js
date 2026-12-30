@@ -4,7 +4,8 @@
 // Glacial Spikes), up to the skill's own consumption gate. The game's "+X% Focus Speed" rows (15788317, 748100224: attr 7030 mod 3, no
 // tags) reach every Focus skill. Chunk 2, 2026-11-01 (the memory random family 402xxxx rows, gear and talents carry the same line).
 // The supports' "for the supported skill" clauses (chunk 8, 2026-11-01): Focus Acceleration writes attr 7030 mod 3 and joins the sum,
-// Acuteness Focus: Sharpening (recipe 324076064) mod 4, a factor of its own. Not read: Transcendence's conditional line.
+// Acuteness Focus: Sharpening (recipe 324076064) mod 4, a factor of its own. Transcendence's conditional line is the frame walk's (src/focus-pool.js),
+// which also gives Acuteness and Thunder Focus their rate from whole gains and a capped pool; the rule below is the other Focus skills'.
 const FOCUS_SPEED_LINE = /^\+?(-?\d+(?:\.\d+)?)% Focus Speed$/i;
 const clean = (line) => String(line?.text ?? "").replace(/\s+/g, " ").replace(/\s+%/g, "%").trim();
 
@@ -16,15 +17,21 @@ export function focusSpeedPercent(modifierTexts = []) {
   }, 0);
 }
 
+/** A skill's Focus Speed: the build's lines and its own supports' ({ value, additional }): increased summed, each additional line a factor. */
+export function focusSpeedFactors(modifierTexts = [], supportLines = []) {
+  const percent = focusSpeedPercent(modifierTexts) + supportLines.filter((line) => !line.additional).reduce((total, line) => total + line.value, 0);
+  const additional = supportLines.filter((line) => line.additional).reduce((total, line) => total * Math.max(0, 1 + line.value / 100), 1);
+  return { percent, additional, factor: Math.max(0, 1 + percent / 100) * additional };
+}
+
 export const isFocusRateProfile = (profile) => profile?.useModel?.kind === "rate" && / Focus$/.test(String(profile?.name || ""));
 
 /** A copy of a Focus skill's profile with its Focus Pts gain scaled; the profile as it is without a Focus Speed bonus. */
 export function applyFocusSpeed(profile, modifierTexts = [], supportLines = []) {
   if (!isFocusRateProfile(profile)) return profile;
-  const percent = focusSpeedPercent(modifierTexts) + supportLines.filter((line) => !line.additional).reduce((total, line) => total + line.value, 0);
-  const additional = supportLines.filter((line) => line.additional).reduce((total, line) => total * Math.max(0, 1 + line.value / 100), 1);
+  const { percent, additional, factor } = focusSpeedFactors(modifierTexts, supportLines);
   if (!percent && additional === 1) return profile;
-  const factor = Math.max(0, 1 + percent / 100) * additional, model = profile.useModel;
+  const model = profile.useModel;
   const usesPerSecond = Math.min(model.maxUsesPerSecond ?? Infinity, model.usesPerSecond * factor);
   return {
     ...profile,

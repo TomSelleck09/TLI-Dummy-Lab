@@ -15,6 +15,7 @@ const fireOnlyText = /\b(?:fire|elemental|ignite|elemental ailment)\s+damage\b|\
 // 3. Otherwise the ledger's fixed source label (entries built from a dedicated Fire/Ignite model).
 const fireOnlySource = /\bfire damage\b|\belemental damage\b|\badditional fire\b|\badditional ignite\b|\bignite damage\b|\bdisintegrate\b|\bflame focus\b|^fire infiltration$|^scorch$|\bvs ignited\b/i;
 
+import { townValueOf } from "./boss-enemy-count.js";
 import { ALL_RESISTANCE_TYPES, maxAfflictionResistanceLayer } from "./max-affliction-resistance.js";
 
 export function isFireOnlyLedgerLine(line) {
@@ -128,7 +129,7 @@ export function buildAilmentSharedLayers({ theoretical, modifierTexts = [], cond
   const townAdditional = [...lists.additional, ...lists.extraTown];
   return {
     increasedPercents: lists.increased.map((line) => line.value),
-    townAdditionalPercents: townAdditional.map((line) => line.value),
+    townAdditionalPercents: townAdditional.map(townValueOf),
     combatAdditionalPercents: [...townAdditional, ...combatOutgoing, ...lists.extraCombat].map((line) => line.value),
     additionalDamageTakenPercents: taken.map((line) => line.value),
     perEnemyAilmentTypePercents,

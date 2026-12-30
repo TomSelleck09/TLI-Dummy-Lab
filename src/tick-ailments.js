@@ -544,7 +544,7 @@ function beamProgram(inputs, strikeEffects, timerFields, bus = null, afflictionF
 
 // Walk a program's hit effects, wherever they are nested. `change` returns the effect to keep.
 const mapEffects = (effects, change) => effects?.map((effect) => effect.kind === "hit" ? change(effect) : effect.effects ? { ...effect, effects: mapEffects(effect.effects, change) } : effect);
-const mapItem = (item, change) => ({ ...item, ...(item.effects ? { effects: mapEffects(item.effects, change) } : {}), ...(item.steps ? { steps: item.steps.map((step) => ({ ...step, effects: mapEffects(step.effects, change) })) } : {}) });
+const mapItem = (item, change) => ({ ...item, ...(item.effects ? { effects: mapEffects(item.effects, change) } : {}), ...(item.steps ? { steps: item.steps.map((step) => ({ ...step, effects: mapEffects(step.effects, change) })) } : {}), ...(item.timeline ? { timeline: item.timeline.map((tick) => ({ ...tick, effects: mapEffects(tick.effects, change) })) } : {}) });
 function hitsIn(item, series) {
   let count = 0;
   mapItem(item, (effect) => { if (series(effect.path)) count += 1; return effect; });

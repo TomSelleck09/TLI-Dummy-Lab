@@ -167,10 +167,10 @@ const DEFINITIONS = [
     notes: ["Ice Bond: the Sentry's hits are taken as the character's own Spell Cold hits (no Sentry scaling rule is modeled). Its Euphoria (+X% additional Cold Damage for other skills against Frostbitten enemies) reaches the other skills through src/empower-effects.js (× Empower Effect, provisional). The game description for group 750 says Fire; the typed rows say Cold and are used."] },
   { name: "Speed Phantom", delivery: "spell-area", components: [{ key: "remnant", label: "Remnant explosion", groupId: 890, perUse: 2, ...text("two Remnants a use, one where you start and one where you end (user-approved 2026-12-23): Split 209619 creates the Remnant (unit 10018) twice, each explodes once (Split 985854, row 890, 5 m radius, a hit of its own, so both at 100%); both reach the dummy on a dash of up to about 10 m past it (best case)") }],
     notes: ["Speed Phantom: 1 s fixed use, 3 s cooldown (game). Its Euphoria (+2.5% additional Spell Damage per stack, up to 8, 1.2 s) is read by src/empower-buffs.js: a Boss gives 5 stacks per explosion (record 594989)."] },
-  { name: "Corrosion Focus", delivery: "focus-orb", useModel: { kind: "rate", usesPerSecond: 6.5 / 0.1 / 50, maxUsesPerSecond: 1 / 0.15, firstUseSeconds: 100 / (6.5 / 0.1), readyWhenPrebuilt: true, note: "Reference data: 6.5 Focus Pts every 0.1 s (65/s); each Corrosion Orb area hit consumes 50 Focus Pts when another skill is cast (0.15 s interval), so the Focus gain bounds it at 1.3 hits/s (best case: other skills are cast often enough), before Focus Speed" },
+  { name: "Corrosion Focus", delivery: "focus-orb", focus: { pointsPerSecond: 6.5 / 0.1, pointsPerUse: 50, openAt: 100, startsFull: true, gain: { points: 6.5, everySeconds: 0.1 }, spend: { everySeconds: 0.15 } }, useModel: { kind: "rate", usesPerSecond: 6.5 / 0.1 / 50, maxUsesPerSecond: 1 / 0.15, firstUseSeconds: 100 / (6.5 / 0.1), readyWhenPrebuilt: true, note: "Reference data: 6.5 Focus Pts every 0.1 s (65/s); each Corrosion Orb area hit consumes 50 Focus Pts when another skill is cast (0.15 s interval), so the Focus gain bounds it at 1.3 hits/s (best case: other skills are cast often enough), before Focus Speed" },
     components: [{ key: "orb", label: "Corrosion Orb", groupId: 631, perUse: 1, ...provisional("one Corrosion Orb area hit per 50 Focus Pts; the 100-point trigger that creates the Orb is counted as its first hit") }],
     notes: ["Corrosion Focus: the Focus buff itself (additional Erosion Damage, Wilt chance, Base Wilt: game buff 10480) is read build-wide from its game record (src/focus-buffs.js); only the Orb hits are modeled here."] },
-  { name: "Precise: Corrosion Focus", delivery: "focus-orb", useModel: { kind: "rate", usesPerSecond: 6.5 / 0.1 / 50, maxUsesPerSecond: 1 / 0.15, firstUseSeconds: 100 / (6.5 / 0.1), readyWhenPrebuilt: true, note: "Reference data: 6.5 Focus Pts every 0.1 s (65/s); each Corrosion Orb area hit consumes 50 Focus Pts when another skill is cast (0.15 s interval), so the Focus gain bounds it at 1.3 hits/s (best case: other skills are cast often enough), before Focus Speed" },
+  { name: "Precise: Corrosion Focus", delivery: "focus-orb", focus: { pointsPerSecond: 6.5 / 0.1, pointsPerUse: 50, openAt: 100, startsFull: true, gain: { points: 6.5, everySeconds: 0.1 }, spend: { everySeconds: 0.15 } }, useModel: { kind: "rate", usesPerSecond: 6.5 / 0.1 / 50, maxUsesPerSecond: 1 / 0.15, firstUseSeconds: 100 / (6.5 / 0.1), readyWhenPrebuilt: true, note: "Reference data: 6.5 Focus Pts every 0.1 s (65/s); each Corrosion Orb area hit consumes 50 Focus Pts when another skill is cast (0.15 s interval), so the Focus gain bounds it at 1.3 hits/s (best case: other skills are cast often enough), before Focus Speed" },
     components: [{ key: "orb", label: "Corrosion Orb", groupId: 632, perUse: 1, ...provisional("one Corrosion Orb area hit per 50 Focus Pts; the 100-point trigger that creates the Orb is counted as its first hit") }],
     notes: ["Precise: Corrosion Focus: the Focus buff itself (game buff 10481) is read build-wide from its game record (src/focus-buffs.js); only the Orb hits are modeled here."] },
   // --- Sentry batch (2026-10-12): the three spell Cores ---
@@ -211,7 +211,7 @@ const DEFINITIONS = [
   // Spike per consumption on the single dummy (provisional). Focus Speed lines scale the gain (src/focus-speed.js). Frostbite is required.
   ...["Ice Focus", "Precise: Ice Focus"].map((name, index) => ({ name, delivery: "focus-storm",
     // Focus Pts economy (the Focus Pts supports, src/support-effects.js; condition-unread batch 3): 75 Pts/s gained, 45 per Spike generation.
-    focus: { pointsPerSecond: 30 / 0.4, pointsPerUse: 45 },
+    focus: { pointsPerSecond: 30 / 0.4, pointsPerUse: 45, openAt: 100, gain: { points: 30, everySeconds: 0.4, limit: 90 }, spend: { everySeconds: 0.5 } },
     // Its Focus Pts come from hits on a Frostbitten dummy (a dummy gain, the 2026-11-02 rule): its first use waits for the Pts (pointsFromDummy).
     useModel: { kind: "rate", usesPerSecond: 30 / 0.4 / 45, maxUsesPerSecond: 1 / 0.5, firstUseSeconds: 100 / (30 / 0.4), readyWhenPrebuilt: true, pointsFromDummy: true, note: "Reference data: 30 Focus Pts per hit on Frostbitten enemies, interval 0.4 s (75 Pts/s at best, assuming the build hits at least every 0.4 s); the Ice Storm needs 100 Pts and consumes 45 Pts every 0.5 s per Glacial Spike generation, so the gain bounds it at 1.667 generations/s before Focus Speed, 2/s at most" },
     requiresEnemyAilment: "Frostbite", requiresEnemyAilmentNote: "Reference data: Focus Pts are only gained from damage to Frostbitten enemies",
@@ -401,6 +401,7 @@ export const SKILL_HIT_PROFILES = Object.freeze(Object.fromEntries(DEFINITIONS.m
 export function buildSkillHitProfile(definition) { return buildProfile(definition); }
 
 const rowAt = (group, level) => group?.levels?.[String(Math.max(1, Math.min(20, Math.floor(level || 20))))] || null;
+const weaponPercentOf = (row) => row?.weaponPercent ?? row?.effectiveness ?? null;
 
 /**
  * Base hit components at a level: one per hit group (levels 1–20; frozen past 20) with conversion applied.
@@ -426,7 +427,9 @@ export function skillHitBaseAtLevel(profile, level, weapon = null) {
     const row = rowAt(component.group, capped);
     if (!row) continue;
     if (profile.weaponScaling && !row.entries.length) {
-      const percent = row.effectiveness;
+      // The row holds two numbers: the weapon damage % and the effectiveness of added damage. They are equal on every other weapon skill; Acuteness
+      // Focus deals 479% weapon damage at 525% effectiveness (scripts/audit-weapon-damage-rows.mjs compares both columns with every profile).
+      const percent = weaponPercentOf(row);
       for (const [type, range] of Object.entries(weapon?.damageByType || {})) {
         const rule = profile.conversion.find((item) => item.from === type && item.percent >= 100);
         // Alternate dual wielding (weapon.hands; user-confirmed 2026-10-14): each hand's own range at the same %, so the hit
@@ -435,7 +438,7 @@ export function skillHitBaseAtLevel(profile, level, weapon = null) {
         // Joined Force's off-hand share inside this range (G3): kept apart so the main-hand weapon's own lines skip it.
         const joined = weapon?.joinedShareByType?.[type];
         const joinedShare = joined ? { min: joined.min * percent / 100, max: joined.max * percent / 100 } : null;
-        components.push({ componentKey: component.key, strikeKey: component.key, label: component.label, type: rule ? rule.to : type, originalType: type, min: range.min * percent / 100, max: range.max * percent / 100, hands, ...(joinedShare ? { joinedShare } : {}), converted: Boolean(rule), effectiveness: percent, weaponPercent: percent, weaponDamage: { min: range.min, max: range.max }, perUse: component.perUse, basis: component.basis, note: component.note, extraAdditional: component.extraAdditional || [], extraIncreased: component.extraIncreased || [], demolisher: component.demolisher || null, steep: component.steep || null, comboPerPoint: component.comboPerPoint || null, source: `${profile.name} · ${component.label} Lv.${capped}: ${percent}% Weapon Attack Damage (config_skill_damage group ${component.groupId} +0x08)` });
+        components.push({ componentKey: component.key, strikeKey: component.key, label: component.label, type: rule ? rule.to : type, originalType: type, min: range.min * percent / 100, max: range.max * percent / 100, hands, ...(joinedShare ? { joinedShare } : {}), converted: Boolean(rule), effectiveness: row.effectiveness, weaponPercent: percent, weaponDamage: { min: range.min, max: range.max }, perUse: component.perUse, basis: component.basis, note: component.note, extraAdditional: component.extraAdditional || [], extraIncreased: component.extraIncreased || [], demolisher: component.demolisher || null, steep: component.steep || null, comboPerPoint: component.comboPerPoint || null, source: `${profile.name} · ${component.label} Lv.${capped}: ${percent}% Weapon Attack Damage (config_skill_damage group ${component.groupId} +0x08)` });
       }
       continue;
     }
@@ -444,7 +447,7 @@ export function skillHitBaseAtLevel(profile, level, weapon = null) {
       components.push({ componentKey: component.key, strikeKey: component.key, label: component.label, type: rule ? rule.to : entry.type, originalType: entry.type, min: entry.min, max: entry.max, converted: Boolean(rule), effectiveness: row.effectiveness, perUse: component.perUse, basis: component.basis, note: component.note, extraAdditional: component.extraAdditional || [], additionalPerCursePercent: component.additionalPerCursePercent || 0, steep: component.steep || null, comboPerPoint: component.comboPerPoint || null, source: `${profile.name} · ${component.label} Lv.${capped} (config_skill_damage group ${component.groupId})` });
     }
   }
-  return { level: capped, effectiveness: components[0]?.effectiveness ?? null, components, weaponPercents: profile.weaponScaling ? Object.fromEntries(profile.components.filter((item) => item.kind === "hit" && item.group).map((item) => [item.key, rowAt(item.group, capped)?.effectiveness ?? null])) : null };
+  return { level: capped, effectiveness: components[0]?.effectiveness ?? null, components, weaponPercents: profile.weaponScaling ? Object.fromEntries(profile.components.filter((item) => item.kind === "hit" && item.group).map((item) => [item.key, weaponPercentOf(rowAt(item.group, capped))])) : null };
 }
 
 /** The skill's own damage-over-time components as skill-DoT profiles (src/skill-dot-model.js). */

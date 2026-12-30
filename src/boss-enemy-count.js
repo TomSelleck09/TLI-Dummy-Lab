@@ -9,6 +9,19 @@ import { BOSS_ENEMY_COUNT } from "./dummy-target.js";
 
 export { BOSS_ENEMY_COUNT };
 
+// The enemies the area of a Warcry of yours or of Fixate finds (2026-12-30; research/open-questions-client-2026-12-30.md §5, client, proven):
+// the area's event counts a Rare as 2, a Boss as 5 and any other as 1, holds the sum between the Split's floor and limit, and the buff's value is
+// multiplied by it, one term. The dummy is a Boss there. `near` false: no enemy in range (the town, a cast made before the fight): the floor.
+export const affectedEnemies = ({ floor = 0, limit = Infinity, near = true } = {}) => Math.min(limit, Math.max(floor, near ? BOSS_ENEMY_COUNT : 0));
+/** The count as a buff's source writes it: "× 5 enemies affected (1 in town)". */
+export const enemyCountText = (count, town) => `${count} ${count === 1 ? "enemy" : "enemies"} affected (${town} in town)`;
+const COUNTED = /× (\d+(?:\.\d+)?) enem(?:y|ies) affected \((\d+(?:\.\d+)?) in town\)/;
+/** A ledger entry's value with no enemy near: that of such a buff at its floor, any other's own. */
+export function townValueOf(entry) {
+  const match = String(entry?.source ?? "").match(COUNTED);
+  return match && Number(match[1]) > 0 ? entry.value * Number(match[2]) / Number(match[1]) : entry?.value;
+}
+
 const flagged = new Map();
 /** True when the game record counts a Boss as BOSS_ENEMY_COUNT enemies (`calcCountByRarity` on one of its nodes). */
 export function recordCountsBossAsFive(id) {

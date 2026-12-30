@@ -23,8 +23,7 @@ const DEMOLISHER = { everySeconds: 3, source: "Reference data: the skill gains D
 const SHOTGUN_NOTE = (count, factor, reach = "all", field = null) => shotgunProfileNote(count, factor, reach, field);
 // Thunder Focus charges 5 Focus Pts per 2 m moved; standing still on the dummy it never triggers. The user's best-case policy
 // (meters moved recently) moves at the player's movement speed (user decision 2026-11-10; src/dummy-target.js playerMoveSpeed): the
-// profile holds the 6.5 m/s base, and src/skill-hit-model.js movementFocusProfile rescales its Focus Pts and uses to the build's speed
-// (`focus.pointsPerMeter`). It replaces the unsourced 6 m/s placeholder of 2026-10-12.
+// profile holds the 6.5 m/s base, and src/focus-pool.js walks its Focus Pts at the build's speed (`focus.gain`, `focus.pointsPerMeter`). It replaces the unsourced 6 m/s placeholder of 2026-10-12.
 export const THUNDER_FOCUS_POINTS_PER_METER = 5 / 2;
 export const thunderFocusUseNote = (metersPerSecond, speedText) => `Reference data: 5 Focus Pts per 2 m moved, 100 Pts per Thunderstrike when a non-Mobility Attack Skill is used; moving at ${speedText} gives ${Math.round(metersPerSecond * THUNDER_FOCUS_POINTS_PER_METER / 100 * 10000) / 10000} Thunderstrikes/s; standing still it never triggers`;
 
@@ -97,14 +96,14 @@ const DEFINITIONS = [
   // Corrosion Focus shape).
   ...["Acuteness Focus", "Precise: Acuteness Focus"].map((name, index) => ({ name, delivery: "focus-strike",
     // Focus Pts economy (read by the Focus Pts supports, src/support-effects.js focusPtsConsumed / focusPtsGained; condition-unread batch 3).
-    focus: { pointsPerSecond: 25 / 0.2, pointsPerUse: 100 },
+    focus: { pointsPerSecond: 25 / 0.2, pointsPerUse: 100, walked: true, gain: { points: 25, on: "melee", everySeconds: 0.2 }, spend: { on: "melee", toTrigger: true } },
     // Its Focus Pts come from Melee hits on the dummy (a dummy gain, the 2026-11-02 rule): its first use waits for 100 Pts (pointsFromDummy).
     useModel: { kind: "rate", usesPerSecond: 25 / 0.2 / 100, firstUseSeconds: 100 / (25 / 0.2), readyWhenPrebuilt: true, pointsFromDummy: true, note: "Reference data: 25 Focus Pts per Melee hit, interval 0.2 s (so at most 125 Pts/s), 100 Pts per Acute Strike: 1.25 Acute Strikes/s at best, assuming the build lands Melee hits at least every 0.2 s (best case; a slower Melee hit rate lowers it proportionally)" },
     weaponScaling: { baseTypes: ["Physical"], restriction: null },
     components: [{ key: "strike", label: "Acute Strike", groupId: 601 + index, perUse: 1, ...provisional("one Acute Strike on the dummy per trigger (reference data: on up to 4 enemies within 5 m of the target hit); the Spikes are read as this one hit") }],
-    notes: [`${name}: the game row's +0x08 is 525% at Lv.20 (389% at Lv.1) and is used as the Weapon Attack Damage %; the reference data's damage line reads 479% (355%) while its \"effectiveness of added damage\" reads 525% — the 0.912 ratio is unexplained (open). Triggers need the build's Melee hits; standing still with a non-Melee main skill they never fire.`] })),
+    notes: [`${name}: 479% weapon damage at Lv. 20 (355% at Lv. 1), added damage at 525% (389%): the game row's two numbers. Triggers need the build's Melee hits; standing still with a non-Melee main skill they never fire.`] })),
   ...["Thunder Focus", "Precise: Thunder Focus"].map((name, index) => ({ name, delivery: "focus-strike",
-    focus: { pointsPerSecond: PLAYER_BASE_MOVE_METERS_PER_SECOND * THUNDER_FOCUS_POINTS_PER_METER, pointsPerUse: 100, pointsPerMeter: THUNDER_FOCUS_POINTS_PER_METER },
+    focus: { pointsPerSecond: PLAYER_BASE_MOVE_METERS_PER_SECOND * THUNDER_FOCUS_POINTS_PER_METER, pointsPerUse: 100, pointsPerMeter: THUNDER_FOCUS_POINTS_PER_METER, walked: true, startsFull: true, gain: { points: 5, metres: 2 }, spend: { on: "attack", toTrigger: true } },
     useModel: { kind: "rate", usesPerSecond: PLAYER_BASE_MOVE_METERS_PER_SECOND * THUNDER_FOCUS_POINTS_PER_METER / 100, firstUseSeconds: 100 / (PLAYER_BASE_MOVE_METERS_PER_SECOND * THUNDER_FOCUS_POINTS_PER_METER), readyWhenPrebuilt: true, note: thunderFocusUseNote(PLAYER_BASE_MOVE_METERS_PER_SECOND, `the ${PLAYER_BASE_MOVE_METERS_PER_SECOND} m/s base speed`) },
     weaponScaling: { baseTypes: ["Physical"], restriction: null },
     conversion: [{ from: "Physical", to: "Lightning", percent: 100, source: "Reference data: Converts 100% of the skill's Physical Damage to Lightning Damage" }],

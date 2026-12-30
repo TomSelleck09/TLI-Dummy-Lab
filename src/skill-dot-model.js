@@ -1,6 +1,7 @@
 import { maxAfflictionLayerWindowScale } from "./max-affliction-resistance.js";
 import { skillLevelDamageMultiplier } from "./engine.js";
 import { supportEffectsFor } from "./support-effects.js";
+import { townValueOf } from "./boss-enemy-count.js";
 import { perMetreUse } from "./metres-per-use.js";
 import { skillTagsWithSupportChanges } from "./support-compatibility.js";
 import { expectedStrongestApplication, windowAverageStrongest } from "./ailment-model.js";
@@ -350,7 +351,7 @@ export function calculateSkillDot({ setup, profile, modifierTexts: allModifierTe
   const resistanceFactor = maxAfflictionResistance ? maxAfflictionResistance.steadyFactor : Math.max(0, 1 - ((shared?.targetResistancePercent || 0) - (shared?.penetrationPercent || 0)) / 100);
   const windowResistance = (seconds) => maxAfflictionResistance ? maxAfflictionLayerWindowScale(maxAfflictionResistance, seconds) : 1;
   const takenFactor = product(taken.map((line) => line.value));
-  const townFactor = (1 + increasedPercent / 100) * product(townAdditional.map((line) => line.value)) * afflictionFactor(shared?.townAfflictionRating ?? 0);
+  const townFactor = (1 + increasedPercent / 100) * product(townAdditional.map(townValueOf)) * afflictionFactor(shared?.townAfflictionRating ?? 0);
   const combatFactor = (1 + increasedPercent / 100) * product(combatAdditional.map((line) => line.value)) * afflictionFactor(combatRating) * takenFactor * resistanceFactor * (shared?.takenConversionFactor ?? 1);
 
   const roll = { min: base.min, max: base.max, chancePercent: 100, critChancePercent: 0, critFactor: 1 };

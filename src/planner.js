@@ -110,6 +110,7 @@ import { skillHitDotComponents, skillHitTiming } from "./skill-hit-profiles.js";
 import { DOT_TICKS_PER_SECOND, lineTriggerRows, rowTagsFit } from "./trigger-rows.js";
 import { regainBlessingSpends, supportRecipeCrowdControl } from "./crowd-control-recipes.js";
 import { resolveSupportEffects, SCORCHING_BEAM_DEDICATED_SUPPORTS, allElementalState } from "./support-effects.js";
+import { focusEconomies, focusEventsOf, focusNeedsEvents } from "./focus-pool.js";
 import { calculateMinion, groupMinionSources, classifyMinionLine, minionCountOut, minionsOutCount, minionSkillCarries } from "./minion-damage-model.js";
 import { comboPointState } from "./combo-points.js";
 import { namedAuraSealedManaCompensation } from "./aura-effects.js";
@@ -3808,7 +3809,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   if (sentryCastRates && hitRateFacts?.sentryCasts) lineConditionState.sentryCasts = hitRateFacts.sentryCasts;
   // The follower's Ignite, Trauma, Wilt or Frostbite on the dummy: how long its casts keep it there (src/ailment-type-shares.js).
   const followerAilments = followerInflictsAilment(modifierTexts);
-  const probeDebuffHitRates = !debuffHitRates && (shockwaveRates || sentryCastRates || followerAilments || areaDebuffRates || barrierBuffRates || sacrificeRates || reapRecentRates || blurLossRates || crowdControlBlurRates || ailmentTypesCounted || channelFullRates || pressRates || dealtTypeRates || firstPassFacts || miraculousRates || revivedNumbedRates ||motoRates || amEventRates || empowerRates || censusSupportRates || lineConditionState.chanceParalysis.length > 0 || critNumbedBuffs.entries.length > 0 || multistrikeTriggered || consumptionCores || Boolean(repentanceNeeds) || governanceRates || rateDebuffCores || frostfireCasts || yougaIllusionRates || erikaRates || sageRates || carinoRates || rehanRates || rosaRates || bingRates || resourceRates || recentEventRates || ccChanceRates || minionAilmentRates || minionFrostbiteRates || minionNumbedRates || useSourceRates || stormRates || spellBurstBlessingRates || mainCastRates || nextMainSkillRates || spellBurstRefillRates || demolisherGainRates || Boolean(trueFlameSetup));
+  // A Focus skill that gains or spends its Focus Pts on your hits or uses (Acuteness and Thunder Focus; src/focus-pool.js) reads them measured.
+  const focusEventRates = setups.some((setup) => setup.enabled !== false && activeNames.has(setup.name) && / Focus$/.test(String(setup.name)) && focusNeedsEvents(inferDamageProfile(setup)));
+  const probeDebuffHitRates = !debuffHitRates && (focusEventRates || shockwaveRates || sentryCastRates || followerAilments || areaDebuffRates || barrierBuffRates || sacrificeRates || reapRecentRates || blurLossRates || crowdControlBlurRates || ailmentTypesCounted || channelFullRates || pressRates || dealtTypeRates || firstPassFacts || miraculousRates || revivedNumbedRates ||motoRates || amEventRates || empowerRates || censusSupportRates || lineConditionState.chanceParalysis.length > 0 || critNumbedBuffs.entries.length > 0 || multistrikeTriggered || consumptionCores || Boolean(repentanceNeeds) || governanceRates || rateDebuffCores || frostfireCasts || yougaIllusionRates || erikaRates || sageRates || carinoRates || rehanRates || rosaRates || bingRates || resourceRates || recentEventRates || ccChanceRates || minionAilmentRates || minionFrostbiteRates || minionNumbedRates || useSourceRates || stormRates || spellBurstBlessingRates || mainCastRates || nextMainSkillRates || spellBurstRefillRates || demolisherGainRates || Boolean(trueFlameSetup));
   if (probeDebuffHitRates) skipVariation = true;
   // Census batch 6 (src/minion-sentry-batch6.js): Maniacal Army's Command gain (buff 10960, "+15 Command per second" while its Synthetic
   // Troop Minions deal damage) as a derived Command source line, before the first Command read (src/minion-cores.js commandState).
@@ -4739,7 +4742,10 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   });
   // The state conditional support lines resolve against (src/support-effects.js resolveCondition): the dummy (one enemy, a
   // Boss within 10 m), its curses, the enemy-ailment model's types, the held weapons, movement and distance groups.
+  const focusSettled = focusEconomies({ setups, activeNames, profileFor: inferDamageProfile, modifierTexts, moveSpeed: lineConditionState.playerMoveSpeed, events: hitRateFacts?.focusEvents ?? null });
   const supportConditions = {
+    // Each Focus skill's settled Focus Pts (src/focus-pool.js): its cost, its gain and its use rate with the supports' and the build's lines.
+    focusEconomies: focusSettled,
     // Vendetta's own crit has a reader (G2): Erika's Feline Fury (extra triggers or Excess) on the build.
     vendettaCritReader: Boolean(lineConditionState.erikaVendetta?.extraTrigger || lineConditionState.erikaVendetta?.excess),
     // anyCurse: Shackles of Malice: Defile's badge (src/support-chunk8.js curseEffectOnHit) reads a curse on the dummy (2026-11-13).
@@ -5811,6 +5817,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // Chunk 9: the stat sheet's increased Movement Speed (the Mobility attacks' own 75% share, recipe 811059904) and Archery Bond's held "Projectile Quantity is fixed at 1".
     common.movementSpeedPercent = lineConditionState.movementSpeedPercent || 0;
     common.moveSpeed = lineConditionState.playerMoveSpeed;
+    if (focusSettled.has(setup.setupKey)) common.focusEconomy = focusSettled.get(setup.setupKey);
     common.projectileQuantityFixed = empowerEffects.entries.some((entry) => entry.projectileFixed && entry.active);
     common.tagSpeedLines = empowerEffects.entries.flatMap((entry) => (entry.active ? (entry.lines || []).filter((line) => line.kind === "tagSpeed").map((line) => ({ tags: line.tags, source: `${entry.skill}: Euphoria`, text: line.text, value: line.average })) : []));
     // Tangle casts are triggered (Hair-trigger; user-supplied 2026-10-19, Google AI Mode answer, not tested in game).
@@ -7158,6 +7165,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   }
   // Impale's stacks on the clean dummy (hit.impale; Hound's Fangs: Bone Piercer).
   for (const hit of skillHits) if (hit.modeled && hit.key && hit.impale?.hit) timedParts.push({ type: null, reach: "hit", keys: [hit.key], percent: hit.impale.hit.percent, target: "enemy", schedule: hit.impale.hit.schedule });
+  // A Focus skill's Remaining Strength stacks and its "while Transcendence is active" damage from 0, at each of its landings (src/focus-pool.js).
+  for (const hit of skillHits) if (hit.modeled && hit.key && hit.focusTimed) for (const { percent, schedule } of hit.focusTimed) timedParts.push({ type: null, reach: "hit", keys: [hit.key], percent, target: "self", schedule });
   // A skill's own stacks from 0 (hit.ownHitStacks; Wilt Spike): on its hits, and on the ailment it inflicts where no other skill applies that one (fixed at
   // each application: the attacker's side).
   for (const hit of skillHits) if (hit.modeled && hit.key && hit.ownHitStacks) {
@@ -8558,6 +8567,11 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     if (balance?.settled && lineRead(FULL_LIFE_GAIN) && (given.fullLifeBalance || Math.abs(balance.fullLifeShare - earlyFullLife.share) > RATE_SETTLE_TOLERANCE)) facts.fullLifeBalance = { settled: true, fullLifeShare: balance.fullLifeShare };
     if (followerAilments) facts.followerAilmentShares = followerMarkerShares({ lines: modifierTexts, followerSources: lineEffects.follower?.damageSources || [] });
     if (sentryCastRates) facts.sentryCasts = sentryCastsNow();
+    if (focusEventRates) {
+      const modeled = skillHits.filter((hit) => hit.modeled && hit.setupKey), withHit = new Set(modeled.map((hit) => hit.setupKey));
+      facts.focusEvents = focusEventsOf({ hits: modeled, usesOf: foldFreeUses, tagsOf: (hit) => { const setup = setups.find((item) => item.setupKey === hit.setupKey); return new Set(skillTagsWithSupportChanges(hit.profile?.tags || setup?.tags || [], setup)); },
+        unmodeled: setups.some((setup) => setup.enabled !== false && activeNames.has(setup.name) && !withHit.has(setup.setupKey) && ["Attack", "Melee"].every((tag) => (setup.tags || []).includes(tag))) });
+    }
     return { facts, rates };
   };
   if (probeDebuffHitRates) {

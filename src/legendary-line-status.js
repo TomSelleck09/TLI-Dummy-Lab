@@ -17,6 +17,7 @@ import { SAINTS_ELEMENTS, saintsLineStatus, saintsReadsResistances } from "./thr
 import { TROOP_FAMILIES } from "./moto-iris-traits.js";
 import { STORM_PATTERNS } from "./heart-of-the-storm.js";
 import { sentryMultistrikeLineStatus } from "./sentry-multistrike.js";
+import { BOSS_ENEMY_COUNT } from "./dummy-target.js";
 import { constellationFlashStatus } from "./constellation-flash-status.js";
 
 const active = (yes) => (yes ? "In calc" : "Inactive");
@@ -301,8 +302,13 @@ export function legendaryLineStatus(text, planner, engines) {
   if ([TRINITY_ONLY_ELEMENTAL_LINE, TRINITY_NO_CONVERSION_LINE].some((pattern) => pattern.test(line))) return engines ? active(engines.anyHit) : "In calc";
   // The keyword's own line carries the four above in the item's text.
   if (/^(?:Law|Edict) of Trinity$/i.test(line)) return engines ? active(engines.anyHit) : "In calc";
-  // A Warcry's enemy floor (src/empower-buffs.js WARCRY_FLOOR): the Warcry buffs that count affected enemies read it.
-  if (/to the minimum number of enemies affected by Warcry(?: for [\d.]+ ?s)?$/i.test(line)) return !planner?.empowerEffects ? "In calc" : active((planner.empowerEffects.entries || []).some((entry) => /Warcry$/.test(entry.skill || "") && entry.active));
+  // A Warcry's enemy floor (src/empower-buffs.js WARCRY_FLOOR): the Warcry buffs that count affected enemies read it. The Boss dummy alone is 5, so it
+  // moves nothing where the build's floors stay at 5 or below.
+  if (/to the minimum number of enemies affected by Warcry(?: for [\d.]+ ?s)?$/i.test(line)) {
+    if (!planner?.empowerEffects) return "In calc";
+    const warcries = (planner.empowerEffects.entries || []).filter((entry) => /Warcry$/.test(entry.skill || "") && entry.active);
+    return warcries.length && !warcries.some((entry) => (entry.enemies ?? Infinity) > BOSS_ENEMY_COUNT) ? "No DPS effect" : active(warcries.length > 0);
+  }
   // Illusory Chimera's fixed Reaping Recovery Speed (src/reaping-sources.js; chunk 12).
   if (/^Reaping Recovery Speed is fixed at [\d.]+ ?% of the default value$/i.test(line)) return engines ? active(engines.anyDot && engines.reaping) : "In calc";
   // Base ailment damage from the added flat damage (src/ailment-model.js flatBase / baseAdditional; Evil Heart Armor, Confusion

@@ -27,9 +27,17 @@ const EXTRA_PICK_HEROES = new Set(["youga-the-ultimate-one"]);
 /** Bing – Creative Genius picks two traits a level: these in the upper group, the others in the lower one. */
 export const DUAL_TRAIT_HERO_ID = "bing-creative-genius";
 export const DUAL_TRAIT_UPPER = { 45: ["Inspiration Overflow"], 60: ["Mind Domain", "Trouble Maker"], 75: ["Brainstorm", "Flash of Brilliance"] };
+export const BARE_KEY_HERO_ID = "selena-sing-with-the-tide";
+/**
+ * The key of a hero's Lv. 45 / 60 / 75 slot in `selectedTraits`, `equippedMemoryIds`, `memories` and `memoryTraitLevels`: "<heroId>:level45", and
+ * "level45" alone for Selena – Sing with the Tide (and with no hero). Every view, the importers and the calculation use this one.
+ */
+export const heroLevelKey = (heroId, level) => (heroId && heroId !== BARE_KEY_HERO_ID ? `${heroId}:level${level}` : `level${level}`);
+/** The slot key a memory of this type is worn in, or null for an unknown type. */
+export const memorySlotKey = (heroId, type) => { const row = TREE_ROW_NAMES.indexOf(type); return row < 0 ? null : heroLevelKey(heroId, TREE_ROW_LEVELS[row]); };
 /** Where a hero without a tree keeps the pick of a trait's level in `selectedTraits`: its own key first, then an older build's key for the level alone. */
 export function heroTraitKeys(heroId, trait) {
-  const level = `${heroId === "selena-sing-with-the-tide" ? "" : `${heroId}:`}level${trait.level}`;
+  const level = heroLevelKey(heroId, trait.level);
   return heroId === DUAL_TRAIT_HERO_ID ? [`${level}:${DUAL_TRAIT_UPPER[trait.level]?.includes(trait.name) ? "upper" : "lower"}`, level] : [level];
 }
 
@@ -266,6 +274,24 @@ export function heroTreeSelections(hero = {}, heroId = hero?.selectedHeroId) {
   const tree = heroTraitTree(heroId);
   return tree ? treeRules(tree, heroTreeCapacity(hero, heroId)).normalize(storedTreeRows(hero, heroId)) : [];
 }
+/** The pick shown in a slot of a hero without a tree: its own key's, else a pick saved under the level alone when it is one of `choices` ("" for none). */
+export const heroTraitPickAt = (hero, selectionKey, levelKey, choices) => { const picks = hero?.selectedTraits || {}, legacy = picks[levelKey]; return picks[selectionKey] || (choices.some((choice) => choice.name === legacy) ? legacy : ""); };
+/** The traits every view shows as picked for `hero` (a catalog entry): [{ name, levelKey }], the base trait first ("base"). */
+export function pickedHeroTraits(heroState, hero) {
+  const traits = allHeroTraitsSs13[hero.id]?.traits || [], base = traits.find((trait) => trait.level === 1), picks = [{ name: base?.name || hero.trait, levelKey: "base" }];
+  const rows = heroTraitTree(hero.id) ? heroTreeSelections(heroState, hero.id) : null;
+  TREE_ROW_LEVELS.forEach((level, row) => {
+    const levelKey = heroLevelKey(hero.id, level), choices = traits.filter((trait) => trait.level === level);
+    if (rows) { if (rows[row] && traits.some((trait) => trait.name === rows[row] && trait.level > 1)) picks.push({ name: rows[row], levelKey }); return; }
+    for (const selectionKey of hero.id === DUAL_TRAIT_HERO_ID ? [`${levelKey}:upper`, `${levelKey}:lower`] : [levelKey]) {
+      const name = heroTraitPickAt(heroState, selectionKey, levelKey, choices);
+      if (name && choices.some((choice) => choice.name === name)) picks.push({ name, levelKey });
+    }
+  });
+  return picks;
+}
+/** What a memory slot shows: { memory (the stored item, or null), name (its name, or an older build's memory name; "" for an empty slot) }. */
+export const wornHeroMemory = (heroState, slotKey) => { const id = heroState?.equippedMemoryIds?.[slotKey]; return { memory: (heroState?.memoryInventory || []).find((entry) => entry.id === id) || null, name: heroState?.memories?.[slotKey] || "" }; };
 /** The placement rules for the hero's tree at the rows it can fill now (null without a tree). */
 export function heroTreeRules(hero = {}, heroId = hero?.selectedHeroId) {
   const tree = heroTraitTree(heroId);

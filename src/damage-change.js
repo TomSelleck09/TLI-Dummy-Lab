@@ -21,7 +21,7 @@ import { assignSkillBoardSlot, skillBoardRows } from "./skill-board-slots.js";
 import { defaultConfigurableSupportConfig, specialSupportTierData } from "./data/skills/special-support-tiers-ss13.js";
 import { normalizeModuleProtocols } from "./module-protocols.js";
 import { allHeroTraitsSs13 } from "./data/heroes/all-hero-traits-ss13.generated.js";
-import { heroTraitKeys, heroTraitTree, heroTreeRules, heroTreeSelections } from "./hero-trait-tree.js";
+import { heroTraitKeys, heroTraitTree, heroTreeRules, heroTreeSelections, memorySlotKey } from "./hero-trait-tree.js";
 import { allocateTalentWithPrerequisites, canAllocateTalent } from "./talent-rules.js";
 import { talentRuleArgs } from "./talent-layouts.js";
 
@@ -87,8 +87,7 @@ const MEMORY_TIERS = { "Memory of Origin": "level45", "Memory of Discipline": "l
 const isRevived = (memory) => Boolean(memory && (memory.revivalMethod && memory.revivalMethod !== "none" || memory.waxAndWane || memory.risingMoon || memory.revivedAffix));
 /** The slot key of a memory type for the selected hero (heroMemoryTierForType). */
 export function memoryTier(state, type) {
-  const level = MEMORY_TIERS[type], heroId = state.hero?.selectedHeroId;
-  return !level ? null : heroId && heroId !== "selena-sing-with-the-tide" ? `${heroId}:${level}` : level;
+  return memorySlotKey(state.hero?.selectedHeroId, type);
 }
 // The memory in the base trait slot goes when the slot closes or no longer takes it (clearInvalidBaseTraitMemory).
 function withValidBaseMemory(hero) {

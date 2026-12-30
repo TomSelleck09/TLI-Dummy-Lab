@@ -13,9 +13,10 @@
 // - Nether King's Divinity slates log no Direction (and no ShapeId); Judgment sits in the planner's drawing. A logged
 //   Direction on one of them is read as d quarter turns of that drawing (provisional; never seen).
 //
-// Crafted slates (ShapeId 10X1): X is the shape's place in the order Z1, Z2, L1, L2, O1, T1. The game's item_base table
-// lists each god's six crafted bases 2600G1..2600G6 with the icons Z1, Z2, L1, L2, O1, T1 in that order, and the logged
-// ShapeIds 1011 / 1021 / 1031 / 1041 / 1061 are confirmed on boards. The client's config_talent_block_shape (encrypted-scripts
+// Crafted slates (ShapeId 10SG): S (1-6) is the shape's place in the order Z1, Z2, L1, L2, O1, T1, G (0-5) the god: 0 Hunting,
+// 1 Deception, 2 Knowledge, 3 War, 4 Machines, 5 Might. The shape depends on S alone (until 2026-12-30 only G = 1 was read, so the other
+// gods' slates were lost). The game's item_base table lists each god's six crafted bases 260G01..260G06 with the icons Z1, Z2, L1, L2, O1,
+// T1 in that order, and the logged ShapeIds 1011 / 1021 / 1031 / 1041 / 1061 are confirmed on boards, all on Deception bases (2601xx). The client's config_talent_block_shape (encrypted-scripts
 // survey 2026-11-03, finding 8) holds every shape's cells around its turning cell: turned half way round, they give these tables
 // exactly, O1 included (its turning cell is [1,1] here); the last digit of a crafted id is the god (0-5). The ShapeId names the slate's current shape; it can
 // differ from the base's icon. The game never mirrors a slate, so Z2 / L2 are the mirror images of Z1 / L1, pivot included.
@@ -25,6 +26,7 @@
 // candidate only when it is the single position that fits beside the other slates, and parks the slate otherwise.
 import { SLATE_BOARD_CELLS, slateOffsets, slateTransformRules } from "./slate-board.js";
 
+// Keyed by Deception's ids; craftedSlateShapeForId reads every god's.
 export const CRAFTED_SLATE_SHAPES = {
   1011: { code: "Z1", plannerIndex: 0, cells: [[0,0],[0,1],[1,1],[1,2]], anchor: [0,1] },
   1021: { code: "Z2", plannerIndex: 0, cells: [[1,0],[0,1],[1,1],[0,2]], anchor: [1,1] },
@@ -82,8 +84,11 @@ export const DEFAULT_GAME_DIRECTION = 0;
 
 const directionValue = (direction) => (direction == null || direction === "" ? DEFAULT_GAME_DIRECTION : Number(direction));
 
-/** The crafted shape for a logged ShapeId, or null when the id is not in the table. */
-export const craftedSlateShapeForId = (shapeId) => CRAFTED_SLATE_SHAPES[Number(shapeId)] || null;
+const CRAFTED_SHAPE_ID = /^10([1-6])([0-5])$/;
+/** The crafted shape for a logged ShapeId (10SG: shape S, god G), or null when it is not a crafted slate's id. */
+export const craftedSlateShapeForId = (shapeId) => { const id = CRAFTED_SHAPE_ID.exec(String(shapeId ?? "")); return id ? CRAFTED_SLATE_SHAPES[`10${id[1]}1`] : null; };
+/** Whether a crafted ShapeId's god digit is the one of the slate's base (260Gnn). The god itself is always read from the base. */
+export const craftedShapeGodAgrees = (shapeId, baseId) => CRAFTED_SHAPE_ID.exec(String(shapeId ?? ""))?.[2] === /^260([0-5])\d\d$/.exec(String(baseId ?? ""))?.[1];
 
 /** Clockwise turn (degrees) from the Direction-2 orientation for a logged Direction (missing: 0); null if not a quarter turn. */
 export const gameDirectionTurn = (direction) => {

@@ -31,7 +31,7 @@ import { placeholderPool, placeholderOption } from "./legendary-placeholder-pool
 import { legendaryAffixIdsSs14 } from "./data/gear/legendary-affix-ids-ss14.generated.js";
 import { importRowTextsSs14 } from "./data/gear/import-row-texts-ss14.generated.js";
 import { legendaryLowerTierTemplates, legendaryTierTextForAffixId } from "./legendary-affix-tiers.js";
-import { heroTraitTree, treeRules, treeMaxCapacity } from "./hero-trait-tree.js";
+import { heroLevelKey, heroTraitKeys, heroTraitTree, treeRules, treeMaxCapacity, TREE_ROW_LEVELS } from "./hero-trait-tree.js";
 import { allProfessionTalentCatalogueSs13 } from "./data/talents/all-profession-trees-ss13.generated.js";
 import { refdataSkillCatalogSs13, refdataSupportCatalogSs13 } from "./data/catalogs/refdata-ss13.js";
 import { selenaCompleteSkillLoadoutSs13 } from "./data/skills/selena-complete-skill-loadout-ss13.js";
@@ -47,7 +47,7 @@ import { fateExtraSlots, fateSlotChoices } from "./fate-slot-unlocks.js";
 import { allHeroTraitsSs13 } from "./data/heroes/all-hero-traits-ss13.generated.js";
 import { heroMemoryAffixesSs13 } from "./data/heroes/hero-memory-affixes-ss13.js";
 import { normalizeRevivedAffix } from "./data/heroes/memory-revival-ss13.js";
-import { memoryBaseStatGameText, memoryScaledBaseStat, rolledMemoryAffixText, waxAndWaneFactor } from "./hero-memory-rules.js";
+import { clampMemoryEnhancement, memoryBaseStatGameText, memoryScaledBaseStat, rolledMemoryAffixText, traitLevelBonusForEnhancement, waxAndWaneFactor } from "./hero-memory-rules.js";
 import { memoryAffixTiersSs13, memoryRevivalAffixIdsSs13, observedGameAffixIdsSs13 } from "./data/game-import-refdata-ss13.generated.js";
 import { activationMediumGameAffixesSs13 } from "./data/skills/activation-medium-game-affixes-ss13.generated.js";
 import { isModuleSkillName, moduleAffixById, normalizeModuleProtocols } from "./module-protocols.js";
@@ -56,7 +56,7 @@ import { netherKingUltimateAffixesSs13 } from "./data/nether-king-ultimate-affix
 import { netherKingNodesSs14, retiredNetherKingNodesSs14 } from "./data/nether-king-nodes-ss14.generated.js";
 import { craftedSlateShape, legendarySlateShapes } from "./slate-judgment.js";
 import { canPlaceSlate, netherKingFilledBrands, netherKingGrowCount, netherKingGrowthFor, slateCells, slateTransformRules } from "./slate-board.js";
-import { DEFAULT_GAME_DIRECTION, GAME_SLATE_NAME_ALIASES, LEGENDARY_SLATE_GEOMETRY, UNDRAWN_GAME_SLATES, craftedSlateGod, craftedSlateShapeForId, gameDirectionTurn, netherDirectionTurn, plannerGodKey, plannerPlacementForCells, legendaryShapeReading, slatePlacementCandidates, solveSlateBoard, turnKeepsFootprint } from "./slate-shape-ids.js";
+import { DEFAULT_GAME_DIRECTION, GAME_SLATE_NAME_ALIASES, LEGENDARY_SLATE_GEOMETRY, UNDRAWN_GAME_SLATES, craftedShapeGodAgrees, craftedSlateGod, craftedSlateShapeForId, gameDirectionTurn, netherDirectionTurn, plannerGodKey, plannerPlacementForCells, legendaryShapeReading, slatePlacementCandidates, solveSlateBoard, turnKeepsFootprint } from "./slate-shape-ids.js";
 import { isValidPedigreeAffix, pedigreeAffixValue } from "./pedigree-slots.js";
 import { newGodPedigreeAffixesSs14 } from "./data/slates/new-god-talents-ss14.js";
 import { linkedRollLeaders } from "./linked-rolls.js";
@@ -117,7 +117,7 @@ const KEPT_SECTIONS = {
   SkillSlot: ["costSlot"],
   ContractInfosV2: ["ContractDatas", "pointDatas", "unlockInfo"],
   ServantInfos: ["servantData"],
-  heroCharacterv3OverView: ["pointOverView", "reminiscenceOverView", "heroPurchaseId"]
+  heroCharacterv3OverView: ["pointOverView", "treeActivatedNodes", "reminiscenceOverView", "heroPurchaseId"]
 };
 // The hero: player.HeroPurchaseId, else heroCharacterv3OverView.heroPurchaseId (the same id in the user's 2026-10-19
 // logs). The printer drops `player` whole when it falls past its top-level cut in that session's hash order (every login
@@ -1378,6 +1378,13 @@ function resolveSkills(tree, others, idMap, report, state) {
   };
   skills.boardSlots.skills = ACTIVE_SKILL_SLOTS.map((slot, index) => setupFor(slot, "skill", index) || "");
   skills.boardSlots.auras = AURA_SLOTS.map((slot, index) => setupFor(slot, "aura", index) || "");
+  // Supports in the sockets of a skill slot with no skill logged: the planner holds supports on a skill only, so each is listed.
+  for (const [slot, entry] of slots) {
+    const number = Number(slot), parent = String(number > 1000 ? number - (number - 1001) % 6 : Math.floor(number / 100));
+    if (number < 100 || parent === slot || slots.has(parent) || missing.includes(parent)) continue;
+    const [name] = idMap.itemBases[entry.baseId] || [];
+    add(report, "skills", "unresolved", `${describe(slot)}: ${name || `support ${entry.baseId}`}`, "no skill is logged in its slot", lost(thingOf(slot), name ? [["support", name]] : UNKNOWN.support, "support", { whole: true }));
+  }
 }
 
 // ---------------------------------------------------------------- slates
@@ -1436,11 +1443,12 @@ const talentWords = (talentId, idMap) => { const found = talentFromId(talentId, 
  * planner's drawing (Z2 / L2, or Deception's Z1) is placed flipped.
  */
 function craftedSlateRecord({ entry, item, id, baseName, idMap, record }) {
-  const god = craftedSlateGod(baseName), godKey = plannerGodKey(god), shapeInfo = craftedSlateShapeForId(item.ShapeId);
+  const god = craftedSlateGod(baseName), godKey = plannerGodKey(god), shapeInfo = craftedSlateShapeForId(item.ShapeId); // the god is the base's
   const label = `Slate at ${entry.Index} (${baseName}${shapeInfo ? ` ${shapeInfo.code}` : ""})`;
   const thing = record.thing = { name: ["slate", baseName] };
   if (!godKey) { record.messages.push(["unresolved", label, "the planner has no crafted slates for this god", lost(thing, null, "slate", { whole: true, id })]); return null; }
   if (!shapeInfo) { record.messages.push(["unresolved", label, `crafted slate shape id ${item.ShapeId ?? "none"} is not in the shape table yet (src/slate-shape-ids.js)`, lost(thing, null, "slate", { whole: true, id })]); return null; }
+  if (!craftedShapeGodAgrees(item.ShapeId, item.BaseId)) record.messages.push(["notes", `${label}: shape id ${item.ShapeId} names another god than its base ${item.BaseId}; the base's god is used`, null, HARMLESS]);
   const problems = [];
   const talents = (list, count) => {
     const ids = entries(list);
@@ -1846,7 +1854,6 @@ function resolvePacts(tree, idMap, report, state, pactDonors = []) {
 
 // ---------------------------------------------------------------- hero
 
-const TRAIT_TIERS = { 1: "level45", 2: "level60", 3: "level75" };
 // A memory's RareValue is its quality 1–5 (not the gear / letter item qualities 1 / 2 / 3 / 100 / 110). Evidence: the
 // 2026-10-12 fixture's three Ultimate 50 memories log 5; the user's SS14 memories (2026-10-19: two Epic, one Legendary in
 // game) log 3, 3, 4 at enhancement 30, 30, 40, the Epic and Legendary caps; the quality digit Q of every memory base-stat
@@ -1916,6 +1923,22 @@ function resolveMemoryAffix(affix, type, kind, idMap) {
 // Game and catalog names can differ in case only ("Incarnation of the Gods" vs "Incarnation of The Gods").
 const sameName = (a, b) => typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
 
+/**
+ * The logged hero traits, [{ id, slot }] in the log's order. Our logs list the ids in pointOverView.activeId. Some clients write a table
+ * treeActivatedNodes of { node_id, matched_slot } instead, the base trait first and slots 1 / 2 / 3 for the Lv. 45 / 60 / 75 rows (reported, not seen
+ * in our logs); it is read when it names a trait we know. slot 0: the log gives none.
+ */
+function loggedTraits(overview, idMap) {
+  const nodes = entries(overview?.treeActivatedNodes).filter((node) => node?.node_id != null);
+  return nodes.some((node) => idMap.heroTraits[node.node_id]) ? nodes.map((node) => ({ id: String(node.node_id), slot: Number(node.matched_slot) || 0 })) : entries(overview?.pointOverView?.activeId).map((id) => ({ id: String(id), slot: 0 }));
+}
+
+/** A trait path's rows: each pick in its logged slot when every one has a slot of its own, else in the logged order; the path's placement rule seats them. */
+function treePathRows(rules, picks) {
+  const slots = picks.map((pick) => pick.slot), seated = slots.every((slot) => Number.isInteger(slot) && slot >= 1 && slot <= rules.capacity) && new Set(slots).size === slots.length;
+  return rules.normalize(seated ? Array.from({ length: rules.capacity }, (_, row) => picks.find((pick) => pick.slot === row + 1)?.name || "") : picks.map((pick) => pick.name));
+}
+
 function resolveHero(tree, idMap, report, state) {
   const player = tree.player || {};
   const purchase = idMap.heroPurchases[heroPurchaseIdOf(tree)];
@@ -1926,28 +1949,38 @@ function resolveHero(tree, idMap, report, state) {
   add(report, "character", "imported", `Hero ${hero.name} · ${hero.trait}`);
   const overview = tree.heroCharacterv3OverView;
   const traits = allHeroTraitsSs13[hero.id]?.traits || [];
-  // A trait-tree hero (src/hero-trait-tree.js) takes the active traits as its tree picks, in the logged order; the placement
-  // rule seats them (the log does not say which memory row each trait sits in).
-  const traitTree = heroTraitTree(hero.id), treePicks = [];
-  for (const traitId of entries(overview?.pointOverView?.activeId)) {
+  // Every pick goes under the hero's own keys, where the Hero tab reads it (heroTraitKeys; until 2026-12-30 under Selena – Sing with the Tide's, so
+  // the other heroes' slots looked empty). A trait-tree hero takes the active traits as its tree picks (treePathRows).
+  const traitTree = heroTraitTree(hero.id), treePicks = [], base = traits.find((entry) => entry.level === 1);
+  for (const { id: traitId, slot } of loggedTraits(overview, idMap)) {
     const name = idMap.heroTraits[traitId];
+    if (name && (sameName(name, base?.name) || sameName(name, hero.trait))) continue; // the base trait comes with the hero
     const trait = traits.find((entry) => sameName(entry.name, name) && entry.level > 1);
     if (!trait) { add(report, "hero", "unresolved", `Hero trait ${traitId}`, name ? `${name} is not a ${hero.trait} trait in the planner` : "no name for this id", lost({ name: { t: "Hero Trait" } }, name ? [["trait", name]] : UNKNOWN.trait, "trait")); continue; }
-    if (traitTree) { treePicks.push(trait.name); add(report, "hero", "imported", `Trait path: ${trait.name}`); continue; }
-    state.hero.selectedTraits[`level${trait.level}`] = trait.name;
+    if (traitTree) { treePicks.push({ name: trait.name, slot }); continue; }
+    const [key] = heroTraitKeys(hero.id, trait), taken = state.hero.selectedTraits[key];
+    if (taken) { if (taken !== trait.name) add(report, "hero", "unresolved", `Hero trait ${traitId}`, `${trait.name} shares its place with ${taken}`, lost({ name: { t: "Hero Trait" } }, [["trait", trait.name]], "trait")); continue; }
+    state.hero.selectedTraits[key] = trait.name;
     add(report, "hero", "imported", `Trait Lv ${trait.level}: ${trait.name}`);
   }
-  if (traitTree) state.hero.treeTraits = { ...(state.hero.treeTraits || {}), [hero.id]: treeRules(traitTree, treeMaxCapacity(traitTree)).normalize(treePicks) };
+  if (traitTree) {
+    const rows = treePathRows(treeRules(traitTree, treeMaxCapacity(traitTree)), treePicks);
+    state.hero.treeTraits = { ...(state.hero.treeTraits || {}), [hero.id]: rows };
+    for (const name of new Set(treePicks.map((pick) => pick.name))) {
+      if (rows.includes(name)) add(report, "hero", "imported", `Trait path: ${name}`);
+      else add(report, "hero", "unresolved", `Trait path: ${name}`, "the trait path's rules leave it out (the trait before it is not active, or no row is free)", lost({ name: { t: "Hero Trait" } }, [["trait", name]], "trait"));
+    }
+  }
   for (const entry of entries(overview?.reminiscenceOverView?.reminiscence)) {
     if (!entry.detail) continue; // unlocked slot with no memory
-    const detail = entry.detail, tier = TRAIT_TIERS[entry.index];
+    const detail = entry.detail, level = TREE_ROW_LEVELS[Number(entry.index) - 1];
     const [type] = idMap.itemBases[detail.BaseId] || [];
-    if (!tier || !type || !/^Memory of /.test(type)) { add(report, "hero", "unresolved", `Memory in slot ${entry.index}`, "unknown memory type or slot", lost({ name: type ? ["memory", type] : UNKNOWN.memory[0] }, null, "memory", { whole: true, id: entry.index })); continue; }
+    if (!level || !type || !/^Memory of /.test(type)) { add(report, "hero", "unresolved", `Memory in slot ${entry.index}`, "unknown memory type or slot", lost({ name: type ? ["memory", type] : UNKNOWN.memory[0] }, null, "memory", { whole: true, id: entry.index })); continue; }
     const memory = { id: `game-log-memory-${entry.index}`, name: type, type, rarity: MEMORY_RARITY[detail.RareValue] || "", baseStat: "", enhancementLevel: Math.max(1, Math.min(50, Number(detail.ReminiscenceLevel) || 1)), waxAndWane: false, risingMoon: false, revivedAffix: "", revivedTier: 1, revivedRoll: null, fixedAffixes: [], randomAffixes: [], fixedTiers: [], randomTiers: [], fixedRolls: [], randomRolls: [], traitLevelBonus: 0 };
-    const thing = { name: ["memory", type], part: { t: "Level {level}", level: tier.replace("level", "") } };
+    const thing = { name: ["memory", type], part: { t: "Level {level}", level: String(level) } };
     if (!memory.rarity) add(report, "hero", "unresolved", `${type} rarity (game value ${detail.RareValue})`, "only the memory qualities 1–5 are mapped", lost(thing, null, "memoryRarity", { id: thing.part.level }));
     else if (INFERRED_MEMORY_RARITY.has(String(detail.RareValue))) { provisionalOnce(report, MEMORY_RARITY_RULE); checkRule(report, "hero", thing, "memoryOrder", { id: thing.part.level }); }
-    const label = `${type} (${tier.replace("level", "Lv ")})`;
+    const label = `${type} (Lv ${level})`;
     // Base stat: by id (the game's config_modifier table names the stat of every 4031SSQLL id; the Help Manual cache lists a
     // few), else the roll must fit exactly one base stat at this enhancement. The logged value is the enhanced value.
     for (const affix of entries(detail.BaseAttrAffix)) {
@@ -2010,7 +2043,11 @@ function resolveHero(tree, idMap, report, state) {
       add(report, "hero", "imported", `${label}: revived ${memory.revivedAffix}`);
     }
     state.hero.memoryInventory.push(memory);
-    state.hero.equippedMemoryIds[tier] = memory.id;
+    // The slot as the Hero tab's Equip writes it (src/app.js equipHeroMemory).
+    const slotKey = heroLevelKey(hero.id, level);
+    state.hero.equippedMemoryIds[slotKey] = memory.id;
+    state.hero.memories[slotKey] = memory.name;
+    state.hero.memoryTraitLevels[slotKey] = traitLevelBonusForEnhancement(clampMemoryEnhancement(memory.enhancementLevel, memory.rarity));
   }
 }
 

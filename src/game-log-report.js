@@ -47,7 +47,7 @@ export const LOG_FIELDS = Object.freeze({
     pointDatas: table({ contractPointId: ID, isActive: FLAG, selectContract: WHOLE, tattoInfo: { BaseId: ID, BaseAffix: affixes }, Modifiers: affixes })
   },
   ServantInfos: { servantData: table({ servantId: ID, starLevel: WHOLE }) },
-  heroCharacterv3OverView: { heroPurchaseId: ID, pointOverView: { activeId: table(ID) }, reminiscenceOverView: { reminiscence: table({ index: WHOLE, detail: memory }) } }
+  heroCharacterv3OverView: { heroPurchaseId: ID, pointOverView: { activeId: table(ID) }, treeActivatedNodes: table({ node_id: ID, matched_slot: WHOLE }, "node_id"), reminiscenceOverView: { reminiscence: table({ index: WHOLE, detail: memory }) } }
 });
 
 const isObject = (value) => Boolean(value && typeof value === "object");

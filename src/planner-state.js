@@ -2,6 +2,7 @@ import { normalizeTalentTreeSelection } from "./talent-selection-rules.js";
 import { normalizeAemberItem } from "./first-aember.js";
 import { validatePlannerState } from "./state-validation.js";
 import { migrateTreeTraits } from "./hero-trait-tree.js";
+import { withOwnHeroKeys } from "./hero-loadouts.js";
 import { clampMemoryEnhancement, traitLevelBonusForEnhancement } from "./hero-memory-rules.js";
 import { defaultPactspiritSlots } from "./pactspirit-selection.js";
 import { AIM_UPTIME_AUTO_SENTINEL } from "./aim-model.js";
@@ -100,6 +101,15 @@ function withoutLegacyTreeFields(hero) {
   return rest;
 }
 
+// Traits and memories an import saved under another hero's keys (src/hero-loadouts.js withOwnHeroKeys): the build's hero and its other heroes' loadouts.
+function migrateBareHeroKeys(value) {
+  const hero = value.hero;
+  if (!hero || typeof hero !== "object") return value;
+  const loadouts = Object.entries(hero.heroLoadouts || {}), moved = loadouts.map(([id, loadout]) => [id, withOwnHeroKeys(loadout, id, { loadout: true })]);
+  const own = withOwnHeroKeys(hero, hero.selectedHeroId), changed = moved.some(([, loadout], index) => loadout !== loadouts[index][1]);
+  return own === hero && !changed ? value : { ...value, hero: { ...own, ...(changed ? { heroLoadouts: Object.fromEntries(moved) } : {}) } };
+}
+
 export const defaultPlannerState = {
   schemaVersion: 1,
   disabledEquipmentSlots: [],
@@ -189,6 +199,7 @@ function normalizeSlateState(saved, defaults) {
 export function normalizePlannerState(value = {}) {
   validatePlannerState(value);
   value = migrateRenamedSkills(value);
+  value = migrateBareHeroKeys(value);
   const defaults = clone(defaultPlannerState);
   // Older New Build saves lack this flag; removed captured gear identifies
   // the blank template, whose talent ranks must start at zero.

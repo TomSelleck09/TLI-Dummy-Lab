@@ -175,7 +175,7 @@ import { Tob1CodeError, decodeTob1Build, isTob1Code } from "./tob1-code.js";
 import { importTob1BuildAsync, tob1BuildName, tob1ReportText } from "./tob1-import.js";
 import { exportTob1Code } from "./tob1-export.js";
 import { tob1ImportSummaryMarkup } from "./tob1-import-view.js";
-import { DUAL_TRAIT_HERO_ID, DUAL_TRAIT_UPPER, heroTraitTree, heroTreeRules, heroTreeSelections, heroTreeCapacity, treeRowLevelKey, TREE_ROW_LEVELS, EXTRA_PICK_LEVEL, treeBoardLayout } from "./hero-trait-tree.js";
+import { DUAL_TRAIT_HERO_ID, DUAL_TRAIT_UPPER, heroLevelKey, heroTraitPickAt, heroTraitTree, heroTreeRules, heroTreeSelections, heroTreeCapacity, memorySlotKey, pickedHeroTraits, treeRowLevelKey, TREE_ROW_LEVELS, EXTRA_PICK_LEVEL, treeBoardLayout, wornHeroMemory } from "./hero-trait-tree.js";
 import { treeExtraRowMarkup, treeExtraRowTooltipHtml, EXTRA_ROW_NOTE } from "./hero-trait-tree-markup.js";
 import { heroTraitLevelBonus } from "./character-stats.js";
 import { normalizeSunsEmbraceItem } from "./suns-embrace-normalization.js";
@@ -2021,7 +2021,7 @@ function overviewTraitColumns(hero) {
   const baseSlotOpen = Boolean(equippedBaseTraitSlot(plannerState.hero));
   const absentMemory = '<span class="overview-memory absent" aria-hidden="true"></span>';
   if (!hero) return `<div class="overview-trait-grid">${["Base", ...TREE_ROW_LEVELS.map((level) => `Lv${level}`)].map((label) => `<div class="overview-trait-col"><span class="overview-trait-level">${escapeHtml(t(label))}</span><span class="overview-trait-icons"><span class="overview-trait empty" aria-hidden="true"></span></span>${label === "Base" && !baseSlotOpen ? absentMemory : `<span class="overview-memory empty" aria-label="${t("{label} memory: none", { label: escapeHtml(label) })}"></span>`}</div>`).join("")}</div>`;
-  const traits = allHeroTraitsSs13[hero.id]?.traits || [], picks = pickedHeroTraits(hero);
+  const traits = allHeroTraitsSs13[hero.id]?.traits || [], picks = pickedHeroTraits(plannerState.hero, hero);
   const columns = [["base", "Base"], ...TREE_ROW_LEVELS.map((level) => [heroMemoryTierKey(hero, level), `Lv${level}`])];
   const memoryInventory = plannerState.hero.memoryInventory || [];
   // Youga - The Ultimate One's fourth row (the "+1 Max Youga Count in the Universe" memory affix; user 2026-11-02): one icon under the
@@ -2034,9 +2034,7 @@ function overviewTraitColumns(hero) {
       const trait = traits.find((entry) => entry.name === pick.name);
       return `<span class="overview-trait ov-item" tabindex="0" data-hero-trait-tooltip="${escapeHtml(pick.name)}" data-hero-trait-level-key="${escapeHtml(key)}" aria-label="${t("{name}, level {level}", { name: gameName("trait",pick.name), level: heroTraitTooltipLevel(key) })}">${artwork(trait?.icon, pick.name, "hero-choice-art")}<span class="overview-trait-lv" aria-hidden="true">LV.${heroTraitTooltipLevel(key)}</span></span>`;
     }).join("") || '<span class="overview-trait empty" aria-hidden="true"></span>';
-    const memoryId = key === "base" ? (baseSlotOpen ? plannerState.hero.baseTraitMemoryId : null) : plannerState.hero.equippedMemoryIds?.[key];
-    const memory = memoryInventory.find((entry) => entry.id === memoryId);
-    const legacy = key === "base" ? "" : plannerState.hero.memories?.[key] || "";
+    const { memory, name: legacy } = key === "base" ? { memory: memoryInventory.find((entry) => baseSlotOpen && entry.id === plannerState.hero.baseTraitMemoryId), name: "" } : wornHeroMemory(plannerState.hero, key);
     const memoryIcon = memory ? heroMemoryIcon(memory.type) : legacy ? (tliArt.hero.memories?.[legacy] || traits.find((entry) => entry.level === 1)?.icon) : "";
     const memoryTile = key === "base" && !baseSlotOpen ? absentMemory : memory || legacy
       ? `<span class="overview-memory hero-memory-socket filled ov-item${memory ? ` memory-rarity-${escapeHtml(memory.rarity)}` : ""}" tabindex="0" data-memory-tier="${escapeHtml(key)}" aria-label="${escapeHtml(`${label} memory: ${displayGameText("memory",memory?.name || memory?.type || legacy)}`)}">${artwork(memoryIcon, memory?.name || legacy, "hero-memory-art")}${memory ? memorySocketRevivalBadge(memory, "ov-") : ""}</span>`
@@ -3426,8 +3424,7 @@ function renderHeroTraitTree() {
   $("#hero-trait-tree").setAttribute("aria-label",t("{hero}, {trait} hero traits",{hero:displayGameText("hero",selectedHero.name),trait:displayGameText("trait",selectedHero.trait)}));
   const traits=allHeroTraitsSs13[selectedHero.id]?.traits||[];
   if(treeHero&&activeHeroDetailTab==="path"){ renderSelenaDanceTree(traits); return; }
-  const stateKey=(level)=>selectedHero.id==="selena-sing-with-the-tide"?`level${level}`:`${selectedHero.id}:level${level}`;
-  const tierRows=[45,60,75].map((level)=>[stateKey(level),level,traits.filter((trait)=>trait.level===level)]);
+  const tierRows=[45,60,75].map((level)=>[heroLevelKey(selectedHero.id,level),level,traits.filter((trait)=>trait.level===level)]);
   const baseTrait=traits.find((trait)=>trait.level===1);
   const dualTraitHero=selectedHero.id===DUAL_TRAIT_HERO_ID;
   const memoryIcon = (name) => selectedHero.id==="selena-sing-with-the-tide"&&name === "Ceaseless Tide" ? tliArt.hero.memories["Ceaseless Tide"] : baseTrait?.icon;
@@ -3455,8 +3452,7 @@ function renderHeroTraitTree() {
   const tree=$("#hero-trait-tree");
   tree.classList.add("hero-trait-columns");
   liveView("#hero-trait-tree").html = `${baseColumn}${tierRows.map(([key,level,choices]) => {
-    const memory = plannerState.hero.memories[key] || "";
-    const craftedMemory=(plannerState.hero.memoryInventory||[]).find((item)=>item.id===plannerState.hero.equippedMemoryIds?.[key]);
+    const {memory:craftedMemory,name:memory}=wornHeroMemory(plannerState.hero,key);
     const memoryButton=`<button type="button" class="hero-memory-socket ${memory ? "filled" : ""} ${craftedMemory?`memory-rarity-${escapeHtml(craftedMemory.rarity)}`:""}" data-memory-tier="${key}" aria-label="${memory ? `${t("Manage {name}",{name:gameName("memory",memory)})}${heroMemoryIsRevived(craftedMemory)?`, ${t("revived")}`:""}` : t("Add level {level} hero memory",{level})}">${memory ? artwork(craftedMemory?heroMemoryIcon(craftedMemory.type):memoryIcon(memory),memory,"hero-memory-art")+memorySocketRevivalBadge(craftedMemory)+enhancementBadge(craftedMemory) : '<b>+</b>'}</button>`;
     const foot=`<small>${t("Memory")}</small>${memoryButton}`;
     if(treeHero){
@@ -3466,8 +3462,7 @@ function renderHeroTraitTree() {
       return column(`LV${level}`,chosenButtons,foot,{className:chosen.length?"":"hero-col-empty",attributes:`data-selena-dance-row="${row}"`});
     }
     const choiceButtons=(groupChoices,selectionKey)=>{
-      const legacySelection=plannerState.hero.selectedTraits[key];
-      const selected=plannerState.hero.selectedTraits[selectionKey]||(groupChoices.some((choice)=>choice.name===legacySelection)?legacySelection:"");
+      const selected=heroTraitPickAt(plannerState.hero,selectionKey,key,groupChoices);
       return groupChoices.map((choice) => traitButton(choice,choice.name,{selected:selected===choice.name,levelKey:key,attributes:`data-hero-trait-tier="${selectionKey}" data-hero-trait="${escapeHtml(choice.name)}" `})).join("");
     };
     let choiceMarkup=choiceButtons(choices,key);
@@ -3506,10 +3501,7 @@ const heroMemoryIcons={
 const heroMemoryIcon=(type)=>heroMemoryIcons[type]||heroMemoryIcons["Memory of Origin"];
 function heroMemoryTypeForTier(tier){ return memoryTypesByTier[String(tier||"").split(":").pop()]; }
 function heroMemoryTierForType(type){
-  const levelTier=Object.keys(memoryTypesByTier).find((tier)=>memoryTypesByTier[tier]===type);
-  if(!levelTier)return null;
-  const heroId=plannerState.hero.selectedHeroId;
-  return heroId&&heroId!=="selena-sing-with-the-tide"?`${heroId}:${levelTier}`:levelTier;
+  return memorySlotKey(plannerState.hero.selectedHeroId,type);
 }
 function baseTraitMemory(){
   return plannerState.hero.memoryInventory?.find((memory)=>memory.id===plannerState.hero.baseTraitMemoryId)||null;
@@ -8977,28 +8969,13 @@ function tooltipSearchLines(content){
 // "Name", then "Name (2)", … for another entry of the same name, so each keeps its own results and target.
 function searchLocationNamer(){ const counts=new Map(); return (location)=>{ const count=(counts.get(location)||0)+1; counts.set(location,count); return count>1?`${location} (${count})`:location; }; }
 function domPathSelector(element,root,rootSelector){ const path=elementPath(element,root); return path?[rootSelector,...path.map((index)=>`:nth-child(${index+1})`)].join(" > "):null; }
-function heroMemoryTierKey(hero,level){ return hero.id==="selena-sing-with-the-tide"?`level${level}`:`${hero.id}:level${level}`; }
-// Whether a trait is the build's pick at this level key: a pickedHeroTraits entry, or a tree hero's row (the fourth row's ":extra" key
+const heroMemoryTierKey=(hero,level)=>heroLevelKey(hero.id,level);
+// Whether a trait is the build's pick at this level key: a pickedHeroTraits entry (src/hero-trait-tree.js), or a tree hero's row (the fourth row's ":extra" key
 // included, treeRowLevelKey). The hero trait tooltip reads it, so every view of a chosen trait shows the same badge.
 function heroTraitIsPicked(hero,name,levelKey="base"){
   if(!hero||!name)return false;
-  if(pickedHeroTraits(hero).some((pick)=>pick.name===name&&pick.levelKey===levelKey))return true;
+  if(pickedHeroTraits(plannerState.hero,hero).some((pick)=>pick.name===name&&pick.levelKey===levelKey))return true;
   return Boolean(heroTraitTree(hero.id))&&heroTreeSelections(plannerState.hero,hero.id).some((pick,row)=>pick===name&&treeRowLevelKey(hero.id,row)===levelKey);
-}
-// The traits the hero panel shows as picked ({ name, levelKey }), as renderHeroTraitTree lays them out.
-function pickedHeroTraits(hero){
-  const traits=allHeroTraitsSs13[hero.id]?.traits||[], base=traits.find((trait)=>trait.level===1), picks=[{name:base?.name||hero.trait,levelKey:"base"}];
-  const treeHero=Boolean(heroTraitTree(hero.id)), rows=treeHero?heroTreeSelections(plannerState.hero,hero.id):[];
-  TREE_ROW_LEVELS.forEach((level,row)=>{
-    const key=heroMemoryTierKey(hero,level), choices=traits.filter((trait)=>trait.level===level);
-    if(treeHero){ if(rows[row]&&traits.some((trait)=>trait.name===rows[row]&&trait.level>1))picks.push({name:rows[row],levelKey:key}); return; }
-    const legacy=plannerState.hero.selectedTraits?.[key];
-    for(const selectionKey of hero.id==="bing-creative-genius"?[`${key}:upper`,`${key}:lower`]:[key]){
-      const name=plannerState.hero.selectedTraits?.[selectionKey]||(choices.some((choice)=>choice.name===legacy)?legacy:"");
-      if(name&&choices.some((choice)=>choice.name===name))picks.push({name,levelKey:key});
-    }
-  });
-  return picks;
 }
 function searchGear(index){
   const items=currentEquipmentImpact().allItems;
@@ -9070,7 +9047,7 @@ function searchHero(index){
   if(!hero)return;
   const area="Memories & Hero", target=(key,selector,detail="traits")=>({key,view:"talents",heroTab:"hero",heroDetail:detail,selector,fallback:".planner-hero-panel"});
   index.add(area,`Hero · ${hero.name}`,[hero.name,hero.trait],{key:"hero",view:"talents",heroTab:"hero",selector:"#hero-panel-hero .hero-showcase",fallback:".planner-hero-panel"});
-  for(const {name,levelKey} of pickedHeroTraits(hero)){
+  for(const {name,levelKey} of pickedHeroTraits(plannerState.hero,hero)){
     const proxy=searchProxy({heroTraitTooltip:name,heroTraitLevelKey:levelKey},"hero-choice"); proxy.setAttribute("aria-pressed","true");
     index.add(area,`Hero trait · ${name}`,[name,...tooltipSearchLines(plannerTooltipContent(proxy))],target(`hero-trait:${name}`,`#hero-trait-tree [data-hero-trait-tooltip="${cssValue(name)}"][aria-pressed="true"]`));
   }

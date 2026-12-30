@@ -40,7 +40,7 @@ import { sageScentIngredientsSs13 } from "./data/heroes/sage-scent-options-ss13.
 import { memoryAffixTiersSs13 } from "./data/game-import-refdata-ss13.generated.js";
 import { lunarPhaseRevivedAffixesSs13, normalizeRevivedAffix, regularRevivedAffixesSs13 } from "./data/heroes/memory-revival-ss13.js";
 import { memoryBaseStatGameText, memoryBaseStatValue, memoryMaxEnhancementForRarity, memoryOwnHeroTraitLevel, memoryScaledBaseStat, memoryTraitLevel, slotTraitLevel, traitLevelBonusForEnhancement } from "./hero-memory-rules.js";
-import { heroTraitTree, treeMaxCapacity, treeRules, TREE_ROW_LEVELS } from "./hero-trait-tree.js";
+import { heroLevelKey, heroTraitTree, treeMaxCapacity, treeRules, TREE_ROW_LEVELS } from "./hero-trait-tree.js";
 import { allProfessionTalentCatalogueSs13 } from "./data/talents/all-profession-trees-ss13.generated.js";
 import { etherealPrismBases, inverseImageRolls, prismAffixes, prismBaseEffect, prismHasMutatedCore, prismHazeBaseAffixes, prismMutationAffix, prismMutationDownsides, prismTalentNodes } from "./prism-crafting.js";
 import { refdataSkillCatalogSs13, refdataSupportCatalogSs13 } from "./data/catalogs/refdata-ss13.js";
@@ -204,7 +204,7 @@ function resolveHero(build, ids, idMap, report, state) {
   return hero;
 }
 
-export function slotKeyFor(heroId, level) { return heroId === "selena-sing-with-the-tide" ? `level${level}` : `${heroId}:level${level}`; }
+export const slotKeyFor = heroLevelKey;
 
 function resolveTraits(build, ids, idMap, report, state, hero) {
   const traits = build.traits || {};

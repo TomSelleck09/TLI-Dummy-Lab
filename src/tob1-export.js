@@ -55,6 +55,9 @@ import { isCorrodedTier, isGraftTier } from "./affix-tier-eligibility.js";
 import { voraxFamilyMap, voraxGameFamily } from "./tob1-vorax.js";
 import { supportProgressionSs13 } from "./data/skills/support-progression-ss13.generated.js";
 import { kismetCatalogSs13 } from "./data/pacts/kismet-catalog-ss13.js";
+import { lunarPhaseRevivedAffixDetailsSs13 } from "./data/heroes/memory-revival-details-ss13.js";
+import { normalizeRevivedAffix, revivedAffixForMemoryType, revivedAffixTiers } from "./data/heroes/memory-revival-ss13.js";
+import { exclusiveRevivalState, revivedAffixCounts } from "./hero-exclusive-revivals.js";
 import { activeKismetSlotKeys, dualKismetCopies, kismetSlotApplies, kismetSlotTexts } from "./kismet-effects.js";
 import { fateExtraSlots, fateSlotChoice } from "./fate-slot-unlocks.js";
 import { isMaxActiveDivinityAffix } from "./candidate-sources.js";
@@ -151,6 +154,23 @@ function memoryLines(memory) {
   return out.flatMap(tobLines);
 }
 
+/**
+ * A memory's revived affix as the format writes it: `text` is the affix's own text (a tiered affix's template with its range, a Lunar Phase
+ * affix's "[Name] effect"), its lines joined by " | ", and `values` the roll. `lines` are the effect lines the engine reads, at the roll; none
+ * for a revival that does not count here (another hero's, or a second revived memory). null for no affix text of its own.
+ */
+function revivalOf(memory, heroState) {
+  if (!memory.revivedAffix) return null;
+  const name = normalizeRevivedAffix(memory.revivedAffix), tiers = revivedAffixTiers(name), roll = memory.revivedRoll;
+  const joined = (text) => tobLines(String(text).replace(/\s*\|\s*/g, " | ")).join(" | ");
+  const template = tiers.length ? (tiers.find((entry) => entry.tier === memory.revivedTier) || tiers[0]).effect : lunarPhaseRevivedAffixDetailsSs13[name];
+  if (!template) return null;
+  const rolled = tiers.length && hasRange(template), value = rolled && roll !== null && roll !== undefined && Number.isFinite(Number(roll)) ? Number(roll) : null;
+  const applies = revivedAffixCounts(heroState, memory) && exclusiveRevivalState(heroState, memory)?.applies !== false;
+  const effect = tiers.length ? revivedAffixForMemoryType(name, memory.type, memory.revivedTier, value ?? Math.max(...[...template.matchAll(RANGE)].flatMap((match) => [Number(match[1]), Number(match[2])]))) : template;
+  return { text: `${tiers.length ? "" : `[${name}] `}${joined(template)}`, values: value === null ? [] : [value], lines: applies ? tobLines(effect).filter((line) => !/^Hero Trait Exclusive:/i.test(line)) : [] };
+}
+
 const baseIndex = (memory) => heroMemoryAffixesSs13.filter((option) => option.type === memory.type && option.kind === "Base Stats").findIndex((option) => option.effect === memory.baseStat);
 function memoryPart(state, planner, hero, build, skipped) {
   const heroState = state.hero || {};
@@ -176,7 +196,12 @@ function memoryPart(state, planner, hero, build, skipped) {
       // Discipline Max Energy Shield 4, Progress Movement Speed 2, as the user's own code has them).
       memory: { rarity: memoryRarityIndex(memory), level: Number(memory.enhancementLevel) || 1, ...(baseIndex(memory) >= 0 ? { base: baseIndex(memory) } : {}), fixed: affixes("fixed"), random: affixes("random") }
     };
-    const revived = memory.revivedAffix || (memory.waxAndWane ? "Wax and Wane" : memory.risingMoon ? "Rising Moon" : "");
+    const revival = revivalOf(memory, heroState);
+    if (revival) {
+      entry.revival = { text: revival.text, values: revival.values };
+      entry.lines = [...ownLines, ...revival.lines];
+    }
+    const revived = revival ? "" : memory.revivedAffix || (memory.waxAndWane ? "Wax and Wane" : memory.risingMoon ? "Rising Moon" : "");
     if (revived) {
       entry.revival = { text: `[${revived}]`, values: Number.isFinite(Number(memory.revivedRoll)) && memory.revivedRoll !== null ? [Number(memory.revivedRoll)] : [] };
       skipped.push({ part: "hero", item: `${entry.name}: revived affix ${revived}`, reason: "written by name only (its effect text is not written)" });

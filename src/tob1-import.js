@@ -304,7 +304,9 @@ function resolveRevival(revival) {
   if (/Wax and Wane|Increases Base Stat/i.test(text)) return { affix: "", waxAndWane: true };
   if (/Rising Moon|Fixed Affixes? Upgraded|tiers of Fixed Affixes/i.test(text)) return { affix: "", risingMoon: true };
   const values = finite(revival?.values);
-  const effect = text.replace(/^\[[^\]]+\]\s*/, "").replace(/ · /g, "\n");
+  // A tiered affix keeps its range in the text and its roll in `values` (a missing value is the range's top).
+  let at = 0;
+  const effect = text.replace(/^\[[^\]]+\]\s*/, "").replace(/ · /g, "\n").replace(RANGE, (_, low, high) => String(values[at++] ?? Math.max(Number(low), Number(high))));
   for (const entry of regularRevivedAffixesSs13) {
     if (bracket && !sameName(entry.name, bracket)) continue;
     const rolls = templateValues(entry.effect, effect);

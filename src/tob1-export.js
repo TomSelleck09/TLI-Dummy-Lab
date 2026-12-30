@@ -55,6 +55,8 @@ import { isCorrodedTier, isGraftTier } from "./affix-tier-eligibility.js";
 import { voraxFamilyMap, voraxGameFamily } from "./tob1-vorax.js";
 import { supportProgressionSs13 } from "./data/skills/support-progression-ss13.generated.js";
 import { kismetCatalogSs13 } from "./data/pacts/kismet-catalog-ss13.js";
+import { activeKismetSlotKeys, dualKismetCopies, kismetSlotApplies, kismetSlotTexts } from "./kismet-effects.js";
+import { fateExtraSlots, fateSlotChoice } from "./fate-slot-unlocks.js";
 import { isMaxActiveDivinityAffix } from "./candidate-sources.js";
 import { JUDGMENT_OWN_BRAND_EFFECT_PERCENT, isActiveJudgment, scaleJudgmentAffix } from "./slate-judgment.js";
 
@@ -601,21 +603,42 @@ function talentPart(state, planner, build, skipped) {
 
 // ---------------------------------------------------------------- pacts
 
+// Torch of Building reads a pact's `lines` as written, so they hold what applies: a Dual Kismet's pair once and a lone copy never, without its
+// "2 of this Kismet" header, and a Star Trail inside the values of the Micro Fates it boosts.
+const FATE_NOTE_LINE = /of this Kismet on the same pact page|for the effects of Micro Fates in the same Pact Branch$/i;
+
+/** A kismet slot as the format writes a Fate: { name, values }, with no values when every roll is its range's top. */
+function fateEntry(fate) {
+  const kismet = kismetCatalogSs13.find((entry) => entry.name === fate.name);
+  const tops = (kismet?.affixes || []).flatMap((text) => [...String(text).matchAll(RANGE)].map((match) => Math.max(Number(match[1]), Number(match[2]))));
+  const rolls = (fate.rolls || []).map(roundValue);
+  return { name: fate.name, values: tops.length && rolls.length === tops.length && rolls.every((roll, at) => roll === tops[at]) ? [] : rolls };
+}
+
+/** The Undetermined Fate as the format writes it (Medium slots first, null for an empty one), or null when it is not on. */
+function undeterminedFate(name, pacts, nodes) {
+  const choice = fateSlotChoice(pacts.fateUnlocks?.[name]), destiny = nodes.findIndex((node) => node.ring === "destiny");
+  if (!choice || pacts.nativeNodeQuantities?.[`${name}:${destiny}`] !== 1) return null;
+  const slots = ["medium", "micro"].flatMap((kind) => fateExtraSlots(name, choice.id).filter((slot) => slot.kind === kind));
+  const variant = [[choice.medium, "Medium"], [choice.micro, "Micro"]].filter(([count]) => count).map(([count, kind]) => `${count} ${kind}`).join(" + ");
+  return { keys: slots.map((slot) => slot.key), entry: { variant, slots: slots.map((slot) => (pacts.kismetSlots?.[slot.key]?.name ? fateEntry(pacts.kismetSlots[slot.key]) : null)) } };
+}
+
 function pactLines(name, pacts, nodes, inner, middle) {
+  const live = new Set(activeKismetSlotKeys(pacts, name)), copies = dualKismetCopies(pacts);
+  const fateLines = (key) => (live.has(key) && kismetSlotApplies(pacts, key, copies) ? kismetSlotTexts(pacts, key).filter((text) => !FATE_NOTE_LINE.test(text)) : []);
   const on = (index) => pacts.nativeNodeQuantities?.[`${name}:${index}`] === 1;
   const out = [];
   const outer = nodes.findIndex((node) => node.ring === "outer");
   if (outer < 0 || on(outer)) out.push(...pactspiritEffectsAtLevel(name, pactspiritLevel(name, pacts.spiritLevels)).flatMap((text) => String(text).split(/\n|;\s*(?=[+-]?\d)/)));
   for (const index of [...inner, ...middle]) {
     const fate = pacts.kismetSlots?.[`${name}:${index}`];
-    if (fate?.name) {
-      const kismet = kismetCatalogSs13.find((entry) => entry.name === fate.name);
-      let at = 0;
-      out.push(...(kismet?.affixes || []).map((text) => String(text).replace(RANGE, () => String(fate.rolls?.[at++] ?? ""))));
-    } else if (on(index) && nodes[index].effect) out.push(...String(nodes[index].effect).split("\n"));
+    if (fate?.name) out.push(...fateLines(`${name}:${index}`));
+    else if (on(index) && nodes[index].effect) out.push(...String(nodes[index].effect).split("\n"));
   }
   const destiny = nodes.findIndex((node) => node.ring === "destiny");
   if (destiny >= 0 && on(destiny) && !pacts.fateUnlocks?.[name]) out.push("+6% damage", "+6% Minion Damage");
+  for (const key of undeterminedFate(name, pacts, nodes)?.keys || []) out.push(...fateLines(key));
   return out;
 }
 
@@ -632,22 +655,20 @@ function pactPart(state, planner, build, skipped) {
     const middle = nodes.map((node, index) => (node.ring === "mid" ? index : -1)).filter((index) => index >= 0);
     const fates = {};
     if (slotMode) for (const [key, fate] of Object.entries(pacts.kismetSlots || {})) {
-      if (!key.startsWith(`${name}:`) || !fate?.name) continue;
+      if (!key.startsWith(`${name}:`) || key.startsWith(`${name}:extra:`) || !fate?.name) continue;
       const index = Number(key.slice(name.length + 1));
       const position = inner.indexOf(index) >= 0 ? inner.indexOf(index) : middle.indexOf(index) >= 0 ? 6 + middle.indexOf(index) : -1;
       if (position < 0) { skipped.push({ part: "pacts", item: `${name}: ${fate.name}`, reason: "not on an inner or middle node" }); continue; }
-      const kismet = kismetCatalogSs13.find((entry) => entry.name === fate.name);
-      const tops = (kismet?.affixes || []).flatMap((text) => [...String(text).matchAll(RANGE)].map((match) => Math.max(Number(match[1]), Number(match[2]))));
-      const rolls = (fate.rolls || []).map(roundValue);
-      fates[String(position)] = { name: fate.name, values: tops.length && rolls.length === tops.length && rolls.every((roll, at) => roll === tops[at]) ? [] : rolls };
+      fates[String(position)] = fateEntry(fate);
     }
     const own = slotMode ? pactLines(name, pacts, nodes, inner, middle) : lines.filter((line) => (line.origin === "pact" && (line.source === name || line.source === `${name} node`)) || (line.origin === "kismet" && String(line.source).startsWith(`${name} · `))).map((line) => line.text);
     if (!planner && !slotMode) skipped.push({ part: "pacts", item: `${name} lines`, reason: "they need the planner's result; written without lines" });
-    return { kind: "pact", name, level: pactspiritLevel(name, pacts.spiritLevels), fates, lines: own.flatMap(tobLines) };
+    const open = slotMode ? undeterminedFate(name, pacts, nodes) : null;
+    if (!open && pacts.fateUnlocks?.[name]) skipped.push({ part: "pacts", item: `${name}: Undetermined Fate`, reason: slotMode ? "its node is not allocated" : "the build uses the captured pact page" });
+    return { kind: "pact", name, level: pactspiritLevel(name, pacts.spiritLevels), fates, ...(open ? { undetermined: open.entry } : {}), lines: own.flatMap(tobLines) };
   });
   while (build.pactspirits.length < 3) build.pactspirits.push(null);
   if (!slotMode) skipped.push({ part: "pacts", item: "Captured pact page (Kismets and fates)", reason: "the build uses the captured pact page; its lines are written, its fate slots are not" });
-  if (Object.values(pacts.fateUnlocks || {}).some(Boolean)) skipped.push({ part: "pacts", item: "Undetermined Fate slots", reason: "not written" });
 }
 
 // ---------------------------------------------------------------- slates

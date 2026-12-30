@@ -225,7 +225,7 @@ export function moduleAffixReading(record, context = {}) {
     case 2026: {
       const speed = buffValue(record, 200000020);
       if (speed) { player(`+${speed}% Attack and Cast Speed`, record.buffs[0].buff); reading.allMinions.push({ text: `+${speed}% Attack and Cast Speed for Minions`, buff: record.buffs[0].buff }); }
-      reading.parts.push(part(record.text[0], "In calc", `game buff ${record.buffs[0]?.buff} (affix 200000020) on you and allies: your Attack and Cast Speed, and every Minion's (best case: all in range; provisional)${speedNote}`, { provisional: true }));
+      reading.parts.push(part(record.text[0], "In calc", `game buff ${record.buffs[0]?.buff} (affix 200000020) on you and allies: your Attack and Cast Speed, every Minion's and your follower's (best case: all in range; provisional)${speedNote}`, { provisional: true }));
       break;
     }
     case 2027: {
@@ -242,7 +242,7 @@ export function moduleAffixReading(record, context = {}) {
       // `to`), so every Minion takes it, this module's own included (beside its attr 6007 additional above); "allies" as the holder's friendly
       // units is inferred (open question filter-target-allies).
       for (const [affix, list] of record.buffs.find((buff) => buff.to.includes("allies"))?.affixes || []) if (affix === 101010070) { player(`+${list[0]}% Cooldown Recovery Speed`, record.buffs[0].buff); reading.allMinions.push({ text: `+${list[0]}% Cooldown Recovery Speed for Minions`, buff: record.buffs[0].buff }); }
-      reading.parts.push(part(record.text[0], "In calc", `game affix ${record.affix}: attr 6007 additional on this module's Minions`), part(record.text[1], "In calc", "your Cooldown Recovery Speed (Injury Buffer: no DPS effect)"));
+      reading.parts.push(part(record.text[0], "In calc", `game affix ${record.affix}: attr 6007 additional on this module's Minions`), part(record.text[1], "In calc", "your Cooldown Recovery Speed, your other Minions' and your follower's (Injury Buffer: no DPS effect)"));
       break;
     }
     case 2042: {
@@ -346,11 +346,12 @@ export function moduleElementalProtocol(setups = []) {
 
 /**
  * Resolves every active module setup's affixes: { modules: [{ setupKey, name, affixes: [{ id, name, family, text, status, reason,
- * parts, provisional }] }], playerLines (modifier lines, once per buff), infiltrationLines }. `setups` carry `moduleAffixes` (the
+ * parts, provisional }] }], playerLines (modifier lines, once per buff), infiltrationLines, allyBuffs (each buff to your allies once, for the follower:
+ * src/follower-ally-buffs.js) }. `setups` carry `moduleAffixes` (the
  * planner sets them); `isActive(setup)` says whether the module's Minion is out; `profileOf(setup)` its Minion profile.
  */
 export function resolveModuleProtocols({ setups = [], isActive = () => true, profileOf = () => null, boardAuras = [], playerStatReaders = new Set() } = {}) {
-  const modules = [], playerLines = [], infiltrationLines = [], buffsSeen = new Set(), infiltrationSeen = new Set();
+  const modules = [], playerLines = [], infiltrationLines = [], allyBuffs = [], buffsSeen = new Set(), infiltrationSeen = new Set();
   const readers = minionStatReaders(setups.filter((setup) => setup.enabled !== false && isActive(setup)).map((setup) => setup.name));
   for (const setup of setups) {
     const records = setup.moduleAffixes || [];
@@ -369,6 +370,7 @@ export function resolveModuleProtocols({ setups = [], isActive = () => true, pro
           buffsSeen.add(key);
           playerLines.push({ text: line.text, source, origin: "buff", multiplier: 1, moduleProtocol: record.id });
         }
+        for (const buff of record.buffs || []) if ((buff.to || []).includes("allies") && !allyBuffs.some((item) => item.buff === buff.buff)) allyBuffs.push({ ...buff, source });
         if (reading.infiltration && !infiltrationSeen.has(reading.infiltration)) {
           infiltrationSeen.add(reading.infiltration);
           infiltrationLines.push({ text: `When Minions deal damage, inflicts ${reading.infiltration} Infiltration`, source, origin: "buff", multiplier: 1, moduleProtocol: record.id });
@@ -378,7 +380,7 @@ export function resolveModuleProtocols({ setups = [], isActive = () => true, pro
     });
     modules.push({ setupKey: setup.setupKey, name: setup.name, active, affixes });
   }
-  return { modules, playerLines, infiltrationLines };
+  return { modules, playerLines, infiltrationLines, ...(allyBuffs.length ? { allyBuffs } : {}) };
 }
 
 /**

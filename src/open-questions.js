@@ -1480,14 +1480,47 @@ export const OPEN_QUESTIONS = Object.freeze([
   },
   {
     id: "follower-attack-speed",
-    title: "A follower's Attack Speed",
-    question: "An Attack Tartarus Skill's use time is Attack Speed scaled (Split speed type 1, 1 s). The follower's weapons (config_mercenary InitWeapon: 620, 820, 1120, 1436…) are retired items with no base rows, and config_mercenary_attr holds no speed. What is its Attack Speed?",
+    title: "A follower's Attack Speed and Cast Speed",
+    question: "Does a follower have an Attack Speed and Cast Speed of its own? Every follower's NPC record holds +400% additional Attack Speed and +200% additional Cast Speed, but the step that puts that list on the follower you hire was not read.",
     evidence: "provisional",
-    current: "Provisional (chunk 14, 2026-11-01): 1 attack per second at the Split's 1 s use time, as the reference data's 'Cast Speed 1'. No table gives more.",
-    alternatives: [{ reading: "The weapon's type gives a base speed", effect: "× that speed on Attack skills' casts and on what they hold" }],
-    test: "A follower on one Attack skill beside a dummy: count its hits over 20 s.",
-    source: "config_mercenary, config_item_base 620-623, config_mercenary_attr; research/followers-chunk14-2026-11-01.md §3",
-    appliesWhen: (ctx) => (ctx.planner.follower?.selection?.skills || []).some((entry) => entry.skill?.tags?.includes("Attack"))
+    current: "Provisional: none (user decision 2026-12-30: check in game first). An Attack Skill is used once a second (the Split's 1 s) and a Spell at its Split's use time, as the skill cards print; only its letter's trait and its support affixes speed them up. No weapon or stat table of a follower gives a speed.",
+    alternatives: [{ reading: "The NPC record's speeds hold: Attack Speed x5, Cast Speed x3", effect: "49 of 74 saved builds with a follower change: up to x1.58 where its Ice Shot's Projectile Amplification then sits at its cap of 40, x1.27 to x1.34 with Origin Thunder Slash, x1.03 to x1.07 with Origin Arcane Circle, a few builds down to x0.96; most move only in the first 5 to 20 s" }],
+    test: "Give a follower Origin Tartarus: Ice Shot and nothing else fast, and stand beside it at a dummy: the Projectile Amplification icon at about 40 stacks means the speeds are real, 7 to 12 stacks means they are not.",
+    source: "config_npc 5040010 to 5040041: affixes 649800 [400] and 106144 [200]; client 0x141fa58b0 (which list it installs is inferred); config_mercenary, config_mercenary_attr; research/follower-mystic-spread-2026-12-30.md §2.4 and §5.1",
+    appliesWhen: (ctx) => (ctx.planner.follower?.selection?.skills || []).some((entry) => ["Attack", "Spell"].some((tag) => entry.skill?.tags?.includes(tag)))
+  },
+  {
+    id: "follower-elemental-resonance",
+    title: "The follower's Elemental Infiltration (Split Firebolt)",
+    question: "Does the follower's Split Firebolt keep Elemental Infiltration (+50% additional Elemental Damage taken) on the dummy once its skills inflict Ignite, crit with Lightning and inflict Cold Infiltration, and does your own Ignite stop its Ignite from landing?",
+    evidence: "game data (partial)",
+    current: "Its records give the rule: each of the three gives a 5 s buff, renewed each time, and a Split Firebolt hit that finds all three puts the debuff on for 5 s. No Infiltration Effect scales it. A follower Lightning Skill without guaranteed Critical Strikes crits 5% of its casts. Your own Ignite counts against the same stack limit and is far stronger, so the follower's Ignite is read as landing only while yours is off the dummy.",
+    alternatives: [
+      { reading: "The follower's Ignite lands beside yours (a stack of the limit left free)", effect: "up to x1.50 on Elemental damage of a build that Ignites and brings the three; none of the saved builds does" },
+      { reading: "The debuff does not hold", effect: "x0.667 on the one saved build with it (Three Saints Sage)" },
+      { reading: "Its split fireballs or its Spell Burst casts add hits", effect: "x1 while its casts come faster than every 5 s" }
+    ],
+    test: "Beside a dummy with the three follower skills equipped, look for the Elemental Infiltration icon over it: it should appear after about 2 s and stay. Then once more on a character that Ignites the dummy itself.",
+    source: "records 14070749, 6290197, 101010607; buffs 12070, 12071, 12072, 3462; client 0x141f81560 (Ignite's limit over all casters); src/follower-elemental-resonance.js; research/follower-mystic-spread-2026-12-30.md §5.2",
+    appliesWhen: (ctx) => (ctx.planner.follower?.selection?.skills || []).some((entry) => entry.skill?.name === "Origin Tartarus: Split Firebolt")
+  },
+  {
+    id: "follower-mystic-spread",
+    title: "How many Mystic Spread stacks the follower holds",
+    question: "Origin Arcane Circle gives a stack at each cast and at each Spell Burst activation of the follower while you stand in its area, 8 s each. How many do you hold, and does the area stay on you?",
+    evidence: "game data (partial)",
+    current: "Its records and the client give the rule: the follower has a Spell Burst of its own (2 s to charge, Max Spell Burst from its affixes alone), each activation rolls 50% for each stack consumed, and the stacks add, 14% each. Read on its skill order with instant skills taking one 1/30 s frame, and with a module's Cooldown Recovery Speed for allies on the follower too: about 5 stacks at a cap of 6 with one quick Spell. The area is read as following the follower beside you, up 6 s from 0.3 s after each cast, so it drops for a moment when the next cast comes late.",
+    alternatives: [
+      { reading: "An instant skill costs the follower no frame at all", effect: "x1.014 on the build it was read on (5.13 stacks for 5.05), x1.002 on the other saved one" },
+      { reading: "A module's +20% Cooldown Recovery Speed for allies does not reach the follower", effect: "x0.975 on that build (Arcane Circle every 6 s, not 5)" },
+      { reading: "The follower's own Cast Speed x3 holds (question follower-attack-speed)", effect: "x1.035 and x1.065" },
+      { reading: "A full charge takes 61 frames, not 60", effect: "x1 as read; x0.98 with the Cast Speed x3" },
+      { reading: "Burst Overload's +1 s Cooldown also reaches a skill with no cooldown", effect: "x1 (such a skill cannot trigger Spell Burst either way)" },
+      { reading: "You are not in the area", effect: "no bonus at all" }
+    ],
+    test: "Beside a dummy, watch the Mystic Spread icon for 60 s and note how many seconds it shows each count, then the same without the module.",
+    source: "records 5964637, 10541677, 916010037, 916010005, 916010025; buffs 12000, 12001; Split 950669; client 0x141ec4fb0, 0x142079a00; src/follower-spell-burst.js; research/follower-mystic-spread-2026-12-30.md",
+    appliesWhen: (ctx) => (ctx.planner.follower?.selection?.skills || []).some((entry) => entry.skill?.name === "Origin Tartarus: Arcane Circle")
   },
   {
     id: "follower-disarm-cast-speed",

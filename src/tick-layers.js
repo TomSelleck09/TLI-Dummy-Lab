@@ -1636,12 +1636,15 @@ export function followerProgram(ctx) {
     const every = shockwaves ? 1 / source.usesPerSecond : strikes ? Number(strikes[2]) : 0;
     // A recast replaces the area, so a cast lands the strikes that fit before the next press of the same skill.
     const count = shockwaves ? Math.max(1, Math.round(entry.periodSeconds * source.usesPerSecond)) : strikes && oneActor && entry.periodSeconds > 0 ? Math.min(printed, Math.max(1, Math.round(entry.periodSeconds / every))) : printed;
-    if (live) ctx.paths[source.key] = { label: source.name, kind: "hit", parts: [{ key: "hit", type: source.type, base: source.perUse / printed, increasedPercent: 0, additionalFactor: 1 }], modifiers: followerModifiers(source), working: { skill: source.skill, text: source.text, perUse: source.perUse, strikes: count } };
+    // Its Spell Burst's automatic casts (src/follower-spell-burst.js) ride on its casts, an even share each: only their damage is read.
+    if (live) ctx.paths[source.key] = { label: source.name, kind: "hit", parts: [{ key: "hit", type: source.type, base: source.perUse / printed * (1 + (source.burstCastsPerCast ?? 0)), increasedPercent: 0, additionalFactor: 1 }], modifiers: followerModifiers(source), working: { skill: source.skill, text: source.text, perUse: source.perUse, strikes: count } };
     const strike = live ? { kind: "hit", path: source.key, onHit: onStrike } : { kind: "event", effects: onStrike };
     // Once-per-cast events (the follower's Fervor grant, F1) ride the first strike only.
     const onCast = ctx.followerCastEvents.get(source.skill) || [];
     const firstStrike = onCast.length ? (live ? { ...strike, onHit: [...onStrike, ...onCast] } : { kind: "event", effects: [...onStrike, ...onCast] }) : strike;
-    const effects = [firstStrike, ...Array.from({ length: count - 1 }, (_, index) => ({ kind: "delay", seconds: every * (index + 1), effects: [strike] }))];
+    const landed = [firstStrike, ...Array.from({ length: count - 1 }, (_, index) => ({ kind: "delay", seconds: every * (index + 1), effects: [strike] }))];
+    // A hit that lands after its cast (Speed Phantom's Remnant; the planner's own cadence below has the delay in its first use).
+    const effects = oneActor && source.hitDelaySeconds > 0 ? [{ kind: "delay", seconds: source.hitDelaySeconds, effects: landed }] : landed;
     const coercion = ctx.paralysis && source.skill === ctx.paralysis.skill;
     ctx.actions.push({
       key: source.key, actor: "follower", label: source.name, ...(oneActor ? queued(entry) : { useSeconds: 1 / source.usesPerSecond, firstUseSeconds: source.firstUseSeconds }),

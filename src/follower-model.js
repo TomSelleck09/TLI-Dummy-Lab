@@ -1,3 +1,4 @@
+import { followerAllySpeeds } from "./follower-ally-buffs.js";
 import { followers, followerRarities, followerSlotCountSource, followerInitialSkillSource } from "./data/followers/followers.generated.js";
 import { tartarusSkills, tartarusKeywords } from "./data/followers/tartarus-skills.generated.js";
 import { tartarusSkillTiming } from "./data/followers/tartarus-skill-timing.generated.js";
@@ -12,6 +13,8 @@ import { enemyBuffSet, ownCombatHeld } from "./unit-buff-set.js";
 import { MAX_RESISTANCE_DEFAULT_PERCENT } from "./game-attribute-defaults.js";
 import { roundForChip } from "./config-chips.js";
 import { scheduleWindowAverage } from "./timed-effects.js";
+import { COLD_INFILTRATION_LINE, ELEMENTAL_INFILTRATION_LINE, ELEMENTAL_RESONANCE, RESONANCE_GAIN_LINE, elementalInfiltrationTimeline } from "./follower-elemental-resonance.js";
+import { MAX_SPELL_BURST_LINE, MYSTIC_SPREAD, SPELL_EXPANSION_LINE, followerSpellBurst, mysticSpreadTimeline } from "./follower-spell-burst.js";
 // Your held buffs (Fervor, Hasten, Profane, Aggression) from your unit buff set (W9 step 2), else the combat pass's `buffs` (TLI_BUFF_SET=off).
 const heldBuffs = (state) => ownCombatHeld(state) ?? state?.buffs;
 
@@ -264,6 +267,12 @@ export function followerSelection(state) {
   };
 }
 
+/** `selection` with the speeds your own side's ally buffs give the follower (src/follower-ally-buffs.js), read by followerCadence. */
+export function followerWithAllyBuffs(selection, allyBuffs) {
+  const allySpeeds = selection ? followerAllySpeeds(allyBuffs) : null;
+  return allySpeeds ? { ...selection, allySpeeds } : selection;
+}
+
 // ---- Cadence ---------------------------------------------------------------------------------------------------------
 // When the follower casts each equipped skill (chunk 14, 2026-11-01, client trace; research/followers-chunk14-2026-11-01.md §2). The tree is the same
 // on every letter: AI 649792 → subtree 457720 → native node AI_SelectMercenarySkill (SS14 0x141ce0ee0), then move, face and SendAttackCommand, in a loop.
@@ -272,7 +281,8 @@ export function followerSelection(state) {
 //     instance 1000N is slot N; the writer of the last-used field is not traced). followerRotation runs that ring.
 //   - Use time, speed type and cooldown come from the stone's Split (src/data/followers/tartarus-skill-timing.generated.js). reference data's "Cast Speed 1.54"
 //     is casts per second, 1 ÷ 0.65 s, as on a module (chunk 10). config_mercenary_attr holds no speed and the letters' weapons (620, 820, 1120, 1436…)
-//     are retired items with no base rows, so an Attack Skill runs at its Split's 1 s (provisional, follower-attack-speed).
+//     are retired items with no base rows, so an Attack Skill runs at its Split's 1 s (provisional, follower-attack-speed). An instant skill takes no time
+//     (2026-12-30: eight of them, among them Speed Phantom, Blink and the Terras, whose Split's 1 s was charged until then).
 //   - Nothing holds a skill back for its area: a Terra, Tidewell's Water Area and Lightning Storm come up again on cooldown. A recast replaces the area
 //     (inferred from the areaLimit nodes of their Splits, follower-area-recast), so one area's damage stands (heldUses) and the cast only takes time.
 //   - Skill rules from the text: Blink "+20% additional Cooldown Recovery Speed for each enemy within 10m" (the dummy: ×1.2);
@@ -338,33 +348,57 @@ export function followerRotation(entries, seconds = ROTATION_SECONDS) {
   return result;
 }
 
-function cadencePass(skills, shadowDashStacks, castSpeedPercent = 0) {
+// An instant skill starts no action (Split header, client 0x142079a00; `instant` in the timing file), so it takes no cast time. Its AI still picks one skill a
+// pass, so the pick is read as one server frame, on the ring as on the loop (src/tick-engine.js: a queue frees at the end of a frame at the earliest);
+// at 0 a ring of instants with no cooldown would never move on. Not traced: open question follower-mystic-spread holds its size.
+const INSTANT_CAST_SECONDS = 1 / TICKS_PER_SECOND;
+// A factor on every use time by its speed type, before any affix: the place of the follower's own +400% additional Attack Speed and +200% additional
+// Cast Speed (its NPC record; proven 2026-12-30, research/open-questions-client-2026-12-30.md question 4). Not applied: a user decision (open question
+// follower-attack-speed). Warcries (their own type) and instants are not in it.
+const INNATE_SPEED_FACTOR = Object.freeze({ "attack-speed": 1, "cast-speed": 1 });
+const SPEED_TEXT = { attackSpeed: "Attack Speed", castSpeed: "Cast Speed", cooldownRecovery: "Cooldown Recovery Speed" };
+const allyNote = (ally, key) => ally.sources.filter((item) => item.key === key).map((item) => `+${round(item.percent)}% ${item.additional ? "additional " : ""}${SPEED_TEXT[key]} from ${item.source}, an ally buff that reaches the follower (buff ${item.buff})`);
+function cadencePass(skills, shadowDashStacks, castSpeedPercent = 0, ally = null) {
   const entries = [];
   for (const skill of skills) {
     const notes = [];
     const timing = tartarusSkillTiming[skill.name] ?? null;
     // Header atkSpeedType: 1 Attack Speed, 2 Cast Speed, 3 a Warcry's own, 5 fixed. Attack and Cast Speed lines read only the first two.
     const speedScaled = !timing || timing.speedType === "attack-speed" || timing.speedType === "cast-speed";
-    let cast = timing?.useTime ?? 1;
-    if (castSpeedPercent && timing?.speedType === "cast-speed") { cast /= 1 + castSpeedPercent / 100; notes.push(`cast time ${round(cast)} s with the follower's +${round(castSpeedPercent)}% Cast Speed`); }
-    const speed = affixMatches(skill, AFFIX_CADENCE.speed, "speed");
-    if (speed.length && speedScaled) { cast /= (1 + increasedSum(speed) / 100) * additionalFactor(speed); notes.push(`cast time ${round(cast)} s with its support affix "${speed.map((match) => match[0]).join("\", \"")}"`); }
+    let cast = (timing?.useTime ?? 1) / (INNATE_SPEED_FACTOR[timing?.speedType] ?? 1);
+    // Attack Speed (attr 6001) or Cast Speed (6002) by the Split's type: every increased write (mod 3: the follower's own, its support affix's, an ally
+    // buff's) in one sum, each additional one its own factor.
+    const speed = affixMatches(skill, AFFIX_CADENCE.speed, "speed"), scaled = speed.length && speedScaled;
+    const own = timing?.speedType === "cast-speed" ? castSpeedPercent : 0;
+    const allyKey = { "attack-speed": "attackSpeed", "cast-speed": "castSpeed" }[timing?.speedType], given = ally?.[allyKey] ?? { increased: 0, additional: 1 };
+    const speedNotes = [];
+    if (own) speedNotes.push(`the follower's +${round(own)}% Cast Speed`);
+    if (scaled) speedNotes.push(`its support affix "${speed.map((match) => match[0]).join("\", \"")}"`);
+    if (given.increased || given.additional !== 1) speedNotes.push(...allyNote(ally, allyKey));
+    if (speedNotes.length) {
+      cast /= (1 + (own + given.increased + (scaled ? increasedSum(speed) : 0)) / 100) * given.additional * (scaled ? additionalFactor(speed) : 1);
+      notes.push(`cast time ${round(cast)} s with ${speedNotes.join(", ")}`);
+    }
     const slow = skill.lines.join("\n").match(/^-(\d+(?:\.\d+)?)% additional Attack Speed for this skill$/im);
     if (slow) { cast /= 1 - Number(slow[1]) / 100; notes.push(`cast time ${round(cast)} s after "${slow[0]}"`); }
+    if (timing?.instant) { cast = INSTANT_CAST_SECONDS; notes.push("instant: no cast time (one 1/30 s frame of its AI)"); }
     let cooldown = Number(timing?.cooldown ?? skill.cooldown) || 0;
     const added = affixMatches(skill, AFFIX_CADENCE.cooldownAdded).reduce((sum, match) => sum + Number(match[1]), 0);
     if (cooldown && added) { cooldown += added; notes.push(`+${round(added)} s Cooldown from its support affix`); }
     if (/additional Cooldown Recovery Speed for this skill for each enemy within 10m/i.test(skill.lines.join("\n"))) { cooldown /= 1.2; notes.push("+20% additional Cooldown Recovery Speed: the dummy is within 10 m"); }
     const recovery = affixMatches(skill, AFFIX_CADENCE.cooldownRecovery, "cooldownRecovery");
     const dashIncreased = /Cooldown Recovery Speed for this skill for each cast of a Mobility Skill other than this skill recently/i.test(skill.lines.join("\n")) && shadowDashStacks > 0 ? 20 * shadowDashStacks : 0;
-    if (dashIncreased || recovery.some((match) => !match[2])) { cooldown /= 1 + (dashIncreased + increasedSum(recovery)) / 100; if (dashIncreased) notes.push(`+${round(dashIncreased)}% Cooldown Recovery Speed from ${round(shadowDashStacks)} other Mobility casts in the last ${FOLLOWER_RECENT_SECONDS} s`); }
+    const allyRecovery = ally?.cooldownRecovery ?? { increased: 0, additional: 1 };
+    if (dashIncreased || allyRecovery.increased || recovery.some((match) => !match[2])) { cooldown /= 1 + (dashIncreased + allyRecovery.increased + increasedSum(recovery)) / 100; if (dashIncreased) notes.push(`+${round(dashIncreased)}% Cooldown Recovery Speed from ${round(shadowDashStacks)} other Mobility casts in the last ${FOLLOWER_RECENT_SECONDS} s`); }
     if (recovery.length) { cooldown /= additionalFactor(recovery); if (cooldown > 0) notes.push(`cooldown ${round(cooldown)} s with its support affix "${recovery.map((match) => match[0]).join("\", \"")}"`); }
+    cooldown /= allyRecovery.additional;
+    if (cooldown > 0 && (allyRecovery.increased || allyRecovery.additional !== 1)) notes.push(`cooldown ${round(cooldown)} s with ${allyNote(ally, "cooldownRecovery").join(", ")}`);
     const duration = affixMatches(skill, AFFIX_CADENCE.duration, "duration");
     const durationFactor = duration.length ? (1 + increasedSum(duration) / 100) * additionalFactor(duration) : 1;
     const area = (AREA_SECONDS[skill.name] || 0) * durationFactor;
     if (area) notes.push(`one ${round(area)} s area held: a recast replaces it${durationFactor !== 1 ? ` (×${round(durationFactor)} Duration from its support affix)` : ""}`);
     const recipeReadings = [...speed, ...recovery, ...duration].filter((match) => match.recipe).map((match) => ({ text: match.input, ...match.recipe }));
-    entries.push({ name: skill.name, skill, castSeconds: cast, cooldownSeconds: cooldown, areaSeconds: area, durationFactor, notes, recipeReadings });
+    entries.push({ name: skill.name, skill, castSeconds: cast, ...(timing?.instant ? { instant: true } : {}), cooldownSeconds: cooldown, areaSeconds: area, durationFactor, notes, recipeReadings });
   }
   const ring = followerRotation(entries);
   return entries.map((entry, index) => {
@@ -376,8 +410,9 @@ function cadencePass(skills, shadowDashStacks, castSpeedPercent = 0) {
 
 /**
  * Per equipped skill: { castSeconds, cooldownSeconds, periodSeconds, castsPerSecond, notes, extraCastsPerSecond,
- * totalCastsPerSecond, extraTrigger } (a Map by skill name). `castsPerSecond` is the follower's own casts; an extra trigger
- * (Amplification: Rekindled Embers, withExtraTriggers) adds `extraCastsPerSecond` on top (`totalCastsPerSecond`).
+ * totalCastsPerSecond, extraTrigger, spellBurst } (a Map by skill name). `castsPerSecond` is the follower's own casts; an extra trigger
+ * (Amplification: Rekindled Embers, withExtraTriggers) and its Spell Burst's automatic casts (withSpellBurst) add `extraCastsPerSecond` on top
+ * (`totalCastsPerSecond`).
  */
 export function followerCadence(selection) {
   // Each skill with its support affix lines (affixLines) for the cadence rules above.
@@ -385,24 +420,34 @@ export function followerCadence(selection) {
   // A named follower's trait "+X% Cast Speed" (no recipient: the follower's own; Chant of Conquest) speeds its Spell casts.
   // The number from the trait line's game recipe where placed (15840173: attr 6002 mod 3; TLI_FOLLOWER_PATH, research §16).
   let castSpeed = (selection?.follower?.traitLines || []).reduce((sum, text) => { const match = String(text).match(/^\+(\d+(?:\.\d+)?)% Cast Speed$/i); return sum + (match ? followerRecipeNumber(clean(text), Number(match[1]), { concept: "castSpeed", bucket: "increased" }).value : 0); }, 0);
-  let entries = cadencePass(skills, 0, castSpeed);
+  const ally = selection?.allySpeeds ?? null;
+  let entries = cadencePass(skills, 0, castSpeed, ally);
   // Disarm (config_modifier 773000034 -> record 1033360290: trigger 1000080 on this skill; node 306 mode 2, a 6 s buff on the follower
   // holding +50% Cast Speed (attr 60021 mod 3) and +100% Skill Area, with buff 290 Disarm): "Unable to use Attack Skills" (hyperlink 715,
   // text-sourced). With no Attack skill in the ring nothing is blocked, and when the carrier's ring period is at most the 6 s the follower
   // stays Disarmed: its Cast Speed skills cast at +X% (read held from engagement, inferred; open question follower-disarm-cast-speed).
   const disarm = disarmState(skills, entries);
   if (disarm.held) {
-    entries = cadencePass(skills, 0, castSpeed + disarm.percent);
+    entries = cadencePass(skills, 0, castSpeed + disarm.percent, ally);
     if ((entries.find((entry) => entry.name === disarm.carrier)?.periodSeconds ?? Infinity) <= disarm.seconds + 1e-9) castSpeed += disarm.percent;
-    else { entries = cadencePass(skills, 0, castSpeed); disarm.held = false; disarm.reason = "the Disarm carrier's ring period is longer than its 6 s"; }
+    else { entries = cadencePass(skills, 0, castSpeed, ally); disarm.held = false; disarm.reason = "the Disarm carrier's ring period is longer than its 6 s"; }
   }
   const dash = skills.find((skill) => /Cooldown Recovery Speed for this skill for each cast of a Mobility Skill other than this skill recently/i.test(skill.lines.join("\n")));
   if (dash) {
     const others = entries.filter((entry) => entry.name !== dash.name && entry.skill.tags.includes("Mobility")).reduce((sum, entry) => sum + entry.castsPerSecond * FOLLOWER_RECENT_SECONDS, 0);
-    if (others > 0) entries = cadencePass(skills, Math.min(10, others), castSpeed);
+    if (others > 0) entries = cadencePass(skills, Math.min(10, others), castSpeed, ally);
   }
   for (const entry of entries) { entry.disarm = disarm; if (disarm.held) entry.notes.push(disarm.text); }
-  return new Map(entries.map((entry) => [entry.name, withExtraTriggers(entry)]));
+  // The follower's own Spell Burst (src/follower-spell-burst.js): each activation casts its skill Max Spell Burst more times, with no ring time.
+  const burst = followerSpellBurst(entries, followerRingTimeline(entries, TIMELINE_SECONDS), { from: STEADY_FROM, to: STEADY_TO });
+  return new Map(entries.map((entry, index) => [entry.name, withSpellBurst(withExtraTriggers(entry), burst, index)]));
+}
+
+function withSpellBurst(entry, burst, index) {
+  const burstCastsPerSecond = burst.perSecond[index] * burst.max;
+  if (!(burstCastsPerSecond > 0)) return { ...entry, spellBurst: burst };
+  const text = `its own Spell Burst: ${round(burst.perSecond[index])} activation(s) per second × ${burst.max} Max Spell Burst = +${round(burstCastsPerSecond)} casts/s`;
+  return { ...entry, spellBurst: burst, burstCastsPerSecond, burstText: text, extraCastsPerSecond: entry.extraCastsPerSecond + burstCastsPerSecond, totalCastsPerSecond: entry.totalCastsPerSecond + burstCastsPerSecond };
 }
 
 // ---- Extra triggers: Amplification: Rekindled Embers ----------------------------------------------------------------
@@ -471,6 +516,11 @@ const uptimeOf = (durationSeconds, entry) => entry && entry.castsPerSecond > 0 ?
 // (the ring's first use, followerCadence firstUseSeconds), then `durationSeconds` of every cast period, so the windows and the loop read that schedule
 // instead of the time average from t = 0. `heldAfterFirst`: a buff with no duration in its record (Fire Infiltration) is held from the first cast.
 // The planner gives the part the paths whose ledgers hold the derived line (src/planner.js followerTimedParts); sustained = the uptime the line holds.
+// Speed Phantom's own delay ("The Remnant explodes after 0.65s, dealing …"): what its hit does starts that long after the cast. Read since its cast takes
+// no time (2026-12-30); behind the 1 s it was charged before, it did not show.
+const OWN_HIT_DELAY = /explodes after (\d+(?:\.\d+)?) ?s, dealing/i;
+const ownHitDelay = (skill) => Number((skill?.lines || []).map((text) => clean(text).match(OWN_HIT_DELAY)).find(Boolean)?.[1]) || 0;
+const atItsHit = (entry) => entry && ownHitDelay(entry.skill) ? { ...entry, firstUseSeconds: (Number(entry.firstUseSeconds) || 0) + ownHitDelay(entry.skill) } : entry;
 const periodicTimed = (entry, durationSeconds, fullPercent, { heldAfterFirst = false } = {}) => entry && entry.castsPerSecond > 0 && fullPercent ? { durationSeconds: heldAfterFirst ? null : durationSeconds, periodSeconds: 1 / entry.castsPerSecond, startSeconds: Math.max(0, Number(entry.firstUseSeconds) || 0), fullPercent, heldAfterFirst } : null;
 // The display uptime of one line (user request 2026-12-23, "can we show uptime on follower skills?"; the skill tooltip's Uptime section,
 // src/follower-panel.js). Display only: no calculation reads it. A reading names what it already worked out in its own `uptime`:
@@ -992,6 +1042,8 @@ export function followerModifierTexts(state) {
 // period is held from t = 0 in the windows (the follower casts at t = 0: user decision 2026-10-13 for cooldown buffs); a buff
 // with a shorter uptime carries its time average in the ledgers and a periodic part for the windows when it is a damage
 // multiplier; stacks on the dummy ramp up from one (the dummy starts clean).
+// The follower's whole ring (cadence entries in slot order), or the one skill alone (the picker's reading).
+const ringOf = (ctx, entry) => ctx?.cadence?.size ? [...ctx.cadence.values()] : [entry];
 const ctxEntry = (ctx) => ctx?.cadence?.get(ctx?.skill?.name) || followerCadence({ skills: ctx?.skill ? [{ skill: ctx.skill }] : [] }).get(ctx?.skill?.name) || null;
 // A time-averaged buff's share of the time (`timeShare` on its main text): the crit models split a part-time crit term into on / off
 // states (src/crit-time-states.js; research/lucky-crit-mechanics-2026-10-27.md).
@@ -1229,7 +1281,7 @@ export const FOLLOWER_BUFFS = [
     pattern: /^Enemies take \+(\d+(?:\.\d+)?)% additional Spell Damage when this skill hits$/i,
     derive: (match, ctx) => {
       const entry = ctxEntry(ctx), uptime = uptimeOf(SPEED_PHANTOM_DEBUFF_SECONDS, entry), value = round(Number(match[1]) * uptime);
-      return { uptime: { share: uptime, seconds: SPEED_PHANTOM_DEBUFF_SECONDS, entry }, periodic: periodicTimed(entry, SPEED_PHANTOM_DEBUFF_SECONDS, Number(match[1])), text: `+${value}% additional Spell Damage taken`, origin: "derived", summary: `+${round(Number(match[1]))}% additional Spell Damage taken for ${SPEED_PHANTOM_DEBUFF_SECONDS} s per hit (game affix 3578901), ${cadenceText(entry)}: ${round(uptime * 100)}% uptime` };
+      return { uptime: { share: uptime, seconds: SPEED_PHANTOM_DEBUFF_SECONDS, entry }, periodic: periodicTimed(atItsHit(entry), SPEED_PHANTOM_DEBUFF_SECONDS, Number(match[1])), text: `+${value}% additional Spell Damage taken`, origin: "derived", summary: `+${round(Number(match[1]))}% additional Spell Damage taken for ${SPEED_PHANTOM_DEBUFF_SECONDS} s per hit (game affix 3578901), ${cadenceText(entry)}: ${round(uptime * 100)}% uptime` };
     },
     reason: "best case: the follower's Remnants reach the dummy each cast; Spell hits and a Spell skill's own damage over time (and its Reaps), not ailments (the record writes the Spell tag, no Hit tag; user decision 2026-11-13); time-averaged in the 5 s / 20 s windows"
   },
@@ -1420,21 +1472,38 @@ export const FOLLOWER_BUFFS = [
     reason: "game data (affix 16649485, research/followers/scorching-pulse-2026-10-19.md): a stack per Reaping the follower deals (its Scorching Pulse casts, Rekindled Embers' extra casts, Reaping Agony), 4 s each, up to 10; you get it as the follower's ally; your own Reaps add no stack; the 5 s / 20 s windows build it from 0 (provisional: each stack keeps its own 4 s; open question follower-scorching-pulse-stacks)"
   },
   {
-    // Arcane Circle: "Grants 1 stack of Mystic Spread to allies when casting this skill" (keyword: +14% additional Spell Damage for
-    // 8 s, up to 4, each stack's duration independent). Average stacks = min(4, 8 s × casts per second). The 50% extra stack per
-    // Spell Burst stack the follower consumes is not modeled (the follower's Spell Burst is not published).
+    // Arcane Circle: "Grants 1 stack of Mystic Spread to allies when casting this skill. There is a 50% chance for allies within this skill's area to
+    // gain 1 additional stack of Mystic Spread for each stack of Spell Burst this unit consume" (keyword: +14% additional Spell Damage for 8 s, up to 4,
+    // each stack's duration independent). Records, the follower's Spell Burst and the timeline: src/follower-spell-burst.js.
     id: "followerArcaneCircle", skill: "Origin Tartarus: Arcane Circle", label: "Arcane Circle: Mystic Spread", target: "self", needsNear: false, engine: "spell",
     pattern: /^Grants 1 stack of Mystic Spread to allies when casting this skill\./i,
     derive: (match, ctx) => {
       const entry = ctxEntry(ctx), keyword = tartarusKeyword("Mystic Spread")?.text.join(" ") || "";
-      const perStack = Number(keyword.match(/\+(\d+(?:\.\d+)?)% additional Spell Damage/i)?.[1]) || 14, seconds = Number(keyword.match(/for (\d+(?:\.\d+)?) ?s/i)?.[1]) || 8, max = (Number(keyword.match(/stacks up to (\d+)/i)?.[1]) || 4) + affixSum(entry, /^\+(\d+) Max Mystic Spread$/i);
-      const stacks = Math.min(max, seconds * (entry?.castsPerSecond || 0));
-      if (!(stacks > 0)) return { inactive: "the follower never casts it" };
-      // R1 remainder (2026-11-22): a stack per cast from the first cast on the ring, each its own `seconds` (castSteps).
-      const schedule = castSteps([entry], { durationSeconds: seconds, cap: max, value: (held) => perStack * held / 100, sustained: round(perStack * stacks) / 100 });
-      return { uptime: { seconds, entry, stacks: { average: stacks, max }, schedule, level: (level) => level * 100 / perStack / max }, stepParts: [stepsPart(schedule)].filter(Boolean), text: `+${round(perStack * stacks)}% additional Spell Damage`, origin: "buff", summary: `Mystic Spread: ${round(stacks)} stacks on average (${seconds} s each, independent; ${cadenceText(entry)}) (up to ${max}) × ${perStack}% = +${round(perStack * stacks)}% additional Spell Damage; the extra stacks from the follower's Spell Burst are not modeled` };
+      const perStack = Number(keyword.match(/\+(\d+(?:\.\d+)?)% additional Spell Damage/i)?.[1]) || MYSTIC_SPREAD.perStackPercent, seconds = Number(keyword.match(/for (\d+(?:\.\d+)?) ?s/i)?.[1]) || MYSTIC_SPREAD.seconds, max = (Number(keyword.match(/stacks up to (\d+)/i)?.[1]) || MYSTIC_SPREAD.cap) + affixSum(entry, /^\+(\d+) Max Mystic Spread$/i);
+      if (!(entry?.castsPerSecond > 0)) return { inactive: "the follower never casts it" };
+      const ring = ringOf(ctx, entry), index = ring.findIndex((item) => item.name === entry.name), burst = entry.spellBurst;
+      const spread = mysticSpreadTimeline({ entries: ring, timeline: followerRingTimeline(ring, TIMELINE_SECONDS), burst, index, chancePercent: Number(String(match.input).match(/There is a (\d+(?:\.\d+)?)% chance/i)?.[1]) || 0, seconds, cap: max, from: STEADY_FROM, to: STEADY_TO, horizon: STEPS_HORIZON_SECONDS });
+      const percent = round(perStack * spread.counted), schedule = { kind: "steps", points: spread.points.map(([at, stacks]) => [at, perStack * stacks / 100]), sustained: percent / 100 };
+      const rolls = [`${round(spread.chance * 100)}%`, spread.expansionChance > 0 ? `${round(spread.expansionChance * 100)}% (Spell Expansion)` : ""].filter(Boolean).join(" + ");
+      const gained = burst.activations.length ? `${round(spread.castsPerSecond)} from its casts (${cadenceText(entry)}) + ${round(spread.activationsPerSecond)} Spell Burst activations (${burst.eligible.map((name) => ctx.cadence?.get(name)?.skill.shortName ?? name).join(", ")}; Max Spell Burst ${burst.max}) × ${rolls} a second` : `one a cast, ${cadenceText(entry)}; no Spell Burst: ${burst.reason}`;
+      return { uptime: { seconds, entry, stacks: { average: spread.counted, max }, schedule, level: (level) => level * 100 / perStack / max }, stepParts: [stepsPart(schedule)], text: `+${percent}% additional Spell Damage`, origin: "buff", summary: `Mystic Spread: ${round(spread.stacks)} stacks on average, up to ${max}, each its own ${seconds} s (${gained}); they count while you stand in the area, ${round(spread.areaShare * 100)}% of the time: ${round(spread.counted)} × ${perStack}% = +${percent}% additional Spell Damage (one term)` };
     },
     reason: "best case: cast on cooldown; Spell hits and a Spell skill's own damage over time take it (user-confirmed rule 2026-10-11), ailments do not"
+  },
+  {
+    // Split Firebolt: "Gains a type of Elemental Resonance when inflicting Ignite, landing a Critical Strike with Lightning Damage, or inflicting Cold
+    // Infiltration" / "While having 3 types of Elemental Resonance, inflicts Elemental Infiltration when this skill hits" (records and the walk:
+    // src/follower-elemental-resonance.js; the follower's events: resonanceState below). One write of Elemental Damage taken, so one line.
+    id: "followerElementalResonance", skill: ELEMENTAL_RESONANCE.skill, label: "Split Firebolt: Elemental Infiltration", target: "enemy", needsNear: false, engine: "elemental",
+    pattern: ELEMENTAL_INFILTRATION_LINE,
+    derive: (match, ctx) => {
+      const state = resonanceState(ctx);
+      if (state.missing) return { inactive: state.missing };
+      const value = round(ELEMENTAL_RESONANCE.percent * state.share), schedule = { kind: "steps", points: state.points, sustained: value / ELEMENTAL_RESONANCE.percent };
+      return { uptime: { share: state.share, seconds: ELEMENTAL_RESONANCE.debuffSeconds, entry: ctxEntry(ctx), schedule }, parts: [{ type: "Elemental", reach: "all", percent: ELEMENTAL_RESONANCE.percent, schedule }], text: `+${value}% additional Elemental Damage taken`, origin: "derived",
+        summary: `Elemental Infiltration (+${ELEMENTAL_RESONANCE.percent}% additional Elemental Damage taken, ${ELEMENTAL_RESONANCE.debuffSeconds} s) from each Split Firebolt hit that finds all three Resonances up, ${ELEMENTAL_RESONANCE.buffSeconds} s each: ${state.text}; first at ${round(state.first)} s, ${round(state.share * 100)}% of the time after that` };
+    },
+    reason: "the follower's own Ignite, Lightning crits and Cold Infiltration keep the three Resonances up; no Infiltration Effect scales it (its record reads none), and it reaches every Fire, Cold and Lightning damage on the dummy, your Minions' too (provisional: open question follower-elemental-resonance)"
   },
   {
     // Ice Shot: "This unit and nearby allies gain 1 stack of Projectile Amplification for each Projectile fired recently"
@@ -1634,13 +1703,45 @@ export const FOLLOWER_BUFFS = [
 
 // ---- Skill-specific readings (no switch) -----------------------------------------------------------------------------
 // Lines the generic rules below would misread, with the reading for one dummy.
+// The Resonances' events on the ring: each cast of a carrying skill, its strikes as one roll (an area's from one interval in until its last or a recast).
+/** Whether the follower's Elemental Resonance needs the share of the time your own Ignite is up (src/planner.js measures it: state.ownIgniteShare). */
+export const followerReadsOwnIgnite = (selection) => (selection?.skills || []).some((entry) => entry.skill?.name === ELEMENTAL_RESONANCE.skill) && selection.skills.some((entry) => (entry.affixes || []).some((item) => item.lines.some((text) => clean(text).match(AILMENT_CHANCE)?.[2] === "Ignite")));
+function resonanceState(ctx) {
+  const ring = ringOf(ctx, ctxEntry(ctx)), timeline = followerRingTimeline(ring, TIMELINE_SECONDS), casts = ring.map(() => []);
+  for (const cast of timeline) casts[cast.index].push(cast.fire);
+  const buffs = enemyBuffSet(ctx?.state), lines = (entry) => (entry.skill.affixLines || []).map(clean), short = (entry) => entry.skill.shortName || entry.name;
+  // Your own Ignite: its stack limit counts every caster's stacks (client 0x141f81560), and one below the held strength is refused, so the follower's
+  // (1 base) lands only while you hold none.
+  const yours = buffs?.holds("Ignite", { by: ["you"] }) ? ctx.state.ownIgniteShare ?? buffs.share("Ignite", { by: ["you"] }) : 0;
+  const frostbite = onDummy(ctx, "Frostbite") ? buffs?.share("Frostbite") || 1 : 0;
+  const events = (entry, index, chance, { damage = false } = {}) => {
+    const area = OWN_DAMAGE[entry.name]?.area, hits = (OWN_HITS_PER_USE[entry.name] ?? 1) > 0;
+    if (!OWN_DAMAGE[entry.name] || !(chance > 0) || !(hits || damage)) return [];
+    return casts[index].map((at, k) => {
+      const next = casts[index][k + 1] ?? Infinity, last = area ? Math.min(at + entry.areaSeconds, next) : at;
+      if (area?.strikes && !(damage && area.perSecond > 0)) { const count = Math.min(area.strikes, Math.floor((last - at) / area.everySeconds + 1e-9)); return count > 0 ? { from: at + area.everySeconds, to: at + count * area.everySeconds, chance } : null; }
+      return { from: at, to: last, chance };
+    }).filter(Boolean);
+  };
+  const gather = (of) => { const found = ring.map((entry, index) => ({ entry, chance: of(entry), index })).filter((item) => item.chance > 0); return { found, events: found.flatMap((item) => events(item.entry, item.index, item.chance, { damage: of === coldChance })).sort((a, b) => a.from - b.from) }; };
+  const igniteLine = (entry) => Math.min(1, lines(entry).reduce((sum, text) => { const match = text.match(AILMENT_CHANCE); return sum + (match && match[2] === "Ignite" ? Number(match[1]) / 100 : 0); }, 0));
+  const coldLine = (entry) => lines(entry).some((text) => COLD_INFILTRATION_LINE.test(text)), coldChance = (entry) => coldLine(entry) ? frostbite : 0;
+  const ignite = gather((entry) => igniteLine(entry) * (1 - yours)), crit = gather((entry) => entry.skill.tags.includes("Lightning") ? followerCritChance(entry.skill) : 0), cold = gather(coldChance);
+  if (!ignite.events.length) return { missing: ring.some((entry) => igniteLine(entry) > 0) && yours > 0 ? "the follower's Ignite never lands: your own, stronger one holds every Ignite stack on the dummy (open question follower-elemental-resonance)" : "Elemental Resonance: none of the follower's skills inflicts Ignite on the dummy (no Ignite chance on a skill that hits it)" };
+  if (!crit.events.length) return { missing: "Elemental Resonance: the follower has no Lightning Skill to land a Critical Strike with" };
+  if (!cold.events.length) return { missing: ring.some(coldLine) ? "Elemental Resonance: the dummy carries no Frostbite, so the follower inflicts no Cold Infiltration" : "Elemental Resonance: none of the follower's skills inflicts Cold Infiltration" };
+  const own = ring.findIndex((entry) => entry.name === ELEMENTAL_RESONANCE.skill);
+  const result = elementalInfiltrationTimeline({ hits: casts[own] ?? [], types: [ignite.events, crit.events, cold.events], from: STEADY_FROM, to: STEADY_TO, horizon: STEPS_HORIZON_SECONDS });
+  if (!(result.share > 0)) return { missing: "Elemental Resonance: the three Resonances never stand together at a Split Firebolt hit (5 s each)" };
+  const part = (label, { found }) => `${label} ${found.map((item) => `${short(item.entry)}${item.chance < 1 - 1e-9 ? ` (${round(item.chance * 100)}% a cast)` : ""}`).join(", ")}`;
+  return { ...result, text: [part("Ignite", ignite), part("Lightning crit", crit), part("Cold Infiltration", cold)].join("; ") };
+}
 const NO_STEEP = "the follower's skill has no Steep Strike chance (its text names none; only a Slash-Strike skill's own chance, its supports and your lines give one), so it never launches a Steep Strike (a rolled support could add one)";
 export const FOLLOWER_LINE_RULES = [
   { skill: "Tartarus: Wilt Spike", pattern: /^Adds \d+ ?-? ?\d+ Base Wilt Damage to this skill$/i, status: "In calc", reason: "the base of the follower's Wilt on the dummy (an Ailment there); its own Wilt damage (1 base per stack) is not counted" },
   { skill: "Tartarus: Double Thrusts", pattern: /^Adds \d+ ?-? ?\d+ Base Trauma Damage to this skill$/i, status: "In calc", reason: "the base of the follower's Trauma on the dummy (an Ailment there); its own Trauma damage (1 base) is not counted" },
   { skill: "Tartarus: Thunder Spike", pattern: /^Grants you Blur when the Shadows of this skill hit$/i, status: "In calc", reason: "a Blur source for you (src/blur-sources.js), like your own: Blur is assumed up while the Blur condition is on" },
   { skill: "Origin Tartarus: Black Hole", pattern: /gains Synergy Shift$/i, status: "Not modeled", reason: "Synergy Shift (-2% resistance to the type the holder inflicts per stack, +1% to the others, up to 30) needs the follower's own Fire / Cold / Lightning / Erosion damage events per second (its damage-over-time tick rate is not published) and whether the shift reaches your damage" },
-  { skill: "Origin Tartarus: Split Firebolt", pattern: /Elemental Resonance/i, status: "Not modeled", reason: "Elemental Infiltration needs 3 types of Elemental Resonance (Ignite, a Lightning crit and Cold Infiltration by the follower); the follower's Ignite chance is not published" },
   { skill: "Origin Tartarus: Raging Warcry", pattern: /\+\d+% additional Attack Hit Damage taken/i, status: "Partly modeled", reason: "its 50 Physical hit is counted with the follower's own damage; the 5-stack debuff (+50% additional Attack Hit Damage taken, one stack lost per attack hit) needs your attack-hit rate per 4 s and is not modeled" },
   { skill: "Origin Tartarus: Safeguard Ring", pattern: /Curses?|Tenacity Blessing|Removes Ignite/i, status: "Not modeled", reason: "the follower's curse sources are not published, and the Sentry removes your Ignite / Wilt from the dummy; not modeled" },
   { skill: "Origin Tartarus: Safeguard Ring", pattern: /periodically dealing/i, status: "Not modeled", reason: "the Sentry's hit interval is not published (the follower's own damage)" },
@@ -1713,6 +1814,7 @@ const affixSiblings = (ctx) => (ctx?.entry?.affixes || []).flatMap((item) => ite
 // src/combat-states.js ailmentReaders), and only when your build does not already keep that ailment on the dummy: null when it acts,
 // else the reason it changes nothing (its own 1-base ailment damage is not counted).
 const followerAilmentNoEffect = (ailment, ctx) => {
+  if (ailment === "Ignite" && resonanceReads(ctx)) return null;
   const source = ctx?.state?.enemyAilmentSources?.[ailment];
   if (source && !/^Follower\b/i.test(String(source))) return `your build already keeps ${ailment} on the dummy (${source}), so the follower's mark adds nothing; its own ${ailment} damage (1 base) is not counted`;
   const readers = ctx?.state?.ailmentReaders;
@@ -1722,6 +1824,11 @@ const followerAilmentNoEffect = (ailment, ctx) => {
   if (readers && !ownReader && !((readers.any || 0) + (readers[ailment] || 0) > 0)) return `the follower marks the dummy with ${ailment}, but no line of the build reads the dummy's ailments (ailment types, ${ailment === "Ignite" ? "Ignited" : ailment === "Trauma" ? "Traumatized" : "Wilted"} enemies), and its own ${ailment} damage (1 base) is not counted`;
   return null;
 };
+// Whether the follower's Elemental Resonance stands on the dummy, so its Ignite, Lightning crits and Cold Infiltration count.
+function resonanceReads(ctx) {
+  const state = ctx?.state || {}, entry = ctx?.cadence?.get(ELEMENTAL_RESONANCE.skill);
+  return Boolean(entry?.castsPerSecond > 0 && state.followerElementalResonance !== false && state.requestedConditions?.followerElementalResonance !== false && !resonanceState({ ...ctx, skill: entry.skill }).missing);
+}
 const ailmentFromChance = (ctx) => affixSiblings(ctx).map((text) => text.match(AILMENT_CHANCE)).find((match) => match && Number(match[1]) >= 100)?.[2] || null;
 const uptimeFor = (seconds, ctx) => uptimeOf(seconds, cadenceOf(ctx));
 
@@ -1816,7 +1923,7 @@ const AFFIX_MARKERS = [
     }
   },
   {
-    pattern: /^Inflicts Cold Infiltration when this skill deals damage to enemies with (\d+) or more Frostbite Rating$/i,
+    pattern: COLD_INFILTRATION_LINE,
     texts: (match, ctx) => dealsDamage(ctx) ? ["Inflicts Cold Infiltration when dealing damage to Frostbitten enemies"] : [],
     read: (match, ctx) => !dealsDamage(ctx) ? { status: "Inactive", reason: NO_DAMAGE } : onDummy(ctx, "Frostbite") ? { status: "In calc", reason: "the dummy is Frostbitten: Cold Infiltration held while the follower hits it, +13% additional Cold Damage taken (src/combat-states.js)" } : { status: "Inactive", reason: "the dummy carries no Frostbite" }
   },
@@ -2325,7 +2432,9 @@ const AFFIX_MODIFIERS = [
   } },
   { pattern: OWN_WARCRY_EFFECT, read: (match, ctx) => warcryRead(ctx) },
   { pattern: ECHOING_WARCRY, read: (match, ctx) => ({ uptime: { seconds: ECHOING_WARCRY_TIMER_SECONDS, entry: cadenceOf(ctx), stacks: { average: echoingWarcryStacks(cadenceOf(ctx), Number(match[2])), max: Number(match[2]) } }, ...warcryRead(ctx) }) },
-  { pattern: /^\+(\d+) Max Mystic Spread$/i, read: (match, ctx) => cadenceOf(ctx)?.castsPerSecond > 0 ? { status: "In calc", reason: `raises the Mystic Spread cap of the follower's Arcane Circle by ${match[1]} (its stacks = min(cap, 8 s × casts per second))` } : { status: "Inactive", reason: "the follower never casts it" } },
+  { pattern: /^\+(\d+) Max Mystic Spread$/i, read: (match, ctx) => cadenceOf(ctx)?.castsPerSecond > 0 ? { status: "In calc", reason: `raises the Mystic Spread cap of the follower's Arcane Circle by ${match[1]}` } : { status: "Inactive", reason: "the follower never casts it" } },
+  { pattern: MAX_SPELL_BURST_LINE, read: (match, ctx) => spellBurstRead(ctx, `+${match[1]} Max Spell Burst for the follower`) },
+  { pattern: SPELL_EXPANSION_LINE, read: (match, ctx) => mysticSpreadReads(ctx) ? { feeds: "followerArcaneCircle", status: "In calc", reason: `a second roll at each of the follower's Spell Burst activations, ${match[1]}% for each stack consumed, for 1 more Mystic Spread stack (record ${MYSTIC_SPREAD.expansionRecord})` } : spellBurstRead(ctx, "Spell Expansion") },
   { pattern: MAX_AMPLIFICATION_STACKS, read: (match) => ({ status: "In calc", reason: `raises the Projectile Amplification cap by ${match[1]} on the follower and on you (game affix 1033360310: attr 3440 flat on the buff's tag 5200102, filter targets [1] and [38]); its stacks = min(cap, Ice Shot's projectiles in 4 s)` }) },
   { pattern: GLACIAL_TRAJECTORY, read: (match) => ({ status: "In calc", reason: `+${match[1]}% additional Cold Damage × the Projectile Amplification stacks, one term (game affix 1033360311: one attr 5109 mod 4 write of GetBuffStack(12180) × ${match[1]} on the follower and on you), read with the follower's Ice Shot buff` }) },
   // "+N to Projectile Quantity for this skill" (916010001 row 1: field 2006108 on this skill): on Ice Shot each extra projectile is a
@@ -2337,6 +2446,21 @@ const AFFIX_MODIFIERS = [
     return totalCasts(entry) > 0 && on ? { status: "In calc", reason: `+${match[1]} projectiles per Ice Shot cast (game affix 916010001: field 2006108 on this skill), each a Projectile Amplification stack for 4 s (game affix 1033360312: trigger 1001160 per projectile generated)` } : { status: "No DPS effect", reason: "the follower's own Projectile Quantity: its Ice Shot's Projectile Amplification is off (its switch) or never cast; its damage counts one projectile per cast on one dummy" };
   } }
 ];
+// The follower's Max Spell Burst: what reads its activations and their extra casts.
+function mysticSpreadReads(ctx) {
+  const burst = cadenceOf(ctx)?.spellBurst, state = ctx?.state || {};
+  return burst?.activations.length > 0 && ctx?.cadence?.get(MYSTIC_SPREAD.skill)?.castsPerSecond > 0 && state.followerArcaneCircle !== false && state.requestedConditions?.followerArcaneCircle !== false;
+}
+function spellBurstRead(ctx, what) {
+  const burst = cadenceOf(ctx)?.spellBurst;
+  if (!burst?.activations.length) return { status: "No DPS effect", reason: `${what}: the follower never Spell Bursts: ${burst?.reason ?? "it never casts the skill"}` };
+  const casters = burst.eligible.map((name) => ctx.cadence.get(name)).filter((entry) => entry?.burstCastsPerSecond > 0), names = casters.map((entry) => entry.skill.shortName ?? entry.name).join(", ");
+  if (mysticSpreadReads(ctx)) return { feeds: "followerArcaneCircle", status: "In calc", reason: `${what}: ${names} activates the follower's own Spell Burst (2 s to charge; Max Spell Burst ${burst.max}), and each activation rolls for a stack of Mystic Spread, 50% for each stack consumed (Arcane Circle)` };
+  // The automatic casts roll what the skill does on a crit that is not certain.
+  const rolls = casters.filter((entry) => !alwaysCrits(entry.skill) && (entry.skill.affixLines || []).some((text) => /lands a Critical Strike/i.test(text)));
+  if (rolls.length) return { status: "In calc", reason: `${what}: ${rolls.map((entry) => entry.burstText).join("; ")}, each with its own crit roll` };
+  return { status: "No DPS effect", reason: `${what}: ${names} is cast ${burst.max} more time(s) at each activation, which adds only the follower's own damage; Mystic Spread (Arcane Circle) is what counts its Spell Burst` };
+}
 function steepRead(ctx) {
   const entry = cadenceOf(ctx), share = steepShareOf(entry?.skill);
   const readers = (entry?.skill?.affixLines || []).concat(entry?.skill?.lines || []).map(clean).filter((text) => /when (?:a )?Steep Strike|Steep Strikes cast by this skill|launches a Steep Strike|Steep Strike cast recently/i.test(text));
@@ -2429,7 +2553,7 @@ function readAffixLine(line, base) {
   for (const [key, pattern] of Object.entries(AFFIX_CADENCE)) {
     const match = text.match(pattern);
     if (!match) continue;
-    if ((key === "cooldownRecovery" || key === "cooldownAdded") && !Number(line.skill.cooldown)) return { status: "No DPS effect", reason: "the skill has no cooldown (cast back to back, or recast when its area ends)" };
+    if ((key === "cooldownRecovery" || key === "cooldownAdded") && !Number(line.skill.cooldown)) return { status: "No DPS effect", reason: key === "cooldownAdded" && entry?.skill.tags.includes("Spell") ? "the skill has no cooldown to lengthen (open question follower-mystic-spread); it keeps the skill from activating the follower's Spell Burst" : "the skill has no cooldown (cast back to back, or recast when its area ends)" };
     if (key === "duration" && !(entry?.areaSeconds > 0 || durationLine(line.skill))) return { status: "Not modeled", reason: "no duration of this skill is modeled (its buffs' own durations are not Skill Duration)" };
     return { status: "In calc", reason: `the follower's cadence for this skill: ${cadenceText(entry)}` };
   }
@@ -2523,8 +2647,8 @@ export function followerDamageSources(selection, { resistanceFor = (type) => (ty
     // An extra trigger (Rekindled Embers) adds casts that hit like any other (withExtraTriggers).
     const usesPerSecond = sentry ? 1 + spellCasts : areaDamageUses(entry, model);
     const area = sentry ? null : followerAreaContent(model, entry, skill.name);
-    return [{ ...(area ? { area } : {}), key: `follower:${skill.id}`, name: `${selection.follower.displayName}: ${skill.shortName} (follower)`, skill: skill.name, type: model.type, perUse, usesPerSecond, firstUseSeconds: entry.firstUseSeconds, dps: perUse * usesPerSecond, resistanceFactor: factor,
-      text: `${skill.shortName}: ${model.text} = ${round(sentry ? model.perShockwave : model.perCast)} ${model.type} ${sentry ? "per shockwave" : "per cast"}${crit !== 1 ? " × 1.5 (always a crit: its support affix)" : ""} × ${round(factor)} resistance × ${round(usesPerSecond)} per second (${sentry ? `1 + ${round(spellCasts)} follower Spell casts` : `${cadenceText(entry)}${entry.extraTrigger ? `; ${entry.extraTrigger.text}` : ""}`}) = ${round(perUse * usesPerSecond)} DPS (reference data Lv.20 numbers, no follower scaling: provisional)` }];
+    return [{ ...(area ? { area } : {}), ...(!sentry && !area && entry.burstCastsPerSecond > 0 ? { burstCastsPerCast: entry.burstCastsPerSecond / entry.castsPerSecond } : {}), key: `follower:${skill.id}`, name: `${selection.follower.displayName}: ${skill.shortName} (follower)`, skill: skill.name, type: model.type, perUse, usesPerSecond, firstUseSeconds: atItsHit(entry).firstUseSeconds, ...(ownHitDelay(entry.skill) ? { hitDelaySeconds: ownHitDelay(entry.skill) } : {}), dps: perUse * usesPerSecond, resistanceFactor: factor,
+      text: `${skill.shortName}: ${model.text} = ${round(sentry ? model.perShockwave : model.perCast)} ${model.type} ${sentry ? "per shockwave" : "per cast"}${crit !== 1 ? " × 1.5 (always a crit: its support affix)" : ""} × ${round(factor)} resistance × ${round(usesPerSecond)} per second (${sentry ? `1 + ${round(spellCasts)} follower Spell casts` : `${cadenceText(entry)}${entry.extraTrigger ? `; ${entry.extraTrigger.text}` : ""}${entry.burstText ? `; ${entry.burstText}` : ""}`}) = ${round(perUse * usesPerSecond)} DPS (reference data Lv.20 numbers, no follower scaling: provisional)` }];
   });
 }
 
@@ -2799,7 +2923,7 @@ export function resolveFollowerEffects(selection, state = {}, { infiltrationHeld
         result.lines.push({ ...base, status: buff ? "In calc" : "Inactive", reason: buff ? `+${buff.armor} Armor for ${buff.seconds} s per cast, ${round(buff.uptime * 100)}% uptime: time-averaged into the combat Armor the build's per-Armor lines read (src/combat-armor.js; provisional, combat-armor-buffs)` : "the follower never casts it, or its best-case switch is off", ...(buff ? lineUptime(fortifyUptime(buff)) : {}) });
         continue;
       }
-      if (!reading.buff) { result.lines.push({ ...base, status: reading.status, reason: reading.reason, ...(affixMarkerTexts(line, { selection, cadence }).length ? { markerTexts: affixMarkerTexts(line, { selection, cadence }) } : {}), ...(reading.status === "Inactive" || reading.status === "Not modeled" ? {} : lineUptime(reading.uptime ? reading : defenceUptime(line, text, selection, state))) }); continue; }
+      if (!reading.buff) { result.lines.push({ ...base, status: reading.status, reason: reading.reason, ...(reading.feeds ? { feeds: reading.feeds } : {}), ...(affixMarkerTexts(line, { selection, cadence }).length ? { markerTexts: affixMarkerTexts(line, { selection, cadence }) } : {}), ...(reading.status === "Inactive" || reading.status === "Not modeled" ? {} : lineUptime(reading.uptime ? reading : defenceUptime(line, text, selection, state))) }); continue; }
       const { buff } = reading;
       const derived = affixBuffReading(buff, reading.match, reading.ctx);
       const on = conditionOn(buff.id);
@@ -2879,6 +3003,9 @@ export function resolveFollowerEffects(selection, state = {}, { infiltrationHeld
     const { status, reason } = followerLineStatus(line.text, line.kind);
     result.lines.push({ text: line.text, source: line.source, skill: line.skill?.name || null, status, reason, ...lineUptime(recoveryUptime(line, text, selection, cadence)) });
   }
+  // Split Firebolt's Resonance line counts where the Elemental Infiltration it leads to does.
+  const infiltration = result.lines.find((line) => line.toggle === "followerElementalResonance");
+  if (infiltration) for (const line of result.lines.filter((item) => item.skill === ELEMENTAL_RESONANCE.skill && RESONANCE_GAIN_LINE.test(clean(item.text)))) Object.assign(line, { status: infiltration.status, reason: infiltration.active ? infiltration.summary : infiltration.reason, feeds: "followerElementalResonance" });
   // A second Origin Tartarus Skill (saved builds; Max 1 per follower): every line of it and its affixes reads Inactive.
   for (const entry of selection.inactiveSkills || []) {
     const source = `Follower: ${tartarusSkillTierName(entry.skill, entry.tier)} (${selection.follower.displayName}, slot ${entry.slot + 1})`;
@@ -2943,6 +3070,7 @@ export function missingFollowerEngine(engine, planner, engines, { minions = null
   if (engine === "attack" && !engines.attackRate) return "no modeled attack hit in this build";
   if (engine === "shadow" && !(engines.hits || []).some((hit) => (hit.components || []).some((component) => component.shadow && component.hitsPerUse > 0))) return "no Shadow Strike skill with Shadows in this build (the line reaches Shadows' hits only, tag 6020014)";
   if (engine === "steep" && !(engines.hits || []).some((hit) => (hit.components || []).some((component) => /^Steep Strike/.test(component.label || "") && component.hitsPerUse > 0))) return "no modeled hit lands Steep Strikes in this build";
+  if (engine === "elemental" && !["Fire", "Cold", "Lightning"].some((type) => dealtDamageTypes(engines, { minions: planner?.minions }).has(type))) return "no Fire, Cold or Lightning damage on the dummy in this build";
   if (engine === "resistance" && !["Erosion", "Fire", "Cold", "Lightning"].some((type) => dealtDamageTypes(engines, planner).has(type))) return "no Erosion, Fire, Cold or Lightning damage on the dummy in this build (Ill Will changes only those resistances)";
   return "";
 }
@@ -2983,6 +3111,7 @@ export function settleFollowerBuffs(planner, engines) {
     if (!missing) continue;
     for (const effect of (planner.lineEffects?.combat?.timedEffects || []).filter((item) => item.id === buff.id && item.active)) { effect.active = false; effect.reason = missing; }
     for (const line of follower.lines.filter((item) => item.toggle === buff.id && item.active)) { line.active = false; line.status = "Inactive"; line.reason = missing; delete line.uptime; }
+    for (const line of follower.lines.filter((item) => item.feeds === buff.id)) { line.status = "Inactive"; line.reason = missing; }
     for (const item of follower.buffs.filter((entry) => entry.id === buff.id && entry.active)) { item.active = false; item.reason = missing; }
   }
 }

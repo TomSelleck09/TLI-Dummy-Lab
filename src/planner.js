@@ -54,7 +54,7 @@ import { calculateHeroMemories } from "./hero-memory-model.js";
 import { artificialMoonGate } from "./hero-memory-rules.js";
 import { prismTalentStatSources } from "./prism-talent-sources.js";
 import { collectModifierTexts } from "./modifier-texts.js";
-import { followerModifierTexts, followerSelection, followerChargingArmor, followerRecoveryBuffs, settleFollowerRecoveryBadges, followerHastyHowl, settleHastyHowlBadge, followerBlessingLines, settleFollowerBuffs, settleFollowerReaps, settleReapingAgonyBadges, followerBlurSources, followerReapSources, followerDamageSources, followerWindowDps, enemyArmourWithFollower, settleFollowerArmourShredBadges, ILL_WILL, illWillResistance, illWillTimedParts } from "./follower-model.js";
+import { followerModifierTexts, followerSelection, followerWithAllyBuffs, followerReadsOwnIgnite, followerChargingArmor, followerRecoveryBuffs, settleFollowerRecoveryBadges, followerHastyHowl, settleHastyHowlBadge, followerBlessingLines, settleFollowerBuffs, settleFollowerReaps, settleReapingAgonyBadges, followerBlurSources, followerReapSources, followerDamageSources, followerWindowDps, enemyArmourWithFollower, settleFollowerArmourShredBadges, ILL_WILL, illWillResistance, illWillTimedParts } from "./follower-model.js";
 import { maxLifeFeedsConsumeReader, plannerEngines } from "./line-coverage.js";
 import { ailmentBaseSettle, ailmentDefinitions, calculateAilment, collectAilmentTypedSources, combineAilmentChance, hasAilmentBase } from "./ailment-model.js";
 import { collectAilmentApplierCandidates, ailmentAppliersFor, igniteGlobalChanceSources, igniteNotIgnitedChanceSources, applierAttempts, othersIgniteHolds } from "./ailment-applications.js";
@@ -991,7 +991,7 @@ function earlyRegainState({ modifierTexts, state, heroMemories, equipment, lineI
   return resolveRegain({ modifierTexts, supportDrains, stats: { lifeRegain: byKey.lifeRegain, energyShieldRegain: byKey.energyShieldRegain, lifeRegainInterval: byKey.lifeRegainInterval, energyShieldRegainInterval: byKey.energyShieldRegainInterval },
     anyHit, hitRecently: requestedConditions.blockedRecently !== false, enabled: requestedConditions.regainEvents !== false, hasFervor, castsAttack: setups.some((setup) => active(setup) && (setup.tags || []).includes("Attack")), attackCrits: Boolean(attackHits && canCrit) });
 }
-function buildLineConditionState({ state, requestedConditions, conditions, lowResources, aura, block, mechanics, curseLimit, modifierTexts, equipment, activeNames, setups, resolvedMain, skillHitSources, talentSlate, pact, heroMemories, earlyBlessings = null, damageSources = [], countLevelOf = (setupKey, level) => level, debuffHitRates = null, yougaMainKey = null, yougaBlockedTangles = [], talentPanels = [], resistances = null, remainingEnergy = 0, nonExclusiveSupports = 0, tangles = null, dealtBySetup = null, lineIntake = null, statPool = null, statReader = null, speedOracle = false, holderSetups = null, mobilityPresses = null, soldierArenaAuraEffectPercent = 0, standStillBreak: standStillBroken = null }) {
+function buildLineConditionState({ followerPick, state, requestedConditions, conditions, lowResources, aura, block, mechanics, curseLimit, modifierTexts, equipment, activeNames, setups, resolvedMain, skillHitSources, talentSlate, pact, heroMemories, earlyBlessings = null, damageSources = [], countLevelOf = (setupKey, level) => level, debuffHitRates = null, yougaMainKey = null, yougaBlockedTangles = [], talentPanels = [], resistances = null, remainingEnergy = 0, nonExclusiveSupports = 0, tangles = null, dealtBySetup = null, lineIntake = null, statPool = null, statReader = null, speedOracle = false, holderSetups = null, mobilityPresses = null, soldierArenaAuraEffectPercent = 0, standStillBreak: standStillBroken = null }) {
   // Hero trait audit B2 (2026-10-19): the build-wide "+X% Knockback distance" lines (Endless Frenzy's per-1% count; lines scoped
   // "for the supported skill" or to a skill are not counted: provisional).
   const knockbackDistanceSources = modifierTexts.filter((line) => line.origin !== "derived" && !line.lineEffect).map((line) => ({ line, match: normalizeLineText(String(line.text ?? "")).replace(/\s+/g, " ").trim().match(/^([+-]?\d+(?:\.\d+)?)% Knockback distance$/i) })).filter((item) => item.match).map(({ line, match }) => ({ source: line.source, text: line.text, value: Number(match[1]) * (line.multiplier ?? 1) }));
@@ -1078,7 +1078,7 @@ function buildLineConditionState({ state, requestedConditions, conditions, lowRe
   // The Focus buffs (src/build-mechanics.js collectFocusBuffs: the board Focus skills' own buffs and the granted Precise ones, game records
   // 10440–10481) with their level and Focus Buff Effect.
   { const focus = collectFocusBuffs({ setups, activeNames, modifierTexts }); putFocusBuffs(playerBuffs, [...focus.buffs].map(([name, entry]) => ({ name, level: entry.level, effectPercent: focus.effectPercent, granted: !entry.board, source: entry.board ? `${name}: Focus buff` : `${name} Buff (${entry.source})` }))); }
-  const armorInCombat = combatArmor({ statTotals, auraEntries: aura?.entries || [], activeNames, setups, modifierTexts, state, requestedConditions, followerSelection: followerSelection(state), blessingStacks: Object.fromEntries((earlyBlessings?.entries || []).map((entry) => [entry.name, entry.stacks])), playerBuffs, statReader, townAuraEntries: modifierTexts.some((line) => armorGateClause(line.text)) ? aura?.town?.entries || [] : null });
+  const armorInCombat = combatArmor({ statTotals, auraEntries: aura?.entries || [], activeNames, setups, modifierTexts, state, requestedConditions, followerSelection: followerPick, blessingStacks: Object.fromEntries((earlyBlessings?.entries || []).map((entry) => [entry.name, entry.stacks])), playerBuffs, statReader, townAuraEntries: modifierTexts.some((line) => armorGateClause(line.text)) ? aura?.town?.entries || [] : null });
   putArmorBuffs(playerBuffs, armorInCombat);
   putBlock(playerBuffs, { attack: block.attackChance || 0, spell: block.spellChance || 0 });
   putBarrier(playerBuffs, Boolean(conditions.barrier));
@@ -1286,7 +1286,7 @@ function buildLineConditionState({ state, requestedConditions, conditions, lowRe
     // Chunk 4 (src/hero-trait-modules.js): hero and active skill tags.
     heroId: state.hero.selectedHeroId,
     // The build's follower and its equipped Tartarus Skills (src/follower-model.js, read by src/line-effects.js).
-    follower: followerSelection(state),
+    follower: followerPick,
     activeTags: new Set(setups.filter((setup) => setup.enabled !== false && activeNames.has(setup.name) && setup.role !== "aura" && setup.role !== "support").flatMap((setup) => setup.tags || [])),
     mainIsTerra: Boolean(resolvedMain && activeNames.has(resolvedMain.name) && (resolvedMain.tags || []).includes("Terra")),
     // Activation Medium: Terra (Silencing Severance) for the hero-module badges (src/hero-trait-modules.js).
@@ -2670,6 +2670,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Minion model from setup.moduleAffixes.
   const moduleProtocols = resolveModuleProtocols({ setups, isActive: (setup) => damageSources.some((source) => source.setupKey === setup.setupKey && source.status === "modeled" && source.profile?.engine === "minion"), profileOf: (setup) => MINION_PROFILES[inferDamageProfile(setup)?.minionKey] || null, boardAuras: setups.filter((setup) => setup.enabled !== false && activeNames.has(setup.name)).map((setup) => setup.name), playerStatReaders: new Set(setupsReadSkillArea(setups, activeNames) ? ["skillArea"] : []) });
   modifierTexts.push(...moduleProtocols.playerLines, ...moduleProtocols.infiltrationLines);
+  // The build's follower with the speeds your Minions' ally buffs give it (src/follower-ally-buffs.js).
+  const followerPick = followerWithAllyBuffs(followerSelection(state), moduleProtocols.allyBuffs);
   // Bing – Blast Nova (hero trait audit B12; src/bing-traits.js): the bombs replace a Non-channeling, Non-Sentry Main Attack Projectile
   // Skill's casts (its hit model gives each bomb's damage, Q-H14). Firepower Coverage (Q-H15, recommended reading, provisional; the
   // user has not answered): "Cannot use Main Skills" is unconditional, so a Main Skill the bombs cannot replace deals no damage of its
@@ -3203,7 +3205,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // atOwnRates below runs once more when it is not what this pass assumed.)
   const fullLifeOf = (lineState) => fullLifeHold(lineState, { enabled: requestedConditions.fullLife !== false });
   const earlyFullLife = fullLifeOf({ life: lowResources.lowLife || requestedConditions.lowLifeAssumed === true ? "low" : "full", lifeRemainingPercent: aura.lifeRemainingPercent, lifeBalance: hitRateFacts?.fullLifeBalance ?? null });
-  const earlyBlessings = calculateBlessings({ fullLife: earlyFullLife, barrierHold: earlyBarrierHold, regain: earlyRegain, miraculousFill: miraculousFillOf(hitRateFacts?.miraculousGain), spellBurstConsumptionsPerSecond: spellBurstConsumptions(), durationSeconds: blessingDurations(modifierTexts), dealsDot: ownEventSources.dot, consumptionCycle: trueFlameCycleInput, nightFeatherMax, minionsDealDamage: damageSources.some((source) => source.status === "modeled" && source.profile?.engine === "minion"), elixirCasts: setups.some((setup) => setup.enabled !== false && activeNames.has(setup.name) && (setup.tags || []).includes("Elixir")), extraLines: [...(theaInputs?.lines || []), ...nightFeatherGainLines, ...followerBlessingLines(followerSelection(state), requestedConditions)], capRules: theaInputs?.capRules || null, mobilityUsed, tangleCasts: tangles.setups.length > 0, hitRecently: requestedConditions.blockedRecently !== false, ownUseOf, pactState: state.pacts, talentState: state.talents, equipment, talents: levelSources.talents, slates: levelSources.slates, barrierSources, hasReaping: collectAllReapingSources(modifierTexts).length > 0 || cycleResistReaps(modifierTexts, resolvedMain, activeNames), block, moving: conditions.moving, canHit: activeNames.has("Scorching Beam") || skillHitSources.length > 0, canCrit: activeNames.has("Scorching Beam") || skillHitSources.length > 0, enemyAilments: mechanics.enemyAilments.types.map((type) => type.name), enemyBuffs: mechanics.enemyAilments.set, igniteOnTarget: enemyBuffSet(mechanics.enemyAilments)?.holds("Ignite") ?? mechanics.enemyAilments.types.some((type) => type.name === "Ignite") });
+  const earlyBlessings = calculateBlessings({ fullLife: earlyFullLife, barrierHold: earlyBarrierHold, regain: earlyRegain, miraculousFill: miraculousFillOf(hitRateFacts?.miraculousGain), spellBurstConsumptionsPerSecond: spellBurstConsumptions(), durationSeconds: blessingDurations(modifierTexts), dealsDot: ownEventSources.dot, consumptionCycle: trueFlameCycleInput, nightFeatherMax, minionsDealDamage: damageSources.some((source) => source.status === "modeled" && source.profile?.engine === "minion"), elixirCasts: setups.some((setup) => setup.enabled !== false && activeNames.has(setup.name) && (setup.tags || []).includes("Elixir")), extraLines: [...(theaInputs?.lines || []), ...nightFeatherGainLines, ...followerBlessingLines(followerPick, requestedConditions)], capRules: theaInputs?.capRules || null, mobilityUsed, tangleCasts: tangles.setups.length > 0, hitRecently: requestedConditions.blockedRecently !== false, ownUseOf, pactState: state.pacts, talentState: state.talents, equipment, talents: levelSources.talents, slates: levelSources.slates, barrierSources, hasReaping: collectAllReapingSources(modifierTexts).length > 0 || cycleResistReaps(modifierTexts, resolvedMain, activeNames), block, moving: conditions.moving, canHit: activeNames.has("Scorching Beam") || skillHitSources.length > 0, canCrit: activeNames.has("Scorching Beam") || skillHitSources.length > 0, enemyAilments: mechanics.enemyAilments.types.map((type) => type.name), enemyBuffs: mechanics.enemyAilments.set, igniteOnTarget: enemyBuffSet(mechanics.enemyAilments)?.holds("Ignite") ?? mechanics.enemyAilments.types.some((type) => type.name === "Ignite") });
   // Fiery Oath (wiring audit W6a item 2, 2026-11-03): "Gaining Tenacity Blessing triggers Lv. N Scorch" reads whether the Blessing model gains
   // Tenacity stacks in the fight (an available gain source), then the curses are collected again; a gear Scorch it adds stands in for the skill.
   if (modifierTexts.some((line) => /^Gaining Tenacity Blessing triggers Lv\. \d+ Scorch/i.test(String(line.text ?? "").trim()))) {
@@ -3216,12 +3218,13 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // A Mobility press that moves you breaks standing still (src/standing-still-break.js; user statement 2026-12-05): the second pass reads the
   // measuring pass's presses and use shares (hitRateFacts.standStill, set only in the standing-still alternative with such a press).
   const standStillBreakState = conditions.moving === false && hitRateFacts?.standStill ? standStillBreak({ presses: breakingPresses(hitRateFacts.pressInputs?.skills || [], setups, { isMobility: (setup) => skillTagsWithSupportChanges(setup.tags || [], setup).has("Mobility") }), handShare: hitRateFacts.standStill.handShare, handBySetup: hitRateFacts.standStill.handBySetup }) : null;
-  const lineConditionState = buildLineConditionState({ state, requestedConditions, conditions, lowResources, aura, block, mechanics, curseLimit, modifierTexts, equipment, activeNames, setups, resolvedMain, skillHitSources, talentSlate, pact, heroMemories, earlyBlessings, damageSources, countLevelOf: copies.countLevel, debuffHitRates, yougaMainKey, yougaBlockedTangles, talentPanels: levelSources.talents, resistances, tangles, remainingEnergy: allocation.remaining, nonExclusiveSupports, dealtBySetup, lineIntake, statPool: statOracle, statReader: statPool, speedOracle, holderSetups, mobilityPresses, soldierArenaAuraEffectPercent: auraOptions.globalAuraEffectPercent, standStillBreak: standStillBreakState });
+  const lineConditionState = buildLineConditionState({ followerPick, state, requestedConditions, conditions, lowResources, aura, block, mechanics, curseLimit, modifierTexts, equipment, activeNames, setups, resolvedMain, skillHitSources, talentSlate, pact, heroMemories, earlyBlessings, damageSources, countLevelOf: copies.countLevel, debuffHitRates, yougaMainKey, yougaBlockedTangles, talentPanels: levelSources.talents, resistances, tangles, remainingEnergy: allocation.remaining, nonExclusiveSupports, dealtBySetup, lineIntake, statPool: statOracle, statReader: statPool, speedOracle, holderSetups, mobilityPresses, soldierArenaAuraEffectPercent: auraOptions.globalAuraEffectPercent, standStillBreak: standStillBreakState });
   // The player's movement speed for every per-metre reader before the line resolver (the Blur cycle, the Devour's Barrier, Agility per metre, Carino's
   // Deflection, Sage's Tumbleweed Seed, the Barrier gains): the measuring pass's combat figure, the one the readers after the resolver take below
   // (2026-12-28). It was the stat sheet's, without the conditional lines, so one result held two speeds. The measuring pass itself starts on the sheet's.
   // `movementSpeedPercent` stays the sheet's here (Wind Stalker, Feline Figure and Red Shoes read that one).
   if (hitRateFacts?.combatMoveSpeed) lineConditionState.playerMoveSpeed = hitRateFacts.combatMoveSpeed;
+  if (Number.isFinite(hitRateFacts?.ownIgniteShare)) lineConditionState.ownIgniteShare = hitRateFacts.ownIgniteShare;
   if (yougaMainKey) attachTraitAilmentLines(lineConditionState.yougaUltimateOne);
   // The Barrier's share of the time on the line state (Guard's is held throughout, as before).
   { const hold = earlyBarrierHold; if (hold && !hold.guard) { lineConditionState.barrierHold = hold; putBarrier(lineConditionState.playerBuffs, true, hold.sources.map((source) => ({ source, available: true })), hold.share); } }
@@ -3291,7 +3294,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   lineConditionState.focusSkillsBySlot = { passive: focusOnBoard("auras"), active: focusOnBoard("skills") };
   // Empower and Warcry buffs (census 2026-10-26 #1 / #3 / #7; src/empower-buffs.js): resolved here for Thunderlight Bond's Numbed
   // Effect and Lucky Damage (read by the line effects below); their damage lines join the ledgers with the other Empower effects.
-  const empowerBuffContext = { ...(hitRateFacts?.miraculousGain ? { miraculous: hitRateFacts.miraculousGain } : {}), ...(summonCasts.length ? { summonMediumCasts: summonCasts } : {}), ...(hitRateFacts?.mobilityCooldownLines ? { mobilityCooldownLines: hitRateFacts.mobilityCooldownLines } : {}), moving: requestedConditions.moving !== false, mobilityUsesPerSecond: boardMobilityUses(castSetups, requestedConditions, hitRateFacts?.pressInputs?.skills ?? null, skillUse), ...(mobilityUsesNote(castSetups, requestedConditions, hitRateFacts?.pressInputs?.skills ?? null) ? { mobilityUsesNote: mobilityUsesNote(castSetups, requestedConditions, hitRateFacts.pressInputs.skills) } : {}), manaLeftPercent: lineConditionState.manaRemainingPercent ?? 100, mainChanneled: (resolvedMain?.tags || []).includes("Channeled"), focusBlessingStacks: (playerBuffSet(lineConditionState)?.staged("blessing") ? lineConditionState.playerBuffs.stacks("Focus", { stage: "blessing" }) : lineConditionState.blessingStacks?.Focus) || 0, minionCount: (playerBuffSet(lineConditionState)?.level("Minions") ?? lineConditionState.minionCount) || 0, spiritMagi: damageSources.some((source) => source.status === "modeled" && source.profile?.engine === "minion" && source.profile?.family === "spirit-magus"), hitsPerSecond: hitRateFacts?.hitsPerSecond ?? null, ...(hitRateFacts?.demolisherEvents ? { demolisherEvents: hitRateFacts.demolisherEvents } : {}), ...(hitRateFacts?.bySetup ? { hitCooldowns: new Map([...hitRateFacts.bySetup].filter(([, entry]) => entry?.press?.cooldownSeconds > 0).map(([key, entry]) => [key, entry.press.cooldownSeconds])) } : {}), anyHit: activeNames.has("Scorching Beam") || skillHitSources.length > 0, ...(() => { const hasty = followerHastyHowl(followerSelection(state), requestedConditions); return hasty ? { followerHastyHowl: hasty } : {}; })() };
+  const empowerBuffContext = { ...(hitRateFacts?.miraculousGain ? { miraculous: hitRateFacts.miraculousGain } : {}), ...(summonCasts.length ? { summonMediumCasts: summonCasts } : {}), ...(hitRateFacts?.mobilityCooldownLines ? { mobilityCooldownLines: hitRateFacts.mobilityCooldownLines } : {}), moving: requestedConditions.moving !== false, mobilityUsesPerSecond: boardMobilityUses(castSetups, requestedConditions, hitRateFacts?.pressInputs?.skills ?? null, skillUse), ...(mobilityUsesNote(castSetups, requestedConditions, hitRateFacts?.pressInputs?.skills ?? null) ? { mobilityUsesNote: mobilityUsesNote(castSetups, requestedConditions, hitRateFacts.pressInputs.skills) } : {}), manaLeftPercent: lineConditionState.manaRemainingPercent ?? 100, mainChanneled: (resolvedMain?.tags || []).includes("Channeled"), focusBlessingStacks: (playerBuffSet(lineConditionState)?.staged("blessing") ? lineConditionState.playerBuffs.stacks("Focus", { stage: "blessing" }) : lineConditionState.blessingStacks?.Focus) || 0, minionCount: (playerBuffSet(lineConditionState)?.level("Minions") ?? lineConditionState.minionCount) || 0, spiritMagi: damageSources.some((source) => source.status === "modeled" && source.profile?.engine === "minion" && source.profile?.family === "spirit-magus"), hitsPerSecond: hitRateFacts?.hitsPerSecond ?? null, ...(hitRateFacts?.demolisherEvents ? { demolisherEvents: hitRateFacts.demolisherEvents } : {}), ...(hitRateFacts?.bySetup ? { hitCooldowns: new Map([...hitRateFacts.bySetup].filter(([, entry]) => entry?.press?.cooldownSeconds > 0).map(([key, entry]) => [key, entry.press.cooldownSeconds])) } : {}), anyHit: activeNames.has("Scorching Beam") || skillHitSources.length > 0, ...(() => { const hasty = followerHastyHowl(followerPick, requestedConditions); return hasty ? { followerHastyHowl: hasty } : {}; })() };
   const empowerEarly = resolveEmpowerEffects({ setups, activeNames, modifierTexts, enemyAilments: mechanics.enemyAilments.types.map((type) => type.name), enemyBuffs: mechanics.enemyAilments.set, multistrikeEventsPerSecond: hitRateFacts?.multistrikeEventsPerSecond ?? null, context: empowerBuffContext, warcriesOnCooldown: requestedConditions.warcriesOnCooldown !== false, itemSkillLevel });
   lineConditionState.numbedEffectBuffs.push(...empowerEarly.numbedEffectBuffs);
   // The Empower model's steady uptimes and the Warcry buffs on your unit buff set (W9 step 2; the Empower skills counted as before).
@@ -3307,7 +3310,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   putDefensiveBuffs(lineConditionState.playerBuffs, defensiveBuffs);
   // The follower's Amplification: Charging Armor on you (buff 12141, a defence; src/follower-model.js followerChargingArmor): its held instances on the
   // ring's cast times, for Effective HP only (Rosa bug report check 2026-12-07, item 4). Absent when the follower carries none.
-  const chargingArmor = followerChargingArmor(followerSelection(state));
+  const chargingArmor = followerChargingArmor(followerPick);
   // Heart of the Storm's Storm (src/heart-of-the-storm.js; 15 T Split Shot audit G2, 2026-11-20): buff 35095 on your unit buff set at its
   // uptime and Storm Effect (the attribute pool writes its record's Projectile Speed, so Gale reads it once), and its two parts as lines:
   // the Projectile Speed (the hit's display and the legacy reader) and the distance damage at the standing distance (hits only).
@@ -3334,7 +3337,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   const devourRead = devourLines(modifierTexts);
   {
     const hasReapingEarly = collectAllReapingSources(modifierTexts).length > 0 || cycleResistReaps(modifierTexts, resolvedMain, activeNames);
-    const earlyBlurSources = [...collectBlurSources({ equipment, talents: levelSources.talents, slates: levelSources.slates, setups, prismLines, activeNames, hasReaping: hasReapingEarly, inflictsWilt: enemyBuffSet(mechanics.enemyAilments)?.holds("Wilt", { by: BY_YOU_OR_FOLLOWER }) ?? mechanics.enemyAilments.types.filter((type) => !type.byMinions).some((type) => type.name === "Wilt") }), ...followerBlurSources(followerSelection(state)),
+    const earlyBlurSources = [...collectBlurSources({ equipment, talents: levelSources.talents, slates: levelSources.slates, setups, prismLines, activeNames, hasReaping: hasReapingEarly, inflictsWilt: enemyBuffSet(mechanics.enemyAilments)?.holds("Wilt", { by: BY_YOU_OR_FOLLOWER }) ?? mechanics.enemyAilments.types.filter((type) => !type.byMinions).some((type) => type.name === "Wilt") }), ...followerBlurSources(followerPick),
       // Phantom Trace's Blur grant (census item #2; src/support-buff-effects.js).
       ...phantomTraceBlurSources({ setups, activeNames, damageSources, enemyAilments: enemyBuffSet(mechanics.enemyAilments)?.types("Ailment", { by: BY_YOU_OR_FOLLOWER }) ?? mechanics.enemyAilments.types.filter((type) => !type.byMinions).map((type) => type.name), ailmentShare: (name) => enemyBuffSet(mechanics.enemyAilments)?.share(name, { by: BY_YOU_OR_FOLLOWER }) ?? 1 })];
     // Each available Agility gain bound to its game record (2026-12-10, src/blessing-gain-records.js): the gain's rate is read from the record's
@@ -3509,7 +3512,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // summoner's Command and the Terra Charges a use consumes feed the two chances the recipe table drops (Defense Form, Undertow).
   lineConditionState.supportCrowdControl = supportCrowdControlHolders({ setups: copies.groups.length ? setups.filter((setup) => !copies.restingReason(setup.setupKey)) : setups, activeNames, skillHitSources, damageSources, rates: hitRateFacts?.ccEvents?.bySetup ?? null });
   lineConditionState.frostTerraOnBoard = setups.some((setup) => setup.name === "Frost Terra" && setup.enabled !== false && activeNames.has(setup.name));
-  lineConditionState.crowdControlCounters = crowdControlCounterSources({ setups, activeNames, follower: followerSelection(state) });
+  lineConditionState.crowdControlCounters = crowdControlCounterSources({ setups, activeNames, follower: followerPick });
   const ccChanceRates = crowdControlChanceRatesNeeded(modifierTexts, lineConditionState.supportCrowdControl, lineConditionState.crowdControlCounters);
   // Gemma – Ice-Fire Fusion (B3): the Fire / Cold skills' casts per second the hit pass measured (Frostfire Rampage's 5 casts).
   lineConditionState.fireColdCastsPerSecond = hitRateFacts?.fireColdCastsPerSecond ?? null;
@@ -3629,7 +3632,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // Without any Life recovery the consumes have no balance: they would run Life down toward 1 over the fight, at a pace the fight's
     // length decides. That build keeps the Life group's reading, with the reason on the Config tab.
     // Recovery buffs and Burst of Anger's own drain, each while it lasts (src/life-balance.js lifeBalanceBuffs; census item 18, 2026-12-13).
-    const recoveryBuffs = lifeBalanceBuffs({ follower: followerRecoveryBuffs(followerSelection(state)), origins: resolveOrigins({ summons: lineConditionState.spiritMagusSummons || [], modifierTexts }).origins, empowers: empowerEarly.entries });
+    const recoveryBuffs = lifeBalanceBuffs({ follower: followerRecoveryBuffs(followerPick), origins: resolveOrigins({ summons: lineConditionState.spiritMagusSummons || [], modifierTexts }).origins, empowers: empowerEarly.entries });
     const regainWith = requestedConditions.regainEvents !== false ? ({ regainPercent, intervalFactor }) => lifeBalanceRegainFromBuild({ modifierTexts, stats: inputs, extraRegainPercent: regainPercent, intervalFactor }) : null;
     const recovers = Boolean(regain) || regeneration > 0 || notFullRegeneration > 0 || recoveryBuffs.some((buff) => buff.regenerationPercent > 0 || (regainWith && buff.regainPercent > 0));
     if (!recovers) lineConditionState.lifeBalanceSkipped = requestedConditions.regainEvents === false ? "Regain events are off and the build has no Life Regeneration" : "the build has no Life Regain and no Life Regeneration, so its consumes would run Life down toward 1 over the fight";
@@ -3792,7 +3795,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Blur on the crowd control you inflict (record 192205584) where a remover of Blur reads its rate (src/crowd-control-inflictions.js).
   const crowdControlBlurRates = (blurLossRates || blurLossLines.stab) && modifierTexts.some((line) => BLUR_ON_CROWD_CONTROL_LINE.test(String(line.text ?? "").trim()));
   // Lines that count the dummy's ailment types take each type at the time its stacks are up (src/ailment-type-shares.js), measured by the hit pass.
-  const ailmentTypesCounted = countsAilmentTypes(modifierTexts, setups) && mechanics.enemyAilments.types.some((type) => !type.byMinions && ["Ignite", "Trauma", "Wilt"].includes(type.name));
+  // (The follower's Elemental Resonance needs its own Ignite to land, which yours refuses while it is up: src/follower-model.js resonanceState.)
+  const ownIgniteRead = followerReadsOwnIgnite(lineConditionState.follower);
+  const ailmentTypesCounted = (countsAilmentTypes(modifierTexts, setups) || ownIgniteRead) && mechanics.enemyAilments.types.some((type) => !type.byMinions && ["Ignite", "Trauma", "Wilt"].includes(type.name));
   // "At max channeled stacks" lines start when the channel is full (src/channel-climb.js), at the hit pass's steps a second.
   const channelFullRates = lineConditionState.channeledMain && modifierTexts.some((line) => /^At max channeled stacks, .+ for [\d.]+ s$/i.test(normalizeLineText(String(line.text ?? "")).trim()));
   if (channelFullRates && hitRateFacts?.channelStart) lineConditionState.channelStart = hitRateFacts.channelStart;
@@ -4375,7 +4380,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   skillDotAfflictionRate += recentDamageAffliction.reduce((sum, line) => sum + (Number(line.value) || 0), 0);
   // The follower's own Affliction Per Second (Catalyst, record 916010006 on the follower; src/follower-catalyst.js): summed into the dummy's
   // one rating while its DoT ticks (R1.3 / R1.9). Not scaled by your Cooldown Recovery Speed.
-  const followerAffliction = followerAfflictionRate(lineEffects.follower, followerSelection(state));
+  const followerAffliction = followerAfflictionRate(lineEffects.follower, followerPick);
   skillDotAfflictionRate += followerAffliction.perSecond;
   // Batch 1 (2026-10-27): Affliction is a debuff on the dummy (+1% additional damage taken per point, attr 5724, by every DoT), so a hit
   // skill's Ignite / Trauma / Wilt takes the build's Affliction even without Cataclysm (before, only the beam, skill DoTs and
@@ -4480,7 +4485,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     || cycleResistReaps(modifierTexts, resolvedMain, activeNames);
   const blurSources = collectBlurSources({ equipment, talents: levelSources.talents, slates: levelSources.slates, setups, prismLines, activeNames, hasReaping, inflictsWilt: enemyBuffSet(mechanics.enemyAilments)?.holds("Wilt", { by: BY_YOU_OR_FOLLOWER }) ?? mechanics.enemyAilments.types.filter((type) => !type.byMinions).some((type) => type.name === "Wilt") });
   // The follower's Tartarus: Thunder Spike "Grants you Blur when the Shadows of this skill hit" (src/follower-model.js, 2026-10-17).
-  blurSources.push(...followerBlurSources(followerSelection(state)));
+  blurSources.push(...followerBlurSources(followerPick));
   // Phantom Trace: "Gains Blur when the supported skill deals Damage Over Time" (census item #2; src/support-buff-effects.js).
   blurSources.push(...phantomTraceBlurSources({ setups, activeNames, damageSources, enemyAilments: enemyBuffSet(mechanics.enemyAilments)?.types("Ailment", { by: BY_YOU_OR_FOLLOWER }) ?? mechanics.enemyAilments.types.filter((type) => !type.byMinions).map((type) => type.name), ailmentShare: (name) => enemyBuffSet(mechanics.enemyAilments)?.share(name, { by: BY_YOU_OR_FOLLOWER }) ?? 1 }));
   conditions.blur = requestedConditions.blur !== false && blurSources.some(source => source.available);
@@ -6292,7 +6297,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   }
   // Scorching Beam's hits apply and take the Mark like the generic hits (2026-10-14); Minion hits take it once settled.
   // A follower Mark source (Forking Thunder's spear) is held by the follower's own hits (G10, 2026-11-12).
-  const mark = settleMark(markState, [...skillHits, ...(nativeHitCycle ? [{ modeled: true, name: "Scorching Beam", crit: { chancePercent: beamCritical.criticalChancePercent } }] : [])], markState?.sources?.some((line) => line.origin === "follower") ? followerDamageSources(followerSelection(state)) : []);
+  const mark = settleMark(markState, [...skillHits, ...(nativeHitCycle ? [{ modeled: true, name: "Scorching Beam", crit: { chancePercent: beamCritical.criticalChancePercent } }] : [])], markState?.sources?.some((line) => line.origin === "follower") ? followerDamageSources(followerPick) : []);
   // The Mark on the dummy (buff 330, Marked 4010010) joins its unit buff set (W8 step 2; an entry only: its readers keep `mark`).
   if (mark?.active && lineConditionState.enemyBuffs?.add) lineConditionState.enemyBuffs.add({ name: "Mark", source: "Mark (src/mark-effect.js)", reason: mark.reason || null, stage: "debuff" });
   // A Combo skill's own Mark (Spectral Slash: Mark, buff 11340; src/skill-hit-model.js ownMark) joins the set as its own record: no Marked
@@ -7272,12 +7277,12 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // Blessing share included); the follower's Reap line and Rising Heat's badge then show the settled figures.
   const followerRecoveryExtra = blessingRecoverySources(equipment, blessings).map((line) => ({ source: line.source, text: line.text, value: line.value }));
   const followerReapingRecovery = (reapPlan ? recipeReapingModifiers(reapPlan, modifierTexts, followerRecoveryExtra) : collectReapingModifiers(modifierTexts, followerRecoveryExtra)).recovery.reduce((sum, line) => sum + line.value, 0);
-  const followerReaps = followerReapSources(followerSelection(state), requestedConditions, { reapingRecoverySpeedPercent: followerReapingRecovery });
+  const followerReaps = followerReapSources(followerPick, requestedConditions, { reapingRecoverySpeedPercent: followerReapingRecovery });
   builtInReaps.push(...followerReaps);
   // Follower Reaps that settle your DoT join the built-in Reaps (the same fact the damage paths use, hasReaping: gear, talent, pact and
   // other Reap lines, built-in Reaps, The Cycle I Resist).
   settleFollowerReaps(lineEffects.follower, followerReaps, followerReapingRecovery, lineEffects.combat?.timedEffects || []);
-  const followerDamage = followerDamageSources(followerSelection(state), { resistanceFor: (type) => targetResistanceFor(type) + maxAfflictionHeld(type) });
+  const followerDamage = followerDamageSources(followerPick, { resistanceFor: (type) => targetResistanceFor(type) + maxAfflictionHeld(type) });
   if (lineEffects.follower) lineEffects.follower.damageSources = followerDamage;
   // The Cycle I Resist (Selena Dance of the Deep; src/selena-dance.js resolveCycleResist): a Reap on every Main Terra recast while
   // the previous Main Terra lasts. The recast interval is the Main Terra's own cadence: a DoT Terra's (Activation Medium: Terra's
@@ -8323,6 +8328,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       const wilt = ailments?.wilt;
       if (ailmentTypesCounted) {
         const own = Object.fromEntries(mechanics.enemyAilments.types.filter((type) => !type.byMinions && !type.byFollower && ["Ignite", "Trauma", "Wilt"].includes(type.name)).map((type) => type.name).map((name) => { const model = ailments[name.toLowerCase()], share = model?.modeled ? model.combat?.heldShare : name === "Ignite" && canIgnite ? theoretical.combat.expectedActiveIgnite?.heldShare : null; return [name, share ?? 1]; }));
+        if (ownIgniteRead && Number.isFinite(own.Ignite)) facts.ownIgniteShare = own.Ignite;
         facts.ailmentTypeShares = ailmentTypeShares({ own, lines: modifierTexts, followerSources: lineEffects.follower?.damageSources || [] });
       }
       if (wilt?.modeled) facts.wilt = { steadyActiveStacks: wilt.combat?.steadyActiveStacks ?? null, stackLimit: wilt.stackLimit ?? null, stackRate: wilt.combat?.stackRate ?? null };

@@ -820,6 +820,14 @@ export function collectBuildMechanics({ followerAilmentShares = null, cursedAilm
       combatTaken.push({ source: line.source, text: line.text, value: number(fire[1]), category: "Additional damage taken", condition: line.lineEffect?.conditionText });
       continue;
     }
+    // The follower's Elemental Infiltration (record 101010607: one write of Elemental Damage taken, attr 5123 mod 4; src/follower-elemental-resonance.js):
+    // the beam's Fire hits and its added Cold and Lightning parts, and every Ignite.
+    const elemental = String(line.text).match(/^\+(\d+(?:\.\d+)?)% additional Elemental Damage taken$/i);
+    if (elemental) {
+      if (activeNames.has("Scorching Beam")) hit.push({ source: line.source, bucket: "additional", percent: number(elemental[1]), text: `${line.text} (enemy debuff)`, types: ["Fire", "Cold", "Lightning"] });
+      combatTaken.push({ source: line.source, text: line.text, value: number(elemental[1]), category: "Additional damage taken", condition: line.lineEffect?.conditionText });
+      continue;
+    }
     // Another typed debuff ("+X% additional Cold Damage taken"): the beam's added-damage part of that type only (batch 7 damage fixes
     // 2026-10-28; the DoT / ailment layer keeps its own typed reading).
     const typedTaken = String(line.text).match(/^\+(\d+(?:\.\d+)?)% additional (Physical|Cold|Lightning|Erosion) Damage taken$/i);

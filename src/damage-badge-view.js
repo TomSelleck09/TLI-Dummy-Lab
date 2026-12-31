@@ -35,9 +35,9 @@ export function writeDamageBadge(holder, badge) {
   if (badge.title) element.setAttribute("title", badge.title); else if (element.hasAttribute("title")) element.removeAttribute("title");
 }
 
-const UNIT_LETTERS = { Thousand: "K", Million: "M", Billion: "B", Trillion: "T", Quadrillion: "Q" };
+const UNIT_LETTERS = { Thousand: "K", Million: "M", Billion: "B", Trillion: "T", Quadrillion: "Q", Quintillion: "Qi" };
 /** A Sustained figure as the sidebar writes it, the English unit as its letter ("61.92 B"). */
-export const shortDamage = (value) => formatShortNumber(value).replace(/ (Thousand|Million|Billion|Trillion|Quadrillion)$/, (_, word) => ` ${UNIT_LETTERS[word]}`);
+export const shortDamage = (value) => formatShortNumber(value).replace(/ (Thousand|Million|Billion|Trillion|Quadrillion|Quintillion)$/, (_, word) => ` ${UNIT_LETTERS[word]}`);
 /** "61.92 B → 52.88 B" */
 export const damageStep = (before, after) => before === undefined ? "…" : `${shortDamage(before)} → ${after === undefined ? "…" : shortDamage(after)}`;
 

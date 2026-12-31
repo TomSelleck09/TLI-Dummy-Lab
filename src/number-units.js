@@ -1,5 +1,5 @@
 // Big-number units by display language (user requests 2026-11-24, 2026-12-24). English keeps the planner's units (Thousand / Million /
-// Billion / Trillion / Quadrillion, or K / M / B / T / Q on the chain chips). The East Asian languages count in steps of 10^4 (Simplified
+// Billion / Trillion / Quadrillion / Quintillion, or K / M / B / T / Q / Qi on the chain chips). The East Asian languages count in steps of 10^4 (Simplified
 // Chinese 万 / 亿 / 万亿 as the game's own Chinese text does: 72.73 Billion → 727.3亿, 1.66 Trillion → 1.66万亿; 萬 / 億 / 兆; 만 / 억 / 조),
 // Russian, German, French, Spanish, Portuguese (Brazil's), Thai, Vietnamese and Indonesian in thousands with a space (72.73 млрд, 72.73 Mrd.,
 // 72.73 Md, 72.73 mil M, 72.73 bi, 72.73 พันล้าน, 72.73 tỷ, 72.73 M). Digits and separators are the same in every language.
@@ -59,7 +59,7 @@ const spacedPatterns = new Map();
 function spacedPattern(lang) {
   if (!spacedPatterns.has(lang)) {
     const own = LOCAL_UNITS[lang]?.gap ? LOCAL_UNITS[lang].units.map(([, unit]) => unit) : [];
-    const words = ["Thousand", "Million", "Billion", "Trillion", "Quadrillion", ...own].sort((a, b) => b.length - a.length);
+    const words = ["Thousand", "Million", "Billion", "Trillion", "Quadrillion", "Quintillion", ...own].sort((a, b) => b.length - a.length);
     spacedPatterns.set(lang, new RegExp(`^(.*\\d) (${words.map((unit) => unit.replace(/\./g, "\\.")).join("|")})$`));
   }
   return spacedPatterns.get(lang);

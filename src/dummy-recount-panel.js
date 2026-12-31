@@ -18,7 +18,7 @@ export function formatRecountInteger(value) {
   return Number.isFinite(value) ? integerFormat.format(Math.round(value)) : DASH;
 }
 
-const magnitudes = [[1e15, "Quadrillion"], [1e12, "Trillion"], [1e9, "Billion"], [1e6, "Million"]];
+const magnitudes = [[1e18, "Quintillion"], [1e15, "Quadrillion"], [1e12, "Trillion"], [1e9, "Billion"], [1e6, "Million"]];
 /** Magnitude word shown to the right of a large value (14,913,986,413,374 → "Trillion"); "" below a million. */
 export function formatRecountMagnitude(value) {
   if (!Number.isFinite(value)) return "";
@@ -27,7 +27,7 @@ export function formatRecountMagnitude(value) {
   return entry ? entry[1] : "";
 }
 
-const shortUnits = [[1e15, "Quadrillion"], [1e12, "Trillion"], [1e9, "Billion"], [1e6, "Million"], [1e3, "Thousand"]];
+const shortUnits = [[1e18, "Quintillion"], [1e15, "Quadrillion"], [1e12, "Trillion"], [1e9, "Billion"], [1e6, "Million"], [1e3, "Thousand"]];
 const shortFormat = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 /**
  * Truncated large number: 2 decimals and a unit word (21,839,169,754,254 → "21.84 Trillion"); below 1,000
@@ -45,6 +45,14 @@ export function formatShortNumber(value) {
   const mantissa = Math.sign(value) * Math.round(Math.abs(value / size) * 100) / 100;
   if (Math.abs(mantissa) >= 1000 && index > 0) return `${shortFormat.format(mantissa / 1000)} ${shortUnits[index - 1][1]}`;
   return `${shortFormat.format(mantissa)} ${word}`;
+}
+
+/**
+ * A figure of a quintillion or more in trillions, the unit players talk in (1.71e18 → "1,712,424 T"); "" below that, and in a language with
+ * units of its own, whose short form already counts in them. The sidebar's tap and the damage hover show it beside "1.71 Quintillion".
+ */
+export function trillionsText(value) {
+  return Number.isFinite(value) && Math.abs(value) >= 1e18 && !usesLocalUnits() ? `${integerFormat.format(Math.round(value / 1e12))} T` : "";
 }
 
 // Click-to-expand numbers: which toggles show the full integer, kept in memory for the session so
@@ -66,7 +74,7 @@ function shortHtml(short, unitClass) {
  */
 export function toggleNumberMarkup(id, value, { className = "", tag = "strong", unitClass = "", short: shortText, full: fullText } = {}) {
   const short = shortText ?? formatShortNumber(value);
-  const full = fullText ?? formatRecountInteger(value);
+  const full = fullText ?? (trillionsText(value) || formatRecountInteger(value));
   if (short === full || (!Number.isFinite(value) && shortText === undefined)) return `<${tag}${className ? ` class="${className}"` : ""}>${escapeHtml(full)}</${tag}>`;
   const expanded = expandedNumbers.has(id);
   const text = expanded ? full : short;

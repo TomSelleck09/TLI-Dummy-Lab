@@ -2,7 +2,7 @@
 // figures stay the build's theoretical damage; this tooltip shows what the dummy takes under the limit (src/damage-limit.js) and keeps each
 // row's old note. It renders in the planner's shared tooltip (#planner-tooltip, the skill tooltip classes and their slate look; src/app.js).
 import { escapeHtml } from "./html.js";
-import { formatShortNumber } from "./dummy-recount-panel.js";
+import { formatShortNumber, trillionsText } from "./dummy-recount-panel.js";
 import { cappedSustainedDps } from "./damage-limit.js";
 import { DAMAGE_LIMIT_BUDGET, DAMAGE_LIMIT_PER_SECOND } from "./dummy-target.js";
 import { t } from "./i18n.js";
@@ -48,6 +48,9 @@ export function damageLimitRows(limit, damage = []) {
 
 const rowLabel = (row, seconds) => (row.key === "recount" ? t("{seconds} s average", { seconds }) : t(row.label));
 const number = (value) => escapeHtml(formatShortNumber(value));
+const factorText = (value) => value < 1000 ? value.toFixed(2) : Math.round(value).toLocaleString("en-US");
+// A quintillion or more also in trillions, under it.
+const inTrillions = (value) => { const text = trillionsText(value); return text ? `<small class="damage-limit-trillions">${escapeHtml(text)}</small>` : ""; };
 
 /**
  * The tooltip's markup (the skill tooltip's head / facts / effect-list / source classes; table layout in src/styles.css
@@ -62,12 +65,12 @@ export function damageLimitTooltipHtml(view, { notes = [], recountSeconds = 60, 
   const head = `<div class="skill-tooltip-head damage-limit-head"><div><strong>${escapeHtml(t("Damage limit"))}</strong></div></div>`;
   const body = view.rows.map((row) => {
     const takes = row.theoretical === null ? "—" : row.lost ? `<b class="damage-limit-lost">${number(row.capped)}</b>` : `<b class="damage-limit-same">${number(row.capped)}</b>`;
-    return `<tr data-damage-limit-row="${escapeHtml(row.key)}"><th scope="row">${escapeHtml(rowLabel(row, recountSeconds))}</th><td>${row.theoretical === null ? "—" : number(row.theoretical)}</td><td>${takes}</td></tr>`;
+    return `<tr data-damage-limit-row="${escapeHtml(row.key)}"><th scope="row">${escapeHtml(rowLabel(row, recountSeconds))}</th><td>${row.theoretical === null ? "—" : `${number(row.theoretical)}${inTrillions(row.theoretical)}`}</td><td>${takes}</td></tr>`;
   }).join("");
   const table = `<table class="damage-limit-table"><thead><tr><th scope="col"></th><th scope="col">${escapeHtml(t("Theoretical"))}</th><th scope="col">${escapeHtml(t("Dummy takes"))}</th></tr></thead><tbody>${body}</tbody></table>`;
   const { kind, value } = view.message;
   const summary = kind === "over"
-    ? t("×{factor} over the limit on the dummy. A target that takes {factor}× less damage than the dummy (more Armor or resistance) would just reach it.", { factor: value.toFixed(2) })
+    ? t("×{factor} over the limit on the dummy. A target that takes {factor}× less damage than the dummy (more Armor or resistance) would just reach it.", { factor: factorText(value) })
     : kind === "burst"
       ? t("Bursts go over the limit: {percent}% of the damage is lost on the dummy.", { percent: (value * 100).toFixed(1) })
       : t("Within the limit on every window ({percent}% of it used).", { percent: (value * 100).toFixed(1) });
@@ -82,7 +85,7 @@ export function damageLimitTooltipHtml(view, { notes = [], recountSeconds = 60, 
 export function damageLimitAriaSummary(view) {
   if (!view) return "";
   const { kind, value } = view.message;
-  return kind === "over" ? t("Damage limit: ×{factor} over on the dummy", { factor: value.toFixed(2) })
+  return kind === "over" ? t("Damage limit: ×{factor} over on the dummy", { factor: factorText(value) })
     : kind === "burst" ? t("Damage limit: {percent}% lost to bursts", { percent: (value * 100).toFixed(1) })
       : t("Damage limit: within it");
 }

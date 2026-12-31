@@ -79,7 +79,7 @@ export function compactNumber(value, format = (n) => String(n)) {
   if (!Number.isFinite(value)) return "—";
   const abs = Math.abs(value);
   if (usesLocalUnits() && abs >= 1e3) return abs >= 1e4 ? formatLocalShort(value) : format(Math.round(value));
-  const units = [[1e15, "Q"], [1e12, "T"], [1e9, "B"], [1e6, "M"], [1e3, "K"]];
+  const units = [[1e18, "Qi"], [1e15, "Q"], [1e12, "T"], [1e9, "B"], [1e6, "M"], [1e3, "K"]];
   const unit = units.find(([size]) => abs >= size);
   if (!unit) return format(Math.round(value * 100) / 100);
   const scaled = value / unit[0];

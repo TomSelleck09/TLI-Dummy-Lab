@@ -5546,6 +5546,7 @@ body.layout-tabs .planner-tooltip.damage-limit-tooltip .damage-limit-table thead
 body.layout-tabs .planner-tooltip.damage-limit-tooltip .damage-limit-table tbody th{padding-left:0;color:#a7b8c9;font-weight:400;text-align:left}
 body.layout-tabs .planner-tooltip.damage-limit-tooltip .damage-limit-table td{color:#f1f4f6}
 body.layout-tabs .planner-tooltip.damage-limit-tooltip .damage-limit-table b{font-weight:800}
+body.layout-tabs .planner-tooltip.damage-limit-tooltip .damage-limit-trillions{display:block;margin:0;padding:0;border:0;color:#a7b8c9;font-size:.66rem;letter-spacing:0}
 body.layout-tabs .planner-tooltip.damage-limit-tooltip .damage-limit-table .damage-limit-lost{color:#ff777b}
 body.layout-tabs .planner-tooltip.damage-limit-tooltip .damage-limit-table .damage-limit-same{color:#f1f4f6}
 body.layout-tabs .planner-tooltip.damage-limit-tooltip .skill-tooltip-effect-list{margin:2px 12px 8px}

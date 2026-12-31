@@ -4,6 +4,7 @@ import { summarizeRecount, windowTotals, excludeRecountSources, excludedSteadyDp
 import { localMagnitude, formatLocalShort, splitUnitWord, usesLocalUnits } from "./number-units.js";
 import { t } from "./i18n.js";
 import { calcText } from "./calc-text.js";
+import { sentenceText } from "./reason-text.js";
 
 // Recount panel and "How this is calculated" details for the stat sheet's main-skill card: the in-game
 // recount fields over a fixed 60 s span of the planner's 60 s dummy timeline (planner.dummyRecount), the same run the stats
@@ -306,7 +307,7 @@ export function recountDetailsMarkup(recount, { detailsOpen = false, excluded = 
   const shares = recountSourceShares(recount, { excluded });
   const table = shares.length ? `<table class="dummy-recount-sources"><thead><tr><th scope="col">${t("Source")}</th><th scope="col">${t("DPS over {seconds} s", { seconds: RECOUNT_SPAN_SECONDS })}</th><th scope="col">${t("Share")}</th></tr></thead><tbody>${shares.map((item) => `<tr><th scope="row">${escapeHtml(calcText(item.label))}</th><td>${item.excluded ? t("off") : formatRecountInteger(item.dps)}</td><td>${item.excluded ? t("off") : `${escapeHtml((item.share * 100).toFixed(1))}%`}</td></tr>`).join("")}</tbody></table>` : "";
   const assumptions = (recount.assumptions || []).map((item) => item?.text).filter(Boolean);
-  const list = assumptions.length ? `<ul class="dummy-recount-assumptions">${assumptions.map((text) => `<li>${escapeHtml(text)}</li>`).join("")}</ul>` : "";
+  const list = assumptions.length ? `<ul class="dummy-recount-assumptions">${assumptions.map((text) => `<li>${escapeHtml(sentenceText(text))}</li>`).join("")}</ul>` : "";
   return `<details class="dummy-recount-details"${detailsOpen ? " open" : ""}><summary>${t("How this is calculated")}</summary>${table}${list}<p class="damage-bucket-footnote">${t("Values are expected values; the in-game meter varies run to run.")}</p></details>`;
 }
 

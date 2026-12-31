@@ -4,7 +4,7 @@
 import { currentLanguage, displayGameText, hasTranslation, t } from "./i18n.js";
 
 // Placeholders that stand for a figure match only one ("{count} stacks held" is not "Best case: 3 Hymn stacks held").
-const FIGURES = new Set(["count", "number", "seconds", "percent", "meters", "near", "max", "used", "budget", "cost", "left", "limit", "fired", "slot", "factor", "first", "second", "low", "high", "base", "flat"]);
+const FIGURES = new Set(["count", "number", "seconds", "percent", "meters", "near", "max", "used", "budget", "cost", "left", "limit", "fired", "slot", "factor", "first", "second", "low", "high", "base", "flat", "node"]);
 const compiled = new Map();
 function compile(form) {
   if (!compiled.has(form)) {

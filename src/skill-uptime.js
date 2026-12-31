@@ -22,6 +22,7 @@ import { bankedBuffPoints } from "./max-charges.js";
 import { storedCastSeconds, storedElixirText } from "./stored-elixirs.js";
 import { displayGameText, t } from "./i18n.js";
 import { tForm, textForms } from "./i18n-forms.js";
+import { sentenceText } from "./reason-text.js";
 import { aegisOfFireState, AEGIS_OF_FIRE } from "./aegis-of-fire.js";
 import { miraculousBlessingEntries, randomBlessingEntries } from "./tick-random-blessings.js";
 
@@ -424,5 +425,5 @@ export function skillUptimeHtml(entry, escapeHtml = (value) => String(value)) {
   const stacks = entry.stacks, stackWindows = stacks ? windowsOf(stacks) : [];
   const stackLine = stacks && stackWindows.some(([, value]) => differs(value, stacks.sustained))
     ? `<p>${escapeHtml(stackLabelText(stacks.label))}: ${t("{count} of {max} sustained", { count: `<b>${round(stacks.sustained * stacks.max, 1)}</b>`, max: stacks.max })} · ${stackWindows.map(([label, value]) => `${label} <b>${round(value * stacks.max, 1)}</b>`).join(" · ")}</p>` : "";
-  return `<div class="skill-tooltip-effect-list skill-tooltip-uptime"><h4>${t("Uptime")}</h4><p>${lead}</p>${windowLine.length ? `<p>${windowLine.map(([label, value]) => `${label} <b>${percentText(value)}</b>`).join(" · ")}</p>` : ""}${stackLine}${entry.reason ? `<p class="skill-tooltip-uptime-reason">${escapeHtml(entry.reason)}</p>` : ""}</div>`;
+  return `<div class="skill-tooltip-effect-list skill-tooltip-uptime"><h4>${t("Uptime")}</h4><p>${lead}</p>${windowLine.length ? `<p>${windowLine.map(([label, value]) => `${label} <b>${percentText(value)}</b>`).join(" · ")}</p>` : ""}${stackLine}${entry.reason ? `<p class="skill-tooltip-uptime-reason">${escapeHtml(sentenceText(entry.reason))}</p>` : ""}</div>`;
 }

@@ -13,6 +13,7 @@ import { mobilityTriggeredDamage, holdHintApplies } from "./skill-use-hints.js";
 import { boardSkillToggleRows, mainTriggerSkills } from "./config-board-skills.js";
 import { nameList, noteFrom } from "./config-chips.js";
 import { configLabelText, configNoteText } from "./config-text.js";
+import { sentenceLines } from "./reason-text.js";
 
 // Manual mode lists only the conditions this build has a source for (read from the automatic-mode probe planner).
 const manualConditionLabels = [
@@ -364,7 +365,7 @@ function timeBarHtml(bar, icon) {
   });
   const main = bar.segments[0];
   if (main?.free) lines.unshift(`<li>${escapeHtml(t("{skill} is not cast by you, so it loses no time", { skill: displayGameText("skill", main.name) }))}</li>`);
-  return `<div class="config-time" title="${escapeHtml(bar.texts.join("\n"))}"><div class="config-time-bar" role="img" aria-label="${escapeHtml(parts.map((segment) => `${label(segment)} ${pct(segment.share)}`).join(", "))}">${segmentsHtml}</div><ul class="config-time-lines">${lines.join("")}</ul></div>`;
+  return `<div class="config-time" title="${escapeHtml(bar.texts.map(sentenceLines).join("\n"))}"><div class="config-time-bar" role="img" aria-label="${escapeHtml(parts.map((segment) => `${label(segment)} ${pct(segment.share)}`).join(", "))}">${segmentsHtml}</div><ul class="config-time-lines">${lines.join("")}</ul></div>`;
 }
 
 const rowLabel = (item) => configLabelText(item.rowLabel || item.label);
@@ -383,10 +384,10 @@ function switchRowHtml(item, picture) {
     item.notOnDummy ? `<span class="config-chip config-chip-warn">${t("not on the dummy")}</span>` : "",
     off || item.pendingNote ? "" : uptimeHtml(item.uptime)
   ].join("");
-  return `<${tag} class="toggle-row config-switch-row${off ? " is-off" : ""}" title="${escapeHtml(item.text)}">${picture(item.source) || placeholder(item.toggle)}<span class="config-row-text"><strong>${escapeHtml(rowLabel(item))}</strong>${sub ? `<small>${escapeHtml(sub)}</small>` : ""}${chips ? `<span class="config-row-meta">${chips}</span>` : ""}</span>${switchInput(item)}</${tag}>`;
+  return `<${tag} class="toggle-row config-switch-row${off ? " is-off" : ""}" title="${escapeHtml(sentenceLines(item.text))}">${picture(item.source) || placeholder(item.toggle)}<span class="config-row-text"><strong>${escapeHtml(rowLabel(item))}</strong>${sub ? `<small>${escapeHtml(sub)}</small>` : ""}${chips ? `<span class="config-row-meta">${chips}</span>` : ""}</span>${switchInput(item)}</${tag}>`;
 }
 
-const subSwitchesHtml = (items) => items.length ? `<div class="config-sub-switches"><span class="config-sub-label">${t("Keeps:")}</span>${items.map((item) => `<${item.fixed ? "span" : "label"} class="config-sub-switch${item.on === false ? " is-off" : ""}" title="${escapeHtml(item.text)}">${switchInput(item)}<span>${escapeHtml(rowLabel(item))}</span></${item.fixed ? "span" : "label"}>${item.noteText ? `<span class="config-sub-label">${escapeHtml(noteOf(item))}</span>` : ""}`).join("")}</div>` : "";
+const subSwitchesHtml = (items) => items.length ? `<div class="config-sub-switches"><span class="config-sub-label">${t("Keeps:")}</span>${items.map((item) => `<${item.fixed ? "span" : "label"} class="config-sub-switch${item.on === false ? " is-off" : ""}" title="${escapeHtml(sentenceLines(item.text))}">${switchInput(item)}<span>${escapeHtml(rowLabel(item))}</span></${item.fixed ? "span" : "label"}>${item.noteText ? `<span class="config-sub-label">${escapeHtml(noteOf(item))}</span>` : ""}`).join("")}</div>` : "";
 
 // "Skills on the board" (user request 2026-12-20; user decision 2026-12-21; src/config-board-skills.js): the active-slot skills (the Main Skill
 // first and tagged), each with a "Used by you" switch (the Skill use Never choice: off, you don't press it, it stays on the skill bar and

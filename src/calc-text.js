@@ -2,9 +2,10 @@
 // ("Aeterna Martyr: +25% Reaping Recovery Speed", "Lich talent (4,3)", "Thunder Slash hits"). The models write them in plain English (sources
 // are also keys: data-damage-source, the recount's toggles), so they are translated where they are shown. The long working sentences
 // (rules, notes, assumptions of a reading) have no entry here and stay English.
-import { currentLanguage, displayGameLine, displayGameText, displayTextVersion, hasTranslation, labelColon, t, tParts } from "./i18n.js";
+import { currentLanguage, displayGameText, displayTextVersion, hasTranslation, labelColon, t, tParts } from "./i18n.js";
 import { followerNameText, tForm, textForms } from "./i18n-forms.js";
 import { CONFIG_LABELS } from "./config-text.js";
+import { sentenceText } from "./reason-text.js";
 
 // Most specific first.
 const NAMED = textForms(
@@ -37,12 +38,13 @@ const PLAIN = textForms(
   "level {level}", "{count} beams", "{count} stack", "×{factor} crit", "base {count}", "flat {count}", "gear {count}", "max {percent}%", "{count} base", "{count} flat", "×{factor} max", "×{factor} min", "{count} max",
   "{name} {seconds}s");
 
-const complete = (text) => !/[a-z]{3}/.test(text.replace(/\bLv\b/g, ""));
+// The parts shown as a translated source with a short English line behind it ("蜷尾哨兵：Rat Guard"): never taken into a longer text.
+const partial = new Set();
 // A name inside a form, translated by itself; null when it stays (partly) English, so "… 12 damage" is not read as a name.
 const nameText = (value) => {
   if (value.includes(": ") && !hasTranslation(value) && displayGameText("name", value) === value) return null;
   const text = partText(value);
-  return text !== value && complete(text) ? text : null;
+  return text !== value && !partial.has(value) ? text : null;
 };
 const formValue = (value, name) => (name === "name" ? nameText(value) : name === "skill" ? displayGameText("skill", value) : name === "level" && !/^[\d.]+$/.test(value) ? null : value);
 // A Synthetic Troop Minion ("Lean Phantom") has no row of its own: its module's name without the "Module:" word.
@@ -51,12 +53,22 @@ const moduleMinion = (name) => {
   return shown.startsWith("Module") || !shown.includes(mark) ? name : shown.slice(shown.indexOf(mark) + mark.length).trim();
 };
 
+// A part with nothing left in English: a figure, or a text partText translates (a list is shown translated only when all of it is).
+const translates = (part) => !/[A-Za-z]{2}/.test(part) || (partText(part) !== part && !partial.has(part));
+const LONGEST_LABEL = 3; // Words of an English label that may stand behind a translated source; a longer text keeps the whole in English.
+
+const shownTexts = new Map(), shownParts = new Map(); // For one displayTextVersion.
+let shownFor = "";
+const LONGEST_PART = 260; // A longer one is a derivation: it stays English (and is not taken apart).
 function partText(part) {
-  if (hasTranslation(part)) return t(part);
+  if (!shownParts.has(part)) { shownParts.set(part, part); shownParts.set(part, translatedPart(part)); }
+  return shownParts.get(part);
+}
+function translatedPart(part) {
+  const sentence = sentenceText(part);
+  if (sentence !== part || part.length > LONGEST_PART) return sentence;
   const option = tForm(part, CONFIG_LABELS);
   if (option !== part) return option;
-  const line = displayGameLine("affix", part);
-  if (line !== part && complete(line)) return line;
   const plain = tForm(part, PLAIN, formValue);
   if (plain !== part) return plain;
   // "Precise: Thunder Focus hits" is a name in a form, not a "Precise:" label.
@@ -66,39 +78,51 @@ function partText(part) {
   if (whole !== part) return whole;
   for (const joiner of [" / ", " + ", " → "]) {
     const joined = part.split(joiner);
-    if (joined.length > 1 && joined.some((item) => partText(item) !== item)) return joined.map(partText).join(joiner);
+    if (joined.length > 1 && joined.every(translates)) return joined.map(partText).join(joiner);
   }
   // The longest known name before a colon is the source ("Module: Lean Phantom: …"); the rest is its line.
   for (let at = part.lastIndexOf(": "); at > 0; at = part.lastIndexOf(": ", at - 1)) {
-    const head = part.slice(0, at), tail = part.slice(at + 2), headText = partText(head), tailText = partText(tail);
-    // A label before a long English sentence stays with it.
-    if (tailText === tail && tail.split(" ").length > 6) continue;
-    if ((headText !== head && (complete(headText) || at === colon)) || (tailText !== tail && at === colon)) return `${headText}${labelColon()}${tailText}`;
+    const head = part.slice(0, at), tail = part.slice(at + 2);
+    if (!translates(head) || partText(head) === head) continue;
+    if (!translates(tail)) { if (partial.has(tail) || tail.split(" ").length > LONGEST_LABEL) continue; partial.add(part); }
+    return `${partText(head)}${labelColon()}${partText(tail)}`;
   }
   const follower = followerNameText(part);
   if (follower !== part) return follower;
   const bracket = /^(.+?) \((.+)\)$/.exec(part);
   if (bracket) {
     const head = partText(bracket[1]);
-    if (head !== bracket[1]) return `${head} (${partText(bracket[2])})`;
+    if (head !== bracket[1] && !partial.has(bracket[1]) && translates(bracket[2])) return `${head} (${partText(bracket[2])})`;
   }
-  // An Aura's value names come from its field names ("additional Cold Damage", "movement Speed").
-  if (/^[a-z]+ [A-Z]/.test(part)) { const label = `${part[0].toUpperCase()}${part.slice(1)}`, shown = partText(label); if (shown !== label) return shown; }
-  return line !== part ? line : /^[A-Z][\w' ]+$/.test(part) ? moduleMinion(part) : part;
+  // An Aura's value names come from its field names ("additional Cold Damage", "movement Speed", "armor").
+  if (/^[a-z]+(?: [A-Z]|$)/.test(part)) { const label = `${part[0].toUpperCase()}${part.slice(1)}`, shown = partText(label); if (shown !== label) return shown; }
+  return /^[A-Z][\w' ]+$/.test(part) ? moduleMinion(part) : part;
 }
 
-const shownTexts = new Map(); // For one displayTextVersion.
-let shownFor = "";
 /** A label, source or short value of a calculation view (plain text: escape it after). */
 export function calcText(text) {
   const english = String(text ?? "");
   if (currentLanguage() === "en" || !/[A-Za-z]{2}/.test(english)) return english;
-  if (displayTextVersion() !== shownFor) { shownTexts.clear(); shownFor = displayTextVersion(); }
+  if (displayTextVersion() !== shownFor) { shownTexts.clear(); shownParts.clear(); partial.clear(); shownFor = displayTextVersion(); }
   if (!shownTexts.has(english)) {
-    if (shownTexts.size > 20000) shownTexts.clear();
-    shownTexts.set(english, hasTranslation(english) ? t(english) : english.split(" · ").map(partText).join(" · "));
+    if (shownTexts.size > 20000) { shownTexts.clear(); shownParts.clear(); partial.clear(); }
+    const sentence = sentenceText(english), cells = english.split(" · ");
+    // Cells of a row stand alone, but one that is an English sentence keeps the row in English.
+    const mixed = cells.length > 1 && cells.some((cell) => !translates(cell) && cell.split(" ").length > 2 * LONGEST_LABEL);
+    shownTexts.set(english, sentence !== english ? sentence : mixed ? english : cells.map(partText).join(" · "));
   }
   return shownTexts.get(english);
+}
+
+/**
+ * A stat's label as the talent data spells it ("Maximum energy shield", "Skill effect duration"): its own entry, else the panel's spelling of
+ * it ("Max Energy Shield").
+ */
+export function statNameText(label) {
+  const english = String(label ?? ""), text = calcText(english);
+  if (text !== english) return text;
+  const title = english.replace(/\b(?!and\b|on\b|at\b|of\b|by\b)[a-z]/g, (letter) => letter.toUpperCase()).replace(/^Maximum /, "Max "), shown = calcText(title);
+  return shown !== title ? shown : english;
 }
 
 /** The same, line by line (a row's title lists one source per line). */

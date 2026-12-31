@@ -327,4 +327,22 @@
   .planner-search.planner-search .planner-search-result{min-height:44px}
   .planner-search.planner-search .planner-search-result>span{font-size:14px}
   .planner-search.planner-search .planner-search-field>input{height:40px;padding:0}
+
+  /* Set tiers (Gear): the cards beside each other, each item's chips on a line of their own. */
+  #set-tiers:not(#_)>.set-tiers-body{flex:1 1 auto;padding:12px;overflow-y:auto}
+  #set-tiers .set-tier-cards{gap:8px}
+  #set-tiers .set-tier-card{padding:9px 8px}
+  #set-tiers .set-tier-card b{font-size:15px}
+  #set-tiers .set-tier-rolls em{flex:1 0 100%;order:-1;margin:0}
+  #set-tiers .set-tier-roll-choices{flex:1 1 auto}
+  #set-tiers .set-tier-rolls button{flex:1 1 auto;min-height:40px;font-size:13px}
+  #set-tiers .set-tier-rows{flex:none;overflow:visible}
+  #set-tiers .set-tier-row{padding:6px 0 10px}
+  #set-tiers .set-tier-row>label{min-height:44px;font-size:14px}
+  #set-tiers .set-tier-row small{font-size:12px}
+  #set-tiers .set-tier-row input[type="checkbox"]{width:20px;height:20px}
+  #set-tiers .set-tier-change{padding-left:28px;gap:5px}
+  #set-tiers .set-tier-chip{font-size:11px;line-height:20px}
+  #set-tiers:not(#_)>footer{flex-wrap:wrap}
+  #set-tiers>footer>span{flex:1 0 100%;margin:0;text-align:center}
 }

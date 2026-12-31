@@ -3996,6 +3996,10 @@ body.recovery-mode main.recovery-screen{display:block;width:auto;max-width:680px
 .ehp-types tbody tr:last-child th,.ehp-types tbody tr:last-child td{border-bottom:0}
 .ehp-types td{color:#f3e3cf;font-weight:600}
 .ehp-types td.ehp-mitigation{color:#a9bac8;font-weight:400}
+/* Steady damage a second (src/max-damage-taken.js): two columns beside the others; a table of their own where those have no room (a narrow card below, a phone in src/mobile.css). */
+.ehp-types-steady{display:none}
+.ehp-recovery{margin:0;padding:.45rem .6rem .55rem;border-top:1px solid #ffffff14;color:#91a2ae;font-size:.68rem;line-height:1.45}
+.stat-sheet-banner .ehp-value small{margin-left:.3rem;color:#91a2ae;font-size:.68rem;font-weight:400}
 .ehp-layers{display:flex;flex-wrap:wrap;gap:.35rem .5rem}
 .ehp-layers-details .ehp-layers,.dummy-recount-details>.dummy-recount-secondary{margin-top:.4rem}
 .ehp-layer{display:inline-flex;align-items:baseline;gap:.35rem;padding:.2rem .5rem;border:1px solid #ffffff14;border-radius:3px;background:#1a2531;font-size:.68rem}
@@ -4003,13 +4007,13 @@ body.recovery-mode main.recovery-screen{display:block;width:auto;max-width:680px
 .stat-sheet-banner .ehp-layer>strong{color:#d9e4ec;font-size:.74rem;font-variant-numeric:tabular-nums}
 @media(max-width:760px){.ehp-body{grid-template-columns:1fr}.ehp-checklist{border-left:0;border-top:1px solid #ffffff14}}
 @media(max-width:560px){.ehp-types{font-size:.68rem}.ehp-types th,.ehp-types td{padding:.32rem .35rem}.ehp-types .ehp-mitigation{display:none}.ehp-checklist{padding:.6rem .85rem .7rem}}
-.ehp-panel .dummy-recount-pair{grid-template-rows:repeat(3,1fr)}
+.ehp-panel .dummy-recount-pair{grid-template-rows:none;grid-auto-rows:1fr}
 .ehp-panel .dummy-recount-pair .dummy-recount-row{padding:.55rem 1rem}
 .ehp-types thead th{white-space:normal;vertical-align:bottom}
 .ehp-types th,.ehp-types td{padding-left:.5rem;padding-right:.5rem}
 .ehp-types td.ehp-dot{border-left:1px solid #ffffff12}
 .ehp-types .ehp-dot-ailment{display:block;margin-top:.1rem;color:#91a2ae;font-size:.62rem;font-weight:400}
-@media(max-width:760px){.ehp-panel .dummy-recount-pair{grid-template-rows:auto;grid-template-columns:repeat(3,1fr)}}
+@media(max-width:760px){.ehp-panel .dummy-recount-pair{grid-auto-rows:auto;grid-template-columns:repeat(3,1fr)}}
 @media(max-width:560px){.ehp-panel .dummy-recount-pair{grid-template-columns:1fr}.ehp-types{font-size:.64rem}.ehp-types th,.ehp-types td{padding:.3rem .25rem}.ehp-types thead th{font-size:.56rem;letter-spacing:.02em}}
 /* Mark, fixed-width name, then the status tag right beside it; the summed detail is the row's hover text. */
 .ehp-check{grid-template-columns:auto 6.2rem minmax(0,1fr)}.ehp-check-status{justify-self:start}
@@ -4128,21 +4132,30 @@ body.recovery-mode main.recovery-screen{display:block;width:auto;max-width:680px
   #stat-sheet>.stat-sheet-banner-wide:not(.stat-sheet-ehp-banner){container-name:damage}
   #stat-sheet>.stat-sheet-ehp-banner{container-name:ehp}
   #stat-sheet .stat-sheet-banner-wide>.dummy-recount-panel{display:flex;flex-direction:column;min-height:0}
-  #stat-sheet .stat-sheet-banner-wide>.dummy-recount-panel>.dummy-recount-body,#stat-sheet .ehp-panel>.ehp-body{flex:1 1 auto}
+  #stat-sheet .stat-sheet-banner-wide>.dummy-recount-panel>:is(.dummy-recount-body,.dummy-recount-views),#stat-sheet .ehp-panel>.ehp-body{flex:1 1 auto}
+  #stat-sheet .dummy-recount-views{display:grid}
+  #stat-sheet .dummy-recount-chart{grid-template-rows:auto minmax(220px,1fr) auto}
+  #stat-sheet .dummy-recount-chart-plot{height:auto;min-height:220px}
   .stat-sheet-banner .dummy-recount-row.dummy-recount-hero{display:flex;flex-wrap:wrap;align-items:baseline;align-content:center;column-gap:.5rem}
   .stat-sheet-banner .dummy-recount-hero>.dummy-recount-label{flex:0 0 100%}
   .stat-sheet-banner .dummy-recount-hero .dummy-recount-value{white-space:nowrap;overflow-wrap:normal}
   .stat-sheet-banner .dummy-recount-hero:after{flex:0 0 100%;width:100%}
   .stat-sheet-banner .dummy-recount-hero .dummy-recount-value,.stat-sheet-banner .dummy-recount-hero>.dummy-recount-magnitude{font-size:clamp(1.4rem,7cqw,2.2rem)}
-  .ehp-body{grid-template-columns:minmax(0,1fr) minmax(265px,32%);grid-template-rows:minmax(0,1fr) auto}
+  .ehp-body{grid-template-columns:minmax(0,1fr) minmax(265px,32%);grid-template-rows:minmax(0,1fr) auto auto auto}
   .ehp-main{display:contents}
   .ehp-main>.dummy-recount-body{grid-column:1;grid-row:1}
   .ehp-main>.ehp-types{grid-column:1;grid-row:2;align-self:end}
-  .ehp-checklist{grid-column:2;grid-row:1/3}
+  .ehp-main>.ehp-types-steady{grid-row:3}
+  .ehp-main>.ehp-recovery{grid-column:1;grid-row:4}
+  .ehp-checklist{grid-column:2;grid-row:1/5}
   .ehp-checklist ul{grid-template-columns:repeat(auto-fill,minmax(178px,1fr));column-gap:1rem}
-  .stat-sheet-ehp-banner .dummy-recount-body{grid-template-columns:minmax(0,max-content) minmax(0,max-content)}
+  /* The hero column is as wide as its figure, never narrower (its label wraps to it), and the rows take the rest. */
+  .stat-sheet-ehp-banner .dummy-recount-body{grid-template-columns:max-content minmax(0,1fr)}
+  .stat-sheet-ehp-banner .dummy-recount-hero>.dummy-recount-label{flex:0 0 auto;width:0;min-width:100%}
   .ehp-types th{white-space:normal}
-  .ehp-types th,.ehp-types td{padding:.3rem .5rem}
+  .ehp-types th,.ehp-types td{padding:.3rem .35rem}
+  .ehp-types :is(th,td):first-child{padding-left:.6rem}
+  .ehp-types :is(th,td):last-child{padding-right:.6rem}
   .ehp-types th:first-child,.ehp-types td:first-child{width:1%;white-space:nowrap}
   .ehp-types .ehp-dot-ailment{white-space:normal}
 }
@@ -4150,16 +4163,27 @@ body.recovery-mode main.recovery-screen{display:block;width:auto;max-width:680px
   .dummy-recount-body{grid-template-columns:1fr}
   .dummy-recount-pair{grid-template-rows:auto;border-left:0;border-top:1px solid #ffffff14}
 }
-/* Container widths are content-box widths (about 30 px less than the card). */
-@container ehp (max-width:700px){
-  .ehp-body{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto auto}
-  .ehp-checklist{grid-column:1;grid-row:3;border-left:0;border-top:1px solid #ffffff14}
+/* Container widths are content-box widths (about 30 px less than the card). The table's eight columns need the card's whole width below 900 px. */
+@container ehp (max-width:900px){
+  .ehp-body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) repeat(4,auto)}
+  .ehp-checklist{grid-column:1;grid-row:5;border-left:0;border-top:1px solid #ffffff14}
   .ehp-checklist ul{grid-template-columns:repeat(auto-fill,minmax(225px,1fr))}
+}
+@media(max-width:1100px){
+  .ehp-body{grid-template-columns:minmax(0,1fr)}
+  .ehp-checklist{border-left:0;border-top:1px solid #ffffff14}
+  .ehp-checklist ul{grid-template-columns:repeat(auto-fill,minmax(225px,1fr));column-gap:1rem}
+}
+@container ehp (max-width:700px){
   .ehp-check{grid-template-columns:auto 5.4rem minmax(0,1fr)}
   .ehp-check-status{font-size:.58rem;letter-spacing:.03em}
   .ehp-layer{padding:.1rem .35rem;font-size:.62rem}
   .ehp-checklist{gap:.3rem;padding:.5rem .8rem .55rem}
   .ehp-check{padding:.08rem 0}
+}
+@container ehp (max-width:600px){
+  .ehp-types:not(.ehp-types-steady) .ehp-steady{display:none}
+  .ehp-types-steady{display:table}
 }
 @container ehp (max-width:500px){
   .ehp-types .ehp-mitigation{display:none}
@@ -6295,3 +6319,63 @@ body.layout-tabs:not(:lang(en)) .killtime-current{max-width:62px}
 }}
 body.layout-tabs:not(:lang(en)) .sidebar-skill-picker{grid-template-columns:minmax(0,1fr)}
 body.layout-tabs:not(:lang(en)) :is(.sidebar-skill-picker,.sidebar-skill-picker>.dummy-recount-panel,.killtime-head){min-width:0;max-width:100%;box-sizing:border-box}
+/* Gear tab: "Set tiers" (user-approved 2026-12-31; src/set-tiers-panel.js). Beside Reset Gear; its panel lies over the inventory, from under the button row down, and its
+   rows scroll once it reaches the tab's end. On a phone it fills the screen (src/mobile-dialogs.css). */
+body.layout-tabs.unified-planner #equipment-view .gear-workbench{grid-template-columns:268px minmax(0,max-content)!important}
+body.layout-tabs.unified-planner #equipment-view .gear-inventory>header{flex-wrap:wrap;justify-content:flex-start;gap:10px}
+body.layout-tabs.unified-planner #equipment-view .gear-inventory>header>div{margin-left:auto}
+body.unified-planner #equipment-view .gear-inventory>header #set-tiers-button[aria-expanded="true"]{border-color:#f9ca65;background:#3f3118}
+.set-tiers-place{position:relative;z-index:50;height:0}
+/* (The cut corners would cut the panel off where it is longer than the tab; the sides stay cut.) */
+body.layout-tabs.unified-planner #equipment-view:has(#set-tiers[open]),body.layout-tabs.unified-planner #equipment-view .gear-workbench:has(#set-tiers[open]){clip-path:inset(0 0 -1000px 0)!important}
+.set-tiers{position:absolute;inset:8px 0 auto 0;width:auto;max-width:none;max-height:max(420px,calc(var(--tab-content-height,700px) - 84px));margin:0;padding:14px 16px 12px;box-sizing:border-box;border:1px solid #b27a35;border-radius:8px;background:#101823;color:#dbe6ee;box-shadow:0 18px 50px rgba(0,0,0,.8);font-size:13px}
+.set-tiers[open]{display:flex;flex-direction:column}
+.set-tiers>header{margin:0 0 10px}
+.set-tiers>header h2{margin:0;font:700 17px Georgia,serif;letter-spacing:.04em;color:#f9ca65}
+.set-tiers>header button{display:none}
+.set-tiers-body{display:flex;flex:0 1 auto;flex-direction:column;min-height:0;container-type:inline-size}
+.set-tier-cards{display:grid;flex:none;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.set-tier-card{display:block;min-width:0;padding:9px 12px;border:1px solid #3a4657;border-radius:7px;background:#17212d;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.set-tier-card:hover{border-color:#8a7440}
+.set-tier-card.on{border-color:#f9ca65;background:#2d2618;box-shadow:0 0 0 1px rgba(249,202,101,.4)}
+.set-tier-card strong{font-size:16px;color:#ffe6ad}
+.set-tier-card b{display:block;margin-top:3px;overflow-wrap:anywhere;font-size:17px;line-height:1.35;color:#fff}
+.set-tier-card b.waiting{color:#7f8b9b}
+.set-tier-card span{display:block;font-size:12.5px;font-weight:700;line-height:1.35;color:#98a4b5}
+.set-tier-card span.up{color:#9fec65}
+.set-tier-card span.down{color:#ff8d84}
+.set-tier-rolls{display:flex;flex:none;flex-wrap:wrap;align-items:center;gap:8px;margin:11px 0 7px;color:#98a4b5}
+.set-tier-roll-choices{display:flex;flex-wrap:wrap;gap:8px}
+.set-tier-rolls button{padding:4px 10px;border:1px solid #3a4657;border-radius:5px;background:none;color:#cfd8e2;font:inherit;cursor:pointer}
+.set-tier-rolls button:hover{border-color:#8a7440}
+.set-tier-rolls button[aria-pressed="true"]{border-color:#f9ca65;background:#2d2618;color:#ffe6ad}
+.set-tier-rolls em{margin-left:auto;font-style:normal}
+.set-tiers :is(button,input):focus-visible{outline:2px solid #fff1bd;outline-offset:1px}
+.set-tier-rows{min-height:0;overflow-y:auto;border-top:1px solid #2b3646}
+.set-tier-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:5px 2px;border-bottom:1px solid #202b39}
+.set-tier-row>label{display:flex;flex:1 1 auto;align-items:center;gap:8px;min-width:0;cursor:pointer}
+.set-tier-row>label>span{min-width:0;overflow-wrap:anywhere;line-height:1.3}
+.set-tier-row small{display:block;font-size:11px;color:#98a4b5}
+.set-tier-row img{flex:none;width:28px;height:28px;object-fit:contain}
+.set-tier-row input[type="checkbox"]{appearance:none;display:grid;flex:none;place-items:center;width:16px;height:16px;margin:0;border:1px solid #465366;border-radius:3px;background:none;cursor:pointer}
+.set-tier-row input[type="checkbox"]::before{content:none}
+.set-tier-row input[type="checkbox"]:checked{border-color:#f9ca65;background:#f9ca65}
+.set-tier-row input[type="checkbox"]:checked::before{content:"✓";position:static;width:auto;height:auto;background:none;transform:none;color:#1b1408;font:900 12px/1 sans-serif}
+.set-tier-change{display:flex;flex:none;align-items:center;gap:7px}
+.set-tier-chips{display:flex;gap:3px}
+.set-tier-chip{min-width:22px;box-sizing:border-box;padding:0 2px;border-radius:3px;background:#263243;color:#aebbc9;font:700 10.5px/17px sans-serif;text-align:center}
+.set-tier-chip.t0{background:#5b4418;color:#ffd97f}
+.set-tier-chip.corroded{background:#4a2360;color:#e4a7ff}
+.set-tier-chip.graft{background:#5a2d18;color:#ffb47f}
+.set-tier-row.off :is(img,label>span,.set-tier-change){opacity:.45}
+@container (max-width:560px){
+  .set-tier-row{flex-direction:column;align-items:stretch;gap:4px;padding-bottom:9px}
+  .set-tier-change{flex-wrap:wrap;padding-left:24px}
+}
+.set-tier-none{margin:6px 0 10px;color:#98a4b5}
+.set-tiers>footer{display:flex;flex:none;align-items:center;gap:9px;margin:11px 0 0;padding:0;border:0;color:#98a4b5;font-size:12px;text-align:left}
+.set-tiers>footer>span{margin-right:auto}
+.set-tiers>footer>.button{min-height:0;padding:8px 18px;white-space:nowrap}
+body.unified-planner .set-tiers>footer>[data-confirm-set-tiers]{border-color:#e0ad4d;background:linear-gradient(#e0ad4d,#b47a2a);color:#1b1206}
+body.unified-planner .set-tiers>footer>[data-confirm-set-tiers]:disabled{opacity:.45;cursor:default}
+#set-tiers-notice{width:max-content}

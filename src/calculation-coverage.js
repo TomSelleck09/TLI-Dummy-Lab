@@ -30,9 +30,10 @@ import { weaponLocalLineKind, weaponHands, weaponTypeOf, readWeapon } from "./we
 import { TRAIT_SLOT_GRANTS, YOUGA_ULTIMATE_ONE_ID } from "./trait-board-grants.js";
 import { authorityLineReading } from "./nether-king-authority.js";
 import { migrateSlateTalentText } from "./talent-text-migrations.js";
+import { sentenceLines } from "./reason-text.js";
 
 export function coverageBadge(status, title = "") {
-  const titleAttribute = title ? ` title="${String(title).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}"` : "";
+  const titleAttribute = title ? ` title="${sentenceLines(title).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}"` : "";
   return `<b class="calc-coverage ${status === "In calc" ? "calculated" : neutralStatuses.has(status) ? "neutral" : "pending"}"${titleAttribute}>${t(status)}</b>`;
 }
 

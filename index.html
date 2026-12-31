@@ -125,7 +125,13 @@
           <div class="talent-page-heading"><div><p class="eyebrow">Build gear</p><h1>Gear<button type="button" class="qol-help" data-qol-help="gear" aria-label="Gear controls">?</button></h1><p class="muted">Craft rare, legendary, and Vorax items, then equip them from Inventory.</p></div></div>
           <div class="gear-workbench panel">
             <aside><div id="equipment-grid" class="equipment-grid" aria-label="Equipped items"></div></aside>
-            <section class="gear-inventory" aria-label="Inventory"><header><button class="button gear-reset" type="button" data-reset-equipment>Reset Gear</button><div><button class="button" type="button" data-open-equipment-craft="rare">Craft Rare Item</button><button class="button" type="button" data-open-equipment-craft="legendary">Craft Legendary</button><button class="button" type="button" data-open-equipment-craft="vorax">Craft Vorax Item</button></div></header><div id="equipment-inventory"></div></section>
+            <section class="gear-inventory" aria-label="Inventory"><header><button class="button gear-reset" type="button" data-reset-equipment>Reset Gear</button><button id="set-tiers-button" class="button gear-reset" type="button">Set tiers</button><div><button class="button" type="button" data-open-equipment-craft="rare">Craft Rare Item</button><button class="button" type="button" data-open-equipment-craft="legendary">Craft Legendary</button><button class="button" type="button" data-open-equipment-craft="vorax">Craft Vorax Item</button></div></header>
+              <div class="set-tiers-place"><dialog id="set-tiers" class="set-tiers" aria-labelledby="set-tiers-title" data-phone-full>
+                <header><h2 id="set-tiers-title">Set crafted tiers</h2><button type="button" data-close-set-tiers aria-label="Close">×</button></header>
+                <div class="set-tiers-body" data-set-tiers-body></div>
+                <footer><span>Legendary items are not changed.</span><button class="button button-secondary" type="button" data-close-set-tiers>Cancel</button><button class="button" type="button" data-confirm-set-tiers></button></footer>
+              </dialog></div>
+              <div id="equipment-inventory"></div></section>
           </div>
           <aside class="panel equipment-inspector" aria-live="polite"><p class="eyebrow">Item inspector</p><div id="equipment-inspector"></div></aside>
           <section class="panel equipment-comparison"><div class="panel-heading"><div><p class="eyebrow">Predictive comparison</p><h2>Current equipment delta</h2></div><span id="comparison-status" class="count"></span></div><div id="equipment-comparison"></div></section>

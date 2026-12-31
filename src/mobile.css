@@ -288,6 +288,8 @@ html[data-pointer="touch"] :is(.catalogue-skill-row .skill-primary-socket,.catal
   body.layout-tabs.unified-planner #equipment-view .gear-inventory>header>div{display:contents}
   body.layout-tabs.unified-planner #equipment-view .gear-inventory>header .button{order:1;width:100%;min-height:44px;margin:0;padding:4px 6px;font-size:13px;letter-spacing:.01em}
   body.layout-tabs.unified-planner #equipment-view .gear-inventory>header .gear-reset{order:2}
+  body.layout-tabs.unified-planner #equipment-view .gear-inventory>header #set-tiers-button{grid-column:1/-1}
+  #set-tiers-notice button{min-height:40px;padding:0 6px}
   body.layout-tabs.unified-planner #equipment-view .gear-inventory-grid{grid-template-columns:repeat(auto-fill,minmax(max(90px,min(120px,(100% - 16px) / 3)),1fr))!important;gap:8px!important;width:auto;margin-top:12px;padding:0}
   body.layout-tabs.unified-planner #equipment-view .gear-inventory .inventory-item{display:flex!important;flex-direction:column;width:auto!important;height:auto!important;aspect-ratio:auto;border-radius:5px;overflow:hidden}
   body.layout-tabs.unified-planner #equipment-view .gear-inventory .inventory-item-main{flex:1 1 auto;grid-template-rows:58px minmax(30px,auto);width:100%;height:auto;padding:22px 4px 6px;gap:4px}
@@ -435,6 +437,10 @@ html[data-pointer="touch"] :is(.catalogue-skill-row .skill-primary-socket,.catal
   body.layout-tabs .builds-page .build-active-summary :is(small,em){font-size:13px}
 
   body.layout-tabs #character-view .ehp-types{font-size:13px}
+  /* The two steady columns have no room beside the others: a table of their own. */
+  body.layout-tabs #character-view .ehp-types:not(.ehp-types-steady) .ehp-steady{display:none}
+  body.layout-tabs #character-view .ehp-types-steady{display:table}
+  body.layout-tabs #character-view .ehp-recovery{font-size:12px}
   body.layout-tabs #character-view .ehp-types thead th{font-size:12px;letter-spacing:0;text-transform:none}
   body.layout-tabs #character-view .ehp-types :is(th,td){padding:6px 3px;letter-spacing:0}
   body.layout-tabs #character-view .ehp-types tbody th{font-size:12px}

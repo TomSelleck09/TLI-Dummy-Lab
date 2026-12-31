@@ -72,6 +72,7 @@ export const SECTION_HELP = {
       { action: "Drag", text: "an equipped item back to the inventory to unequip it." },
       { action: "Right-click", text: "an equipped item to unequip it." },
       { action: "Right-click", text: "an inventory item to equip it." },
+      { action: "Click", text: "Set tiers to put every equipped crafted item at T0, T1 or T2." },
       { action: "Click", text: "outside the item dialog to close it." },
     ],
   },
@@ -227,6 +228,7 @@ export const TOUCH_HELP = {
   gear: [
     { action: "Tap", text: "an item to open it, or an empty slot to choose an item for it." },
     { action: "Hold", text: "an item for its details and to equip or unequip it." },
+    { action: "Tap", text: "Set tiers to put every equipped crafted item at T0, T1 or T2." },
   ],
   pacts: [
     { action: "Tap", text: "a pact slot to choose a Pactspirit, or a node to craft a Kismet or pick Fates." },

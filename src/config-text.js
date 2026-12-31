@@ -1,8 +1,9 @@
 // The Config tab's switch rows and options in the current language (src/configuration-panel.js). Their labels and notes are written by the
 // planner and the hero, follower and combat models as plain English and stay English there (the planner result never holds translated text);
 // a long reading ("Best case: each cast at t = 0 …") that has no form here stays English.
-import { displayGameLine, displayGameText, tParts } from "./i18n.js";
+import { displayGameText, tParts } from "./i18n.js";
 import { followerNameText, tForm, textForms } from "./i18n-forms.js";
+import { sentenceText } from "./reason-text.js";
 
 /** The options' and switches' labels (src/calc-text.js reads them too, for the Best-case choices). */
 export const CONFIG_LABELS = textForms(
@@ -37,5 +38,5 @@ const NOTES = textForms(
 export function configNoteText(note) {
   const english = String(note ?? "");
   const text = tForm(english, NOTES, (value, name) => (name === "name" ? followerNameText( value) : name === "names" ? nameText(value) : value));
-  return text === english ? displayGameLine("affix", english) : text;
+  return text === english ? sentenceText(english) : text;
 }

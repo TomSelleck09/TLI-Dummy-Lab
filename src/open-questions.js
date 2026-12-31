@@ -5684,6 +5684,19 @@ export const OPEN_QUESTIONS = Object.freeze([
     source: "config_char_buff 10140, 10300, 10430; game record 935163520; research/rosa-bug-report-check-2026-12-07.md",
     appliesWhen: (ctx) => (ctx.planner?.defensiveBuffs || []).some((entry) => entry.name !== "Aegis of Fire") || ctx.hasText(/alternate between gaining/i)
   },
+  {
+    id: "max-damage-taken-energy-shield-charge",
+    title: "Effective HP: does Energy Shield keep charging while you take steady damage?",
+    question: "Energy Shield charges only after 2 s without damage, and damage stops it. A build with a line that starts the charge at once (when Reaping, on an attack Critical Strike, when consuming Spell Burst, when a Tangle casts) and a line that keeps damage from interrupting it for a time: does the charge run for that time after every start, once per Interval?",
+    evidence: "provisional",
+    current: "Survive for 5 s and Survive nonstop (src/max-damage-taken.js) count 20% of Max Energy Shield a second × Charge Speed for the protected share of each Interval (protected 4 s with an Interval of 2 s: all the time), from one Interval in, only where the build carries both lines. Without both it is not counted. A start on Low Energy Shield or on a Block is not counted.",
+    alternatives: [
+      { reading: "Damage stops the charge all the same", effect: "the default build: nonstop 3,250 a second falls to about 310, its Regain alone" }
+    ],
+    test: "Stand in steady damage (a damage over time area) with both lines and watch whether the Energy Shield rises between Regains.",
+    source: "game text of Energy Shield charging; attributes 1602, 1604, 1607; game records 103010160, 439284, 323222, 793933, 14170885, 2447605, 16340733",
+    appliesWhen: (ctx) => ctx.hasText(/starts charging/i) && ctx.hasText(/cannot be interrupted/i)
+  },
   // Tick engine session 3 (2026-10-31; src/tick-plain-skills.js, src/tick-youga-layers.js): shown when the engine drives the figure (chunk 15, 2026-11-01).
   {
     id: "tick-follower-actor",

@@ -3,7 +3,7 @@ import { poolMaximaOf } from "./energy-seal-bars.js";
 import { statSheetModel } from "./stat-sheet.js";
 import { holdsEternityStacks } from "./eternity-stacks.js";
 import { statSheetPanelModel } from "./stat-sheet-panel.js";
-import { formatShortNumber, toggleNumberMarkup } from "./dummy-recount-panel.js";
+import { formatRecountInteger, formatShortNumber, toggleNumberMarkup } from "./dummy-recount-panel.js";
 import { summarizeRecount } from "./dummy-recount.js";
 import { ALL_SKILLS, skillDamageWindows } from "./sidebar-skill-damage.js";
 import { displayGameText, t } from "./i18n.js";
@@ -140,6 +140,9 @@ function sidebarTotalsModel(planner, model, format) {
   const damageLimit = modeled ? damageLimitRows(planner.dummyRecount?.damageLimit && { ...planner.dummyRecount.damageLimit, ...windowLimit }, damage) : null;
   const offence = pickRows(tabRows(panel, "offense").concat(tabRows(panel, "utility")), OFFENCE_ROWS).map(combinedSpeedRow);
   const defence = pickRows(tabRows(panel, "defense"), DEFENCE_ROWS);
+  // Always listed (user request 2026-12-31): the Effective HP banner's own figure, the weakest type's guaranteed hit.
+  const { type, guaranteed } = model.ehp.weakest;
+  defence.push({ label: "Effective HP", value: Number.isFinite(guaranteed) ? formatRecountInteger(guaranteed) : "Immune", detail: "", title: `Weakest: ${type}\nThe biggest single hit you survive.` });
   const resistances = ELEMENTS.map((element) => {
     const entry = (model.resistanceEntries || []).find((item) => item.element === element);
     return { element, value: entry ? entry.effective : 0 };

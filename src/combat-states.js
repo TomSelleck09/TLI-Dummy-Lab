@@ -572,6 +572,23 @@ export function frostbiteRatingCap(modifierTexts = []) {
 // whether it adds one (batch 7 badge fixes, 2026-10-28; src/follower-model.js). Read from the entries: no figure reads it.
 const ownInfiltrationTypes = (entries) => [...new Set(entries.filter((item) => item.active && /Infiltration/i.test(String(item.text || "")) && !/^Follower\b/i.test(String(item.source || ""))).flatMap((item) => (item.bodies || []).map((body) => String(body.body || "").match(/additional (Fire|Cold|Lightning) Damage taken/i)?.[1]).filter(Boolean).map((type) => type[0].toUpperCase() + type.slice(1).toLowerCase())))];
 
+/** The build's own lines (no derived ones, none of the resolver's), each with its normalised text `clean`. */
+export const plainLines = (modifierTexts) => modifierTexts.filter((line) => line.origin !== "derived" && !line.lineEffect).map((line) => ({ ...line, clean: normalizePercentageText(String(line.text ?? "")).replace(/\s+/g, " ").trim() }));
+// Your Deflection (buff 470): { held, max, reason }, held at its max stacks while a gain holds (the dummy never attacks, so none is consumed). "+N to Max
+// Deflection" and "+N Max Deflection stacks" (attr 3442 on tag 5200053) raise the default 4, at most 10 (game text). `lines` carry `clean`.
+const DEFLECTION_ABSOLUTE_MAX = 10;
+export function deflectionState(lines, state) {
+  const deflectionGain = lines.filter((line) => !line.lineEffect && line.origin !== "derived").flatMap((line) => {
+    const rule = DEFLECTION_SOURCES.find((item) => item.pattern.test(line.clean));
+    if (!rule) return [];
+    const active = rule.kind === "movement" ? state.moving !== false : rule.kind === "reaping" ? Boolean(state.hasReaping) : rule.kind === "hitRecently" ? state.hitRecently !== false : rule.kind === "notHitRecently" ? state.hitRecently === false : false;
+    return [{ kind: rule.kind, active, source: line.source }];
+  });
+  const deflectionMax = Math.min(DEFLECTION_ABSOLUTE_MAX, 4 + lines.reduce((total, line) => total + (Number(line.clean.match(/^(?:\[[^\]]+\]\s*)?\+(\d+) (?:to Max Deflection|Max Deflection stacks?)$/i)?.[1]) || 0) * (line.multiplier ?? 1), 0));
+  const deflectionActive = deflectionGain.filter((item) => item.active);
+  return { held: deflectionActive.length > 0, max: deflectionMax, reason: deflectionActive.length ? `gained by ${deflectionActive.map((item) => `${item.source} (${item.kind})`).join(", ")}, never consumed (the dummy never attacks)` : deflectionGain.length ? "its Deflection gain sources do not hold (Movement group, Reaping, Hit or blocked recently)" : "no Deflection gain source in the build" };
+}
+
 // `options.statPool` (unification step 2, slice 2.1b; src/stat-pool.js): under TLI_POOL_STATS=oracle the pass's Effect reads (Crowd Control,
 // Paralysis, Frostbite, Frail, Fervor, Intimidating) and Max Spell Burst observe the record view; nothing here reads it.
 export function resolveCombatStates(modifierTexts = [], state = {}, options = {}) {
@@ -2652,15 +2669,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // Census #11 (2026-10-27): Everburn Thunderfire (Ignited dummy), Hanging Bird (held Deflection), Megagon Dice (random windows) and
   // an Elixir Effect's "Damage triggers Lucky" at its uptime (src/lucky-damage.js).
   const ignitedDummy = buffs ? buffs.holds("Ignite") : (state.enemyAilments || []).includes("Ignite");
-  const deflectionGain = lines.filter((line) => !line.lineEffect && line.origin !== "derived").flatMap((line) => {
-    const rule = DEFLECTION_SOURCES.find((item) => item.pattern.test(line.clean));
-    if (!rule) return [];
-    const active = rule.kind === "movement" ? state.moving !== false : rule.kind === "reaping" ? Boolean(state.hasReaping) : rule.kind === "hitRecently" ? state.hitRecently !== false : rule.kind === "notHitRecently" ? state.hitRecently === false : false;
-    return [{ kind: rule.kind, active, source: line.source }];
-  });
-  const deflectionMax = 4 + lines.reduce((total, line) => total + (Number(line.clean.match(/^\+(\d+) to Max Deflection$/i)?.[1]) || 0) * (line.multiplier ?? 1), 0);
-  const deflectionActive = deflectionGain.filter((item) => item.active);
-  const deflection = { held: deflectionActive.length > 0, max: deflectionMax, reason: deflectionActive.length ? `gained by ${deflectionActive.map((item) => `${item.source} (${item.kind})`).join(", ")}, never consumed (the dummy never attacks)` : deflectionGain.length ? "its Deflection gain sources do not hold (Movement group, Reaping, Hit or blocked recently)" : "no Deflection gain source in the build" };
+  const deflection = deflectionState(lines, state);
   // (Banishment: Provision moves the Elixir buffs to your Minions: an Elixir's Lucky Damage is not yours then.)
   const elixirLucky = (elixirs?.toMinions ? [] : elixirs?.setups || []).filter((setup) => setup.uptime > 0 && (setup.states || []).some((item) => /^Damage (?:triggers|gains|becomes) Lucky\.?$/i.test(item.text))).map((setup) => ({ share: setup.uptime, source: setup.name, text: "Damage triggers Lucky" }));
   const { luckyLines, veryLucky, luckyCritLines, luckyNumbed, damageRolls, plainLucky, critRolls, scoped: scopedLucky, ignitedLightning, deflectionLines, randomLines, partial: luckyPartial, unlucky: unluckyWindows } = readLuckyDamage(lines, { numbed, ignited: ignitedDummy, deflection, elixirLucky });

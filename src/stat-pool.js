@@ -299,7 +299,7 @@ const entryReadings = (extra) => ["flat", "increased", "additional"].flatMap((bu
  * Energy Shield's energyShieldPoolExtra), the selection the pool's must equal. A site whose extra lists are the ones it just registered
  * hands none (step 3, slice A.1c): reading them back proves nothing.
  */
-// `perAttribute` ({ list, totals }; slice 2.6): the site's flat list opens with the stat's per-attribute pool lines (the "perAttributePool"
+// `perAttribute` ({ list, totals, amounts }; slice 2.6): the site's flat list opens with the stat's per-attribute pool lines (the "perAttributePool"
 // line producer's selection of `list`, perAttributeFromReadings), as src/effective-hp.js energyShieldPoolExtra orders them.
 export function layeredStatAt(pool, stat, site, { legacy, legacyExtra = null, layers = [], context = "combat", reduce, perAttribute = null }) {
   return statAt(pool, stat, site, {
@@ -307,7 +307,7 @@ export function layeredStatAt(pool, stat, site, { legacy, legacyExtra = null, la
     pooled: () => {
       const read = pool.read(stat, { layers, context });
       const extra = perAttribute
-        ? { ...read, flat: [...perAttributeFromReadings(pool.readLines("perAttributePool", perAttribute.list).filter(({ entry }) => entry.pool === stat), perAttribute.totals)[stat], ...read.flat] }
+        ? { ...read, flat: [...perAttributeFromReadings(pool.readLines("perAttributePool", perAttribute.list).filter(({ entry }) => entry.pool === stat), perAttribute.totals, perAttribute.amounts)[stat], ...read.flat] }
         : read;
       return { value: reduce(extra), readings: entryReadings(extra) };
     },

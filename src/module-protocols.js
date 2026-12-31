@@ -39,8 +39,9 @@ import { orbitSpeedMoves, ringLands } from "./orbit-hits.js";
 //     the holder's attr 3410 (0x141d22dd0); node 374 without sourceAsAffixSource makes the module's Minion the caster, and a module Minion
 //     reads only its own attributes (config_minion link field 0), so your Aura Effect lines never reach it; no line writes either attribute
 //     here (two links inferred: the request's caster field, the context's holder id). The same Aura active on your board is the same buff
-//     (15023: one key for every caster, cap 1, the higher level kept): one buff, the board copy kept. Its other stats (Armor, Evasion,
-//     Energy Shield, resistance, Movement Speed) stay unread.
+//     (15023: one key for every caster, cap 1, the higher level kept): one buff, the board copy kept. Its other stats
+//     (2026-12-30: Armor, Evasion, Max Energy Shield, Elemental Resistance with its damage taken and ailment avoidance, Movement Speed) are the same
+//     record values as plain stat lines on you (auraOverwrite STAT_LINES); the Minions' copy of them is not read.
 
 const FAMILY_ORDER = ["Program", "Protocol", "Aura Overwrite", "Source Code"];
 export const MODULE_AFFIX_SLOT_COUNT = Math.max(...Object.values(MODULE_POOL_SLOTS));
@@ -242,7 +243,17 @@ export function moduleAffixReading(record, context = {}) {
       // `to`), so every Minion takes it, this module's own included (beside its attr 6007 additional above); "allies" as the holder's friendly
       // units is inferred (open question filter-target-allies).
       for (const [affix, list] of record.buffs.find((buff) => buff.to.includes("allies"))?.affixes || []) if (affix === 101010070) { player(`+${list[0]}% Cooldown Recovery Speed`, record.buffs[0].buff); reading.allMinions.push({ text: `+${list[0]}% Cooldown Recovery Speed for Minions`, buff: record.buffs[0].buff }); }
-      reading.parts.push(part(record.text[0], "In calc", `game affix ${record.affix}: attr 6007 additional on this module's Minions`), part(record.text[1], "In calc", "your Cooldown Recovery Speed, your other Minions' and your follower's (Injury Buffer: no DPS effect)"));
+      const injury = buffValue(record, 15723109);
+      if (injury) player(`+${injury}% Injury Buffer`, record.buffs[0].buff);
+      reading.parts.push(part(record.text[0], "In calc", `game affix ${record.affix}: attr 6007 additional on this module's Minions`), part(record.text[1], "In calc", "your Cooldown Recovery Speed, your other Minions' and your follower's (Injury Buffer: counted in stats, a defence)"));
+      break;
+    }
+    case 2039: case 2040: case 2041: {
+      // Source Code: Tenacity / Agility / Focus Pulse (records 6848693, 1994013, 12214541: row 2 runs on this module's Minions, trigger 1000033, their
+      // hits, gate 188 at P1%, node 301 adds one stack of the Blessing's buff to their allies, you among them, at any range): a gain of yours at their hit rate.
+      const blessing = record.name.match(/(Tenacity|Agility|Focus) Pulse$/)[1];
+      reading.blessingGain = { blessing, chancePercent: v1 };
+      reading.parts.push(part(record.text[0], "Counted in stats", `each hit of this module's Minions gives you a stack of ${blessing} Blessing ${v1}% of the time (the Blessing model, at their hit rate)`, { blessingGain: blessing }));
       break;
     }
     case 2042: {
@@ -274,7 +285,7 @@ export function moduleAffixReading(record, context = {}) {
         reading.parts.push(overwrite.part);
         break;
       }
-      reading.parts.push(...record.text.map((text) => part(text, "Not modeled", record.family === "Aura Overwrite" ? "an Aura granted by a Minion is not modeled (only its typed additional damage is read)" : `${record.family} affixes are not modeled`)));
+      reading.parts.push(...record.text.map((text) => part(text, "Not modeled", record.family === "Aura Overwrite" ? "an Aura granted by a Minion is not modeled" : `${record.family} affixes are not modeled`)));
     }
   }
   reading.provisional = reading.parts.some((entry) => entry.provisional);
@@ -285,20 +296,34 @@ export function moduleAffixReading(record, context = {}) {
 
 const AURA_OVERWRITE = /grant a Lv\. (\d+) (.+?) to you and allies$/;
 const TYPED_AURA_STAT = /^additional(Physical|Fire|Cold|Lightning|Erosion)DamagePercent$/;
-/** An Aura Overwrite's typed additional damage (see the header), or null when its Aura has none. */
+// The Aura records' other stats (src/data/skills/aura-scaling-ss13.js keys) as the plain stat lines their writes are: 101010015 / 101010326 Armor flat and
+// additional (4001 mod 1 / 4), 183600 / 101010327 Evasion (4002), 13978 / 101010379 Max Energy Shield (1601), 5830 Elemental Resistance (5741 mod 1),
+// 6800890 additional Elemental Damage taken (5123 mod 4), 579241344 the ailment avoidance, 200000402 Movement Speed (attr 4 mod 3).
+const signed = (value) => `${value >= 0 ? "+" : ""}${value}`;
+const STAT_LINES = Object.freeze({
+  armor: (v) => `${signed(v)} Armor`, additionalArmorPercent: (v) => `${signed(v)}% additional Armor`,
+  evasion: (v) => `${signed(v)} Evasion`, additionalEvasionPercent: (v) => `${signed(v)}% additional Evasion`,
+  maxEnergyShield: (v) => `${signed(v)} Max Energy Shield`, additionalMaxEnergyShieldPercent: (v) => `${signed(v)}% additional Max Energy Shield`,
+  elementalResistancePercent: (v) => `${signed(v)}% Elemental Resistance`, additionalElementalDamageTakenPercent: (v) => `${signed(v)}% additional Elemental Damage taken`,
+  elementalAilmentAvoidancePercent: (v) => `${signed(v)}% chance to avoid Elemental Ailments`, movementSpeedPercent: (v) => `${signed(v)}% Movement Speed`
+});
+/** An Aura Overwrite's lines on you and every Minion (see the header), or null when none of its Aura's stats is read. */
 function auraOverwrite(record, context = {}) {
   const match = String(record.text?.[0] || "").match(AURA_OVERWRITE);
   if (!match) return null;
   const [, level, aura] = match;
-  const typed = Object.entries(auraValuesAtLevel(aura, Number(level)) || {}).map(([stat, value]) => [stat.match(TYPED_AURA_STAT)?.[1], value]).filter(([type, value]) => type && Number(value));
-  if (!typed.length) return null;
+  const values = Object.entries(auraValuesAtLevel(aura, Number(level)) || {}).filter(([, value]) => Number(value));
+  const lines = values.map(([stat, value]) => ({ type: stat.match(TYPED_AURA_STAT)?.[1], value: round(value) })).filter((line) => line.type);
+  const stats = values.filter(([stat]) => STAT_LINES[stat]).map(([stat, value]) => STAT_LINES[stat](round(value)));
+  if (!lines.length && !stats.length) return null;
   const buff = record.buffs.find((item) => item.to.includes("allies") && item.affixes.length)?.buff ?? null;
   if (new Set(context.boardAuras || []).has(aura)) return { player: [], allMinions: [], part: part(record.text[0], "Inactive", `${aura} is active on your skill board: the same buff (${buff}), one buff, the board copy kept`) };
-  const lines = typed.map(([type, value]) => ({ type, value: round(value) }));
+  const typed = lines.map((line) => `+${line.value}% additional ${line.type} Damage`);
   return {
-    player: lines.map((line) => ({ text: `+${line.value}% additional ${line.type} Damage`, buff })),
-    allMinions: lines.map((line) => ({ text: `+${line.value}% additional ${line.type} Damage for Minions`, buff })),
-    part: part(record.text[0], "In calc", `game buff ${buff} on you and allies: ${lines.map((line) => `+${line.value}% additional ${line.type} Damage`).join(", ")} (Lv. ${level} ${aura}, its record's value; not scaled by your Aura Effect: client, the caster's attr 3401, the Minion's)`)
+    player: [...typed, ...stats].map((text) => ({ text, buff })),
+    allMinions: typed.map((text) => ({ text: `${text} for Minions`, buff })),
+    // (A stat on you alone is In calc only where the build turns it into damage: settleModuleStatParts.)
+    part: part(record.text[0], typed.length ? "In calc" : "Counted in stats", `game buff ${buff} on you and allies: ${[...typed, ...stats].join(", ")} (Lv. ${level} ${aura}, its record's value; not scaled by your Aura Effect: client, the caster's attr 3401, the Minion's)`, stats.length ? { statLines: stats } : {})
   };
 }
 
@@ -306,7 +331,7 @@ function auraOverwrite(record, context = {}) {
 export function moduleAffixStatus(parts = []) {
   const statuses = new Set(parts.map((entry) => entry.status));
   if (statuses.has("In calc")) return statuses.has("Not modeled") ? "Partly modeled" : "In calc";
-  for (const status of ["Not modeled", "Inactive", "Not on dummy", "No DPS effect"]) if (statuses.has(status)) return status;
+  for (const status of ["Not modeled", "Inactive", "Not on dummy", "Counted in stats", "No DPS effect"]) if (statuses.has(status)) return status;
   return "Not modeled";
 }
 
@@ -347,11 +372,11 @@ export function moduleElementalProtocol(setups = []) {
 /**
  * Resolves every active module setup's affixes: { modules: [{ setupKey, name, affixes: [{ id, name, family, text, status, reason,
  * parts, provisional }] }], playerLines (modifier lines, once per buff), infiltrationLines, allyBuffs (each buff to your allies once, for the follower:
- * src/follower-ally-buffs.js) }. `setups` carry `moduleAffixes` (the
+ * src/follower-ally-buffs.js), blessingGains (the Pulses, for src/blessing-model.js) }. `setups` carry `moduleAffixes` (the
  * planner sets them); `isActive(setup)` says whether the module's Minion is out; `profileOf(setup)` its Minion profile.
  */
 export function resolveModuleProtocols({ setups = [], isActive = () => true, profileOf = () => null, boardAuras = [], playerStatReaders = new Set() } = {}) {
-  const modules = [], playerLines = [], infiltrationLines = [], allyBuffs = [], buffsSeen = new Set(), infiltrationSeen = new Set();
+  const modules = [], playerLines = [], infiltrationLines = [], allyBuffs = [], blessingGains = [], buffsSeen = new Set(), infiltrationSeen = new Set();
   const readers = minionStatReaders(setups.filter((setup) => setup.enabled !== false && isActive(setup)).map((setup) => setup.name));
   for (const setup of setups) {
     const records = setup.moduleAffixes || [];
@@ -371,6 +396,7 @@ export function resolveModuleProtocols({ setups = [], isActive = () => true, pro
           playerLines.push({ text: line.text, source, origin: "buff", multiplier: 1, moduleProtocol: record.id });
         }
         for (const buff of record.buffs || []) if ((buff.to || []).includes("allies") && !allyBuffs.some((item) => item.buff === buff.buff)) allyBuffs.push({ ...buff, source });
+        if (reading.blessingGain) blessingGains.push({ ...reading.blessingGain, setupKey: setup.setupKey, source, text: `+${reading.blessingGain.chancePercent}% chance to gain 1 stack of ${reading.blessingGain.blessing} Blessing when Minions deal damage` });
         if (reading.infiltration && !infiltrationSeen.has(reading.infiltration)) {
           infiltrationSeen.add(reading.infiltration);
           infiltrationLines.push({ text: `When Minions deal damage, inflicts ${reading.infiltration} Infiltration`, source, origin: "buff", multiplier: 1, moduleProtocol: record.id });
@@ -380,7 +406,7 @@ export function resolveModuleProtocols({ setups = [], isActive = () => true, pro
     });
     modules.push({ setupKey: setup.setupKey, name: setup.name, active, affixes });
   }
-  return { modules, playerLines, infiltrationLines, ...(allyBuffs.length ? { allyBuffs } : {}) };
+  return { modules, playerLines, infiltrationLines, ...(allyBuffs.length ? { allyBuffs } : {}), ...(blessingGains.length ? { blessingGains } : {}) };
 }
 
 /**
@@ -401,6 +427,21 @@ function settlePlayerStatParts(modules, stat, reason) {
       affix.status = moduleAffixStatus(affix.parts);
       affix.reason = affix.parts.map((entry) => `${entry.status}: ${entry.reason}`).join(" · ");
     }
+  }
+  return modules;
+}
+
+/**
+ * An Aura Overwrite's stat lines and a Pulse's Blessing on you: In calc where the build turns one into damage. `statusOf(text)` the badge a plain line of
+ * yours takes; `blessingMoves(blessing)` whether the Blessing's stacks move damage.
+ */
+export function settleModuleStatParts(modules = [], { statusOf = () => null, blessingMoves = () => false } = {}) {
+  for (const affix of modules.filter((module) => module.active).flatMap((module) => module.affixes || [])) {
+    const moves = (entry) => entry.status === "Counted in stats" && Boolean(entry.statLines?.some((text) => statusOf(text) === "In calc") || (entry.blessingGain && blessingMoves(entry.blessingGain)));
+    if (!affix.parts?.some(moves)) continue;
+    affix.parts = affix.parts.map((entry) => moves(entry) ? { ...entry, status: "In calc" } : entry);
+    affix.status = moduleAffixStatus(affix.parts);
+    affix.reason = affix.parts.map((entry) => `${entry.status}: ${entry.reason}`).join(" · ");
   }
   return modules;
 }

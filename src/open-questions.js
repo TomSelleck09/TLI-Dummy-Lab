@@ -5619,6 +5619,46 @@ export const OPEN_QUESTIONS = Object.freeze([
     appliesWhen: (ctx) => ctx.hasText(/of damage is taken from Mana before Life/i)
   },
   {
+    id: "own-taken-condition-states",
+    title: "Damage taken lines with a condition: how long does each hold?",
+    question: "\"X% additional damage taken at Full Energy Shield / at Low Energy Shield / for 0.5 s after using Combo Skills\", \"… Damage Over Time taken when an Elixir Skill is active\" and \"When casting an Elixir Skill, +X% Injury Buffer. The effect gradually falls off to 0 within 3 s\" protect you part of the time. Which share of the time does Effective HP count?",
+    evidence: "game data (partial)",
+    current: "The gates and values are the records' (551408384: a 0.5 s buff each Combo Skill use renews; 101010532 and 9936213: Energy Shield full, or under 35%; 1221: above 0; 447523424: an Elixir active; 379619744: X at the cast, X ÷ 30 less every 0.1 s, started again by the next cast). Inferred: Energy Shield is full while no line of the build drains it and never low, as the dummy never attacks; your Combo Skill uses and your Elixirs' casts come evenly spaced; a state held a share s of the time counts as 1 + s × X%. With no Max Energy Shield at all neither \"full\" nor \"low\" is read. The state also holds under 'Hit or blocked recently'. Defence only: the build's own self-damage does not read these.",
+    alternatives: [
+      { reading: "With 0 of 0 Energy Shield you are at Low Energy Shield (as Activation Medium: Energy Shield is read)", effect: "\"-20% additional damage taken at Low Energy Shield\" would hold on a build with no Energy Shield: Effective HP ×1.25" },
+      { reading: "Each hit finds the best moment (the Injury Buffer right after the cast)", effect: "the full +40% in place of its average (about 39.3% with a cast every 0.2 s, 20.7% with one every 3 s)" }
+    ],
+    test: "With no Energy Shield, compare the damage of one monster's hit with and without the Low Energy Shield line.",
+    source: "game records 551408384, 101010532, 9936213, 1221, 447523424, 379619744; src/taken-conditions.js, src/effective-hp.js",
+    appliesWhen: (ctx) => ctx.hasText(/additional (?:damage|Damage Over Time) taken (?:at (?:Full|Low) Energy Shield|while Energy Shield is active|for [\d.]+ ?s after using Combo Skills|when an Elixir Skill is active)|^When casting an Elixir Skill, .*Injury Buffer/i)
+  },
+  {
+    id: "pool-share-as-energy-shield",
+    title: "\"Adds X% of Max Mana as Energy Shield\": of the full Max Mana?",
+    question: "\"Adds X% of Max Mana as Energy Shield\" and its Sealed Mana and Sealed Life twins add a share of a pool to Max Energy Shield. Is Max Mana the full amount before sealing, and is the share added before the \"+X% Max Energy Shield\" lines?",
+    evidence: "game code (not tested)",
+    current: "Yes to both. Records 101140029 / 421185952 (Max Mana), 529923 (Sealed Mana) and 893215744 (Sealed Life): node 119 from stat source 93 / 40 / 39 into attr 1601 mod 1 (flat), \"up to N\" the limit of that flat write. In the client's source reader 93 is the Mana pool's own maximum, the number the sealed share is measured against, so sealing does not lower it; 39 and 40 are the sealed amounts in whole points. Inferred link: the Mana pool's fields sit where the Life pool's do. The check whether a build has any Energy Shield (Dual Kismet: Hatch Out) reads the Max Mana share alone, as the seals are not known yet there.",
+    alternatives: [
+      { reading: "Max Mana left after sealing", effect: "with 90% of Mana sealed a tenth of that Energy Shield" }
+    ],
+    test: "Equip the line, note Max Energy Shield, then switch an Aura that seals Mana off: the number should not change.",
+    source: "game records 101140029, 421185952, 529923, 893215744; src/per-attribute-lines.js",
+    appliesWhen: (ctx) => ctx.hasText(/^(?:\[[^\]]+\]\s*)?Adds [\d.]+ ?% of (?:Max Mana|Sealed Mana|Sealed Life) as Energy Shield/i)
+  },
+  {
+    id: "deflection-stacks-defence",
+    title: "Deflection: how much damage do its stacks take off?",
+    question: "Each stack of Deflection reduces the damage taken by 6% and a hit spends them. Do the stacks multiply, are all of them spent by one hit, and how many does a hit find?",
+    evidence: "provisional",
+    current: "Not counted in Effective HP: the game's text gives the 6%, the default maximum 4 and the hard maximum 10, but the buff's record (470) holds no effect rows, so neither the stacking nor the spending can be read. \"+X% Evasion for every 1 stack of Deflection\" (record 6893277: one increased write, X × the stacks) is counted in the fight's Evasion at the stacks held, the maximum while a gain holds (the dummy never hits you), not in the character panel.",
+    alternatives: [
+      { reading: "4 stacks held at every hit, multiplied", effect: "damage taken ×0.94⁴ = ×0.781 on the hits that find them" }
+    ],
+    test: "Take the same monster's hit with 0 and with 4 stacks of Deflection.",
+    source: "game records 6893277, 446364, buff 470; src/combat-states.js deflectionState",
+    appliesWhen: (ctx) => ctx.hasText(/\bDeflection\b/i)
+  },
+  {
     id: "follower-charging-armor-instances",
     title: "The follower's Charging Armor: one instance per cast, for 4 s?",
     question: "Amplification: Charging Armor (config_modifier 776000040, record 458717: label 3100681) makes the follower's skill add buff 12141 to you (−3% additional damage taken per instance, up to 5). Does each cast add one instance, and does it last the line's 4 s whatever the follower's Skill Effect Duration?",
@@ -5636,13 +5676,13 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Defensive Skill buffs in Effective HP: time-averaged, at Defensive Skill Effect 1?",
     question: "Effective HP reads each Defensive Skill's buff (its config_char_buff record at the skill's level) and its supports' \"while the supported skill lasts\" damage-taken clauses at the skill's uptime. Should a guaranteed figure take the time average (1 + uptime × value) or the buff only while up, and do \"Defensive Skill Effect\" lines scale the values (GetEffectScale)?",
     evidence: "provisional",
-    current: "Read as the time average with GetEffectScale 1 (src/effective-hp.js defensiveBuffDefence; Rosa bug report check 2026-12-07, item 5): Frost Shield 10140 (200000287 / 888882), Defensive Buffer 10300, Delayed Pain 10430's Injury Buffer (101080130), Mighty Bulwark (935163520: attr 5720 mod 4 behind node 292, an Elite within range: the Boss dummy). Defensive Skill Effect lines and Dulled Edge's Critical Strike Damage Mitigation are not read.",
+    current: "Read as the time average with GetEffectScale 1 (src/effective-hp.js defensiveBuffDefence; Rosa bug report check 2026-12-07, item 5): Frost Shield 10140 (200000287 / 888882), Defensive Buffer 10300, Delayed Pain 10430's Injury Buffer (101080130), Mighty Bulwark (935163520: attr 5720 mod 4 behind node 292, an Elite within range: the Boss dummy). Defensive Skill Effect lines and Dulled Edge's Critical Strike Damage Mitigation are not read. The buffs Dual Kismet: Twin Cities alternates are read the same way at their printed level, 5 s in every 8 s each; with a copy of yours too it is one buff.",
     alternatives: [
       { reading: "The buffs at full value while up (the uptime listed beside)", effect: "the Rosa Frost Spike code: Physical ×0.592 for ×0.612 while all are up" }
     ],
     test: "Compare the panel's damage taken rows with each Defensive buff up and down.",
     source: "config_char_buff 10140, 10300, 10430; game record 935163520; research/rosa-bug-report-check-2026-12-07.md",
-    appliesWhen: (ctx) => (ctx.planner?.defensiveBuffs || []).some((entry) => entry.name !== "Aegis of Fire")
+    appliesWhen: (ctx) => (ctx.planner?.defensiveBuffs || []).some((entry) => entry.name !== "Aegis of Fire") || ctx.hasText(/alternate between gaining/i)
   },
   // Tick engine session 3 (2026-10-31; src/tick-plain-skills.js, src/tick-youga-layers.js): shown when the engine drives the figure (chunk 15, 2026-11-01).
   {
@@ -6679,7 +6719,7 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Module skill affixes (Programs / Protocols): ally buff range, Low Life, knockback and the Ultimate affixes",
     question: "Module skills carry 1, 2 or 3 random Module-Related Affixes (Programs and Protocols; Aura Overwrites and Source Codes only on the Ultimate module). The planner reads their game recipes, but some parts depend on game behaviour: do the ally buffs (Agile Protocol's +30% Attack and Cast Speed; Haste, Resistance and Ailment Protocol's buffs) reach you and every other Minion wherever they stand? Is a Minion ever at Low Life on the training dummy (Fury Program)? Is the dummy knocked back (Knockback Protocol's Paralysis)? How long does a Protocol's Infiltration last, and how do the Aura Overwrite ('Lv. 1 Precise: …') and Source Code affixes behave? Does a Minion's hit run the same random-element pass as yours, so that Elemental Protocol puts Cold, Lightning or Fire on a third of the module's hits each, and do its Ignite, Frostbite and Numbed chances then hold those ailments on the dummy?",
     evidence: "provisional",
-    current: "Provisional (2026-10-28; src/module-protocols.js, from the game's config_modifier kind 8 rows and their recipes): the Minion parts reach this module's Minions; the ally buffs reach you (and, for Agile Protocol's speed, every Minion) once per buff while the module's Minion is out (best case: all in range); Cold / Fire / Lightning Protocol hold that Infiltration when the module's Minions deal the type (uptime 1); Ailment Protocol is (1 + 3%)^ailment types on the dummy; Elemental Protocol (game affix 7638693, 2026-12-01, user-approved G1 of research/build-5t-iris-erosion-magus-audit-2026-12-01.md): each hit of a Physical row of the module's Minions gains 5% of its Physical as one random element (attr 5126; the client's pick, 0x141e1a8b0, is a uniform third per hit, proven for your hits; a Minion's hit running the same pass is inferred), read as three gained parts at 5% ÷ 3 with Physical's and the element's lines, and its +100% Ignite / Frostbite / Numbed chance reaches only that module's Minions: Frostbite on the hits that carry Cold (rating 10, the Minion's own field 2007015), Numbed on those that carry Lightning, Ignite with a Minion base on any hit (the planner's Minion ailment rule), each held where no other unit holds it; Fury Program and Knockback Protocol, and Projectile Protocol's extra projectiles and pierce, read Not on dummy; Erosion Protocol, Spell Program's Max Spell Burst and the Aura Overwrite / Source Code affixes (except Overclock Composition) read Not modeled. A logged module's affixes are read from the skill item's affix ids (never seen in a log yet).",
+    current: "Provisional (2026-10-28; src/module-protocols.js, from the game's config_modifier kind 8 rows and their recipes): the Minion parts reach this module's Minions; the ally buffs reach you (and, for Agile Protocol's speed, every Minion) once per buff while the module's Minion is out (best case: all in range); Cold / Fire / Lightning Protocol hold that Infiltration when the module's Minions deal the type (uptime 1); an Aura Overwrite's Armor, Evasion, Energy Shield, resistance and Movement Speed reach you at the Aura's Lv. 1 values, not scaled by your Aura Effect (your Minions' copies of them are not read); a Tenacity, Agility or Focus Pulse is a Blessing gain at 50% of the measured hits of that module's Minions, read as evenly spaced; Ailment Protocol is (1 + 3%)^ailment types on the dummy; Elemental Protocol (game affix 7638693, 2026-12-01, user-approved G1 of research/build-5t-iris-erosion-magus-audit-2026-12-01.md): each hit of a Physical row of the module's Minions gains 5% of its Physical as one random element (attr 5126; the client's pick, 0x141e1a8b0, is a uniform third per hit, proven for your hits; a Minion's hit running the same pass is inferred), read as three gained parts at 5% ÷ 3 with Physical's and the element's lines, and its +100% Ignite / Frostbite / Numbed chance reaches only that module's Minions: Frostbite on the hits that carry Cold (rating 10, the Minion's own field 2007015), Numbed on those that carry Lightning, Ignite with a Minion base on any hit (the planner's Minion ailment rule), each held where no other unit holds it; Fury Program and Knockback Protocol, and Projectile Protocol's extra projectiles and pierce, read Not on dummy; Erosion Protocol, Spell Program's Max Spell Burst and the Aura Overwrite / Source Code affixes (except Overclock Composition) read Not modeled. A logged module's affixes are read from the skill item's affix ids (never seen in a log yet).",
     alternatives: [
       { reading: "The ally buffs reach only allies near the Minion", effect: "Agile, Haste, Resistance and Ailment Protocol's ally parts drop out when you stand away from your Minions" },
       { reading: "The dummy can be knocked back", effect: "Knockback Protocol holds Paralysis (+15% damage taken) on the dummy" },

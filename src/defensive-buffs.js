@@ -23,6 +23,7 @@ import { buffTiming } from "./empower-buffs.js";
 import { amEventInterval } from "./activation-medium-events.js";
 import { skillTimingSs13 } from "./data/skills/skill-timing-ss13.generated.js";
 import { setupBoardTab } from "./magus-active-slot.js";
+import { normalizePercentageText } from "./percentage-text.js";
 
 // Name → { buff, seconds, split, struct }: the buff each Defensive skill's Split adds and for how long (game files, gamedata-2026-10-31
 // SkillEditor/Split; scripts/skill-split-lib.mjs; tests/defensive-buffs.test.js re-reads them when the Splits are present).
@@ -146,6 +147,29 @@ export function addItemDefensiveBuffs(entries, { casts = [], source, everySecond
     entries.push({ name, setupKey: `item-trigger:flash:${name}`, buff: split.buff, split: split.split, ...(split.holder ? { holder: split.holder } : {}), uptime: round(share), uptimeExact: share, held: false, level, durationSeconds, cooldownSeconds: null, intervalSeconds: everySeconds, periodSeconds: everySeconds, cadence: `${seconds(durationSeconds)} buff, cast by ${source} every ${seconds(everySeconds)}`, reason: `uptime min(1, ${seconds(durationSeconds)} ÷ ${seconds(everySeconds)}); cast by ${source}` });
   }
   return entries;
+}
+
+/** "Every N s, alternate between gaining Lv. L <A> and <B> for D s" (Dual Kismet: Twin Cities). */
+export const ALTERNATING_BUFFS_LINE = /^Every ([\d.]+) ?s, alternate between gaining Lv\. (\d+) (.+?) and (.+?) for ([\d.]+) ?s\.?$/i;
+/**
+ * The Defensive Skill buffs an item alternates on you, for Effective HP alone (2026-12-30): one is gained every N s, so each comes every 2 N s and
+ * lasts the printed D s, at the printed level (no level or duration line of yours). They stay out of planner.defensiveBuffs: Multi-Coupling
+ * Equation counts them by itself (src/bing-traits.js heldDefensiveBuffs), and the unit buff set would count them a second time.
+ * @returns {Array<{ name, buff, level, uptime, source, cadence }>}
+ */
+export function alternatingDefensiveBuffs(modifierTexts = []) {
+  const out = [];
+  for (const line of modifierTexts) {
+    const match = line?.origin === "derived" ? null : normalizePercentageText(String(line?.text ?? "")).replace(/\s+/g, " ").trim().match(ALTERNATING_BUFFS_LINE);
+    if (!match) continue;
+    const period = 2 * Number(match[1]), duration = Number(match[5]);
+    if (!(period > 0) || !(duration > 0)) continue;
+    for (const name of [match[3], match[4]]) {
+      const split = DEFENSIVE_BUFF_SPLITS[name];
+      if (split && !split.holder) out.push({ name, buff: split.buff, level: Number(match[2]), uptime: Math.min(1, duration / period), source: line.source, cadence: `${seconds(duration)} buff, gained every ${seconds(period)}` });
+    }
+  }
+  return out;
 }
 
 /**

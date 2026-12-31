@@ -85,6 +85,11 @@ import { BASE_BLESSING_SECONDS } from "./blessing-layers.js";
 import { RECENTLY_SUMMONED_LINE } from "./recently-summoned.js";
 import { ownDotSkillTags } from "./skill-dot-model.js";
 import { DEMOLISHER_USE_GAIN_LINE } from "./demolisher-charge-gains.js";
+import { elixirCastsPerSecond, INJURY_BUFFER_ELIXIR, INJURY_BUFFER_FIXED, INJURY_BUFFER_SINGLE_ENEMY, INJURY_BUFFER_SINGLE_RING, ownTakenLineState, TAKEN_PER_UNIQUE_KISMET } from "./effective-hp.js";
+import { perAttributeLineReading } from "./per-attribute-lines.js";
+import { ARMOR_TO_BARRIER_SHIELD } from "./barrier-sources.js";
+import { FIXED_FIRE_LINE } from "./resistance-model.js";
+import { alternatingDefensiveBuffs } from "./defensive-buffs.js";
 
 // Second opinion for tooltip coverage badges. The older per-panel checks know the
 // Ignite ledger; this one knows the generic ailment, Reaping, crit, support, curse,
@@ -723,7 +728,7 @@ export function blockLineStatus(text, planner = context) {
   const vigilance = Object.values(planner.supportEffects || {}).some((effects) => (effects?.clauses || []).some((clause) => clause.condition === "vigilance" && clause.active));
   const reads = (kind) => vigilance || readers.some((line) => line.condition === "blockChanceAbove" ? line.params?.kind === kind : line.condition === "perBlockChance" && line.params?.kind === "attack" ? kind === "attack" : true);
   const chance = (stats.has("attackChance") && reads("attack")) || (stats.has("spellChance") && reads("spell")) || (stats.has("bothChance") && (reads("attack") || reads("spell")));
-  const ratio = [...stats].some((stat) => /^ratio/i.test(stat)) && Boolean(planner.lineEffects.state?.rosa?.chariot?.noGuard?.active);
+  const ratio = [...stats].some((stat) => /^(?:ratio|fixedRatio)/.test(stat)) && Boolean(planner.lineEffects.state?.rosa?.chariot?.noGuard?.active);
   return chance || ratio ? "In calc" : "Counted in stats";
 }
 
@@ -2131,7 +2136,9 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
     if (!present) return "Inactive";
   }
   // Per-level lines the planner resolved into a plain line (Brutality; planner.js `derivedFrom`).
-  if (planner?.modifierTexts?.some((item) => item.derivedFrom && normalizePercentageText(String(item.derivedFrom)).trim() === text)) return "In calc";
+  // (A defence one, "+65 Max Life per 10 levels", takes the plain line's own badge.)
+  const perLevel = planner?.modifierTexts?.find((item) => item.derivedFrom && normalizePercentageText(String(item.derivedFrom)).trim() === text);
+  if (perLevel) return /^\+[\d.]+ Max Life$/i.test(perLevel.text) ? refineCoverage("Counted in stats", perLevel.text, planner) : "In calc";
   // Spirit Magus lines (src/minion-damage-model.js: "Spirit Magus Skill / Spirit Magi" damage and crit, Growth, Enhanced-skill
   // chance): In calc where a Spirit Magus is modeled, Inactive otherwise (gear-pact batch chunk 4: they read Not modeled).
   if (planner?.activation && (classifyMinionLine(text)?.spiritMagus || /^\+?[\d.]+ initial Growth for Spirit Magi$|^For every \d+ Growth a Spirit Magus has|chance for Spirit Magi to use an Enhanced Skill|^Gains [\d.]+ Growth for [\d.]+ ?s when Minions land a Critical Strike/i.test(text))) {
@@ -2592,7 +2599,25 @@ export function ownDefenceLineStatus(text, planner = context) {
   const clean = cleanLine(text);
   // The reader of your own resistance totals (Trinity's penetration, Double Rainbow, "For every 1% Fire Resistance, …"): src/legendary-line-status.js.
   if (OWN_RESISTANCE_LINE.test(clean)) return legendaryLineStatus(clean, planner, plannerEngines(planner)) === "In calc" ? "In calc" : "Counted in stats";
-  return OWN_DAMAGE_TAKEN_LINE.test(clean) || OWN_AVOID_LINE.test(clean) ? "Counted in stats" : null;
+  // The Effective HP view's own readers (src/effective-hp.js, 2026-12-30): the Injury Buffer's fixed and conditional lines, the damage taken per
+  // different Kismet, and an item's alternating Defensive buffs (their Injury Buffer and damage taken).
+  if (INJURY_BUFFER_SINGLE_RING.test(clean) && planner?.equipment) return (planner.equipment.candidateItems || []).filter((item) => ["leftRing", "rightRing"].includes(item.slot) && !(planner.state?.disabledEquipmentSlots || []).includes(item.slot)).length === 1 ? "Counted in stats" : "Inactive";
+  if (INJURY_BUFFER_SINGLE_ENEMY.test(clean) || INJURY_BUFFER_FIXED.test(clean) || TAKEN_PER_UNIQUE_KISMET.test(clean) || alternatingDefensiveBuffs([{ text: clean }]).length) return "Counted in stats";
+  if (OWN_DAMAGE_TAKEN_LINE.test(clean) || OWN_AVOID_LINE.test(clean)) return "Counted in stats";
+  // (With Deflection held the line reads as its Evasion does: the resolver's entry.)
+  if (/^\+?[\d.]+% Evasion for every 1 stack of Deflection$/i.test(clean) && planner?.lineEffects && !planner.lineEffects.lines?.some((line) => line.condition === "deflectionPerStack" && line.active)) return "Inactive";
+  const taken = ownTakenLineState(clean, planner);
+  if (taken) return taken === "held" ? "Counted in stats" : "Inactive";
+  if (INJURY_BUFFER_ELIXIR.test(clean) && planner?.lineEffects) return elixirCastsPerSecond(planner) > 0 ? "Counted in stats" : "Inactive";
+  // "Fire Resistance is fixed at N%" (record 556657600) as a plain Fire Resistance line, "Adds X% of Max Mana as Energy Shield" and its Sealed twins as
+  // a Max Energy Shield line, a share of nothing sealed Inactive.
+  if (FIXED_FIRE_LINE.test(clean)) return legendaryLineStatus("+1% Fire Resistance", planner, plannerEngines(planner)) === "In calc" ? "In calc" : "Counted in stats";
+  const share = planner?.activation ? perAttributeLineReading({ text: clean })?.fromKey : null;
+  if (share) return (share === "sealedMana" && !(planner.aura?.manaReservedPercent > 0)) || (share === "sealedLife" && !(planner.aura?.lifeReservedPercent > 0)) ? "Inactive" : DEFENCE_READERS.maxEnergyShield(planner) ? "In calc" : "Counted in stats";
+  // "Adds X% Armor to Barrier Shield" (record 101140009): Barrier Burst deals a share of the Shield where the build has Armor
+  // (its necklace's -100% additional Armor leaves none); else the defence of a build with a Barrier.
+  if (ARMOR_TO_BARRIER_SHIELD.test(clean) && planner?.activation) return (planner.skillHits || []).some((hit) => hit.modeled && hit.itemMainSkill?.kind === "barrierBurst") && planner.lineEffects?.state?.combatArmor?.value > 0 ? "In calc" : "Counted in stats";
+  return null;
 }
 
 /**

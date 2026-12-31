@@ -377,6 +377,17 @@ export function skillUptime(planner) {
   return out;
 }
 
+/**
+ * The Uptime entry of a hero trait that casts a buff of its own: Thea's God's Boon (the trait whose text casts it), from the cycle the calculation reads
+ * (src/thea-traits.js godsBoonCycle). null for any other trait, with no cast on this build, and while a changed hero has no calculated cycle yet.
+ */
+export function heroTraitUptime(planner, traitText) {
+  if (!/\bcast God's Boon\b/i.test(String(traitText || "")) || planner?.standIn?.pending?.has("hero")) return null;
+  const cycle = planner?.lineEffects?.state?.thea?.wisdom?.cycle;
+  if (!cycle || !(cycle.periodSeconds > 0) || !finite(cycle.uptime)) return null;
+  return { sustained: round(clamp01(cycle.uptime)), kind: "buff", cadence: `${seconds(cycle.buffSeconds)} buff, cast every ${seconds(cycle.periodSeconds)}`, reason: "" };
+}
+
 // The cadences this module and the buff models write, shown in the current language (the entries themselves stay English: they are part of
 // the planner result). The longer form comes first where one ends another.
 const CADENCES = textForms(

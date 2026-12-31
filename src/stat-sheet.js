@@ -281,7 +281,7 @@ export function statSheetModel(planner, selectedKey, resources = {}) {
     { label: "Immune to Frostbite", value: Boolean(planner.equipment?.candidate?.["frostbiteImmunity:flag"]), indicator: true }
     ,{ label: "Chance to avoid Elemental Ailments · gear", value: Math.min(100, planner.equipment?.candidate?.["elementalAilmentAvoidancePercent:increased"] || 0), suffix: "%" }
   ] });
-  const injuryBuffer = planner.lowResources?.injuryBufferPercent ?? Math.min(80, Math.max(0, planner.equipment?.candidate?.["injuryBufferPercent:increased"] || 0));
+  const injuryBuffer = ehp.injuryBufferPercent;
   defense.push({ title: "Injury Buffer", rows: [
     { label: "Hit damage delayed", value: injuryBuffer, suffix: "%" },
     { label: "Hit damage deducted immediately", value: 100 - injuryBuffer, suffix: "%" },

@@ -700,6 +700,8 @@ const LINE_RULES = [
   // Held bodies with no reader: the combat Armor, Evasion and Max Energy Shield pools take them at Blur's held share (src/planner.js).
   [new RegExp(`^(${N} Evasion) while Blur is active$`), (m) => ({ body: m[1], key: "blurActive" })],
   [new RegExp(`^While Blur is active, (${N}% Defense)$`), (m) => ({ body: m[1], key: "blurActive" })],
+  // "+X% Evasion for every 1 stack of Deflection" (record 6893277: node 101, attr 4002 mod 3 = p0 × GetBuffStack(470)): one increased write.
+  [new RegExp(`^(${N}% Evasion) for every 1 stack of Deflection$`), (m) => ({ body: m[1], key: "deflectionPerStack" })],
   // Cursed Flame (game record 960539: on inflicting Ignite, buff 35091 for 10 s on enemies within 6 m; the buff holds affix 13000015,
   // attr 5720 additional on the Ignite tag, its 10 × 4 by GetEffectScale): the dummy takes it standing close (Distance group).
   [new RegExp(`^When Ignite is inflicted, Ignite spreads and \\+?${N}% additional Ignite Damage taken by Nearby enemies$`), (m) => ({ body: `+${num(m[1])}% additional Ignite Damage`, key: "nearTarget" })],
@@ -1777,6 +1779,7 @@ function resolveKey(condition, state) {
       const stacks = Math.min(params.stacks, rate * params.seconds);
       return stacks > 0 ? on(`${round(rate)} Lightning hits/s × ${params.seconds} s ("recently") = ${round(rate * params.seconds)}${rate * params.seconds > params.stacks ? `, capped at ${params.stacks}` : ""} Numbed inflictions, one factor per stack (provisional: every Lightning hit reads as one)`, { power: stacks, provisional: true }) : off("no Lightning hit keeps inflicting Numbed");
     }
+    case "deflectionPerStack": return state.deflection?.held ? on(`${state.deflection.max} Deflection stacks held: ${state.deflection.reason} (best case)`, { factor: state.deflection.max, provisional: true }) : off(state.deflection?.reason || "no Deflection");
     case "blurActive": {
       // The share of the time Blur is held (its entry × Stab In The Back's held share): the body at that share, time-averaged.
       const share = ownBlurHeldShare(state);

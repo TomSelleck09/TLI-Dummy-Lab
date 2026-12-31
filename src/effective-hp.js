@@ -1,6 +1,8 @@
 import { escapeHtml } from "./html.js";
 import { normalizePercentageText } from "./percentage-text.js";
-import { PER_ATTRIBUTE, PER_ATTRIBUTE_POOL_KEY as POOL_KEY, stripName } from "./per-attribute-lines.js";
+import { energyShieldPoolAmounts, perAttributeFromReadings, perAttributeReadings, stripName } from "./per-attribute-lines.js";
+import { elixirCastStreams } from "./elixir-model.js";
+import { takenConditionStates } from "./taken-conditions.js";
 import { barrierShieldBonus, barrierShieldValue } from "./barrier-sources.js";
 import { characterStatTotals, heldConditionalPoolExtra } from "./character-stats.js";
 import { townPlanner } from "./eternity-stacks.js";
@@ -9,12 +11,15 @@ import { townStatPool, townStatReader, sheetAt, perAttributePoolAt, layeredStatA
 import { formatRecountInteger, toggleNumberMarkup } from "./dummy-recount-panel.js";
 import { t, tParts } from "./i18n.js";
 import { calcLines } from "./calc-text.js";
-import { townBlockAt } from "./block-model.js";
+import { townBlockAt, summarizeBlock } from "./block-model.js";
 import { aegisOfFireState } from "./aegis-of-fire.js";
 import { identicalResistancePairs } from "./line-conditions.js";
 import { DAMAGE_TAKEN_ATTRIBUTES, limitDamageTakenFactor, MAX_BLOCK_CHANCE_PERCENT } from "./game-attribute-defaults.js";
 import { buffRecordRows, buffRecordWrites } from "./unit-buff-writes.js";
 import { gameLevelValue } from "./game-skill-data.js";
+import { alternatingDefensiveBuffs } from "./defensive-buffs.js";
+import { installedKismetNames } from "./kismet-effects.js";
+import { resolvePactLimits } from "./pact-limits.js";
 
 // Effective HP banner for the Stats page (src/stat-sheet.js): usable Life + Energy Shield (+ Guard
 // Barrier) divided by the expected fraction of a reference hit that reaches the pools, per damage
@@ -150,20 +155,10 @@ export function decayingEvasionLayers(planner) {
 // "+1 Max Life per 5 Strength" / "+4 Max Life per 10 Strength" (record 556017: node 114 from Strength, fromMod 5, into Max Life flat,
 // attr 1001) and "+1 Mana per 6 Intelligence" (record 101140065: from Intelligence into Max Mana flat, attr 1301; the text has no
 // "Max"). Both have no GetFloorInt, so linear (indirect-stat remediation F2, 2026-11-22).
-// The regex (PER_ATTRIBUTE), its pool keys and stripName live in src/per-attribute-lines.js: the stat pool's producer reads the same
-// (unification step 2, slice 2.4). This reader is the legacy one (the no-pool path), unchanged.
-export function perAttributePoolLines(modifierTexts, totals) {
-  const out = { maxLife: [], maxEnergyShield: [], maxMana: [] };
-  for (const line of modifierTexts) {
-    if (line.origin === "derived") continue;
-    const match = stripName(normalizePercentageText(String(line.text || "")).replace(/\s+/g, " ").trim()).match(PER_ATTRIBUTE);
-    if (!match) continue;
-    const attribute = totals.byKey[match[4].toLowerCase()]?.value || 0;
-    const multiplier = Number.isFinite(line.multiplier) ? line.multiplier : 1;
-    const value = attribute * Number(match[1]) / Number(match[3]) * multiplier;
-    out[POOL_KEY[match[2].toLowerCase()]].push({ source: line.source, text: `${line.text} → ${round(value, 3)} (${round(attribute, 2)} ${match[4]}, linear)`, value });
-  }
-  return out;
+// The reading and its arithmetic live in src/per-attribute-lines.js, which the stat pool's producer reads too (unification step 2, slice 2.4); this
+// is the no-pool path. `amounts` (energyShieldPoolAmounts): the pools the "Adds X% of … as Energy Shield" lines read.
+export function perAttributePoolLines(modifierTexts, totals, amounts = null) {
+  return perAttributeFromReadings(perAttributeReadings(modifierTexts), totals, amounts);
 }
 
 // Defence effects an active Aura's buff carries (planner.aura.entries[].effectiveEffects, already scaled by that Aura's Aura
@@ -206,10 +201,10 @@ function auraDefense(planner) {
  * @param {{ modifierTexts?: object[], totals: object, auraEntries?: object[], lineEffects?: object, skipTownHeld?: boolean }} input
  * @returns {{ flat: { source, text, value }[], increased: { source, text, value }[], additional: { source, text, value }[] }} the pool's `extra`
  */
-export function energyShieldPoolExtra({ modifierTexts = [], totals, auraEntries = [], lineEffects = null, skipTownHeld = false, skipKeys = null } = {}) {
+export function energyShieldPoolExtra({ modifierTexts = [], totals, amounts = null, auraEntries = [], lineEffects = null, skipTownHeld = false, skipKeys = null } = {}) {
   const aura = auraDefense({ aura: { entries: auraEntries } });
   const held = lineEffects ? heldConditionalPoolExtra(lineEffects, "maxEnergyShield", { skipTownHeld, modifierTexts, skipKeys }) : { flat: [], increased: [], additional: [] };
-  return { flat: [...perAttributePoolLines(modifierTexts, totals).maxEnergyShield, ...aura.pools.maxEnergyShield.flat, ...held.flat], increased: held.increased, additional: [...aura.pools.maxEnergyShield.additional, ...held.additional] };
+  return { flat: [...perAttributePoolLines(modifierTexts, totals, amounts).maxEnergyShield, ...aura.pools.maxEnergyShield.flat, ...held.flat], increased: held.increased, additional: [...aura.pools.maxEnergyShield.additional, ...held.additional] };
 }
 
 /**
@@ -220,13 +215,13 @@ export function energyShieldPoolExtra({ modifierTexts = [], totals, auraEntries 
  * `lineEffects`: the held conditional Max Energy Shield bodies); the per-attribute lines are the pool's line producer. The site reads them
  * in energyShieldPoolExtra's order and runs its own `reduce(extra)`. Ledger (no reader): reduce(energyShieldPoolExtra(…)), as before.
  */
-export function energyShieldPoolAt(reader, site, { modifierTexts = [], totals, auraEntries = [], lineEffects = null, skipTownHeld = false, skipKeys = null, aura = true, context = "combat", key = "maxEnergyShield", reduce }) {
-  const legacyExtra = () => aura ? energyShieldPoolExtra({ modifierTexts, totals, auraEntries, lineEffects, skipTownHeld, skipKeys }) : { flat: perAttributePoolLines(modifierTexts, totals).maxEnergyShield };
+export function energyShieldPoolAt(reader, site, { modifierTexts = [], totals, amounts = null, auraEntries = [], lineEffects = null, skipTownHeld = false, skipKeys = null, aura = true, context = "combat", key = "maxEnergyShield", reduce }) {
+  const legacyExtra = () => aura ? energyShieldPoolExtra({ modifierTexts, totals, amounts, auraEntries, lineEffects, skipTownHeld, skipKeys }) : { flat: perAttributePoolLines(modifierTexts, totals, amounts).maxEnergyShield };
   if (!reader) return reduce(legacyExtra());
   const layers = [];
   if (aura) { reader.register("maxEnergyShield", "auraBuff", auraDefense({ aura: { entries: auraEntries } }).pools.maxEnergyShield, { context, key }); layers.push("auraBuff"); }
   if (lineEffects) { reader.register("maxEnergyShield", "held", heldConditionalPoolExtra(lineEffects, "maxEnergyShield", { skipTownHeld, modifierTexts, skipKeys }), { context, key }); layers.push("held"); }
-  return layeredStatAt(reader, "maxEnergyShield", site, { layers, context, perAttribute: { list: modifierTexts, totals }, legacy: () => reduce(legacyExtra()), legacyExtra, reduce });
+  return layeredStatAt(reader, "maxEnergyShield", site, { layers, context, perAttribute: { list: modifierTexts, totals, amounts }, legacy: () => reduce(legacyExtra()), legacyExtra, reduce });
 }
 
 // "+X% Barrier Shield" lines and the Shield value: src/barrier-sources.js (shared with Barrier Burst, 2026-10-26).
@@ -245,6 +240,10 @@ function movementBarrierSources(modifierTexts, moving) {
 
 // Hit-damage-taken lines: "-15% additional damage taken while Blur is active". Ailment / Damage Over Time
 // lines do not match (they are not hit damage). Conditions map to the planner's combat conditions.
+// "When the sum of All Stats is N or less, -20% additional Elemental Damage taken" (record 979918848) puts its condition first; "+X% damage taken" with
+// no "additional" is an increased write (record 623004864, mod 3: such lines are one sum).
+const CONDITION_FIRST = /^(When the sum of All Stats is [\d.]+ or less), ([+-].+ damage taken)$/i;
+const INCREASED_TAKEN = /^([+-]\d+(?:\.\d+)?)\s*% damage taken\s+(.+)$/i;
 const TAKEN = /^([+-]\d+(?:\.\d+)?)\s*% additional (?:(Physical|Fire|Cold|Lightning|Erosion|Elemental|Spell|Attack|Hit) )?damage taken(?:\s+(.+))?$/i;
 // A "Changes the base effect of <keyword> to: …" prefix is not a name label: the body is that keyword's new effect (Conductive:
 // Numbed's +11% Lightning Damage taken per stack lands on enemies the build Numbs, src/combat-states.js), never the player's own.
@@ -268,25 +267,32 @@ function takenCondition(condition, context) {
   }
   // Azure Gunslinger (src/pure-heart.js): Pure Heart held while an Attack Mobility Skill is used constantly (best case).
   if (/^when Pure Heart is active$/i.test(condition)) return { active: Boolean(context.pureHeart), assumption: "Pure Heart active (Attack Mobility Skill used constantly)" };
-  return { active: false, unmodeled: true };
+  // The planner's own held states and uptimes (src/taken-conditions.js), in the Effective HP view alone.
+  return context.heldStates?.(condition) || { active: false, unmodeled: true };
 }
+// A line's value at its condition: `power` copies multiply, a state held a `share` of the time is time-averaged.
+const takenPercent = (single, status) => (Number.isFinite(status.power) && status.power !== 1 ? (Math.pow(1 + single / 100, status.power) - 1) * 100 : single) * (Number.isFinite(status.share) ? status.share : 1);
 
 /** Additional hit-damage-taken layers from the build's modifier lines, each with scope and activity. */
 export function collectDamageTakenLayers(modifierTexts = [], context = {}) {
   const layers = [];
   for (const line of modifierTexts) {
     if (line.origin === "derived") continue;
-    const clean = stripName(normalizePercentageText(String(line.text || "")).replace(/\s+/g, " ").trim());
-    const match = clean.match(TAKEN);
+    const clean = stripName(normalizePercentageText(String(line.text || "")).replace(/\s+/g, " ").trim()).replace(CONDITION_FIRST, "$2 $1");
+    const increased = context.heldStates ? clean.match(INCREASED_TAKEN) : null;
+    const match = increased ? [increased[0], increased[1], undefined, increased[2]] : clean.match(TAKEN);
     if (!match) continue;
     // "[Stealth Stab] -15% ... while Blur is active +25% additional damage for 3 s after Blur ends": keep the first clause.
     const condition = (match[3] || "").split(/\s(?=[+-]\d)/)[0].trim();
     const status = takenCondition(condition, context);
     if (!status) continue;
     const single = Number(match[1]) * (Number.isFinite(line.multiplier) ? line.multiplier : 1);
-    const percent = status.power > 1 ? (Math.pow(1 + single / 100, status.power) - 1) * 100 : single;
+    const percent = takenPercent(single, status);
     const scope = match[2] ? match[2][0].toUpperCase() + match[2].slice(1).toLowerCase() : "All";
-    layers.push({ source: line.source, text: line.text, percent: round(percent), scope, condition, active: status.active, assumption: status.assumption || null, unmodeled: Boolean(status.unmodeled) });
+    const layer = { source: line.source, text: line.text, percent: round(percent), scope, condition, active: status.active, assumption: status.assumption || null, unmodeled: Boolean(status.unmodeled) };
+    const sum = increased && layer.active ? layers.find((item) => item.increased && item.active) : null;
+    if (sum) Object.assign(sum, { source: `${sum.source} + ${layer.source}`, text: `${sum.text}; ${layer.text}`, percent: round(sum.percent + layer.percent) });
+    else layers.push(increased ? { ...layer, increased: true } : layer);
   }
   return layers;
 }
@@ -309,9 +315,10 @@ function dotCondition(condition, context, pools) {
     return { active: have >= Number(threshold[1]), assumption: `${threshold[2]} ${formatRecountInteger(have)} vs ${threshold[1]} required` };
   }
   // Absolve My Sin: "-1% additional Damage Over Time taken for every +2% Block Ratio owned". Game affix 663380864 is a node 114
-  // conversion from the Block Ratio (no step, no limit), so it is linear in the Block Ratio the Effective HP block uses
-  // (including the 30% base: provisional, the field read is the Block Ratio total).
-  const perRatio = condition.match(/^for every \+?(\d+(?:\.\d+)?)% Block Ratio owned$/i);
+  // conversion from the Block Ratio (no step, no limit), so it is linear in the Block Ratio before its Upper Limit
+  // The record reads field 2006460 with no cap (the panel's own formula 40820 takes the Upper Limit from another field), its 30% base included.
+  // "for every 1% Block Ratio" (Full Defense, the core and its grants) is the same record.
+  const perRatio = condition.match(/^for every \+?(\d+(?:\.\d+)?)% Block Ratio(?: owned)?$/i);
   if (perRatio && Number.isFinite(pools.blockRatio)) {
     const steps = pools.blockRatio / Number(perRatio[1]);
     return { active: steps > 0, factor: steps, assumption: `Block Ratio ${round(pools.blockRatio, 2)}% ÷ ${perRatio[1]} = ${round(steps, 3)} (linear, game affix 663380864)` };
@@ -331,7 +338,7 @@ export function collectDotTakenLayers(modifierTexts = [], context = {}, pools = 
     const condition = ((dot ? dot[2] : ailment[4]) || "").trim();
     const status = dotCondition(condition, context, pools);
     if (!status) continue;
-    const percent = Number((dot || ailment)[1]) * (Number.isFinite(line.multiplier) ? line.multiplier : 1) * (Number.isFinite(status.factor) ? status.factor : 1);
+    const percent = takenPercent(Number((dot || ailment)[1]) * (Number.isFinite(line.multiplier) ? line.multiplier : 1) * (Number.isFinite(status.factor) ? status.factor : 1), status);
     const scope = dot ? "DoT" : ailment[3][0].toUpperCase() + ailment[3].slice(1).toLowerCase();
     const additional = dot ? true : Boolean(ailment[2]);
     // Micro Fate kismet copies of one mitigation stack additively with each other (user-confirmed
@@ -626,39 +633,96 @@ const REALM_MANA_BEFORE_LIFE = /^While Realm of Mercury is in effect, ([+-]?\d+(
 // Bulwark) rides the same entry's uptime (the dummy is a Boss within 10 m). Aegis of Fire keeps its own best-case reading (src/aegis-of-fire.js).
 // Not read: Defensive Skill Effect lines (GetEffectScale read as 1), other "while the supported skill lasts" defences (Dulled Edge's Critical
 // Strike Damage Mitigation: no enemy crit model). Provisional: open question defensive-buff-uptime.
+export const TAKEN_PER_UNIQUE_KISMET = /^Reduces your damage taken by (\d+(?:\.\d+)?)% \(multiplies\) for every unique Kismet installed$/i;
 const TAKEN_SCOPE_BY_ATTRIBUTE = Object.fromEntries(Object.entries(DAMAGE_TAKEN_ATTRIBUTES).map(([scope, attr]) => [attr, scope]));
 const INJURY_BUFFER_FIELD = 2006660;
 const SUPPORT_TAKEN_WHILE_LASTS = /^([+-]\d+(?:\.\d+)?)% additional damage taken while the supported skill lasts(?: if there are Elites within [\d.]+ ?m)?$/i;
+// "Every N s, alternate between gaining Lv. L <A> and <B> for D s" (Dual Kismet: Twin Cities; src/defensive-buffs.js alternatingDefensiveBuffs) gives the
+// same buffs at its own level. A buff is one buff whoever gives it: with a copy of the board's too, the higher level counts while it is up and the other
+// copy only in the rest of the time (their timers read as independent), so the two never add up.
 function defensiveBuffDefence(planner) {
-  const layers = [], injury = [], notRead = [];
+  const layers = [], injury = [], notRead = [], byBuff = new Map();
   const setups = planner?.activation?.setups || [];
+  const add = (copy) => byBuff.set(copy.name, [...(byBuff.get(copy.name) || []), copy]);
   for (const entry of planner?.defensiveBuffs || []) {
     if (entry.holder) continue; // your Minions' buff (Prayer)
     if (entry.name === "Aegis of Fire" || !(entry.uptime > 0)) continue;
     // (`level`: a copy an effect casts, with no setup and no supports of its own: src/defensive-buffs.js addRandomDefensiveBuffs.)
     const setup = entry.level ? null : setups.find((item) => item.setupKey === entry.setupKey) || setups.find((item) => item.name === entry.name);
     const level = Number(entry.level ?? setup?.effectiveLevel) || 20, uptime = clamp(Number(entry.uptimeExact ?? entry.uptime) || 0, 0, 1);
-    const read = entry.buff != null ? buffRecordWrites(entry.buff, { level }) : { writes: [], other: [] };
-    const label = `${entry.name} (Defensive, Lv${level})`;
-    const when = `${round(uptime * 100, 2)}% uptime (${entry.cadence || entry.reason || "src/defensive-buffs.js"})`;
-    for (const write of read.writes || []) {
-      const scope = TAKEN_SCOPE_BY_ATTRIBUTE[write.attr];
-      if (!scope || write.mod !== 4 || (write.tags && write.tags.length) || !Number.isFinite(write.value) || !write.value) { notRead.push(`${label}: ${write.template || `attr ${write.attr}`}`); continue; }
-      layers.push({ source: label, text: `${write.value > 0 ? "+" : ""}${round(write.value, 4)}% additional ${scope === "All" ? "" : `${scope} `}Damage taken while the skill lasts (buff ${entry.buff}, affix ${write.affix})`, percent: round(write.value * uptime, 4), scope, condition: when, active: true, assumption: `buff ${entry.buff} at ${when}: ×(1 + ${round(uptime, 4)} × ${round(write.value, 4)}%) time-averaged`, unmodeled: false });
-    }
-    for (const item of read.other || []) {
-      if (item.node !== 108 || item.params?.field !== INJURY_BUFFER_FIELD) { notRead.push(`${label}: ${item.template || `affix ${item.affix}`}`); continue; }
-      const args = (buffRecordRows(entry.buff)?.rows?.[read.row ?? "0"] || []).find(([affix]) => affix === item.affix)?.[1] || [];
-      const value = Number(gameLevelValue(args[0], level));
-      if (Number.isFinite(value) && value) injury.push({ source: label, value: round(value * uptime, 4), text: `+${round(value, 4)}% Injury Buffer while the skill lasts at ${when}` });
-    }
-    for (const clause of setup?.supportEffects?.clauses || []) {
-      const match = normalizePercentageText(String(clause.text || "")).replace(/\s+/g, " ").trim().match(SUPPORT_TAKEN_WHILE_LASTS);
-      if (match) layers.push({ source: `${clause.support || "support"} on ${entry.name}`, text: `${clause.text} (the dummy is a Boss within 10 m)`, percent: round(Number(match[1]) * uptime, 4), scope: "All", condition: when, active: true, assumption: `${entry.name}'s ${when}: ×(1 + ${round(uptime, 4)} × ${match[1]}%) time-averaged`, unmodeled: false });
-      else if (/while the supported skill lasts/i.test(String(clause.text || "")) && clause.family !== "duration") notRead.push(`${clause.support || "support"} on ${entry.name}: ${clause.text}`);
+    add({ name: entry.name, buff: entry.buff, level, uptime, setup, label: `${entry.name} (Defensive, Lv${level})`, cadence: entry.cadence || entry.reason || "src/defensive-buffs.js" });
+  }
+  for (const entry of alternatingDefensiveBuffs(planner?.modifierTexts)) if (entry.name !== "Aegis of Fire") add({ ...entry, setup: null, label: `${entry.source}: ${entry.name} (Lv${entry.level})` });
+  for (const copies of byBuff.values()) {
+    const merged = new Map();
+    let left = 1;
+    for (const { name, buff, level, uptime, setup, label, cadence } of [...copies].sort((a, b) => b.level - a.level)) {
+      const share = uptime * left;
+      left *= 1 - uptime;
+      if (!(share > 0)) continue; // a higher copy is always up
+      const read = buff != null ? buffRecordWrites(buff, { level }) : { writes: [], other: [] };
+      const when = `${round(uptime * 100, 2)}% uptime (${cadence})${share < uptime ? `, ${round(share * 100, 2)}% without the higher-level copy` : ""}`;
+      for (const write of read.writes || []) {
+        const scope = TAKEN_SCOPE_BY_ATTRIBUTE[write.attr];
+        if (!scope || write.mod !== 4 || (write.tags && write.tags.length) || !Number.isFinite(write.value) || !write.value) { notRead.push(`${label}: ${write.template || `attr ${write.attr}`}`); continue; }
+        const layer = { source: label, text: `${write.value > 0 ? "+" : ""}${round(write.value, 4)}% additional ${scope === "All" ? "" : `${scope} `}Damage taken while the skill lasts (buff ${buff}, affix ${write.affix})`, percent: round(write.value * share, 4), scope, condition: when, active: true, assumption: `buff ${buff} at ${when}: ×(1 + ${round(share, 4)} × ${round(write.value, 4)}%) time-averaged`, unmodeled: false };
+        const key = `${write.affix}:${scope}`, held = merged.get(key);
+        if (!held) { merged.set(key, layer); layers.push(layer); continue; }
+        Object.assign(held, { source: `${held.source} + ${label}`, text: `${held.text}; ${layer.text}`, percent: round(held.percent + layer.percent, 4), condition: `${held.condition}; ${when}`, assumption: `${held.assumption}; ${label}: ${layer.assumption} (one buff: added inside the same factor)` });
+      }
+      for (const item of read.other || []) {
+        if (item.node !== 108 || item.params?.field !== INJURY_BUFFER_FIELD) { notRead.push(`${label}: ${item.template || `affix ${item.affix}`}`); continue; }
+        const args = (buffRecordRows(buff)?.rows?.[read.row ?? "0"] || []).find(([affix]) => affix === item.affix)?.[1] || [];
+        const value = Number(gameLevelValue(args[0], level));
+        if (Number.isFinite(value) && value) injury.push({ source: label, value: round(value * share, 4), text: `+${round(value, 4)}% Injury Buffer while the skill lasts at ${when}` });
+      }
+      for (const clause of setup?.supportEffects?.clauses || []) {
+        const match = normalizePercentageText(String(clause.text || "")).replace(/\s+/g, " ").trim().match(SUPPORT_TAKEN_WHILE_LASTS);
+        if (match) layers.push({ source: `${clause.support || "support"} on ${name}`, text: `${clause.text} (the dummy is a Boss within 10 m)`, percent: round(Number(match[1]) * uptime, 4), scope: "All", condition: when, active: true, assumption: `${name}'s ${when}: ×(1 + ${round(uptime, 4)} × ${match[1]}%) time-averaged`, unmodeled: false });
+        else if (/while the supported skill lasts/i.test(String(clause.text || "")) && clause.family !== "duration") notRead.push(`${clause.support || "support"} on ${name}: ${clause.text}`);
+      }
     }
   }
   return { layers, injury, notRead };
+}
+
+// The Injury Buffer (field 2006660), one figure for the Effective HP view and the stat sheet's Defense card: the stat lines, the held conditional ones the
+// town sheet leaves out ("If you haven't been hit recently, …"), the two conditions read here ("If only 1 Ring is equipped", the dummy as the only enemy
+// nearby) and the Defensive buffs above, at most 80%; "Injury Buffer is fixed at N" (Dual Kismet: Prophet) sets it whatever the lines add.
+const INJURY_BUFFER_CAP = 80;
+export const INJURY_BUFFER_FIXED = /^Injury Buffer is fixed at (\d+(?:\.\d+)?)%?$/i;
+export const INJURY_BUFFER_SINGLE_RING = /^If only 1 Ring is equipped, \+(\d+(?:\.\d+)?)% Injury Buffer$/i;
+export const INJURY_BUFFER_SINGLE_ENEMY = /^\+(\d+(?:\.\d+)?)% Injury Buffer when there (?:is|are) only 1 enem(?:y|ies) nearby$/i;
+// "When casting an Elixir Skill, +X% Injury Buffer. The effect gradually falls off to 0 within N s" (record 379619744: trigger 1000069 on the Elixir tag
+// 6000420 sets it to X, a loop of 0.1 s steps lowers it by X ÷ (10 N) each, and the next cast starts it again).
+export const INJURY_BUFFER_ELIXIR = /^When casting an Elixir Skill, \+(\d+(?:\.\d+)?)% Injury Buffer ?\. ?The effect gradually falls off to 0 within (\d+(?:\.\d+)?) ?s\.?$/i;
+/** The average share of such a value with a cast every `period` s: at step k (0.1 s) it is 1 − k ÷ (10 N). */
+export function fallingShare(seconds, period) {
+  let sum = 0;
+  for (let step = 0, steps = Math.round(seconds * 10); step < steps && step / 10 < period; step += 1) sum += (1 - step / steps) * (Math.min((step + 1) / 10, period) - step / 10);
+  return period > 0 && Number.isFinite(period) ? sum / period : 0;
+}
+/** Your Elixir casts a second (each Elixir's own stream, src/elixir-model.js), read together as one evenly spaced stream. */
+export const elixirCastsPerSecond = (planner) => elixirCastStreams(planner?.lineEffects?.combat?.elixir).reduce((sum, stream) => sum + (Number(stream.perSecond) || 0), 0);
+function injuryBufferState(planner, totals, defensive) {
+  const modifierTexts = planner.modifierTexts || [], sources = [...(totals.byKey.injuryBuffer?.sources || [])];
+  // (An Armor gate's line is the stat sheet's at the town Armor, src/armor-gates.js: not a second time here.)
+  const held = heldConditionalPoolExtra(planner.lineEffects, "injuryBuffer", { skipTownHeld: true, modifierTexts, skipEntry: (entry) => entry.condition === "armorAtLeast" });
+  for (const item of [...held.increased, ...held.flat]) sources.push({ ...item, origin: "held", bucket: "increased" });
+  const rings = (planner.equipment?.candidateItems || []).filter((item) => ["leftRing", "rightRing"].includes(item.slot) && !(planner.state?.disabledEquipmentSlots || []).includes(item.slot)).length;
+  let fixed = null;
+  for (const line of modifierTexts) {
+    if (line.origin === "derived") continue;
+    const text = stripName(normalizePercentageText(String(line.text || "")).replace(/\s+/g, " ").trim()), set = text.match(INJURY_BUFFER_FIXED);
+    if (set) { fixed = { source: line.source, text: line.text, origin: line.origin, bucket: "increased", value: Number(set[1]) }; continue; }
+    const falling = text.match(INJURY_BUFFER_ELIXIR), casts = falling ? elixirCastsPerSecond(planner) : 0;
+    if (falling && casts > 0) { const share = fallingShare(Number(falling[2]), 1 / casts); sources.push({ source: line.source, text: `${line.text} (an Elixir cast every ${round(1 / casts, 3)} s: ${round(share * 100, 2)}% of it on average)`, origin: line.origin, bucket: "increased", value: round(Number(falling[1]) * (Number.isFinite(line.multiplier) ? line.multiplier : 1) * share, 4) }); continue; }
+    const match = text.match(INJURY_BUFFER_SINGLE_ENEMY) || (rings === 1 ? text.match(INJURY_BUFFER_SINGLE_RING) : null);
+    if (match) sources.push({ source: line.source, text: line.text, origin: line.origin, bucket: "increased", value: Number(match[1]) * (Number.isFinite(line.multiplier) ? line.multiplier : 1) });
+  }
+  for (const item of defensive.injury) sources.push({ ...item, origin: "held", bucket: "increased" });
+  const uncapped = round(sources.reduce((sum, item) => sum + (Number(item.value) || 0), 0), 4);
+  return fixed ? { percent: fixed.value, uncapped, fixed, sources: [fixed] } : { percent: clamp(uncapped, 0, INJURY_BUFFER_CAP), uncapped, fixed: null, sources };
 }
 
 /** The share of damage taken from Mana before Life: { percent (capped at 100), uncapped, sources: [{ source, text, value, note? }] }. */
@@ -678,6 +742,21 @@ export function manaBeforeLifeShare(modifierTexts = [], planner = null) {
   }
   const uncapped = sources.reduce((total, item) => total + item.value, 0);
   return { percent: clamp(uncapped, 0, 100), uncapped, sources };
+}
+
+// What the last view of a planner result read a damage-taken line with (ownTakenLineState below).
+const TAKEN_VIEW = new WeakMap();
+/**
+ * How the Effective HP view reads one conditional "damage taken" line on you: "held", "off" (its condition does not hold), or null (no such line, one
+ * the view does not read, or a planner stand-in without its results). For the line badges (src/line-coverage.js).
+ */
+export function ownTakenLineState(text, planner) {
+  if (!/\btaken\b/i.test(String(text ?? "")) || !planner?.lineEffects?.state || !planner.aura || !planner.resistances) return null;
+  const list = [{ source: "", text }], layerWith = (context, pools) => [...collectDamageTakenLayers(list, context), ...collectDotTakenLayers(list, context, pools)][0];
+  if (!layerWith({ heldStates: () => null }, {})?.condition) return null; // (No condition: the view is not needed.)
+  if (!TAKEN_VIEW.has(planner)) effectiveHpModel(planner);
+  const { context, pools } = TAKEN_VIEW.get(planner), layer = layerWith(context, pools);
+  return !layer?.condition || layer.unmodeled ? null : layer.active && layer.percent ? "held" : "off";
 }
 
 /**
@@ -712,8 +791,9 @@ export function effectiveHpModel(fullPlanner, options = {}) {
   const nonPhysicalArmorRate = 0.6 + (aegis.active && aegis.armor ? aegis.armor.nonPhysicalArmorRatePercent / 100 : 0);
 
   const life = perAttributePoolAt(reader, "maxLife", "town:effectiveHp", { list: modifierTexts, totals, legacyPools: perAttributeLines, reduce: (flat) => pool(totals, "maxLife", baseLife(characterLevel), { baseLabel: `Base Life · level ${characterLevel}`, extra: { flat } }) });
-  const energyShield = energyShieldPoolAt(reader, "town:effectiveHp", { modifierTexts, totals, auraEntries: planner.aura?.entries || [], lineEffects: planner.lineEffects, skipTownHeld: true, context: "town", reduce: (extra) => pool(totals, "maxEnergyShield", 0, { defense: true, extra }) });
   const mana = perAttributePoolAt(reader, "maxMana", "town:effectiveHp", { list: modifierTexts, totals, legacyPools: perAttributeLines, reduce: (flat) => pool(totals, "maxMana", baseMana(characterLevel), { baseLabel: `Base Mana · level ${characterLevel}`, extra: { flat } }) });
+  const shieldAmounts = energyShieldPoolAmounts({ maxMana: mana.value, maxLife: life.value, manaSealedPercent: planner.aura?.manaReservedPercent, lifeSealedPercent: planner.aura?.lifeReservedPercent });
+  const energyShield = energyShieldPoolAt(reader, "town:effectiveHp", { modifierTexts, totals, amounts: shieldAmounts, auraEntries: planner.aura?.entries || [], lineEffects: planner.lineEffects, skipTownHeld: true, context: "town", reduce: (extra) => pool(totals, "maxEnergyShield", 0, { defense: true, extra }) });
   // Slice 2.10: the town Armor's layers in the town views' pool (keyed; context town): "townAegis" (Iron Fortification while Aegis of Fire is
   // up) and "townAura" (auraDefense's Armor), read in that order. No per-Blessing or Prophecy of Shelter lines here (combat only).
   const armorLegacyExtra = () => ({ flat: [...fortification, ...aura.pools.armor.flat], additional: aura.pools.armor.additional });
@@ -737,7 +817,7 @@ export function effectiveHpModel(fullPlanner, options = {}) {
     const common = { list: modifierTexts, sheet: totals, stats: Object.fromEntries(["strength", "dexterity", "intelligence"].map((key) => [key, Number(totals.byKey[key]?.value) || 0])), note: "town" };
     oracle.observe("maxLife", "town:effectiveHp", life.value, { ...common, extra: { flat: perAttributeLines().maxLife } });
     oracle.observe("maxMana", "town:effectiveHp", mana.value, { ...common, extra: { flat: perAttributeLines().maxMana } });
-    oracle.observe("maxEnergyShield", "town:effectiveHp", energyShield.value, { ...common, defense: true, extra: energyShieldPoolExtra({ modifierTexts, totals, auraEntries: planner.aura?.entries || [], lineEffects: planner.lineEffects, skipTownHeld: true }) });
+    oracle.observe("maxEnergyShield", "town:effectiveHp", energyShield.value, { ...common, defense: true, extra: energyShieldPoolExtra({ modifierTexts, totals, amounts: shieldAmounts, auraEntries: planner.aura?.entries || [], lineEffects: planner.lineEffects, skipTownHeld: true }) });
     oracle.observe("armor", "town:effectiveHp", armor.value, { ...common, defense: true, extra: { flat: [...fortification, ...aura.pools.armor.flat], additional: aura.pools.armor.additional } });
     oracle.observe("evasion", "town:effectiveHp", evasion.value, { ...common, defense: true, extra: { flat: aura.pools.evasion.flat, additional: [...aura.pools.evasion.additional, ...decayingEvasion.layers] } });
   }
@@ -763,10 +843,10 @@ export function effectiveHpModel(fullPlanner, options = {}) {
   // Barrier: Guard, or a movement Barrier while moving (the planner's movement condition). One Barrier at a time (reference data).
   const barrierSource = [...(planner.barrierSources || []), ...movementBarrierSources(modifierTexts, planner.conditions?.moving !== false)].find((source) => source.available);
   const shieldBonus = barrierShieldBonus(modifierTexts);
-  const barrierShield = barrierSource ? round(barrierShieldValue({ maxLife: life.value, maxEnergyShield: energyShield.value, bonus: shieldBonus }).shield) : 0;
+  const barrierShield = barrierSource ? round(barrierShieldValue({ maxLife: life.value, maxEnergyShield: energyShield.value, armor: armor.value, bonus: shieldBonus }).shield) : 0;
   // The Shield absorbs half of each hit until spent: it adds at most the pool it protects.
   const barrierAbsorb = barrierSource ? round(Math.min(barrierShield, basePool)) : 0;
-  if (barrierSource) assumptions.push(`${barrierSource.movement ? "Barrier" : "Guard Barrier"} up (${barrierSource.trigger.toLowerCase()}): a Shield of 20% × (Max Life + Max Energy Shield)${shieldBonus.increased || shieldBonus.additional !== 1 ? ` × (1 + ${round(shieldBonus.increased, 2)}% Barrier Shield)${shieldBonus.additional !== 1 ? ` × ${round(shieldBonus.additional, 4)}` : ""}` : ""} = ${formatRecountInteger(barrierShield)} absorbing 50% of hit damage`);
+  if (barrierSource) assumptions.push(`${barrierSource.movement ? "Barrier" : "Guard Barrier"} up (${barrierSource.trigger.toLowerCase()}): a Shield of ${shieldBonus.armorPercent ? "(" : ""}20% × (Max Life + Max Energy Shield)${shieldBonus.armorPercent ? ` + ${round(shieldBonus.armorPercent, 2)}% of ${formatRecountInteger(armor.value)} Armor)` : ""}${shieldBonus.increased || shieldBonus.additional !== 1 ? ` × (1 + ${round(shieldBonus.increased, 2)}% Barrier Shield)${shieldBonus.additional !== 1 ? ` × ${round(shieldBonus.additional, 4)}` : ""}` : ""} = ${formatRecountInteger(barrierShield)} absorbing 50% of hit damage`);
   const poolTotal = round(basePool + barrierAbsorb);
 
   // Avoidance and block.
@@ -774,7 +854,8 @@ export function effectiveHpModel(fullPlanner, options = {}) {
   const channeling = (planner.activation?.setups || []).some((setup) => setup.enabled !== false && activeNames.has(setup.name) && (setup.tags || []).includes("Channeled"));
   const cursing = (planner.curseLimit?.active || []).length > 0;
   const resistanceTotals = Object.fromEntries((planner.resistances?.entries || []).map((entry) => [entry.element, entry.total]));
-  const context = { resistanceTotals, blur: planner.conditions?.blur, lowLife: planner.lowResources?.lowLife, lowMana: planner.lowResources?.lowMana, channeling, cursing, aegisOfFire: aegis.active, pureHeart: Boolean(planner.pureHeart?.active) };
+  const allStats = ["strength", "dexterity", "intelligence"].reduce((sum, key) => sum + (Number(totals.byKey[key]?.value) || 0), 0);
+  const context = { heldStates: takenConditionStates(planner, { maxEnergyShield: energyShield.value, allStats }), resistanceTotals, blur: planner.conditions?.blur, lowLife: planner.lowResources?.lowLife, lowMana: planner.lowResources?.lowMana, channeling, cursing, aegisOfFire: aegis.active, pureHeart: Boolean(planner.pureHeart?.active) };
   const takenLayers = [...collectDamageTakenLayers(modifierTexts, context), ...aura.taken];
   // The follower's Amplification: Charging Armor on you (buff 12141: attr 5720 mod 4, −3% per instance, each its own; src/follower-model.js
   // followerChargingArmor, Rosa bug report check 2026-12-07 item 4): its time-averaged factor at the instances the ring's casts hold, on all damage.
@@ -783,12 +864,18 @@ export function effectiveHpModel(fullPlanner, options = {}) {
     takenLayers.push({ source: chargingArmor.source, text: chargingArmor.text, percent: chargingArmor.percent, scope: "All", condition: `${chargingArmor.meanInstances} instances held`, active: true, assumption: `${chargingArmor.meanInstances} of up to ${chargingArmor.cap} instances held on average (one per ${chargingArmor.skill} cast, ${chargingArmor.castsPerSecond} a second, each ${chargingArmor.seconds} s): ×${chargingArmor.factor} time-averaged`, unmodeled: false });
     provisional.push("Charging Armor (follower): one buff 12141 instance per cast for the line's 4 s, read flat (the Split's add and the record's default duration; not traced further)");
   }
+  // Dual Kismet: Great Library's other half, by the count its damage line takes (src/kismet-effects.js installedKismetNames): one −X% write each.
+  for (const line of modifierTexts) {
+    const match = line.origin === "derived" ? null : String(line.text || "").trim().match(TAKEN_PER_UNIQUE_KISMET), count = match ? installedKismetNames(resolvePactLimits(planner.state?.pacts || {}, characterLevel).effectivePacts).length : 0;
+    if (count) takenLayers.push({ source: line.source, text: line.text, percent: round((Math.pow(1 - Number(match[1]) / 100, count) - 1) * 100), scope: "All", condition: `${count} different Kismets installed`, active: true, assumption: `${count} different Kismets installed: ×${round(Math.pow(1 - Number(match[1]) / 100, count), 4)}`, unmodeled: false });
+  }
   // The Defensive Skills' own buffs and their supports' defences at the skills' uptimes (defensiveBuffDefence above).
   const defensive = defensiveBuffDefence(planner);
   takenLayers.push(...defensive.layers);
   if (defensive.layers.length || defensive.injury.length) provisional.push("Defensive Skill buffs: each damage-taken write at its time average (1 + uptime × value), read at the skill's level with GetEffectScale 1 (Defensive Skill Effect lines not read)");
   if (defensive.notRead.length) provisional.push(`Defensive Skill buff lines not read here: ${defensive.notRead.join("; ")}`);
   for (const item of defensive.injury) assumptions.push(`${item.source}: ${item.text} → +${item.value}% Injury Buffer time-averaged`);
+  const injuryBuffer = injuryBufferState(planner, totals, defensive);
   const blessingLayer = blessingTakenLayer(modifierTexts, planner.blessings);
   if (blessingLayer) takenLayers.push(blessingLayer);
   for (const layer of takenLayers) if (layer.active && layer.assumption) assumptions.push(`${layer.source}: ${layer.assumption}`);
@@ -844,7 +931,9 @@ export function effectiveHpModel(fullPlanner, options = {}) {
   // block or avoid (reference data: Armor, Evade and Block are defensive mechanics "against Hit Damage"). Taken conversion applies
   // (reference data: "all forms of damage").
   const dotPool = round(basePool);
-  const dotLayers = collectDotTakenLayers(modifierTexts, context, { energyShield: energyShield.value, armor: armor.value, evasion: evasion.value, blockRatio: block.ratio });
+  const dotGates = { energyShield: energyShield.value, armor: armor.value, evasion: evasion.value, blockRatio: summarizeBlock(block.sources || []).uncappedRatio };
+  const dotLayers = collectDotTakenLayers(modifierTexts, context, dotGates);
+  TAKEN_VIEW.set(fullPlanner, { context, pools: dotGates });
   for (const layer of dotLayers) if (layer.active && layer.assumption) assumptions.push(`${layer.source}: ${layer.assumption}`);
   provisional.push("Damage over time: Energy Shield is assumed to absorb it before Life (the reference data says \"when taking damage\" without separating hits from damage over time)");
   if (avoidPercent) provisional.push("Damage over time: chance to avoid damage is not applied (no source says whether it covers damage over time)");
@@ -866,12 +955,12 @@ export function effectiveHpModel(fullPlanner, options = {}) {
   if (checklist.some((row) => row.immuneBySum && (mitigationByKind(row.reduced)["chance to avoid"] || 0) >= 100)) provisional.push("Chance to avoid an ailment at 100% or more is read as immunity (user rule 2026-10-13); no cap on ailment avoidance is sourced");
   return {
     characterLevel, characterLevelStored, enemyLevel, totals,
-    pools: { life, usableLife, lifeReservedPercent: round(lifeReservedPercent, 2), energyShield, mana, ...(share > 0 ? { manaBeforeLife: { percent: round(manaBeforeLife.percent, 4), uncapped: round(manaBeforeLife.uncapped, 4), sources: manaBeforeLife.sources, unsealedMana, lifePart } } : {}), armor, evasion, nonPhysicalArmorRate: round(nonPhysicalArmorRate, 4), barrier: barrierSource ? { source: barrierSource.source, trigger: barrierSource.trigger, movement: Boolean(barrierSource.movement), shieldBonusPercent: round(shieldBonus.increased, 2), shieldBonusSources: shieldBonus.sources, shield: barrierShield, absorb: barrierAbsorb } : null, basePool: round(basePool), total: poolTotal },
+    pools: { life, usableLife, lifeReservedPercent: round(lifeReservedPercent, 2), energyShield, mana, ...(share > 0 ? { manaBeforeLife: { percent: round(manaBeforeLife.percent, 4), uncapped: round(manaBeforeLife.uncapped, 4), sources: manaBeforeLife.sources, unsealedMana, lifePart } } : {}), armor, evasion, nonPhysicalArmorRate: round(nonPhysicalArmorRate, 4), barrier: barrierSource ? { source: barrierSource.source, trigger: barrierSource.trigger, movement: Boolean(barrierSource.movement), shieldBonusPercent: round(shieldBonus.increased, 2), ...(shieldBonus.armorPercent ? { shieldArmorPercent: round(shieldBonus.armorPercent, 4) } : {}), shieldBonusSources: shieldBonus.sources, shield: barrierShield, absorb: barrierAbsorb } : null, basePool: round(basePool), total: poolTotal },
     avoidance: { percent: avoidPercent, sources: avoidSources },
     aegisOfFire: aegis.onBoard ? { active: aegis.active, requested: aegis.requested, summary: aegis.summary, uptimePercent: aegis.uptimePercent } : null,
     evade, block: { attackChance: block.attackChance, spellChance: block.spellChance, ratio: block.ratio, ratioCap: block.ratioCap, uncappedRatio: block.uncappedRatio ?? block.ratio, panel: block.aegisOfFire?.panel || null, blockedHitTakenFactor: block.blockedHitTakenFactor, attackFactor: round(blockFactor(false), 4), spellFactor: round(blockFactor(true), 4), sources: block.sources || [] },
     takenLayers, dotLayers, conversions, dotPool, types, weakest, weakestExpected, weakestDot, checklist, assumptions, provisional,
-    injuryBufferPercent: round((totals.byKey.injuryBuffer?.increased || 0) + defensive.injury.reduce((sum, item) => sum + item.value, 0), 4)
+    injuryBufferPercent: injuryBuffer.percent, injuryBuffer
   };
 }
 
@@ -920,7 +1009,7 @@ export function effectiveHpMarkup(model) {
   const layers = [
     chip("Max Life", `${formatRecountInteger(pools.life.value)}${pools.lifeReservedPercent ? ` · ${t("{percent} sealed", { percent: percentText(pools.lifeReservedPercent) })}` : ""}`, poolTitle(pools.life, "Max Life")),
     chip("Energy Shield", formatRecountInteger(pools.energyShield.value), poolTitle(pools.energyShield, "Max Energy Shield")),
-    ...(pools.barrier ? [chip(pools.barrier.movement ? "Barrier" : "Guard Barrier", formatRecountInteger(pools.barrier.shield), `${pools.barrier.source} · ${pools.barrier.trigger}\n20% × (Max Life + Max Energy Shield)${pools.barrier.shieldBonusPercent ? ` × (1 + ${pools.barrier.shieldBonusPercent}% Barrier Shield)` : ""}, absorbs 50% of hit damage; counts ${formatRecountInteger(pools.barrier.absorb)} toward the pool${pools.barrier.shieldBonusSources.length ? `\n${sourceTitle(pools.barrier.shieldBonusSources)}` : ""}`)] : []),
+    ...(pools.barrier ? [chip(pools.barrier.movement ? "Barrier" : "Guard Barrier", formatRecountInteger(pools.barrier.shield), `${pools.barrier.source} · ${pools.barrier.trigger}\n${pools.barrier.shieldArmorPercent ? "(" : ""}20% × (Max Life + Max Energy Shield)${pools.barrier.shieldArmorPercent ? ` + ${pools.barrier.shieldArmorPercent}% of Armor)` : ""}${pools.barrier.shieldBonusPercent ? ` × (1 + ${pools.barrier.shieldBonusPercent}% Barrier Shield)` : ""}, absorbs 50% of hit damage; counts ${formatRecountInteger(pools.barrier.absorb)} toward the pool${pools.barrier.shieldBonusSources.length ? `\n${sourceTitle(pools.barrier.shieldBonusSources)}` : ""}`)] : []),
     chip("Armor", `${formatRecountInteger(pools.armor.value)} · ${t("{percent} phys", { percent: percentText(types[0].armorReductionPercent) })}`, `${poolTitle(pools.armor, "Armor")}\nReduction = 2 × Armor ÷ (0.9 × 2 × Armor + 3000 + 300 × min(${model.enemyLevel}, 90)); ${percentText(pools.nonPhysicalArmorRate * 100, 2)} of it against non-Physical; cap 80%`),
     chip("Evasion", `${formatRecountInteger(pools.evasion.value)} · ${percentText(model.evade.attack * 100)} / ${percentText(model.evade.spell * 100)}`, `${poolTitle(pools.evasion, "Evasion")}\nEvade = 1 − 1.15 × Accuracy ÷ (Accuracy + 0.5 × Evasion^0.75), cap 75%; enemy Accuracy ${model.evade.accuracy} at level ${model.enemyLevel}; against spells the chance uses 60% of the Evasion rating (game panel Spell Evasion Chance) and an evaded spell still deals 60% (reference data: evasion reduces spell damage by 40%)`),
     chip("Block", `${percentText(model.block.attackChance)} / ${percentText(model.block.spellChance)} × ${percentText(model.block.ratio)}`, `Attack / Spell Block Chance × Block Ratio (cap ${percentText(model.block.ratioCap)}; reference data: 30% base, 60% max by default, up to 80%; Block Chance up to 100%)${model.block.panel ? `\nAegis of Fire active (best case): the character panel without it reads ${percentText(model.block.panel.attackChance)} / ${percentText(model.block.panel.spellChance)} × ${percentText(model.block.panel.ratio)}` : ""}\n${sourceTitle(model.block.sources) || "No block lines"}`),

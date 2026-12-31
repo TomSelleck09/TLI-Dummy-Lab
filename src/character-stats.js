@@ -229,8 +229,9 @@ const stripName = (text) => {
 // clause is not a plain character stat.
 export function parseCharacterStatClause(text) { return memoText(parseCharacterStatClauseUncached, text, appliedLayersVersion()); }
 // Memoised per text, result frozen (src/text-memo.js); keyed on appliedLayersVersion(), the state it reads.
+// "+2,000 Evasion" (Dual Kismet: Shadow; its set row 100350829 is "101010190_2000…", flat Evasion 4002): the catalog prints a thousands comma.
 function parseCharacterStatClauseUncached(text) {
-  const clean = stripName(normalizePercentageText(String(text ?? "")).replace(/\s+/g, " ").trim());
+  const clean = stripName(normalizePercentageText(String(text ?? "")).replace(/\s+/g, " ").replace(/(\d),(?=\d{3}(?!\d))/g, "$1").trim());
   if (!clean) return [];
   const signed = /^[+-]/.test(clean);
   for (const [pattern, build] of RULES) {

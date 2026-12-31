@@ -20,29 +20,36 @@ export const BARRIER_SHIELD_PERCENT = 20;
 const stripName = (text) => text.replace(/^\[[^\]]+\]\s*/, "").replace(/^(?:[A-Z][\w' ]+: )+(?=[+-]?\d|Immune)/, (prefix) => /\bbase effect of\b/i.test(prefix) ? prefix : "");
 const clean = (line) => stripName(normalizePercentageText(String(line?.text || "")).replace(/\s+/g, " ").trim());
 
-/** "+X% Barrier Shield" / "+X% additional Barrier Shield" lines (game attrs 42200 Barrier Shield Bonus, 42201 Additional Bonus). */
+/** "Adds X% [of] Armor to Barrier Shield" (record 101140009: node 114 from the final Armor into attr 6225 mod 1 on the Barrier Shield tag 5100203, linear). */
+export const ARMOR_TO_BARRIER_SHIELD = /^Adds (\d+(?:\.\d+)?)% (?:of )?Armor to Barrier Shield$/i;
+/** "+X% Barrier Shield" / "+X% additional Barrier Shield" lines (game attrs 42200 Barrier Shield Bonus, 42201 Additional Bonus), and the Armor share above. */
 export function barrierShieldBonus(modifierTexts = []) {
-  let increased = 0, additional = 1;
+  let increased = 0, additional = 1, armorPercent = 0;
   const sources = [];
   for (const line of modifierTexts) {
     if (line.origin === "derived") continue;
     const match = clean(line).match(/^([+-]\d+(?:\.\d+)?)% (additional )?Barrier Shield$/i);
-    if (!match) continue;
+    if (!match) {
+      const armor = clean(line).match(ARMOR_TO_BARRIER_SHIELD);
+      if (armor) { armorPercent += Number(armor[1]) * (Number.isFinite(line.multiplier) ? line.multiplier : 1); sources.push({ source: line.source, text: line.text }); }
+      continue;
+    }
     const value = Number(match[1]) * (Number.isFinite(line.multiplier) ? line.multiplier : 1);
     if (match[2]) additional *= 1 + value / 100; else increased += value;
     sources.push({ source: line.source, text: line.text });
   }
-  return { increased, additional, sources };
+  return { increased, additional, sources, ...(armorPercent ? { armorPercent } : {}) };
 }
 
 /**
- * The full Barrier Shield: 20% × (Max Life + Max Energy Shield) × (1 + Barrier Shield %) × Π(1 + additional Barrier Shield).
+ * The full Barrier Shield: (20% × (Max Life + Max Energy Shield) + X% of Armor) × (1 + Barrier Shield %) × Π(1 + additional Barrier Shield): the game's
+ * own panel formula 91039 adds attr 6225 on tag 5100203 to the 20% shares before the bonuses.
  * Shared by the defence view (src/effective-hp.js) and Barrier Burst's damage (src/planner.js, item-granted Main Skill).
  * @returns {{ shield: number, base: number, bonus: { increased, additional, sources } }}
  */
-export function barrierShieldValue({ maxLife = 0, maxEnergyShield = 0, modifierTexts = [], bonus = null } = {}) {
+export function barrierShieldValue({ maxLife = 0, maxEnergyShield = 0, armor = 0, modifierTexts = [], bonus = null } = {}) {
   const shieldBonus = bonus || barrierShieldBonus(modifierTexts);
-  const base = BARRIER_SHIELD_PERCENT / 100 * (Math.max(0, Number(maxLife) || 0) + Math.max(0, Number(maxEnergyShield) || 0));
+  const base = BARRIER_SHIELD_PERCENT / 100 * (Math.max(0, Number(maxLife) || 0) + Math.max(0, Number(maxEnergyShield) || 0)) + (shieldBonus.armorPercent || 0) / 100 * Math.max(0, Number(armor) || 0);
   return { shield: base * Math.max(0, 1 + shieldBonus.increased / 100) * shieldBonus.additional, base, bonus: shieldBonus };
 }
 

@@ -75,7 +75,9 @@ function parsePlainBlockModifier(clean) {
   if (match) return { stat: "additionalBlocked", value: Number(match[1]) };
   if (/^Cannot Block attacks$/i.test(clean)) return { stat: "cannotAttack", value: 1 };
   if (/^Cannot Block spells$/i.test(clean)) return { stat: "cannotSpell", value: 1 };
-  if (/^Block Ratio is set to 0%$/i.test(clean)) return { stat: "zeroRatio", value: 1 };
+  // "Block Ratio is set to N%" (record 178442: node 336 sets field 2006460 to p0): the field is N whatever the "+X% Block Ratio" lines add.
+  match = clean.match(/^Block Ratio is set to ([\d.]+)%$/i);
+  if (match) return { stat: "fixedRatio", value: Number(match[1]) };
   return null;
 }
 
@@ -203,15 +205,18 @@ export function blockFromSources({ sources = [], conditionalSources = [], unsupp
 // reference data Block (help text, read 2026-10-13): Block Chance 0% by default, up to 100%; Block Ratio 30% by default; "the maximum
 // Block Ratio is 60% by default, up to 80%"; Additional Damage Blocked applies after the Block Ratio. The game panel matches:
 // Max Block Chance 100 (attr 40800), Damage Block Ratio 55 = 30 + 10 + 10 + 5 on the Frost Terra v2 character (attr 40820).
-function summarizeBlock(sources) {
+/** The Block Ratio a "Block Ratio is set to N%" source sets (two of them: the lower), or null. The Upper Limit still caps it (panel row 40820). */
+const fixedBlockRatio = (sources) => sources.reduce((fixed, source) => (source.stat === "fixedRatio" ? Math.min(fixed ?? Infinity, source.value) : fixed), null);
+export function summarizeBlock(sources) {
   const sum = stat => sources.filter(source => source.stat === stat || (source.stat === "ratioAndCap" && (stat === "ratio" || stat === "ratioCap"))).reduce((sum, source) => sum + source.value, 0);
   const clamp = (value, cap) => Math.max(0, Math.min(cap, value));
   // Max Block Chance: config_attributes 4804 default 100 (2026-10-17 game attribute data).
   const attackChance = sum("cannotAttack") ? 0 : clamp(sum("attackChance") + sum("bothChance"), MAX_BLOCK_CHANCE_PERCENT);
   const spellChance = sum("cannotSpell") ? 0 : clamp(sum("spellChance") + sum("bothChance"), MAX_BLOCK_CHANCE_PERCENT);
   const ratioCap = clamp(60 + sum("ratioCap"), 80);
-  const uncappedRatio = 30 + sum("ratio");
-  const ratio = sum("zeroRatio") ? 0 : clamp(uncappedRatio, ratioCap);
+  const fixedRatio = fixedBlockRatio(sources);
+  const uncappedRatio = fixedRatio ?? 30 + sum("ratio");
+  const ratio = clamp(uncappedRatio, ratioCap);
   const additionalFactor = sources.filter(source => source.stat === "additionalBlocked").reduce((factor, source) => factor * (1 - clamp(source.value, 100) / 100), 1);
   const blockedHitTakenFactor = (1 - ratio / 100) * additionalFactor;
   // The uncapped Attack / Spell Block Chance (GetAttr 4800 / 4801: the plain read has no Max Block Chance cap; the client applies 4804 only in the

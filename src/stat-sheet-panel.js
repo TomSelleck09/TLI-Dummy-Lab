@@ -165,7 +165,9 @@ export function statSheetPanelModel(model, planner, format) {
     const mapping = CARD_STAT_ROWS[card.title];
     if (!mapping) continue;
     card.rows = card.rows.map((item) => {
-      const stat = mapping[item.label] && totals.byKey[mapping[item.label]];
+      const key = mapping[item.label], buffer = key === "injuryBuffer" ? ehp.injuryBuffer : null;
+      // The Injury Buffer's row lists every source of its figure, the Defensive buffs' among them (src/effective-hp.js injuryBufferState).
+      const stat = buffer?.sources.length ? { ...(totals.byKey[key] || { label: "Injury Buffer", formula: "sum of % lines" }), key, sources: buffer.sources } : key && totals.byKey[key];
       if (!stat) return item;
       restated.add(stat.key);
       return { ...item, drill: drill(stat.sources, "%", `${stat.label} · ${stat.formula}`), breakdown: stat.sources.map((line) => `${line.source}: ${line.text}`).join("\n") };

@@ -91,6 +91,9 @@ function parseBlessingModifierUncached(text) {
   // "20% chance to gain a stack of a random Blessing when Minions deal damage" (Vorax boots; gear affix batch A, 2026-10-22): a gain
   // source of each Blessing while a modeled Minion hits (it hits far more often than a Blessing lasts; provisional).
   if (/^\+?[\d.]+% chance to gain a stack of a random Blessing when Minions deal damage$/i.test(clean)) return { kind: "gain", name: blessingNames[0], names: [...blessingNames], text: clean };
+  // A module's Tenacity / Agility / Focus Pulse (src/module-protocols.js blessingGains): one named Blessing on its Minions' hits.
+  match = clean.match(/^\+?[\d.]+% chance to gain 1 stack of (Tenacity|Agility|Focus) Blessing when Minions deal damage$/i);
+  if (match) return { kind: "gain", name: match[1], names: namesIn(`${match[1]} Blessing`), text: clean };
   // Legendary audit batch 7 (2026-10-22): a random / any Blessing on damage (Illusory Chimera "Gains 1 stack of random Blessing upon
   // dealing damage. Interval: 1 s"; Grace Boots corroded "+30% for Non-Critical Strikes to grant 1 stack of any Blessing"): a gain
   // source of each Blessing while the build hits (one stack per second or more is far more often than a Blessing lasts; provisional).
@@ -237,7 +240,7 @@ export function calculateBlessings({ fullLife = null, regain = null, ownUseOf = 
   const result = Object.fromEntries(blessingNames.map(name => [name, { name, baseMax: 4, maxStacks: 4, stacks: 0, ownStacks: 0, ownSources: [], capSources: [], gainSources: [], effectSources: [], unsupported: [] }]));
   const replacements = [], eachMaxSources = [], perStackLines = [], capShares = [];
   const context = { fullLife, regain, spellBurstConsumptionsPerSecond, elixirCastsPerSecond, dealsDot, barrierSources, barrierHold, hasReaping, block, canCrit, canHit, moving, enemyAilments, enemyBuffs, igniteOnTarget, hitRecently, mobilityUsed, tangleCasts, nightFeatherMax, minionsDealDamage, elixirCasts };
-  const add = (text, source, multiplier = 1, phaseSeconds = undefined) => {
+  const add = (text, source, multiplier = 1, phaseSeconds = undefined, eventRate = null) => {
     if (multiplier <= 0) return;
     // Arminius Guillotine's catalog row joins its two lines ("… +8% additional damage Own 1 additional stacks of Tenacity Blessing").
     for (const clause of String(text || "").split(/\s*\|\s*|\s+·\s+|\r?\n|\s+(?=Own \d+ additional stacks? of )/)) {
@@ -278,7 +281,7 @@ export function calculateBlessings({ fullLife = null, regain = null, ownUseOf = 
       // A gain on each Elixir cast (trigger 1000069 on the Elixir tag: "all Blessings" 7550597, Unholy Grail's random one 11275053) carries the
       // Elixir model's cast rate (src/elixir-model.js, the planner's late pass), × the line's share for a random Blessing; held before it is known.
       const elixirRate = /when casting an Elixir Skill/i.test(parsed.text) && elixirCastsPerSecond > 0 ? elixirCastsPerSecond * (parsed.share ?? 1) : null;
-      const ratePerSecond = !available ? null : /when consuming Spell Burst/i.test(parsed.text) && spellBurstConsumptionsPerSecond > 0 ? spellBurstConsumptionsPerSecond : elixirRate ? elixirRate : ownUse?.everySeconds > 0 ? 1 / ownUse.everySeconds : FULL_LIFE_GAIN.test(parsed.text) && fullLife?.share < 1 ? fullLife.share / (periodicGainStream({ text: parsed.text })?.intervalSeconds || 1) : null;
+      const ratePerSecond = !available ? null : eventRate > 0 ? eventRate : /when consuming Spell Burst/i.test(parsed.text) && spellBurstConsumptionsPerSecond > 0 ? spellBurstConsumptionsPerSecond : elixirRate ? elixirRate : ownUse?.everySeconds > 0 ? 1 / ownUse.everySeconds : FULL_LIFE_GAIN.test(parsed.text) && fullLife?.share < 1 ? fullLife.share / (periodicGainStream({ text: parsed.text })?.intervalSeconds || 1) : null;
       // One Blessing out of several at random on each cast: the casts themselves, each Elixir's own stream (the tick loop builds the three from them
       // together, src/random-blessings.js; the steady stacks here read each Blessing's share as an even stream).
       const random = parsed.share && elixirRate && elixirStreams.length ? { outcomes: Math.round(1 / parsed.share), casts: elixirStreams.filter((stream) => stream.perSecond > 0 || stream.storedOnly) } : null;
@@ -317,7 +320,7 @@ export function calculateBlessings({ fullLife = null, regain = null, ownUseOf = 
   for (const line of activeKismetEffects(pactState)) add(line.text, line.source);
   // Conditional Blessing lines the shared resolver made active (src/line-effects.js; e.g. Deceiver's Might "+1 to Max
   // Focus Blessing Stacks if you have landed a Critical Strike or Reaped in the last 8s").
-  for (const line of extraLines) add(line.text, line.source, 1, line.phaseSeconds);
+  for (const line of extraLines) add(line.text, line.source, 1, line.phaseSeconds, line.eventRate ?? null);
   // Thea's max-stack rules (hero trait audit B7, src/thea-traits.js; provisional): Predicted Justice's shared bonus, the Divine Realm's
   // Agility / Tenacity transfer, Blasphemer's inversion into Max Desecration Stacks. The Divine Realm's conversion moves the converted
   // Blessing's stacks (and its gains) to the other one below.

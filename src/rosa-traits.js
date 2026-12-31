@@ -164,6 +164,7 @@ const BLOCK_RATIO = /^\+(\d+(?:\.\d+)?)% Block Ratio$/i;
 // "+X% Block Ratio when holding a Shield" (record 101080183: field 2006460 on the Shield tag 5000611; 3.5 T Groundshaker audit G8, 2026-12-02):
 // joins the Block Ratio while a Shield is held (the town panel's Damage Block Ratio 60 = 30 + 25 + 5).
 const BLOCK_RATIO_SHIELD = /^\+(\d+(?:\.\d+)?)% Block Ratio when holding a Shield$/i;
+const BLOCK_RATIO_FIXED = /^Block Ratio is set to (\d+(?:\.\d+)?)%$/i;
 const BLOCK_RATIO_UPPER = /^\+(\d+(?:\.\d+)?)% Block Ratio Upper Limit$/i;
 const NO_GUARD_EFFECT = /^\+(\d+(?:\.\d+)?)% No Guard Effect$/i;
 const MAX_CHANNELED = /^\+(\d+) (?:to )?Max Channeled Stacks?$/i;
@@ -310,7 +311,9 @@ function chariotState(lines, modifierTexts, requestedConditions, statReader = nu
   const repentOn = Boolean(repentLine) && held && desperation;
   const repentPercent = repentOn && blocks ? KEYWORDS.repent.blockRatioPerBlock * KEYWORDS.repent.maxStacks : 0;
   const upper = Math.min(KEYWORDS.blockRatio.hardCap, KEYWORDS.blockRatio.upperLimit + plainSum(modifierTexts, BLOCK_RATIO_UPPER) + invPercent + repentPercent);
-  const rawBlockRatio = KEYWORDS.blockRatio.base + plainSum(modifierTexts, BLOCK_RATIO) + (inputs.shield ? plainSum(modifierTexts, BLOCK_RATIO_SHIELD) : 0) + invPercent + repentPercent;
+  // A line that sets the field ("Block Ratio is set to N%", record 178442: node 336) leaves the others out (src/block-model.js reads it the same).
+  const fixedRatio = Math.min(...modifierTexts.filter((line) => line && line.origin !== "derived" && !line.lineEffect).map((line) => Number(cleanRosa(line.text).replace(/^\[[^\]]+\]\s*/, "").match(BLOCK_RATIO_FIXED)?.[1] ?? Infinity)));
+  const rawBlockRatio = Number.isFinite(fixedRatio) ? fixedRatio : KEYWORDS.blockRatio.base + plainSum(modifierTexts, BLOCK_RATIO) + (inputs.shield ? plainSum(modifierTexts, BLOCK_RATIO_SHIELD) : 0) + invPercent + repentPercent;
   const blockRatio = round(Math.min(upper, rawBlockRatio));
   // No Guard (Desperation; 475417344): 10 × (2 + field 2006050 "+N Max Channeled Stacks") × (1 + Block Ratio × p0 / 100). The channel
   // recasts the Domain at max stacks: +100% effect for the first 2 stacks lost, +100% for each further one. The field read has no cap.

@@ -48,6 +48,10 @@ export function joinedResistanceParts(text) {
   const parts = pieces.map((piece) => ({ text: piece, parsed: parseResistanceModifier(piece) }));
   return parts.some((part) => part.parsed) && parts.every((part) => part.parsed || !/Resistance/i.test(part.text)) ? parts : null;
 }
+// "Fire Resistance is fixed at N%" (record 556657600: node 336 sets attr 5101 to p0 - GetAttr(5741), refreshed with it): Fire's total, its own and
+// the Elemental part together, is N whatever the Fire, Elemental and All lines add (combat ones included); the Max Resistance still caps it. Your
+// own only: "The Fire Resistance of … enemies is fixed at N%" is another record.
+export const FIXED_FIRE_LINE = /^Fire Resistance is fixed at (\d+(?:\.\d+)?)%$/i;
 const perResistanceClause = (text) => normalizePercentageText(String(text || "")).replace(/^.*:\s*/, "").replace(/^\[[^\]]+\]\s*/, "").trim().match(PER_RESISTANCE_LINE);
 
 /** @param {object} p `armorPool`: () => the character's total Armor; without it the per-Armor lines stay in `unsupported`. `gateArmorPool`: () => the
@@ -65,6 +69,8 @@ export function collectResistanceSources({ equipment, talents = [], slates = [],
   const sources = [], unsupported = [], conversions = [];
   const add = (text, source, multiplier = 1, capsOnly = false) => {
     for (const clause of String(text || "").split(/\n|\||;|\s+·\s+/)) {
+      const fixedFire = !capsOnly ? normalizePercentageText(clause).replace(/^\[[^\]]+\]\s*/, "").trim().match(FIXED_FIRE_LINE) : null;
+      if (fixedFire) { sources.push({ source, text: normalizePercentageText(clause).trim(), value: Number(fixedFire[1]), maximum: false, elements: ["Fire"], fixed: true }); continue; }
       const perResistance = !capsOnly ? perResistanceClause(clause) : null;
       if (perResistance) {
         const [, value, kind, every, from] = perResistance;
@@ -169,7 +175,7 @@ export function resistancesFromSources({ sources = [], unsupported = [], convers
 function withConversions(sources, conversions = []) {
   const plain = sources.filter((source) => !source.conversion);
   if (!conversions.length) return plain;
-  const total = (element) => plain.filter((source) => !source.maximum && source.elements.includes(element)).reduce((sum, source) => sum + source.value, 0);
+  const total = (element) => elementTotal(plain.filter((source) => source.elements.includes(element)));
   const derived = conversions.map((item) => {
     const read = total(item.from);
     return { source: item.source, text: item.text, value: read / item.every * item.value, maximum: false, elements: item.elements, conversion: { from: item.from, read, every: item.every, per: item.value } };
@@ -177,11 +183,16 @@ function withConversions(sources, conversions = []) {
   return [...plain, ...derived];
 }
 
+// One element's uncapped total from its sources: a fixed value (two of them: the lower) in place of the sum.
+const elementTotal = (applicable) => {
+  const own = applicable.filter((source) => !source.maximum), fixed = own.filter((source) => source.fixed);
+  return fixed.length ? Math.min(...fixed.map((source) => source.value)) : own.reduce((sum, source) => sum + source.value, 0);
+};
 // One entry per element from the source list: the uncapped total, the Max and the effective (capped) resistance.
 function resistanceEntries(sources) {
   return elements.map(element => {
     const applicable = sources.filter(source => source.elements.includes(element));
-    const total = applicable.filter(source => !source.maximum).reduce((sum, source) => sum + source.value, 0);
+    const total = elementTotal(applicable);
     // Max Resistance: config_attributes default 60 + the build's Max lines, capped at 90 by the panel formula (rows 30500–30800;
     // 2026-10-17 game attribute data). uncappedMaximum keeps the raw sum.
     const uncappedMaximum = MAX_RESISTANCE_DEFAULT_PERCENT + applicable.filter(source => source.maximum).reduce((sum, source) => sum + source.value, 0);

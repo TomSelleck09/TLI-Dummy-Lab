@@ -11,6 +11,7 @@ import { tForm, textForms } from "./i18n-forms.js";
 import { PRESS_SWITCH, PRESS_SWITCH_LABEL, PRESS_SWITCH_HELP, SKILL_USE_MIN_SECONDS, SKILL_USE_MAX_SECONDS, skillUseChoice, skillUseEntryEligible } from "./press-schedule.js";
 import { mobilityTriggeredDamage, holdHintApplies } from "./skill-use-hints.js";
 import { boardSkillToggleRows, mainTriggerSkills } from "./config-board-skills.js";
+import { isFocusSkill } from "./magus-active-slot.js";
 import { nameList, noteFrom } from "./config-chips.js";
 import { configLabelText, configNoteText } from "./config-text.js";
 import { sentenceLines } from "./reason-text.js";
@@ -153,7 +154,8 @@ export function skillUseRows(planner) {
  */
 export function skillUseMainRow(planner, combat = {}, otherRows = []) {
   const main = planner?.mainSkill;
-  if (!main?.setupKey) return null;
+  // A Focus in slot 1 works by itself: there is nothing to press or not to press.
+  if (!main?.setupKey || isFocusSkill(main)) return null;
   const saved = skillUseChoice(combat.skillUse?.[main.setupKey]);
   const never = saved?.mode === "never";
   if (!otherRows.length && !never) return null;
@@ -400,6 +402,7 @@ const defaultLevel = (setup) => {
 function boardSkillRowHtml(row, icon, level) {
   const name = displayGameText("skill", row.name);
   const sub = row.kind === "equip" ? escapeHtml(t("Not equipped: switched off here before"))
+    : row.inactive ? escapeHtml(t(row.inactive))
     : row.kind === "use" && row.heldOff ? escapeHtml(`${t("Not used by you: you hold {skill}", { skill: displayGameText("skill", row.heldOff) })}${row.castBy ? ` · ${t("cast by {trigger}", { trigger: row.castBy })}` : ""}`)
     : row.heldModel ? escapeHtml(t("Not pressed: you hold {skill}. Its effect still counts", { skill: displayGameText("skill", row.heldModel) }))
     : row.kind === "use" && !row.on ? escapeHtml(row.castBy ? t("Not used by you · cast by {trigger}", { trigger: row.castBy }) : t("Not used by you"))

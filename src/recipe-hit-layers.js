@@ -30,6 +30,7 @@
 // text side of the aggregates (talent / slate / gear / pact totals) is src/recipe-hit-aggregates.js.
 import { affixRecipesLoaded, interpretLine, lineGameIds, loadAffixRecipes, settleRowScaled } from "./recipe-interpreter.js";
 import { normalizePercentageText } from "./percentage-text.js";
+import { passiveTakesActiveLevels } from "./magus-active-slot.js";
 
 try { await loadAffixRecipes(); } catch { /* the text paths stay */ }
 
@@ -393,17 +394,17 @@ export function speedFromFacts(facts, tags, kind = "castSpeed", { textCounted = 
   return out;
 }
 
-/** The recipe's skill levels of one line for a skill ({ role, tags, activeSlotMagus }); null when the text reading stays. */
+/** The recipe's skill levels of one line for a skill ({ role, tags, activeSlotMagus / activeSlotFocus }); null when the text reading stays. */
 export function skillLevelFromFacts(facts, skill) {
   if (facts.status === "fallback") return null;
   const tags = new Set((skill.tags || []).map((tag) => String(tag)));
-  const takesActive = skill.role !== "aura" && skill.role !== "support" || skill.activeSlotMagus === true;
+  const takesActive = skill.role !== "aura" && skill.role !== "support" || passiveTakesActiveLevels(skill);
   let total = 0, activeSlot = 0;
   for (const fact of facts.facts) {
     if (fact.kind !== "skillLevel") continue;
     if (fact.conditional) return null;
     const wanted = fact.skillTags || [];
-    // Role tags: Active (active-role skills, and a Spirit Magus in an active slot), Main Skill (the main), Support (supports).
+    // Role tags: Active (active-role skills, and a Spirit Magus or a Focus in an active slot), Main Skill (the main), Support (supports).
     const role = wanted.filter((tag) => tag === "Active" || tag === "Main Skill");
     const rest = wanted.filter((tag) => tag !== "Active" && tag !== "Main Skill");
     if (role.includes("Active") && !takesActive) continue;

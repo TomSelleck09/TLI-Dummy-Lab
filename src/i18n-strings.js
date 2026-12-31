@@ -2877,6 +2877,7 @@ export const ZH_CN = Object.freeze({
   "{seconds} s base": "基础 {seconds} 秒",
   "{seconds} s ÷ ×{factor} cast speed": "{seconds} 秒 ÷ ×{factor} 施法速度",
   "{seconds} s ÷ ×{factor} recovery": "{seconds} 秒 ÷ ×{factor} 回复速度",
+  "{seconds} s, {count} frames, {factor}/s": "{seconds} 秒，{count} 帧，{factor}/秒",
   "{seconds}-second average": "{seconds} 秒平均",
   "{seconds}-second dummy window": "{seconds} 秒木桩区间",
   "{seconds} s window": "{seconds} 秒区间",
@@ -3285,7 +3286,6 @@ export const ZH_CN = Object.freeze({
   "Curse Effects on the target": "目标身上的诅咒效果",
   "Affliction's added effect": "加剧的附加效果",
   "full channel": "满层引导",
-  "Other skills' Ignite: no Bard penalty": "其他技能的点燃：无吟游惩罚",
   "Total Intelligence": "总智慧",
   "Stalker stacks": "追猎层数",
   "Added flat damage to Minions": "召唤物附加固定伤害",
@@ -3509,5 +3509,8 @@ export const ZH_CN = Object.freeze({
   "{count} items set to {tier}": "已将 {count} 件物品设为 {tier}",
   "Undo": "撤销",
   "The items are back as they were": "物品已恢复原样",
-  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "“设置阶级”，将所有已装备的打造物品设为 T0、T1 或 T2。"
+  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "“设置阶级”，将所有已装备的打造物品设为 T0、T1 或 T2。",
+  "This Focus Skill is already on the board; one copy is counted": "该贯注技能已在技能栏中；只计算一个",
+  "Focus Skills only work in an Active slot with the core talent Knowledgeable": "只有拥有核心天赋“博闻强识”时，贯注技能才能在主动技能槽位生效",
+  "This Spirit Magus is already on the board; one copy is counted": "该魔灵已在技能栏中；只计算一个"
 });

@@ -2738,6 +2738,7 @@ export const TH = Object.freeze({
   "{seconds} s base": "พื้นฐาน {seconds} วิ",
   "{seconds} s ÷ ×{factor} cast speed": "{seconds} วิ ÷ ความเร็วร่ายเวท ×{factor}",
   "{seconds} s ÷ ×{factor} recovery": "{seconds} วิ ÷ ความเร็วฟื้นฟู ×{factor}",
+  "{seconds} s, {count} frames, {factor}/s": "{seconds} วิ, {count} เฟรม, {factor}/วิ",
   "{seconds}-second average": "เฉลี่ย {seconds} วินาที",
   "{seconds}-second dummy window": "ช่วงหุ่น {seconds} วินาที",
   "{seconds} s window": "ช่วง {seconds} วิ",
@@ -3146,7 +3147,6 @@ export const TH = Object.freeze({
   "Curse Effects on the target": "ผลของคำสาปบนเป้าหมาย",
   "Affliction's added effect": "ผลเพิ่มเติมของค่าความรุนแรง",
   "full channel": "ชาร์จเต็ม",
-  "Other skills' Ignite: no Bard penalty": "จุดไฟของสกิลอื่น: ไม่มีบทลงโทษท่องขับร้อง",
   "Total Intelligence": "ปัญญารวม",
   "Stalker stacks": "ชั้นการล่า",
   "Added flat damage to Minions": "ดาเมจคงที่ที่เพิ่มให้ซัมมอนเนอร์",
@@ -3368,5 +3368,8 @@ export const TH = Object.freeze({
   "{count} items set to {tier}": "ตั้ง {count} ไอเทมเป็น {tier} แล้ว",
   "Undo": "เลิกทำ",
   "The items are back as they were": "ไอเทมกลับเป็นเหมือนเดิมแล้ว",
-  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "“ตั้งระดับ T” เพื่อตั้งไอเทมที่สร้างซึ่งสวมอยู่ทั้งหมดเป็น T0, T1 หรือ T2"
+  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "“ตั้งระดับ T” เพื่อตั้งไอเทมที่สร้างซึ่งสวมอยู่ทั้งหมดเป็น T0, T1 หรือ T2",
+  "This Focus Skill is already on the board; one copy is counted": "สกิลโฟกัสนี้ติดตั้งอยู่แล้ว นับเพียงหนึ่งเดียว",
+  "Focus Skills only work in an Active slot with the core talent Knowledgeable": "สกิลโฟกัสใช้งานในช่องสกิลแอคทีฟได้เมื่อมีพรสวรรค์หลัก ผู้รอบรู้ เท่านั้น",
+  "This Spirit Magus is already on the board; one copy is counted": "Spirit Magus นี้ติดตั้งอยู่แล้ว นับเพียงหนึ่งเดียว"
 });

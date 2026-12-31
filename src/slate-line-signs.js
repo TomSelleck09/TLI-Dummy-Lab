@@ -14,15 +14,27 @@ const SIGNED = new Set(Object.values(allProfessionTalentCatalogueSs13).flatMap((
 const LINE = /^(.*?(?:Micro|Medium|Legendary Medium) Talent: )(.+)$/s;
 const signedClause = (clause) => (/^\d/.test(clause) && SIGNED.has(mask(clause)) ? `+${clause}` : clause);
 
-/** One saved slate line with the catalog's "+" on each clause (the same string when nothing changes). */
+// Core talents whose catalog text gained a line the reference pages had left out (scripts/build-core-server-lines.mjs, 2026-12-31). A copy saved before
+// holds the old text, which matches no Pedigree option any more (src/pedigree-slots.js would clear it), so on load it takes the line too.
+const COMPLETED_CORES = new Set(["Knowledgeable"]);
+const CORE_CLAUSES = new Map(Object.values(allProfessionTalentCatalogueSs13).flatMap((tree) => tree.coreTalents || []).filter((core) => COMPLETED_CORES.has(core.name)).map((core) => [core.name, core.description.split(" | ")]));
+const CORE_LINE = /^(.*?Core Talent: ([^—]+?) — )(.+)$/s;
+function completeCoreLine(affix) {
+  const match = affix.match(CORE_LINE), full = match && CORE_CLAUSES.get(match[2]);
+  const old = full && match[3].split(" · ");
+  return full && old.length < full.length && old.every((clause, index) => clause === full[index]) ? `${match[1]}${full.join(" · ")}` : affix;
+}
+
+/** One saved slate line with the catalog's "+" on each clause, or a core's text with the line it lacked (the same string when nothing changes). */
 export function signSlateLine(affix) {
+  if (typeof affix === "string" && affix.includes("Core Talent: ")) return completeCoreLine(affix);
   const match = typeof affix === "string" ? affix.match(LINE) : null;
   return match ? `${match[1]}${match[2].split(" · ").map(signedClause).join(" · ")}` : affix;
 }
 
 const signList = (list) => (Array.isArray(list) ? list.map(signSlateLine) : list);
 
-/** A saved slate inventory with every talent line signed as the catalog signs it (the same array when nothing changes). */
+/** A saved slate inventory with every talent line as the catalog holds it (the same array when nothing changes). */
 export function signSavedSlateLines(inventory) {
   if (!Array.isArray(inventory)) return inventory;
   let changed = false;

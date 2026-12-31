@@ -2738,6 +2738,7 @@ export const JA = Object.freeze({
   "{seconds} s base": "基本{seconds}秒",
   "{seconds} s ÷ ×{factor} cast speed": "{seconds}秒 ÷ 詠唱速度×{factor}",
   "{seconds} s ÷ ×{factor} recovery": "{seconds}秒 ÷ 回復速度×{factor}",
+  "{seconds} s, {count} frames, {factor}/s": "{seconds}秒、{count}フレーム、{factor}/秒",
   "{seconds}-second average": "{seconds}秒平均",
   "{seconds}-second dummy window": "{seconds}秒のダミー計測枠",
   "{seconds} s window": "最初の{seconds}秒",
@@ -3146,7 +3147,6 @@ export const JA = Object.freeze({
   "Curse Effects on the target": "対象へのカース効果",
   "Affliction's added effect": "激化の追加効果",
   "full channel": "最大まで詠唱",
-  "Other skills' Ignite: no Bard penalty": "他スキルの点火：吟遊のペナルティなし",
   "Total Intelligence": "知恵の合計",
   "Stalker stacks": "チェイスのスタック数",
   "Added flat damage to Minions": "召喚物へのダメージ固定値付加",
@@ -3368,5 +3368,8 @@ export const JA = Object.freeze({
   "{count} items set to {tier}": "アイテム{count}個を{tier}にしました",
   "Undo": "元に戻す",
   "The items are back as they were": "アイテムを元に戻しました",
-  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "「Tレベル設定」：装備中の製作アイテムをすべてT0、T1、T2のいずれかにする。"
+  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "「Tレベル設定」：装備中の製作アイテムをすべてT0、T1、T2のいずれかにする。",
+  "This Focus Skill is already on the board; one copy is counted": "この注入スキルはすでに装備されています。1つだけ計算します",
+  "Focus Skills only work in an Active slot with the core talent Knowledgeable": "注入スキルは、アビリティコア「博識」がある場合のみアクティブスキルスロットで機能します",
+  "This Spirit Magus is already on the board; one copy is counted": "この魔霊はすでに装備されています。1つだけ計算します"
 });

@@ -1,3 +1,4 @@
+import { clientUseTimeRatio } from "./client-use-time.js";
 import { mobilityCooldownLines } from "./mobility-cooldown.js";
 import { enemyBuffSet } from "./unit-buff-set.js";
 import { maxChargeCount } from "./max-charges.js";
@@ -45,7 +46,7 @@ import { applyBatch5ProfileEdits, chainLightningJumps } from "./support-hit-coun
 import { applyBatch6SentryEdits, supportMaxSentryQuantity } from "./minion-sentry-batch6.js";
 // Sentries and Multistrike (records 205403328 / 747056704; src/sentry-multistrike.js, 2026-12-16).
 import { sentryMultistrikeState } from "./sentry-multistrike.js";
-import { applyFocusSpeed } from "./focus-speed.js";
+import { applyFocusSpeed, isFocusRateProfile } from "./focus-speed.js";
 import { applyFocusEconomy, focusEconomies, focusLandings, landingSchedule } from "./focus-pool.js";
 import { reboundState } from "./ice-lances-rebound.js";
 import { landingInput, thunderboltLandings } from "./thunderbolt-overload-landings.js";
@@ -182,13 +183,7 @@ export function splitSpeedShape(timing, supportNames = []) {
   const shape = variant || { splitId: timing.splitId ?? null, extraSpeed: timing.extraSpeed ?? 0, speedMoreEffect: timing.speedMoreEffect ?? 1 };
   return shape.extraSpeed !== 0 || shape.speedMoreEffect !== 1 ? { ...shape, support: variant ? supportNames.find((name) => timing.speedVariants?.[name] === variant) : null } : null;
 }
-/** The client form's ratio to the plain form T0 ÷ ((1 + I / 100) × Π(1 + a / 100)): (1 + extraSpeed × I / (100 × T0)) × Π (1 + a / 100) ÷ (1 + m × a / 100). */
-export function clientUseTimeRatio({ baseSeconds, increasedPercent, additionalPercents = [], extraSpeed = 0, speedMoreEffect = 1 }) {
-  if (!(baseSeconds > 0)) return 1;
-  let ratio = 1 + extraSpeed * increasedPercent / (100 * baseSeconds);
-  for (const value of additionalPercents) ratio *= Math.max(0, 1 + value / 100) / Math.max(1e-9, 1 + speedMoreEffect * value / 100);
-  return Math.max(0, ratio);
-}
+export { clientUseTimeRatio } from "./client-use-time.js";
 // Also the gear wording "+N Parabolic Projectile Split Quantity" (craft / base affixes; gear affix audit 2026-10-22, read as the
 // same stat).
 const PARABOLIC_SPLIT_LINE = /^\+(\d+(?:\.\d+)?) (?:to )?Parabolic Projectile Splits? quantity$/i;
@@ -1780,7 +1775,11 @@ export function calculateSkillHit({ focusEconomy = null, skillEffectDurationPerc
   // use of the skill did (×1.05 on a triggered one).
   // The player's own uses (what "after using a … Skill" triggers count: Dual Kismet: Hunter's Hand, provisional): manual uses, not an
   // Activation Medium / gear / pact trigger or an outside trigger rate; a Multistrike sequence is one use.
-  const playerUsesPerSecond = triggered || setup?.role === "item-trigger" || (rateModel && !rateModel.readyWhenPrebuilt) || bombs ? 0 : manualUsesPerSecond / (1 + (multistrike?.expectedExtraAttacks || 0));
+  // A Focus as the Main Skill (Active slot 1; src/magus-active-slot.js): its strikes are casts its own records make (node 2320, 1000060; research/
+  // attack-life-consume-2026-11-09.md §4), so none is a use of yours and all are the Main Skill's triggered uses. In any other slot its readers leave it
+  // out by its Focus tag.
+  const focusMain = mainSkill && isFocusRateProfile(profile);
+  const playerUsesPerSecond = focusMain || triggered || setup?.role === "item-trigger" || (rateModel && !rateModel.readyWhenPrebuilt) || bombs ? 0 : manualUsesPerSecond / (1 + (multistrike?.expectedExtraAttacks || 0));
   const repeatLines = mainSkill && skillTags.has("Spell") && !skillTags.has("Channeled") && playerUsesPerSecond > 0 ? modifierTexts.flatMap((line) => { const match = normalizePercentageText(String(line.text ?? "")).replace(/\s+/g, " ").trim().match(MAIN_SPELL_REPEAT_LINE); return match ? [{ source: line.source, text: line.text, value: Number(match[1]) * (line.multiplier ?? 1) }] : []; }) : [];
   const mainSpellRepeat = repeatLines.length ? { chancePercent: Math.min(100, Math.max(0, sum(repeatLines))), lines: repeatLines } : null;
   if (mainSpellRepeat) { mainSpellRepeat.usesPerSecond = playerUsesPerSecond * mainSpellRepeat.chancePercent / 100; notes.push(`${profile.name}: ${round(mainSpellRepeat.chancePercent)}% chance to trigger the Main Spell Skill once more per use: + ${round(mainSpellRepeat.usesPerSecond)} uses/s (provisional).`); }

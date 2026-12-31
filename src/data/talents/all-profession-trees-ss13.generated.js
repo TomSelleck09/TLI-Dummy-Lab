@@ -11537,7 +11537,7 @@ export const allProfessionTalentCatalogueSs13 = {
       {
         "name": "Knowledgeable",
         "unlockPoints": 24,
-        "description": "+100% additional Focus Skill Damage | +50% Sealed Mana Compensation for Focus Skills",
+        "description": "+100% additional Focus Skill Damage | +50% Sealed Mana Compensation for Focus Skills | Focus Skills can be equipped to Active Skill slots",
         "icon": "./src/assets/tli/catalogue/UI_CoreTalentIcon_bowenqiangshi_Icon_128.webp"
       },
       {

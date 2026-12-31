@@ -18,7 +18,7 @@
 import { focusLandings } from "./focus-pool.js";
 import { TICK_LAYERS, TICK_LAYER_KEYS, compileYougaProgram, yougaCoreHit } from "./tick-youga-layers.js";
 import { GENERAL_LAYERS, GENERAL_ORDER, addTarget, createLayerContext, dotStateGates, finishTarget, generalHeldLayers, minionTypeModifiers } from "./tick-layers.js";
-import { areaEffects, compilePlainProgram, lingerReactivationLayer, ownPerUse, plainUseKind, repeatEffects, timerField, withOnHit } from "./tick-plain-skills.js";
+import { areaEffects, compilePlainProgram, landsOverTime, lingerReactivationLayer, ownPerUse, plainUseKind, repeatEffects, timerField, withOnHit } from "./tick-plain-skills.js";
 import { usesPerPlacement } from "./tick-engine.js";
 import { compileAilmentProgram } from "./tick-ailments.js";
 import { compileMinionProgram } from "./tick-minions.js";
@@ -283,8 +283,9 @@ export function compileTickLedger(planner, { seconds = 54, live = TICK_LAYER_KEY
   // its own) keeps the trigger's timing (a use every 1 ÷ rate from its first trigger, no use time), and each use lands the area's ticks over its
   // life at the planner's cadence (src/tick-plain-skills.js areaEffects, the area kind's placement), not the whole use on the use's frame
   // (2026-12-16: the Ghost Blade ES build's Rhythm-triggered Sentries landed 8 s of four Sentries' attacks on one frame every 8 s). `live: []`
-  // keeps every skill a static stream, its whole use at the use.
-  const areaStream = (hit) => live.length > 0 && hit.rate?.terraDurationSeconds > 0 && !hit.rate.rateComponents?.length && !hit.rate.bombs;
+  // keeps every skill a static stream, its whole use at the use. So does a skill whose profile states hits over a duration (Frost Shield's 20 in 5 s:
+  // landsOverTime, 2026-12-31).
+  const areaStream = (hit) => live.length > 0 && (hit.rate?.terraDurationSeconds > 0 && !hit.rate.rateComponents?.length && !hit.rate.bombs || landsOverTime(hit));
   const layeredStream = (hit) => {
     const live = layered.get(hit.key);
     // Its Demolisher Charge runs live (an Activation Medium's casts on their own frames: src/tick-plain-skills.js demolisherLayer).
@@ -297,7 +298,7 @@ export function compileTickLedger(planner, { seconds = 54, live = TICK_LAYER_KEY
     if (lingering) assumptions.push({ id: `tick:lingering:${hit.setupKey ?? hit.key}`, value: lingering.report.events, text: `${lingering.report.label}: ${lingering.report.events} (provisional: open question groundshaker-collapse).` });
     const onHit = [...(lingering?.onHit || []), ...(demolisher?.onHit || []), ...(live?.onHit || [])], onUse = live?.onUse || [], after = [...(live?.after || []), ...(lingering?.after || [])];
     const landing = area ? areaEffects(hit, paths[hit.key], readings.areaTicks ?? "planner", paths) : null;
-    if (landing) assumptions.push({ id: `tick:areaStream:${hit.setupKey ?? hit.key}`, value: readings.areaTicks ?? "planner", text: `${hit.name}: each use (${Math.round(hit.rate.usesPerSecond * 1e4) / 1e4} a second, from ${Math.round((hit.rate.firstUseSeconds ?? 0) * 1e4) / 1e4} s) lands a ${hit.rate.terraDurationSeconds} s area, its ticks over its life. ${landing.text} (open question tick-area-ticks).` });
+    if (landing) assumptions.push({ id: `tick:areaStream:${hit.setupKey ?? hit.key}`, value: readings.areaTicks ?? "planner", text: `${hit.name}: each use (${Math.round(hit.rate.usesPerSecond * 1e4) / 1e4} a second, from ${Math.round((hit.rate.firstUseSeconds ?? 0) * 1e4) / 1e4} s) lands ${hit.rate.terraDurationSeconds > 0 ? `a ${hit.rate.terraDurationSeconds} s area, its ticks over its life` : "its hits over their duration"}. ${landing.text} (open question tick-area-ticks).` });
     const strike = (effect) => landing ? landing.effects.map((tick) => onHit.length ? withOnHit(tick, onHit) : tick) : [{ ...effect, ...(onHit.length ? { onHit: [...(effect.onHit || []), ...onHit] } : {}) }];
     const landed = (effects) => [...onUse, ...effects.flatMap((effect) => effect.kind === "hit" ? strike(effect) : [effect]), ...after];
     return hitActions(hit, seconds).map((action) => action.timeline ? { ...action, timeline: action.timeline.map((tick) => ({ ...tick, effects: landed(tick.effects) })) } : { ...action, effects: landed(action.effects) });

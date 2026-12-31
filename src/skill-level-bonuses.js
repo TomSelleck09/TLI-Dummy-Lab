@@ -1,5 +1,5 @@
 import { isInactiveCoreLine } from "./granted-core-lines.js";
-import { ACTIVE_SLOT_MAGUS_LEVEL_NOTE } from "./magus-active-slot.js";
+import { ACTIVE_SLOT_FOCUS_LEVEL_NOTE, ACTIVE_SLOT_MAGUS_LEVEL_NOTE, passiveTakesActiveLevels } from "./magus-active-slot.js";
 import { slateTalentLines } from "./nether-king-authority.js";
 import { hitPathMode, recipeHitFacts, skillLevelFromFacts } from "./recipe-hit-layers.js";
 import { recipeDataVersion } from "./recipe-interpreter.js";
@@ -34,13 +34,13 @@ export function withStoneLevelTags(skill) {
 const levelPattern = /([+-]\d+)\s+(?:to\s+)?([A-Za-z]+(?:\s+[A-Za-z]+){0,2})\s+(?:Skill Levels?\b|Skills['’]? Levels?\b)/gi;
 
 // A skill takes "Active Skill Level" lines when it is an active-role skill, or a Spirit Magus that Iris placed in an active skill
-// slot (`activeSlotMagus`, set by src/planner.js from src/magus-active-slot.js `magusTakesActiveSkillLevels`; user-confirmed
-// 2026-10-19). An Aura-slot Magus stays Aura-role and does not.
+// slot (`activeSlotMagus`, set by src/planner.js from src/magus-active-slot.js `activeSlotLevelFlag`; user-confirmed
+// 2026-10-19), or a Focus there (`activeSlotFocus`, the same reading). An Aura-slot one stays Aura-role and does not.
 // The Main Skill is the planner's Main Skill (skill.isMainSkill, set by src/planner.js; 2026-11-15): every active-slot skill of a custom board
 // has role "main", so the role alone gave every board skill the "Main Skill Level" lines (game records 101080104, 404339744, 183539 write field
 // 2006400 / 20064002 on Main Skill 6020000 only). A skill object without the flag keeps the role reading.
 export const isMainSkillForLevels = (skill) => skill.isMainSkill ?? skill.role === "main";
-const takesActiveLevels = (skill) => skill.role !== "aura" && skill.role !== "support" || skill.activeSlotMagus === true;
+const takesActiveLevels = (skill) => skill.role !== "aura" && skill.role !== "support" || passiveTakesActiveLevels(skill);
 
 function matchingBonusDetail(text, skill) {
   const tags = new Set((skill.tags || []).map((tag) => tag.toLowerCase()));
@@ -137,7 +137,7 @@ export function derivedLevelLine(text, skill, facts) {
 // The key's parts that do not depend on the line (the path mode, the recipe table, the skill's own fields) are read once per walk
 // (`keyParts`, levelKeyParts; planner performance 2026-11-29): the same key, built with one path-mode read instead of one per line.
 const levelDetailCache = new Map();
-const levelKeyParts = (skill) => ({ head: `${hitPathMode()}\u0001${recipeDataVersion()}`, tail: [skill.role ?? "\u0002", skill.isMainSkill == null ? 2 : skill.isMainSkill ? 1 : 0, skill.activeSlotMagus === true ? 1 : 0, (skill.tags || []).join("\u0002")].join("\u0001") });
+const levelKeyParts = (skill) => ({ head: `${hitPathMode()}\u0001${recipeDataVersion()}`, tail: [skill.role ?? "\u0002", skill.isMainSkill == null ? 2 : skill.isMainSkill ? 1 : 0, passiveTakesActiveLevels(skill) ? 1 : 0, (skill.tags || []).join("\u0002")].join("\u0001") });
 function levelDetail(text, skill, origin, source, keyParts = levelKeyParts(skill)) {
   const key = `${keyParts.head}\u0001${origin ?? "\u0002"}\u0001${source ?? "\u0002"}\u0001${String(text ?? "")}\u0001${keyParts.tail}`;
   let hit = levelDetailCache.get(key);
@@ -232,8 +232,8 @@ export function skillLevelFromCandidates(skill, candidates, sources) {
     }
     const detail = levelDetail(text, skill, origin, name, keyParts);
     const levels = Math.trunc(detail.total * multiplier);
-    // Shown in the level breakdown with the rule that lets an active-slot Magus take it.
-    if (levels) contributions.push({ name: detail.activeSlot ? `${name} · ${ACTIVE_SLOT_MAGUS_LEVEL_NOTE}` : name, text, levels, ...(detail.activeSlot ? { activeSlotMagus: true } : {}) });
+    // Shown in the level breakdown with the rule that lets an active-slot Magus or Focus take it.
+    if (levels) contributions.push({ name: detail.activeSlot ? `${name} · ${skill.activeSlotFocus ? ACTIVE_SLOT_FOCUS_LEVEL_NOTE : ACTIVE_SLOT_MAGUS_LEVEL_NOTE}` : name, text, levels, ...(detail.activeSlot ? (skill.activeSlotFocus ? { activeSlotFocus: true } : { activeSlotMagus: true }) : {}) });
   };
   for (const line of candidates.lines || []) add(line.text, line.name, line.multiplier, line.origin);
   // Levels the planner settles behind a gate (Dual Kismet: Hatch Out's "-5 to Aura Skill Level" with no Energy Shield, game affix 916287744:

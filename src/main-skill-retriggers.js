@@ -29,6 +29,9 @@
 // inferred, as Transition's three instances of 943144, research/core-talents-audit-2026-10-18.md). So the set adds 3 × min(1/s, uses/s), the
 // first triggers 0.5, 1 and 1.5 s after the first such use. Provisional (open question kismet-hunters-hand-trigger): only player-made uses
 // count (trigger 1000074; each Multistrike repeat of your use is a 1000074 event too, research/use-events-rea-2026-11-04.md, counted by src/planner.js), and each trigger is a full Main Skill use like the other triggers.
+// A Focus Skill in slot 1 (src/magus-active-slot.js): the interval lines and Hunter's Hand pick a slot-1 skill with the Active tag (filterTag [6020000,
+// 6000200] in records 1033360239, 66988124 and 448225344), and a Focus stone holds the Passive tag 6000201, so they cast none (`state.passive`). Miniature
+// Void Sea's record 738426 has no tag filter (selectSkillType 2, position 1): it casts whatever sits there.
 import { normalizePercentageText } from "./percentage-text.js";
 import { fixedIntervalSeconds } from "./frame-snapping.js";
 
@@ -123,7 +126,7 @@ export const isMainRetriggerLine = (text) => MAIN_RETRIGGER_LINES.some((rule) =>
 /**
  * The extra uses per second of the Main Skill from these lines: { usesPerSecond, sources: [{ source, text, usesPerSecond, active, reason }] }.
  * `state`: { moving, maxBlessingStacks, castSpeedFactor, channeled, cooldownSeconds, manualUsesPerSecond, mainSkillName,
- *   attackProjectileUses: { usesPerSecond, firstUseSeconds, skills } (the player's uses of Attack Horizontal Projectile skills; null
+ *   passive (a Focus Skill in slot 1), attackProjectileUses: { usesPerSecond, firstUseSeconds, skills } (the player's uses of Attack Horizontal Projectile skills; null
  *   before the hit pass measured them) }. A source with its own first trigger carries `firstUseSeconds`.
  */
 export function mainSkillRetriggers(modifierTexts = [], state = {}) {
@@ -170,6 +173,7 @@ export function mainSkillRetriggers(modifierTexts = [], state = {}) {
         if (Math.abs(frames - interval) > 1e-9 && active) reason += ` (${Math.round(frames * 30)} frames, the nearest whole frames, ${Math.round(10000 / frames) / 10000} uses/s)`;
         interval = frames;
       }
+      if (state.passive && ["always", "afterAttackProjectile"].includes(rule.kind)) { active = false; reason = `casts a slot-1 skill with the Active tag (6000200); ${state.mainSkillName || "the Main Skill"} is a Passive Skill`; }
       if (state.channeled) { active = false; reason = "a channeled Main Skill is not retriggered (provisional)"; }
       // Immolating World's trigger fires only True Flame Immolation (tag 6100202); the other triggers skip Barrier Burst (tag 6000415).
       if (rule.kind === "blessings" && state.mainSkillName !== TRUE_FLAME_IMMOLATION) { active = false; reason = `fires only True Flame Immolation (game affix 100880504 casts a slot-1 skill with tag 6100202)${state.mainSkillName ? `; the Main Skill is ${state.mainSkillName}` : ""}`; }

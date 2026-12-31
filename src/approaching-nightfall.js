@@ -139,7 +139,8 @@ export function nightfallSteadyCycle({ dots = [], sources = [], percent = 0, aff
   const reaps = sources.map((source) => ({
     source, last: null, fires: 0, damage: 0, uses: 0, ready: 1, nextUse: 1,
     // A Reap's own recovery is continuous, ready on the first frame at or after it with the remainder carried (src/tick-frames.js reapGateReady /
-    // reapGateRestart, the tick engine's rule; user decision 2026-12-20); a Reap with no recovery of its own (a skill use, a cast on your Reaps)
+    // reapGateRestart, the tick engine's rule; user decision 2026-12-20); the source's recoverySeconds are whole frames for a full-Affliction Reap
+    // that removes Affliction (user decision 2026-12-31), so nothing is carried there; a Reap with no recovery of its own (a skill use, a cast on your Reaps)
     // keeps its use interval on whole frames.
     carry: source.trigger !== "skill use" && source.trigger !== "Reaping",
     gate: source.trigger !== "skill use" && source.trigger !== "Reaping" ? Math.max(0, source.recoverySeconds ?? source.intervalSeconds ?? 0) * FPS : Math.max(1, Math.ceil(((source.recoverySeconds ?? source.intervalSeconds ?? 0) * FPS) - EPS)),

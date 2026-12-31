@@ -1,6 +1,6 @@
 import { AFFLICTION_DAMAGE_PER_POINT } from "./game-attribute-defaults.js";
 import { frameSnap as snapToFrames } from "./frame-snapping.js";
-import { TICKS_PER_SECOND, afflictionRefillFrames } from "./tick-frames.js";
+import { TICKS_PER_SECOND, afflictionRefillFrames, reapRecoveryInWholeFrames, reapRecoverySeconds } from "./tick-frames.js";
 const finite = (value, label) => {
   if (!Number.isFinite(value)) throw new TypeError(`${label} must be a finite number`);
   return value;
@@ -89,7 +89,8 @@ export function expectedRetainedAilmentBaseSum({ min, max, chancePercent, attemp
 // The Recovery Time is continuous, base ÷ ((1 + speed) × additional) (user decision 2026-12-20, "lets do continuous", observed in game; it
 // supersedes the 2026-12-19 whole frames: research/reap-frames-ab-test-2026-12-20.md, open question reap-recovery-continuous), at most one Reap a
 // 1/30 s frame (the tick engine fires on frames and carries the remainder, src/tick-frames.js reapGateRestart). A full-Affliction trigger waits
-// max(recovery, refill frames) (src/tick-frames.js afflictionRefillFrames: the rating's per-frame gain, the engine's rule). input.frameSnap
+// max(recovery, refill frames) (src/tick-frames.js afflictionRefillFrames: the rating's per-frame gain, the engine's rule), and one
+// that removes Affliction takes its recovery in whole frames (user decision 2026-12-31; src/tick-frames.js reapRecoveryInWholeFrames). input.frameSnap
 // (optional, off; research): the Recovery Time is rounded up to whole 1/30 s frames and that max rounds up too.
 export function calculateReaping(input) {
   const dotDps = finite(input.damageOverTimeDps, "damage over time DPS");
@@ -110,22 +111,25 @@ export function calculateReaping(input) {
   const additionalDurationFactor = finite(input.additionalDurationFactor ?? 1, "additional Reaping duration factor");
   const effectiveDuration = baseDuration * (1 + durationBonus / 100) * additionalDurationFactor;
   const frameSnap = Boolean(input.frameSnap);
-  const recoverySeconds = snapToFrames(baseRecovery / ((1 + recoverySpeed / 100) * additionalRecoveryFactor), frameSnap);
+  const recoverySpeedFactor = (1 + recoverySpeed / 100) * additionalRecoveryFactor;
+  const afflictionRemovedPercent = Math.max(0, Math.min(100, input.afflictionRemovedPercent ?? 100));
+  const wholeFrames = reapRecoveryInWholeFrames(trigger, afflictionRemovedPercent);
+  const recoverySeconds = wholeFrames ? reapRecoverySeconds(baseRecovery, recoverySpeedFactor, true) : snapToFrames(baseRecovery / recoverySpeedFactor, frameSnap);
+  const unrounded = wholeFrames ? { continuousRecoverySeconds: baseRecovery / recoverySpeedFactor } : {};
   // Whole-frame times (a refill-bound wait) are returned unrounded (a rounded 4 / 30 would read 5 frames again downstream); a continuous time (the
   // recovery, the wait for an application) is rounded for display as before.
   const roundTime = (value) => frameSnap || (Number.isFinite(value) && Math.abs(value * TICKS_PER_SECOND - Math.round(value * TICKS_PER_SECOND)) < 1e-9) ? value : round(value);
-  const afflictionRemovedPercent = Math.max(0, Math.min(100, input.afflictionRemovedPercent ?? 100));
   const afflictionFillSeconds = afflictionRemovedPercent / afflictionPerSecond;
   const requiresAffliction = trigger === "full Affliction";
   const continuousDot = trigger === "dealing damage over time";
   const onApplication = trigger === "inflicting Ignite" || trigger === "inflicting an ailment";
-  if ((requiresAffliction && !(afflictionPerSecond > 0)) || (onApplication && successfulApplicationsPerSecond === 0) || baseDuration === 0 || dotDps === 0 || (!requiresAffliction && !continuousDot && !onApplication)) return { effectiveDurationSeconds: round(effectiveDuration), recoverySeconds: roundTime(recoverySeconds), afflictionFillSeconds: requiresAffliction && afflictionPerSecond > 0 ? round(afflictionFillSeconds) : null, damagePerReap: 0, triggerIntervalSeconds: Infinity, triggersPerSecond: 0, reapingDps: 0 };
+  if ((requiresAffliction && !(afflictionPerSecond > 0)) || (onApplication && successfulApplicationsPerSecond === 0) || baseDuration === 0 || dotDps === 0 || (!requiresAffliction && !continuousDot && !onApplication)) return { effectiveDurationSeconds: round(effectiveDuration), recoverySeconds: roundTime(recoverySeconds), ...unrounded, afflictionFillSeconds: requiresAffliction && afflictionPerSecond > 0 ? round(afflictionFillSeconds) : null, damagePerReap: 0, triggerIntervalSeconds: Infinity, triggersPerSecond: 0, reapingDps: 0 };
   // After recovery, the next successful application is the next trigger opportunity.
   // The refill in whole frames, as the engine fires it (src/tick-frames.js afflictionRefillFrames: the rating's per-frame gain); at most one Reap a frame.
   const triggerIntervalSeconds = Math.max(1 / TICKS_PER_SECOND, requiresAffliction ? snapToFrames(Math.max(recoverySeconds, afflictionRefillFrames(afflictionRemovedPercent, afflictionPerSecond) / TICKS_PER_SECOND), frameSnap)
     : onApplication ? recoverySeconds + 1 / successfulApplicationsPerSecond : recoverySeconds);
   const damagePerReap = dotDps * effectiveDuration;
-  return { effectiveDurationSeconds: round(effectiveDuration), recoverySeconds: roundTime(recoverySeconds), afflictionFillSeconds: requiresAffliction ? round(afflictionFillSeconds) : null, damagePerReap: round(damagePerReap), triggerIntervalSeconds: roundTime(triggerIntervalSeconds), triggersPerSecond: round(1 / triggerIntervalSeconds), reapingDps: round(damagePerReap / triggerIntervalSeconds) };
+  return { effectiveDurationSeconds: round(effectiveDuration), recoverySeconds: roundTime(recoverySeconds), ...unrounded, afflictionFillSeconds: requiresAffliction ? round(afflictionFillSeconds) : null, damagePerReap: round(damagePerReap), triggerIntervalSeconds: roundTime(triggerIntervalSeconds), triggersPerSecond: round(1 / triggerIntervalSeconds), reapingDps: round(damagePerReap / triggerIntervalSeconds) };
 }
 
 // Attempts are evenly spaced. Each success adds stacks and refreshes the one

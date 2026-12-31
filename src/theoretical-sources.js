@@ -8,13 +8,14 @@ import { selenaSingWithTheTideSs13 } from "./data/heroes/selena-sing-with-the-ti
 import { calculateReaping, calculateTheoreticalIgnite, expectedRetainedAilmentBaseSum, projectTooltipAfflictionRating } from "./theoretical-damage.js";
 import { heldStoreLevels, heldStoreRun } from "./held-ailment-store.js";
 import { scorchStoreRun } from "./scorch-store.js";
+import { runIgniteStreams } from "./beam-ignite-streams.js";
 import { supportEffect } from "./support-model.js";
 import { effectiveGearModifierTexts, skillLevelDamageMultiplier } from "./engine.js";
 import { collectReapingSources, reapingRecoveryFixedShare } from "./reaping-sources.js";
 import { averagedResistanceFactor, maxAfflictionUptime, windowMaxAfflictionFraction } from "./max-affliction-resistance.js";
 import { trueDamageSettleScale } from "./true-damage.js";
 import { mergeDamageToLifeLines } from "./damage-to-life.js";
-import { fullAfflictionReapRead, reapRecoverySeconds } from "./tick-frames.js";
+import { fullAfflictionReapRead, reapRecoveryInWholeFrames, reapRecoverySeconds } from "./tick-frames.js";
 
 const value = (ledger, stat, type) => ledger[`${stat}:${type}`] || 0;
 // The beam's held Ignite at one rank (user decision 2026-11-02; src/held-ailment-store.js): the expected held amount (lapses included) on
@@ -50,7 +51,7 @@ export function slateAdditionalFireLines(talentSlate, total = talentSlate?.candi
 // `recipeLists` in the result holds each list as built (before the hook), which the patch is computed from.
 export const BARD_IGNITE_SOURCE = "Selena: Bard state (Channeled Ignite)";
 
-export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = null, blurEffects, blessings = { damageSources: [] }, coreTalents = { lines: [] }, enemyOnTideDamageTakenPercent = 20, tideEffectFactor = 1, waveAriaPercent = 16, idyllPerStackPercent = 1.6, heroMemories = { lines: [], totals: {} }, main, setups = [], activeNames, talentSlate, equipment, pact, pactState = {}, aura, igniteLimit, combat, conditions, heroId = "selena-sing-with-the-tide", useEffectiveSupportLevels = false, reapingApplicationAttemptsPerSecond, extraSources = {}, ledgerHook = null }) {
+export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = null, blurEffects, blessings = { damageSources: [] }, coreTalents = { lines: [] }, enemyOnTideDamageTakenPercent = 20, tideEffectFactor = 1, waveAriaPercent = 16, idyllPerStackPercent = 1.6, heroMemories = { lines: [], totals: {} }, main, setups = [], activeNames, talentSlate, equipment, pact, pactState = {}, aura, igniteLimit, combat, conditions, heroId = "selena-sing-with-the-tide", useEffectiveSupportLevels = false, reapingApplicationAttemptsPerSecond, beamAttemptsPerSecond = null, otherIgniters = null, extraSources = {}, ledgerHook = null }) {
   const recipeLists = {};
   const hook = (key, list) => { recipeLists[key] = list; return ledgerHook ? ledgerHook(key, list) : list; };
   const hookInPlace = (key, list) => { const next = hook(key, [...list]); list.splice(0, list.length, ...next); return list; };
@@ -462,9 +463,9 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
   const maxAfflictionReductionSources = fireResistanceFixed ? [] : allMaxAfflictionReductionSources;
   const maxAfflictionReductionPercent = maxAfflictionReductionSources.reduce((sum, item) => sum + item.value, 0);
   const afflictionRemovers = reapingSources.filter((source) => source.trigger === "full Affliction" && source.afflictionRemovedPercent > 0)
-    // The Recovery Time, continuous (user decision 2026-12-20; src/tick-frames.js reapRecoverySeconds), the same recovery the Reap fires at
+    // The Recovery Time in whole frames (user decision 2026-12-31; src/tick-frames.js reapRecoveryInWholeFrames), the same recovery the Reap fires at
     // (src/theoretical-damage.js calculateReaping), so the rating's saw-tooth and the Reap rate agree; the refill-bound wait is whole frames (src/tick-frames.js afflictionRefillFrames), the rating's own fill stays continuous.
-    .map((source) => ({ source: source.source, afflictionRemovedPercent: source.afflictionRemovedPercent, recoverySeconds: reapRecoverySeconds(source.baseRecoverySeconds, Math.max(0.0001, (1 + reapingRecoverySpeedPercent / 100) * reapingAdditionalRecoverySpeedPercents.reduce((factor, value) => factor * (1 + value / 100), 1))) }));
+    .map((source) => ({ source: source.source, afflictionRemovedPercent: source.afflictionRemovedPercent, recoverySeconds: reapRecoverySeconds(source.baseRecoverySeconds, Math.max(0.0001, (1 + reapingRecoverySpeedPercent / 100) * reapingAdditionalRecoverySpeedPercents.reduce((factor, value) => factor * (1 + value / 100), 1)), reapRecoveryInWholeFrames(source.trigger, source.afflictionRemovedPercent)) }));
   // The reduction is a flat 5101 write, so Sun's Embrace's multiplier (combat.ignitedFireResistance, src/ignited-fire-resistance.js)
   // scales it with the rest of the flat sum: the applied change is the multiplied sum's change.
   const maxAffliction = maxAfflictionReductionPercent && active("affliction") ? {
@@ -503,13 +504,22 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
   // application does nothing and the held stack ends its duration after its own application (src/held-ailment-store.js); the expected
   // held roll on the beam's regular attempts, the not-Ignited chance when nothing is held.
   const sustainedRunSeconds = Number(combat.sustainedWindowSeconds) || 20;
+  // Other skills Ignite beside the beam (`otherIgniters`, src/beam-ignite-streams.js): the beam's stream at its own rate and each of theirs at its own rate,
+  // chance, stacks and strength, on one timer and limit. Null when the beam is the only igniter: the single-stream reads below.
+  const severalIgniters = (input, applicationsPerSecond) => {
+    if (!otherIgniters?.length) return null;
+    const streams = [{ key: "beam", name: main?.name || "Scorching Beam", setupKey: main?.setupKey ?? null, applicationsPerSecond: beamAttemptsPerSecond ?? applicationsPerSecond, chancePercent: input.applicationChancePercent, notActiveChancePercent: notIgnitedApplicationChancePercent, stacks: input.stacksPerApplication, scale: 1, compared: 1, baseExtra: { min: 0, max: 0 } }, ...otherIgniters];
+    return { ...runIgniteStreams({ baseRange, limit: igniteLimit, streams, durationSeconds: input.durationSeconds, scorch: Boolean(combat.scorchRule), runSeconds: sustainedRunSeconds }), streams };
+  };
+  const streamFields = (several) => several ? { streams: several.streams, streamRule: several.rule, streamWindows: several.windows } : {};
   const strongestOneStack = igniteLimit === 1 && enabled && baseRange.max > 0 ? (() => {
     const input = combatInput(combat.afflictionAverage, aimAverage);
     const ailmentOnly = calculateTheoreticalIgnite({ ...input, addedDamageEffectivenessPercent: 100, sourceCoefficientPercents: [] });
     const applicationRate = Math.max(0, reapingApplicationAttemptsPerSecond ?? input.applicationsPerSecond);
     const applicationAttempts = sustainedRunSeconds * applicationRate;
     // One stack: the held store (user decision 2026-11-02; src/held-ailment-store.js), the expected held roll on the beam's regular attempts.
-    const { settled: expectedBase, held: heldBase, landed: landedPerSecond, share: heldShare } = heldIgniteBase({ min: baseRange.min, max: baseRange.max, weight: 1, rate: applicationRate, chancePercent: input.applicationChancePercent, notActiveChancePercent: notIgnitedApplicationChancePercent, durationSeconds: input.durationSeconds });
+    const several = severalIgniters(input, applicationRate);
+    const { settled: expectedBase, held: heldBase, landed: landedPerSecond, share: heldShare } = several ?? heldIgniteBase({ min: baseRange.min, max: baseRange.max, weight: 1, rate: applicationRate, chancePercent: input.applicationChancePercent, notActiveChancePercent: notIgnitedApplicationChancePercent, durationSeconds: input.durationSeconds });
     return {
       baseRange: { ...baseRange },
       mode: "one-stack",
@@ -520,7 +530,7 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
       // What a Reap settles: the held stack, with no expiry-tick remainder.
       reapBasisDps: Number((heldBase * ailmentOnly.perStackDps.max / baseRange.max).toFixed(4)),
       applicationAttempts: Number(applicationAttempts.toFixed(4)),
-      landedPerSecond, ...(combat.ailmentTypeShare ? { heldShare } : {}),
+      landedPerSecond, ...(combat.ailmentTypeShare ? { heldShare } : {}), ...streamFields(several),
       durationSeconds: input.durationSeconds,
       applicationChancePercent: input.applicationChancePercent,
       notIgnitedApplicationChancePercent, ...(cursedChance ? { cursedChance } : {}),
@@ -535,9 +545,10 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
     const applicationAttempts = sustainedRunSeconds * applicationRate;
     // An application that fills the limit (Selena's 13 stacks against 8 to 10) is one rank: the held store (2026-11-02), limit × the held roll.
     // A limit that holds several applications keeps the whole-run strongest stacks; as Scorch (`combat.scorchRule`), its own rule.
-    const oneRank = input.stacksPerApplication >= igniteLimit, scorch = Boolean(combat.scorchRule) && !oneRank;
-    const held = oneRank ? heldIgniteBase({ min: baseRange.min, max: baseRange.max, weight: igniteLimit, rate: applicationRate, chancePercent: input.applicationChancePercent, notActiveChancePercent: notIgnitedApplicationChancePercent, durationSeconds: input.durationSeconds })
-      : scorch ? scorchIgniteBase({ min: baseRange.min, max: baseRange.max, stacks: input.stacksPerApplication, limit: igniteLimit, rate: applicationRate, chancePercent: input.applicationChancePercent, notActiveChancePercent: notIgnitedApplicationChancePercent, durationSeconds: input.durationSeconds }) : null;
+    const several = severalIgniters(input, applicationRate);
+    const oneRank = input.stacksPerApplication >= igniteLimit, scorch = several ? several.rule === "scorch" : Boolean(combat.scorchRule) && !oneRank;
+    const held = several ?? (oneRank ? heldIgniteBase({ min: baseRange.min, max: baseRange.max, weight: igniteLimit, rate: applicationRate, chancePercent: input.applicationChancePercent, notActiveChancePercent: notIgnitedApplicationChancePercent, durationSeconds: input.durationSeconds })
+      : scorch ? scorchIgniteBase({ min: baseRange.min, max: baseRange.max, stacks: input.stacksPerApplication, limit: igniteLimit, rate: applicationRate, chancePercent: input.applicationChancePercent, notActiveChancePercent: notIgnitedApplicationChancePercent, durationSeconds: input.durationSeconds }) : null);
     const expectedBaseSum = held ? held.settled
       : expectedRetainedAilmentBaseSum({ min: baseRange.min, max: baseRange.max, chancePercent: input.applicationChancePercent, attempts: applicationAttempts, stacksPerApplication: input.stacksPerApplication, maximumActiveStacks: igniteLimit });
     const damagePerBase = modeled.perStackDps.max / baseRange.max;
@@ -547,7 +558,7 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
       baseRange: { ...baseRange },
       expectedBaseSum,
       damagePerBase,
-      expectedActiveStacks: scorch ? held.stacks : modeled.sustainedStacks,
+      expectedActiveStacks: scorch || several ? held.stacks : modeled.sustainedStacks,
       expectedDps,
       reapBasisDps,
       // The Reaps' basis (activeDotDps): the held stacks, with no expiry-tick remainder.
@@ -558,7 +569,7 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
       applicationAttempts,
       ...(held ? { landedPerSecond: held.landed } : {}),
       ...(combat.ailmentTypeShare ? { heldShare: held ? held.share : 1 - (1 - Math.min(1, input.applicationChancePercent / 100)) ** (applicationRate * input.durationSeconds) } : {}),
-      ...(scorch ? { scorchWindows: held.windows } : {}),
+      ...(scorch && !several ? { scorchWindows: held.windows } : {}), ...streamFields(several),
       durationSeconds: input.durationSeconds,
       maximumActiveStacks: igniteLimit,
       stacksPerApplication: input.stacksPerApplication,
@@ -598,7 +609,7 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
   const reapRecoveryFactor = Math.max(0.0001, (1 + reapingRecoverySpeedPercent / 100) * reapingAdditionalRecoverySpeedPercents.reduce((factor, value) => factor * (1 + value / 100), 1));
   const shortSettleOf = (source) => {
     if (source.trigger !== "full Affliction" || combat.conditionMode === "manual") return null;
-    const read = fullAfflictionReapRead(source.afflictionRemovedPercent, passiveAfflictionPerSecond, reapRecoverySeconds(source.baseRecoverySeconds, reapRecoveryFactor));
+    const read = fullAfflictionReapRead(source.afflictionRemovedPercent, passiveAfflictionPerSecond, reapRecoverySeconds(source.baseRecoverySeconds, reapRecoveryFactor, reapRecoveryInWholeFrames(source.trigger, source.afflictionRemovedPercent)));
     if (!(read.shortShare > 0)) return null;
     // Affliction damage taken is linear in the rating (1 + rating × perPoint), so the short read is the at-100 scale × (1 + r × p) ÷ (1 + 100 × p):
     // the same form the damage paths take (src/reaping-model.js fullAfflictionSettle), so both paths settle one Ignite alike.

@@ -2738,6 +2738,7 @@ export const PT = Object.freeze({
   "{seconds} s base": "{seconds} s de base",
   "{seconds} s ÷ ×{factor} cast speed": "{seconds} s ÷ ×{factor} de velocidade de conjuração",
   "{seconds} s ÷ ×{factor} recovery": "{seconds} s ÷ ×{factor} de recuperação",
+  "{seconds} s, {count} frames, {factor}/s": "{seconds} s, {count} quadros, {factor}/s",
   "{seconds}-second average": "Média de {seconds} segundos",
   "{seconds}-second dummy window": "Intervalo de {seconds} segundos no boneco",
   "{seconds} s window": "Primeiros {seconds} s",
@@ -3146,7 +3147,6 @@ export const PT = Object.freeze({
   "Curse Effects on the target": "Efeitos de Maldição no alvo",
   "Affliction's added effect": "Efeito extra da Aflição",
   "full channel": "canalização completa",
-  "Other skills' Ignite: no Bard penalty": "Ignição de outras habilidades: sem penalidade de Bardo",
   "Total Intelligence": "Inteligência total",
   "Stalker stacks": "Camadas de Perseguidor",
   "Added flat damage to Minions": "Dano fixo adicionado aos Asseclas",
@@ -3368,5 +3368,8 @@ export const PT = Object.freeze({
   "{count} items set to {tier}": "{count} itens definidos em {tier}",
   "Undo": "Desfazer",
   "The items are back as they were": "Os itens estão como antes",
-  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "em “Definir tiers” para pôr todos os itens fabricados equipados em T0, T1 ou T2."
+  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "em “Definir tiers” para pôr todos os itens fabricados equipados em T0, T1 ou T2.",
+  "This Focus Skill is already on the board; one copy is counted": "Esta habilidade de Foco já está equipada; só uma conta",
+  "Focus Skills only work in an Active slot with the core talent Knowledgeable": "Habilidades de Foco só funcionam em um slot de Habilidade Ativa com o talento principal Conhecedor",
+  "This Spirit Magus is already on the board; one copy is counted": "Este Mago Espiritual já está equipado; só um conta"
 });

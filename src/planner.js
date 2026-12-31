@@ -60,6 +60,7 @@ import { maxLifeFeedsConsumeReader, plannerEngines, refineCoverage } from "./lin
 import { ailmentBaseSettle, ailmentDefinitions, calculateAilment, collectAilmentTypedSources, combineAilmentChance, hasAilmentBase } from "./ailment-model.js";
 import { collectAilmentApplierCandidates, ailmentAppliersFor, igniteGlobalChanceSources, igniteNotIgnitedChanceSources, applierAttempts, othersIgniteHolds } from "./ailment-applications.js";
 import { buildAilmentSharedLayers } from "./ailment-shared.js";
+import { buildWideIgniteStacksOf, otherIgniteStreams } from "./beam-ignite-streams.js";
 import { ailmentInputs, planAilmentRecipe, planTraumaRecipe, rewriteTraumaShared, traumaAilmentInputs, traumaPathMode, traumaPlanSummary, traumaReapingModifiers } from "./recipe-trauma-layers.js";
 import { dotPathMode, dotPlanSummary, planReapingRecipe, planSkillDotRecipe, planWiltRecipe, reapPathMode, recipeReapingModifiers, recipeSharedOptions, wiltPathMode } from "./recipe-dot-layers.js";
 import { applyIgnitePatch, computeIgnitePatch, ignitePatchSummary, ignitePathMode, planIgniteRecipe } from "./recipe-ignite-layers.js";
@@ -255,7 +256,7 @@ import { applyItemMainSkillReplacement, itemMainSkillGrants } from "./item-main-
 import { ITEM_GRANTED_SKILLS_SS14 } from "./data/skills/item-granted-skills-ss14.js";
 import { boardMainSkill, skillBoardRows } from "./skill-board-slots.js";
 import { triggeringActivationMedium } from "./activation-medium-use.js";
-import { applyMagusActiveSlotRule, magusTakesActiveSkillLevels, setupBoardTab } from "./magus-active-slot.js";
+import { activeSlotLevelFlag, applyMagusActiveSlotRule, focusActiveSlotSource, isFocusSkill, passiveTakesActiveLevels, setupBoardTab } from "./magus-active-slot.js";
 import { removesType } from "./damage-type-restriction.js";
 import { weaponToSpellEntries } from "./towering-presence.js";
 import { slateTalentLines } from "./nether-king-authority.js";
@@ -901,7 +902,7 @@ const STAT_ORACLE_INPUTS = new WeakMap();
 function levelQueryTags(skill) {
   const ids = new Set((skill.tags || []).map((tag) => SKILL_TAG_IDS[tag]).filter(Boolean));
   if (skill.role === "support") ids.add(SKILL_TAG_IDS.Support);
-  else if (skill.role !== "aura" || skill.activeSlotMagus === true) ids.add(SKILL_TAG_IDS.Active);
+  else if (skill.role !== "aura" || passiveTakesActiveLevels(skill)) ids.add(SKILL_TAG_IDS.Active);
   if (skill.isMainSkill ?? skill.role === "main") ids.add(SKILL_TAG_IDS["Main Skill"]);
   if ((skill.tags || []).includes("Minion") || stoneCarriesMinionTag(skill)) ids.add(SKILL_TAG_IDS.Minion);
   return [...ids];
@@ -2380,7 +2381,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   const levelSetupOrder = state.skills.setupOrder || setupSources.map((item) => item.name);
   const levelOrderIndex = (item) => { const key = item.instanceId || item.name; const at = levelSetupOrder.indexOf(key); return at >= 0 ? at : levelSetupOrder.indexOf(item.name) < 0 ? 999 : levelSetupOrder.indexOf(item.name); };
   const earlyBoardSetups = setupSources.map((item) => ({ ...(catalogSkillsByName.get(item.name) || {}), ...item, setupKey: item.instanceId || item.name, enabled: state.skills.setupEnabled?.[item.instanceId || item.name] !== false })).sort((a, b) => levelOrderIndex(a) - levelOrderIndex(b));
-  const earlyMainKey = itemMainGrant ? null : boardMainSkill(applyMagusActiveSlotRule(earlyBoardSetups, state.hero?.selectedHeroId), state.skills.boardSlots)?.setupKey ?? null;
+  // "Focus Skills can be equipped to Active Skill slots" in force (the core Knowledgeable, whatever carries it; src/magus-active-slot.js), or null.
+  const focusSlotSource = focusActiveSlotSource(modifierTexts);
+  const earlyMainKey = itemMainGrant ? null : boardMainSkill(applyMagusActiveSlotRule(earlyBoardSetups, state.hero?.selectedHeroId, focusSlotSource), state.skills.boardSlots)?.setupKey ?? null;
   // "The Main Skill is supported by …" grants land on the Main Skill.
   const grantTargetKey = earlyMainKey;
   // Empty skill-board slots for "+N … Skill Level for each empty … Skill Slot" (Necklace of Inverse; src/skill-level-bonuses.js):
@@ -2502,10 +2505,10 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const minionFamily = summoned?.engine === "minion" ? (MINION_PROFILES[summoned.minionKey]?.family || null) : null;
     const levelTags = minionFamily ? [...(setupTags || []), "Minion", ...(minionFamily === "module" ? ["Synthetic Troop"] : minionFamily === "spirit-magus" ? ["Spirit Magus"] : [])] : setupTags;
     // Iris 1 / 2: a Spirit Magus in an active skill slot also takes "+N Active Skill Level" lines (user-confirmed 2026-10-19;
-    // src/magus-active-slot.js magusTakesActiveSkillLevels). An Aura-slot Magus does not; other heroes leave the setup inactive.
-    const activeSlotMagus = magusTakesActiveSkillLevels(setup, state.hero?.selectedHeroId);
-    const sourceBonus = skillLevelAt(statPool, `setup:${setupKey}`, { ...setup, tags: levelTags, activeSlotMagus, isMainSkill: setupKey === levelMainKey }, levelSources);
-    if (statOracle) observeSkillLevel(statOracle, `setup:${setupKey}`, { ...setup, tags: levelTags, activeSlotMagus, isMainSkill: setupKey === levelMainKey }, sourceBonus, modifierTexts);
+    // src/magus-active-slot.js activeSlotLevelFlag), and so does a Focus there. An Aura-slot one does not.
+    const activeSlotFlag = activeSlotLevelFlag(setup, state.hero?.selectedHeroId, focusSlotSource);
+    const sourceBonus = skillLevelAt(statPool, `setup:${setupKey}`, { ...setup, tags: levelTags, ...activeSlotFlag, isMainSkill: setupKey === levelMainKey }, levelSources);
+    if (statOracle) observeSkillLevel(statOracle, `setup:${setupKey}`, { ...setup, tags: levelTags, ...activeSlotFlag, isMainSkill: setupKey === levelMainKey }, sourceBonus, modifierTexts);
     // Core audit B7 (Q11, settled from the game data): "+N Minion / Synthetic Troop / Spirit Magus Skill Level" (game affixes
     // 101080039 / 126530 / 557054) write the skill level field 2006400 on skills with the Minions (6000340) / Synthetic Troop
     // (6000320) / Spirit Magus (6000330) tag, which every Synthetic Troop and Spirit Magus summon stone carries (game stone tags,
@@ -2522,11 +2525,12 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const addedLevels = levels.addedLevels === 0 && !levels.manualAddedLevels ? sourceBonus.total : levels.addedLevels ?? sourceBonus.total;
     // Module affixes (Programs / Protocols; src/module-protocols.js, 2026-10-28): the setup's saved rows, read by the Minion model.
     const moduleAffixes = savedModuleAffixes(state.skills.moduleProtocols, setupKey, setup.name);
-    return { ...setup, ...(supportAddedTags.length || supportRemovedTags.length ? { tags: setupTags, supportAddedTags, ...(supportRemovedTags.length ? { supportRemovedTags } : {}) } : {}), setupKey, baseLevel, addedLevels, ...(activeSlotMagus ? { activeSlotMagus } : {}), ...(moduleAffixes.length ? { moduleAffixes } : {}), levelBonusSources:sourceBonus.contributions, effectiveLevel: Math.max(1, baseLevel + addedLevels), supports, enabled: state.skills.setupEnabled[setupKey] !== false, enabledSupportSlots: slots, occupiedSupportSlots: occupiedSlots, energyCost: energyCostForSupportPositions(setup.role, occupiedSlots, profile) };
+    return { ...setup, ...(supportAddedTags.length || supportRemovedTags.length ? { tags: setupTags, supportAddedTags, ...(supportRemovedTags.length ? { supportRemovedTags } : {}) } : {}), setupKey, baseLevel, addedLevels, ...activeSlotFlag, ...(moduleAffixes.length ? { moduleAffixes } : {}), levelBonusSources:sourceBonus.contributions, effectiveLevel: Math.max(1, baseLevel + addedLevels), supports, enabled: state.skills.setupEnabled[setupKey] !== false, enabledSupportSlots: slots, occupiedSupportSlots: occupiedSlots, energyCost: energyCostForSupportPositions(setup.role, occupiedSlots, profile) };
   });
   // Spirit Magi in active skill slots (user rule 2026-10-19; src/magus-active-slot.js): Iris 1 / 2 only. For other heroes, and for
   // a second copy of a Magus already on the board, the active-slot setup stays on the board but inactive (no Energy, no seal).
-  setups.splice(0, setups.length, ...applyMagusActiveSlotRule(setups, state.hero?.selectedHeroId));
+  // A Focus there needs its own permission; without it, it keeps the slot and is off.
+  setups.splice(0, setups.length, ...applyMagusActiveSlotRule(setups, state.hero?.selectedHeroId, focusSlotSource));
   const order = state.skills.setupOrder || setups.map((setup) => setup.name);
   setups.sort((a, b) => (order.indexOf(a.setupKey) < 0 ? order.indexOf(a.name) < 0 ? 999 : order.indexOf(a.name) : order.indexOf(a.setupKey)) - (order.indexOf(b.setupKey) < 0 ? order.indexOf(b.name) < 0 ? 999 : order.indexOf(b.name) : order.indexOf(b.setupKey)));
   // Hero trait board grants (src/trait-board-grants.js; Youga – The Ultimate One): Clockwork Core replaces the second support of
@@ -3628,7 +3632,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // its amount a second (src/self-damage.js selfDamageTaken), measured on the hit pass with the ailment results (hitRateFacts.rehan.selfDamageTaken).
   const ownAilmentNames = () => { const buffSet = enemyBuffSet(lineConditionState); return buffSet ? ["Trauma", "Wilt", "Ignite"].filter((name) => buffSet.holds(name, { by: BY_YOU })) : lineConditionState.ownAilments || []; };
   const ownSelfDamageText = () => selfDamageText(activeSelfDamage(lineConditionState.selfDamage || [], ownAilmentNames())) || null;
-  const settleRehan = () => { const rehanLifeConsume = rehanLifeConsumeAt(consumeCurrentLife()); const selfDamage = ownSelfDamageText(); const selfTaken = selfDamage ? hitRateFacts?.rehan?.selfDamageTaken ?? null : null; lineConditionState.rehan = rehanState({ heroId: lineConditionState.heroId, modifierTexts, requestedConditions, facts: hitRateFacts?.rehan ?? null, inputs: { ...(lineConditionState.rehanInputs || {}), ...(rehanLifeConsume ? { lifeConsume: rehanLifeConsume } : {}), ...(selfDamage ? { selfDamage } : {}), ...(selfTaken ? { selfDamageTaken: selfTaken } : {}) } }); };
+  const settleRehan = () => { const rehanLifeConsume = rehanLifeConsumeAt(consumeCurrentLife()); const selfDamage = ownSelfDamageText(); const selfTaken = selfDamage ? hitRateFacts?.rehan?.selfDamageTaken ?? null : null; lineConditionState.rehan = rehanState({ heroId: lineConditionState.heroId, modifierTexts, requestedConditions, facts: hitRateFacts?.rehan ?? null, inputs: { ...(lineConditionState.rehanInputs || {}), cooldownRecoverySpeedPercent: lineConditionState.cooldownRecoverySpeedPercent, additionalCooldownRecoverySpeedPercent: lineConditionState.additionalCooldownRecoverySpeedPercent, ...(rehanLifeConsume ? { lifeConsume: rehanLifeConsume } : {}), ...(selfDamage ? { selfDamage } : {}), ...(selfTaken ? { selfDamageTaken: selfTaken } : {}) } }); };
   settleRehan();
   // The Life balance (2026-11-11 build audit G4; user decision "look at the regain stats"; src/life-balance.js): a build whose consumes take
   // a share of current Life settles its current Life against its Life recovery, frame by frame in the client's order, on the uses the hit
@@ -5076,7 +5080,6 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // skill", the skill's own id at write time; path matrix v2 P4): the beam's hits and the Ignite it inflicts (its DoT record keeps the skill's id,
   // src/ailment-record-tags.js) take it, and so the Reaps that settle that Ignite. Uptime 1 − (1 − P1%)^(events in P3 s), one damage event per
   // beam hit event, its explosions included (a lower bound: its Ignite's ticks also raise 1000030), one damage-taken factor (provisional).
-  const beamSelfDebuffFactors = [];
   if (ledgerMain?.name === "Scorching Beam") for (const line of ledgerMain.supportEffects?.selfDebuff || []) {
     const uptime = 1 - Math.pow(1 - Math.min(100, Number(line.chancePercent) || 0) / 100, beamHitEvents(beamCastRate) * (Number(line.durationSeconds) || 0));
     const value = Math.round((Number(line.value) || 0) * uptime * 10000) / 10000;
@@ -5084,11 +5087,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const text = `${line.text} — uptime ${Math.round(uptime * 10000) / 100}% at ${Math.round(beamHitEvents(beamCastRate) * 1000) / 1000} beam hit events/s (provisional)`;
     mechanics.hit.push({ source: line.source, bucket: "additional", percent: value, text });
     mechanics.ignite.additional.push({ source: line.source, text, value, category: "Additional damage" });
-    beamSelfDebuffFactors.push(1 + value / 100);
   }
-  // Other skills' Ignites folded into the beam's ledger (below): their own Cataclysm share (batch 1 2026-10-27), a combat-only entry.
-  let igniteOwnAfflictionShare = [];
-  const compileFinal = (attemptsPerSecond = beamHitEvents(beamCastRate)) => compileScorchingBeamIgniteSources({ curses, extraSources: { ...mechanics.ignite, reapingAilmentType: beamReapAilmentType(), combatAdditional: [...(mechanics.ignite.combatAdditional || []), ...igniteOwnAfflictionShare], intelligence: mechanics.intelligence, fieryFantasy: coreNames.has("Fiery Fantasy"), chanceToDamage: modifierTexts.filter((line) => CHANCE_TO_DAMAGE.test(String(line.text).trim())) }, blurEffects, blessings, coreTalents, enemyOnTideDamageTakenPercent, tideEffectFactor, waveAriaPercent, idyllPerStackPercent, heroMemories, main, setups, activeNames, talentSlate, equipment, pact: ledgerPact, pactState: state.pacts, aura, igniteLimit, combat: damageCombat, conditions, heroId: state.hero.selectedHeroId, useEffectiveSupportLevels: state.talents.useCapturedRanks === false, reapingApplicationAttemptsPerSecond: attemptsPerSecond, ledgerHook: igniteLedgerHook });
+  // `otherIgniters`: the other skills' Ignite streams beside the beam's (below; src/beam-ignite-streams.js).
+  const compileFinal = (attemptsPerSecond = beamHitEvents(beamCastRate), otherIgniters = null) => compileScorchingBeamIgniteSources({ curses, extraSources: { ...mechanics.ignite, reapingAilmentType: beamReapAilmentType(), combatAdditional: [...(mechanics.ignite.combatAdditional || [])], intelligence: mechanics.intelligence, fieryFantasy: coreNames.has("Fiery Fantasy"), chanceToDamage: modifierTexts.filter((line) => CHANCE_TO_DAMAGE.test(String(line.text).trim())) }, blurEffects, blessings, coreTalents, enemyOnTideDamageTakenPercent, tideEffectFactor, waveAriaPercent, idyllPerStackPercent, heroMemories, main, setups, activeNames, talentSlate, equipment, pact: ledgerPact, pactState: state.pacts, aura, igniteLimit, combat: damageCombat, conditions, heroId: state.hero.selectedHeroId, useEffectiveSupportLevels: state.talents.useCapturedRanks === false, reapingApplicationAttemptsPerSecond: attemptsPerSecond, beamAttemptsPerSecond: beamHitEvents(beamCastRate), otherIgniters, ledgerHook: igniteLedgerHook });
   // The Ignite patch's state-settled writes (src/recipe-ignite-layers.js): recipe lines the text ledger never read whose gate the
   // planner settles as the Trauma / Wilt layers do (target Cursed; both Sealed Mana and Life), and the per-ailment-type power (the
   // dummy's ailment count, as src/ailment-model.js reads it). Set before the final compiles.
@@ -5582,7 +5583,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const burstLevels = skillLevelAt(statPool, "rehanBurst", { name: burstBase.name, role: "support", tags: burstBase.tags }, levelSources);
     observeSkillLevel(statOracle, "rehanBurst", { name: burstBase.name, role: "support", tags: burstBase.tags }, burstLevels, modifierTexts);
     const burstSetup = { name: burstBase.name, role: "item-trigger", tags: burstBase.tags, baseLevel: 1, addedLevels: burstLevels.total, effectiveLevel: 1, levelBonusSources: burstLevels.contributions, supports: [], setupKey: BURST_SETUP_KEY, instanceId: BURST_SETUP_KEY, enabled: true, rehanBurst: true };
-    rehanSources.push({ setup: burstSetup, setupKey: BURST_SETUP_KEY, profile: { ...burstBase, useModel: { ...burstBase.useModel, usesPerSecond: rehan.cadence.usesPerSecond, firstUseSeconds: rehan.cadence.inBerserk > 0 ? 1 / rehan.cadence.inBerserk : null, note: `triggered by Anger while Berserk: ${r4(rehan.cadence.inBerserk)}/s in Berserk × ${r4(rehan.rage.uptime * 100)}% uptime = ${r4(rehan.cadence.usesPerSecond)}/s (hero trait audit B10, provisional)` } },
+    rehanSources.push({ setup: burstSetup, setupKey: BURST_SETUP_KEY, profile: { ...burstBase, useModel: { ...burstBase.useModel, usesPerSecond: rehan.cadence.usesPerSecond, firstUseSeconds: rehan.cadence.selfTrigger ? rehan.cadence.selfTrigger.firstSeconds : rehan.cadence.inBerserk > 0 ? 1 / rehan.cadence.inBerserk : null, note: `triggered by Anger while Berserk: ${r4(rehan.cadence.inBerserk)}/s in Berserk × ${r4(rehan.rage.uptime * 100)}% uptime = ${r4(rehan.cadence.usesPerSecond)}/s (hero trait audit B10, provisional)` } },
       rehanAdditional: burstAdditionalLines(rehan, { levels: burstLevels.total }), lineSwap: { drop: (line) => Boolean(line.rehanPhase || line.rehanNonBurst), add: rehanPhaseLines(rehan, "berserk") } });
   }
   const rehanPlayer = rehanFinal && rehanFinal.rage.disarmShare > 0 ? { factor: Math.max(1e-9, 1 - rehanFinal.rage.uptime * rehanFinal.rage.disarmShare), add: rehanPhaseLines(rehanFinal, "player") } : null;
@@ -5702,7 +5703,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // The Main Skill's casts of Miraculous Gain check its cooldown (record 944547904: checkCD true) and leave a channel alone, as the other Main Skill
   // triggers here (src/main-skill-retriggers.js): why there are none on this build, or null.
   const miraculousMainUses = new Map();
-  const miraculousMainBlock = (setup, profile) => setup.itemGranted ? null : (setup.tags || []).includes("Channeled") ? "a channeled Main Skill is not retriggered" : skillHitTiming(profile)?.cooldownSeconds > 0 ? "the Main Skill's cooldown sets its rate" : null;
+  const miraculousMainBlock = (setup, profile) => setup.itemGranted ? null : isFocusSkill(setup) ? "its cast picks an Active skill (record 944547904, tag 6000200); a Focus Skill is Passive" : (setup.tags || []).includes("Channeled") ? "a channeled Main Skill is not retriggered" : skillHitTiming(profile)?.cooldownSeconds > 0 ? "the Main Skill's cooldown sets its rate" : null;
   // Streams folded into a stored hit after it is computed (the Spacetime Illusion's casts, the Seething Spirit's casts, Carino's Special Ammo and
   // Heat Up): each is a fold a source registers (`registerStreamFold`), applied again to every later computation of that source, so a recompute
   // (the hit pass's Spell Burst refill) keeps them (P1 of research/remediation-plumbing-2026-11-21.md, 2026-11-22). A copy of a source (`extraOrigin`,
@@ -5760,7 +5761,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const hitOnlyLines = [...blessingHitLines, ...singWithTheTide.hitLines, ...(pureHeart?.hitLines || []), ...afflictionFire.lines];
     // A buff for the character's "other skills" (Ice Bond's Euphoria, src/empower-effects.js) skips the skill that grants it.
     const ownLines = sourceTexts.some((line) => line.exceptSetupKey === setup.setupKey) ? sourceTexts.filter((line) => line.exceptSetupKey !== setup.setupKey) : sourceTexts;
-    const common = { ...(threeSaints ? { saints: threeSaints } : {}), ...(source.profile?.ownAreaDebuff ? { skillEffectDurationPercent: lineConditionState.skillEffectDurationPercent || 0 } : {}), rotation: pressRotationState?.bySetup?.get(source.setupKey) || firstPassMobilityRotation.get(source.setupKey) || null, spellTagOnAttack: spellToAttack.sources.length > 0, measuredDealtTypes: hitRateFacts?.bySetup?.get(source.setupKey)?.scopeTypes || null, setup, profile: stabInTheBackLines(source.setupKey).length || devourCastLines(source.setupKey, { hits: true }).length ? { ...source.profile, grantedAdditional: [...(source.profile.grantedAdditional || []), ...stabInTheBackLines(source.setupKey), ...devourCastLines(source.setupKey, { hits: true })] } : source.profile, modifierTexts: hitOnlyLines.length ? [...ownLines, ...hitOnlyLines] : ownLines, castSpeed, burstChargeTrigger: resolvedMain?.setupKey && source.setupKey === resolvedMain.setupKey ? solidRiverTriggers(modifierTexts)[0] || null : null, takenConversion: lineEffects.hero?.takenConversion || null, movedRecently: requestedConditions.movedRecently !== false, multistrikeEventsPerSecond: hitRateFacts?.multistrikeEventsPerSecond ?? null,luckyDamageRolls: lineEffects.combat?.lucky?.damageRolls || 1, luckyState: lineEffects.combat?.lucky || null, deterioration: lineEffects.combat?.deterioration || null, auraEntries: aura.entries.filter((entry) => activeNames.has(entry.name)), aim, intelligenceAdditionalPercent: intelligenceLine?.percent || 0, mainStatPoints: mechanics.intelligence?.removed ? null : lineEffects.state?.stats || null, intelligenceSource: intelligenceLine?.source || null, target: { ...hitTargetResistance(), ...(juggernaut ? { armourPercent: juggernaut.armourPercent, nonPhysicalArmourPercent: juggernaut.nonPhysicalArmourPercent } : {}), ...((ignoring) => ignoring.length ? { ignoresArmor: ignoring } : {})(ignoresArmorOf(setup)), frostbiteRating: Number(enemyBuffSet(lineConditionState)?.level("Frostbite") ?? lineEffects.combat?.debuffs?.frostbiteRating) || 0 }, targetCursed,
+    const common = { ...(threeSaints ? { saints: threeSaints } : {}), ...(source.profile?.ownAreaDebuff ? { skillEffectDurationPercent: lineConditionState.skillEffectDurationPercent || 0 } : {}), rotation: pressRotationState?.bySetup?.get(source.setupKey) || firstPassMobilityRotation.get(source.setupKey) || null, spellTagOnAttack: spellToAttack.sources.length > 0, measuredDealtTypes: hitRateFacts?.bySetup?.get(source.setupKey)?.scopeTypes || null, setup, profile: stabInTheBackLines(source.setupKey).length || devourCastLines(source.setupKey, { hits: true }).length ? { ...source.profile, grantedAdditional: [...(source.profile.grantedAdditional || []), ...stabInTheBackLines(source.setupKey), ...devourCastLines(source.setupKey, { hits: true })] } : source.profile, modifierTexts: hitOnlyLines.length ? [...ownLines, ...hitOnlyLines] : ownLines, castSpeed, burstChargeTrigger: resolvedMain?.setupKey && source.setupKey === resolvedMain.setupKey && !isFocusSkill(resolvedMain) ? solidRiverTriggers(modifierTexts)[0] || null : null, takenConversion: lineEffects.hero?.takenConversion || null, movedRecently: requestedConditions.movedRecently !== false, multistrikeEventsPerSecond: hitRateFacts?.multistrikeEventsPerSecond ?? null,luckyDamageRolls: lineEffects.combat?.lucky?.damageRolls || 1, luckyState: lineEffects.combat?.lucky || null, deterioration: lineEffects.combat?.deterioration || null, auraEntries: aura.entries.filter((entry) => activeNames.has(entry.name)), aim, intelligenceAdditionalPercent: intelligenceLine?.percent || 0, mainStatPoints: mechanics.intelligence?.removed ? null : lineEffects.state?.stats || null, intelligenceSource: intelligenceLine?.source || null, target: { ...hitTargetResistance(), ...(juggernaut ? { armourPercent: juggernaut.armourPercent, nonPhysicalArmourPercent: juggernaut.nonPhysicalArmourPercent } : {}), ...((ignoring) => ignoring.length ? { ignoresArmor: ignoring } : {})(ignoresArmorOf(setup)), frostbiteRating: Number(enemyBuffSet(lineConditionState)?.level("Frostbite") ?? lineEffects.combat?.debuffs?.frostbiteRating) || 0 }, targetCursed,
       // Curses on the dummy (skill curses within the limit + gear-triggered curses) and the enemy-ailment model's types, for
       // components gated on a Cursed target (Shackles of Malice) and triggers gated on an ailment (Ice Focus: Frostbite).
       targetCurseCount: curseLimit.active.length + mechanics.curses.active.length, targetCurse, targetFrozenShare, enemyAilments: mechanics.enemyAilments,
@@ -5875,7 +5876,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // An item-granted Main Skill takes its uses from triggers only (itemMainSkillProfile below), so it is skipped here.
     if (setup.setupKey && setup.setupKey === resolvedMain?.setupKey && !setup.itemGranted) {
       const cooldownSeconds = skillHitTiming(source.profile)?.cooldownSeconds || 0;
-      const retrigger = mainSkillRetriggers(modifierTexts, { moving: conditions.moving, maxBlessingStacks: (blessings?.entries || []).reduce((sum, entry) => sum + (Number(entry.maxStacks) || 0), 0), castSpeedFactor: common.castSpeed?.factor || 1, channeled: (setup.tags || []).includes("Channeled"), cooldownSeconds, manualUsesPerSecond: cooldownSeconds > 0 ? 1 / cooldownSeconds : 0, mainSkillName: setup.name, attackProjectileUses, attackMobilityUses, mainShadowStrike: skillTagsWithSupportChanges(setup.tags || [], setup).has("Shadow Strike") });
+      const retrigger = mainSkillRetriggers(modifierTexts, { moving: conditions.moving, maxBlessingStacks: (blessings?.entries || []).reduce((sum, entry) => sum + (Number(entry.maxStacks) || 0), 0), castSpeedFactor: common.castSpeed?.factor || 1, channeled: (setup.tags || []).includes("Channeled"), cooldownSeconds, manualUsesPerSecond: cooldownSeconds > 0 ? 1 / cooldownSeconds : 0, mainSkillName: setup.name, passive: isFocusSkill(setup), attackProjectileUses, attackMobilityUses, mainShadowStrike: skillTagsWithSupportChanges(setup.tags || [], setup).has("Shadow Strike") });
       if (retrigger.usesPerSecond > 0) {
         const label = retrigger.sources.filter((item) => item.active).map((item) => `${item.source}: ${item.text}`).join("; ");
         common.extraTriggeredUses = { components: [...(common.extraTriggeredUses?.components || []), ...retrigger.components], usesPerSecond: (common.extraTriggeredUses?.usesPerSecond || 0) + retrigger.usesPerSecond, label: [common.extraTriggeredUses?.label, `Main Skill triggers (${label}; provisional)`].filter(Boolean).join(" + "), note: [common.extraTriggeredUses?.note, retrigger.sources.filter((item) => item.active).map((item) => item.reason).join("; ")].filter(Boolean).join("; ") };
@@ -5946,7 +5947,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     if (mainIndex >= 0) {
       const mainSetup = allHitSources[mainIndex].setup;
       const recomputed = mainSetup.itemGranted && mainSetup.name === "Barrier Burst" ? skillHits[mainIndex] : computeSkillHit(allHitSources[mainIndex]);
-      const hunter = mainSkillRetriggers(modifierTexts.filter((line) => HUNTERS_HAND_LINE.test(normalizeLineText(String(line.text ?? "")).replace(/\s+/g, " ").trim())), { mainSkillName: mainSetup.name, channeled: !mainSetup.itemGranted && (mainSetup.tags || []).includes("Channeled"), attackProjectileUses }).sources.filter((item) => !item.active);
+      const hunter = mainSkillRetriggers(modifierTexts.filter((line) => HUNTERS_HAND_LINE.test(normalizeLineText(String(line.text ?? "")).replace(/\s+/g, " ").trim())), { mainSkillName: mainSetup.name, passive: isFocusSkill(mainSetup), channeled: !mainSetup.itemGranted && (mainSetup.tags || []).includes("Channeled"), attackProjectileUses }).sources.filter((item) => !item.active);
       // Active, but the Main Skill's cooldown (or one-at-a-time ground effect) already sets its rate: triggers fill only the gap to 1 ÷ cooldown.
       if (!hunter.length && !(recomputed.notes || []).some((note) => /uses\/s by the player/.test(note))) hunter.push({ source: "Dual Kismet: Hunter's Hand", reason: "the Main Skill's cooldown already sets its use rate (triggers only fill the gap up to 1 ÷ cooldown)" });
       skillHits[mainIndex] = hunter.length ? { ...recomputed, notes: [...(recomputed.notes || []), ...hunter.map((item) => `${item.source}: Main Skill trigger inactive — ${item.reason}.`)] } : recomputed;
@@ -6676,8 +6677,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     });
     return [key, recipePlan ? { ...ailment, recipe: traumaPlanSummary(recipePlan, shared.recipe) } : key === "trauma" || key === "wilt" ? { ...ailment, recipe: { mode: "text" } } : ailment];
   }));
-  // Ignite from other skills. With Scorching Beam igniting, their successes join the calibrated Ignite ledger as
-  // success-equivalent attempts at the beam's chance (their Ignites are given the beam's layers: provisional).
+  // Ignite from other skills. With Scorching Beam igniting, each is a stream of its own beside the beam's on the one Ignite the dummy holds: its own rate,
+  // chance, stacks and strength (src/beam-ignite-streams.js; until 2026-12-31 their successes were folded into the beam's stream at the beam's damage).
   // Without it, Ignite goes through the generic ailment model with the ledger's base, duration, stack limit and
   // stacks per application; several active stacks are the run's strongest applications (shared timer, user-confirmed 2026-10-19), or Scorch's own rule
   // while label 3001435 is held (`scorch`; user decision 2026-12-22).
@@ -6689,59 +6690,43 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // User-confirmed in game (2026-10-11): Flame Jet and Fire Burst apply Ignite when the build has Ignite
   // chance and some base Ignite, so non-beam hitting skills are Ignite appliers like the beam.
   // "+X% Ignite Chance against enemies that haven't been Ignited" (record 2214789; 10 T Barrier Burst triage L1, 2026-11-18): off the beam path each
-  // applier also carries its chance while the dummy is not Ignited (notActiveChancePercent); the beam keeps its ledger's own reading.
-  const igniteAppliers = withCataclysmEffect(ailmentAppliersFor({ ailmentKey: "ignite", candidates: applierCandidates, modifierTexts, shared: igniteShared, overlyModified, maxAfflictionShare, igniteStacks: igniteLimit, channeledAilmentLine: singWithTheTide.channeledLine, mainSetupKey: ledgerMain?.setupKey ?? null, globalChanceSources: igniteGlobalChanceSources(theoretical), notActiveChanceSources: activeNames.has("Scorching Beam") ? [] : igniteNotIgnitedChanceSources(theoretical), curseChance: curses.ailmentChance.ignite ?? null, scorch: scorchLabel.active }), igniteShared);
-  const applies = (applier) => !applier.blocked && applier.applicationsPerSecond > 0 && (applier.chancePercent ?? 0) > 0;
+  // applier also carries its chance while the dummy is not Ignited (notActiveChancePercent), and so does another skill beside an igniting beam; the beam
+  // keeps its ledger's own reading.
+  const igniteAppliers = withCataclysmEffect(ailmentAppliersFor({ ailmentKey: "ignite", candidates: applierCandidates, modifierTexts, shared: igniteShared, overlyModified, maxAfflictionShare, igniteStacks: igniteLimit, channeledAilmentLine: singWithTheTide.channeledLine, mainSetupKey: ledgerMain?.setupKey ?? null, globalChanceSources: igniteGlobalChanceSources(theoretical), notActiveChanceSources: activeNames.has("Scorching Beam") && !canIgnite ? [] : igniteNotIgnitedChanceSources(theoretical), curseChance: curses.ailmentChance.ignite ?? null, scorch: scorchLabel.active }), igniteShared);
   let igniteAttemptsPerSecond = beamHitEvents(beamCastRate);
   let igniteChanceForRecount = null;
-  const extraIgniteAppliers = canIgnite ? igniteAppliers.filter((applier) => !applier.beam && applies(applier)) : [];
+  const extraIgniteAppliers = canIgnite ? igniteAppliers.filter((applier) => !applier.beam && applierAttempts(applier)) : [];
   if (extraIgniteAppliers.length) {
     const mainChance = theoretical.totals.applicationChancePercent;
     igniteAttemptsPerSecond += extraIgniteAppliers.reduce((sum, applier) => sum + applier.applicationsPerSecond * applier.chancePercent / mainChance, 0);
-    // Each stream's own "Affliction grants an additional X% effect to the supported skill" (Cataclysm, game recipe 943784: the supported
-    // skill only; batch 1 2026-10-27): the ledger carries the beam's; the other skills' shares of the attempts take their own instead,
-    // as one combat factor Σ shareᵢ × Fᵢ ÷ F_beam with F(C) = 1 + rating × 1% × (1 + Affliction effect) × shared additional × C
-    // (provisional: the shares are attempt shares at the beam's chance, as the fold itself).
+    // Each skill's own "Affliction grants an additional X% effect to the supported skill" (Cataclysm, game recipe 943784: the supported skill only;
+    // batch 1 2026-10-27): the ledger carries the beam's, so a stream's strength takes F(own) ÷ F(the beam's), F(C) = 1 + rating × 1% × (1 +
+    // Affliction effect) × shared additional × C at the combat rating (as src/ailment-model.js on several streams; provisional).
     const supportedOnly = (line) => /^Support: Cataclysm\b/.test(line.source || "");
     const affliction = theoretical.ledger.filter((line) => line.category === "Additional Affliction effect");
-    const sharedAdditional = affliction.filter((line) => !supportedOnly(line)).reduce((factor, line) => factor * (1 + line.value / 100), 1);
-    const beamOwn = affliction.filter(supportedOnly).reduce((factor, line) => factor * (1 + line.value / 100), 1);
+    const factorOf = (lines) => lines.reduce((factor, line) => factor * (1 + line.value / 100), 1);
+    const sharedAdditional = factorOf(affliction.filter((line) => !supportedOnly(line))), beamOwn = factorOf(affliction.filter(supportedOnly));
     const effectPercent = theoretical.ledger.filter((line) => line.category === "Affliction effect").reduce((sum, line) => sum + line.value, 0);
     const rating = conditions.affliction !== false ? Math.max(0, Math.min(100, Number(damageCombat.afflictionAverage) || 0)) : 0;
-    const F = (own) => 1 + rating * AFFLICTION_DAMAGE_PER_POINT * (1 + effectPercent / 100) * sharedAdditional * own;
-    const shares = [{ weight: beamHitEvents(beamCastRate), own: beamOwn }, ...extraIgniteAppliers.map((applier) => ({ weight: applier.applicationsPerSecond * applier.chancePercent / mainChance, own: Number(applier.additionalAfflictionEffectFactor) > 0 ? Number(applier.additionalAfflictionEffectFactor) : 1, name: applier.name }))];
-    const total = shares.reduce((sum, item) => sum + item.weight, 0);
-    const factor = total > 0 && rating > 0 ? shares.reduce((sum, item) => sum + item.weight * F(item.own), 0) / (total * F(beamOwn)) : 1;
-    if (Math.abs(factor - 1) > 1e-12) igniteOwnAfflictionShare = [{ source: "Other skills' Ignite: own Cataclysm Affliction effect", text: `Other skills' shares of the Ignite Damage take their own Cataclysm additional Affliction effect, not the beam's (×${Math.round(factor * 1e6) / 1e6} at Affliction ${Math.round(rating * 100) / 100}; provisional)`, value: (factor - 1) * 100, condition: "Affliction on the dummy" }];
-    // Bard's −20% sits in the ledger for the beam's Ignite; the shares of skills that are not Channeled do not take it (game affix 311410880).
-    if (singWithTheTide.channeledLine) {
-      const bard = 1 + singWithTheTide.channeledLine.value / 100;
-      const channeledWeight = shares.reduce((sum, item) => sum + (!item.name || applierCandidates.some((candidate) => candidate.name === item.name && (candidate.tags || []).includes("Channeled")) ? item.weight : 0), 0);
-      const bardFactor = total > 0 ? (channeledWeight * bard + (total - channeledWeight)) / (total * bard) : 1;
-      if (Math.abs(bardFactor - 1) > 1e-12) igniteOwnAfflictionShare = [...igniteOwnAfflictionShare, { source: "Other skills' Ignite: no Bard penalty", text: `Other skills' shares of the Ignite Damage are not Channeled, so Bard's ${singWithTheTide.channeledLine.value}% leaves them (×${Math.round(bardFactor * 1e6) / 1e6})`, value: (bardFactor - 1) * 100, condition: "Bard state" }];
-    }
-    // Tendonslicer on the beam (record 13336589: damage from "this skill") sits in the ledger for the beam's Ignite; the other skills' shares take
-    // their own skill's copy instead (their DoT records keep their own skill's id; `selfDebuff` scale sources), not the beam's (2026-11-22).
-    const beamTendon = beamSelfDebuffFactors.reduce((product, factor) => product * factor, 1);
-    const ownTendon = (item) => !item.name ? beamTendon : (extraIgniteAppliers.find((applier) => applier.name === item.name)?.scaleSources || []).filter((line) => line.selfDebuff).reduce((product, line) => product * line.factor, 1);
-    const tendonFactor = total > 0 ? shares.reduce((sum, item) => sum + item.weight * ownTendon(item), 0) / (total * beamTendon) : 1;
-    if (Math.abs(tendonFactor - 1) > 1e-12) igniteOwnAfflictionShare = [...igniteOwnAfflictionShare, { source: "Other skills' Ignite: own Tendonslicer", text: `Other skills' shares of the Ignite Damage take their own skill's Tendonslicer debuff, not the beam's (×${Math.round(tendonFactor * 1e6) / 1e6}; provisional)`, value: (tendonFactor - 1) * 100, condition: "Tendonslicer debuff" }];
-    // The per-added-Max-Channeled-Stack lines read the beam's stacks in the ledger, each other skill's share its own.
-    const ownStacks = (item) => !item.name ? 1 : (extraIgniteAppliers.find((applier) => applier.name === item.name)?.scaleSources || []).filter((line) => line.ownChanneledStacks).reduce((product, line) => product * line.factor, 1);
-    const stacksFactor = total > 0 ? shares.reduce((sum, item) => sum + item.weight * ownStacks(item), 0) / total : 1;
-    if (Math.abs(stacksFactor - 1) > 1e-12) igniteOwnAfflictionShare = [...igniteOwnAfflictionShare, { source: "Other skills' Ignite: own Max Channeled Stacks", text: `Other skills' shares of the Ignite Damage read their own added Max Channeled Stacks, not the beam's (×${Math.round(stacksFactor * 1e6) / 1e6})`, value: (stacksFactor - 1) * 100, condition: "Added Max Channeled Stacks" }];
-    theoretical = compileFinal(igniteAttemptsPerSecond);
+    const globalChance = igniteGlobalChanceSources(theoretical).reduce((sum, line) => sum + line.value, 0);
+    const otherIgniters = otherIgniteStreams({
+      ledger: theoretical.ledger, beam: igniteAppliers.find((applier) => applier.beam) ?? null, others: extraIgniteAppliers, baseScale: mechanics.ignite.igniteBaseSettle?.baseScale ?? 1, buildWideStacks: buildWideIgniteStacksOf(theoretical.ledger),
+      fieryFantasyPercent: coreNames.has("Fiery Fantasy") && globalChance > 100 ? Math.min(150, 3 * (globalChance - 100)) : 0, othersIgniteShare,
+      afflictionFactor: (applier) => 1 + rating * AFFLICTION_DAMAGE_PER_POINT * (1 + effectPercent / 100) * sharedAdditional * (!applier ? beamOwn : Number(applier.additionalAfflictionEffectFactor) > 0 ? Number(applier.additionalAfflictionEffectFactor) : 1)
+    });
+    theoretical = compileFinal(igniteAttemptsPerSecond, otherIgniters);
     if (afflictionRating) { afflictionRating = resolveAfflictionRating(theoretical); configured = configuredFor(); }
-    // The continuous recount attempts once per beam use and leaves the explosion's roll out (src/dummy-recount-inputs.js beamUsesOnly; the tick
-    // engine rolls it on the exploding use's frame), so the beam's explosions leave the pooled attempts here.
-    igniteChanceForRecount = Math.min(100, mainChance * (igniteAttemptsPerSecond - beamCastRate.castsPerSecond * beamExplosionsPerUse) / beamCastRate.castsPerSecond);
+    // The continuous recount (no figure reads it) has one roll per beam use at the beam's damage and leaves the explosion's roll out (src/dummy-recount-
+    // inputs.js beamUsesOnly): another skill's successes join that roll by their strength, at most a whole one. The tick engine runs every stream.
+    const pooled = otherIgniters.reduce((sum, stream) => sum + stream.applicationsPerSecond * stream.chancePercent * Math.min(1, stream.scale), 0);
+    igniteChanceForRecount = Math.min(100, mainChance + pooled / beamCastRate.castsPerSecond);
   }
   const igniteBaseLines = theoretical.ledger.filter((line) => line.category === "Base Ignite" && !line.beamSettle);
   const igniteBase = { min: igniteBaseLines.reduce((sum, line) => sum + (line.value || 0), 0), max: igniteBaseLines.reduce((sum, line) => sum + (line.max ?? line.value ?? 0), 0) };
   const igniteFlatBase = Boolean(ailmentFlatAdded) && collectAilmentTypedSources("ignite", modifierTexts).flatBase.length > 0;
   // The ledger's extra stacks without its "Support: …" lines: a support's extra stack ("Additional Ignite", record 483321632 on [this skill]) is
   // the supported skill's own, which each applier carries in `extraStacks` (src/ailment-applications.js); the ledger's are Scorching Beam's.
-  const buildWideIgniteStacks = Math.max(0, theoretical.ledger.filter((line) => line.category === "Additional Ignite stacks inflicted" && !/^Support: /.test(line.source || "")).reduce((sum, line) => sum + (Number(line.value) || 0), 0));
+  const buildWideIgniteStacks = buildWideIgniteStacksOf(theoretical.ledger);
   if (!canIgnite && (igniteBase.max > 0 || igniteFlatBase) && igniteAppliers.some((applier) => !applier.beam && applierAttempts(applier))) {
     ailments.ignite = { ...calculateAilment({
       ailmentKey: "ignite", modifierTexts, shared: igniteShared, crit: ailmentCrit, appliers: igniteAppliers.filter((applier) => !applier.beam), combat: damageCombat, flatAdded: ailmentFlatAdded,
@@ -6785,8 +6770,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   const beamDelivery = bardDelivery || estimateNeutralBeamDelivery({ heroId: state.hero.selectedHeroId, beamActive: activeNames.has("Scorching Beam"), nativeCycle: nativeHitCycle, targetFireResistancePercent: hitTargetFireResistancePercent, conditions, scorch: beamScorch });
   const combatProjection = combineBeamAndIgnite(beamDelivery, theoretical.combat.expectedActiveIgnite, theoretical.combat.reaping);
   const recountWindowSeconds = 20;
-  // Other skills' Ignite successes fold into the beam's per-use chance (success-equivalent; src/ailment-applications.js).
-  const pooledIgnite = (ignite) => igniteChanceForRecount == null || !ignite ? ignite : { ...ignite, applicationChancePercent: igniteChanceForRecount, notIgnitedApplicationChancePercent: Math.min(100, (ignite.notIgnitedApplicationChancePercent ?? ignite.applicationChancePercent) * (igniteAttemptsPerSecond - beamCastRate.castsPerSecond * beamExplosionsPerUse) / beamCastRate.castsPerSecond) };
+  // Other skills' Ignite successes join the beam's per-use chance by their strength on the continuous recount (igniteChanceForRecount above).
+  const pooledIgnite = (ignite) => igniteChanceForRecount == null || !ignite ? ignite : { ...ignite, applicationChancePercent: igniteChanceForRecount, notIgnitedApplicationChancePercent: Math.min(100, (ignite.notIgnitedApplicationChancePercent ?? ignite.applicationChancePercent) * igniteChanceForRecount / ignite.applicationChancePercent) };
   const recountIgnite = pooledIgnite(theoretical.combat.expectedActiveIgnite) || { mode: "one-stack", baseRange: { min: 0, max: 0 }, expectedBaseDamage: 0, expectedDps: 0, applicationChancePercent: 0, durationSeconds: 4, maximumActiveStacks: 1 };
   const recountInputs = { delivery: beamDelivery, nativeCycle: nativeHitCycle, strongestOneStack: recountIgnite, reaping: theoretical.combat.reaping };
   // Display-only and shadow passes must not stop the planner: a failure becomes a warning and a null figure.
@@ -6861,7 +6846,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       ...modeledSkillHits.filter((hit) => hit.key && (part.scopeText ? JSON.stringify(hit.components ?? null).includes(`"source":${JSON.stringify(part.scopeSource)},"text":${JSON.stringify(part.scopeText)}`) : holdsSource(hit.components, part.scopeSource))).map((hit) => hit.key),
       ...Object.values(ailments).filter((ailment) => ailment.modeled && (held(ailment.shared?.ledger) || held(ailment.ledger))).map((ailment) => ailment.key),
       ...(directHit && held(directHit.ledger) ? ["beam"] : []),
-      ...(canIgnite && held(theoretical?.ledger) ? ["ignite"] : [])
+      // (The beam's Ignite keeps its lines in two lists: the build's own, and those of the fight, the damage taken among them.)
+      ...(canIgnite && (held(theoretical?.ledger) || held(theoretical?.combat?.ledger)) ? ["ignite"] : [])
     ]);
     const keys = followerScopeKeys.get(scope);
     const { scopeSource: _scope, scopeText: _text, scopeStrict: _strict, ...rest } = part;
@@ -7643,7 +7629,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   const computeDummyRecount = () => guarded("Dummy recount timeline", () => {
     const inputs = collectDummyRecountInputs({
       delivery: beamDelivery, nativeCycle: nativeHitCycle,
-      // Other skills' Ignite successes fold into the beam's per-use chance (success-equivalent, ailment-applications.js).
+      // Other skills' Ignite successes join the beam's per-use chance by their strength (igniteChanceForRecount).
       ignite: canIgnite ? pooledIgnite(theoretical.combat.expectedActiveIgnite) : null, igniteReaping: theoretical.combat.reaping,
       igniteFullAfflictionScale: theoretical.combat.fullAfflictionScale, igniteAfflictionRating: conditions.affliction ? damageCombat.afflictionAverage : 0, igniteAfflictionPerPoint: theoretical.combat.afflictionPerPoint,
       // Hit ailments need a hitting main skill (applications > 0); skill DoTs carry their own rate, and one that lands with its skill's hits
@@ -7860,7 +7846,10 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const burstHit = skillHits.find((hit) => hit.setupKey === BURST_SETUP_KEY);
     const selfTaken = measureSelfDamageTaken();
     return { ...rehan, burstCritChance: burstHit ? Math.max(0, Math.min(100, burstHit.crit?.chancePercent || 0)) / 100 : 0, attackIncreasedPercent: weaponAttack.attackSpeed?.increasedPercent || 0,
-      rageAttackSpeedPercent: (lineConditionState.rehan?.averageBodies || []).find((item) => item.key === "attackSpeedPerRage")?.value || 0, ...(selfTaken ? { selfDamageTaken: selfTaken } : {}) };
+      rageAttackSpeedPercent: (lineConditionState.rehan?.averageBodies || []).find((item) => item.key === "attackSpeedPerRage")?.value || 0,
+      // Whether Burst triggers itself at the final cooldown, and its Bursts a second in Berserk then: the Rage cycle takes them (Righteous Fury's cost
+      // and Frenzy Furious's gain per Burst), so both agree on it.
+      ...(lineConditionState.rehan?.cadence ? { burstChain: lineConditionState.rehan.cadence.selfTrigger ? { on: true, rate: lineConditionState.rehan.cadence.inBerserk } : { on: false } } : {}), ...(selfTaken ? { selfDamageTaken: selfTaken } : {}) };
   };
   // Mana / Life consumed recently (census #4, src/resource-consumption.js): each setup's player-cast uses per second; triggered
   // DoT casts (Wind Rhythm, Activation Mediums, Activation Medium: Terra) pay no cost (provisional).

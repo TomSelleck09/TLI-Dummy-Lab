@@ -2738,6 +2738,7 @@ export const RU = Object.freeze({
   "{seconds} s base": "база {seconds} с",
   "{seconds} s ÷ ×{factor} cast speed": "{seconds} с ÷ ×{factor} скорости заклинания",
   "{seconds} s ÷ ×{factor} recovery": "{seconds} с ÷ ×{factor} восстановления",
+  "{seconds} s, {count} frames, {factor}/s": "{seconds} с, {count} кадр., {factor}/с",
   "{seconds}-second average": "Среднее за {seconds} с",
   "{seconds}-second dummy window": "Отрезок на манекене {seconds} с",
   "{seconds} s window": "Отрезок {seconds} с",
@@ -3146,7 +3147,6 @@ export const RU = Object.freeze({
   "Curse Effects on the target": "Эффекты проклятий на цели",
   "Affliction's added effect": "Добавленный эффект бедствия",
   "full channel": "полное наведение",
-  "Other skills' Ignite: no Bard penalty": "Поджог других навыков: без штрафа менестреля",
   "Total Intelligence": "Итого интеллекта",
   "Stalker stacks": "Слои Сталкера",
   "Added flat damage to Minions": "Добавленный плоский урон миньонов",
@@ -3368,5 +3368,8 @@ export const RU = Object.freeze({
   "{count} items set to {tier}": "Предметов с {tier}: {count}",
   "Undo": "Отменить",
   "The items are back as they were": "Предметы возвращены как были",
-  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "«Задать Т-ур.»: все надетые созданные предметы получат T0, T1 или T2."
+  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "«Задать Т-ур.»: все надетые созданные предметы получат T0, T1 или T2.",
+  "This Focus Skill is already on the board; one copy is counted": "Этот навык средоточения уже установлен; учитывается один",
+  "Focus Skills only work in an Active slot with the core talent Knowledgeable": "Навыки средоточения работают в слоте активного навыка только с основным талантом «Знающий»",
+  "This Spirit Magus is already on the board; one copy is counted": "Этот маг духов уже установлен; учитывается один"
 });

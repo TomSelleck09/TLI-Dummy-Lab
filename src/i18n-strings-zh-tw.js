@@ -2738,6 +2738,7 @@ export const ZH_TW = Object.freeze({
   "{seconds} s base": "基礎 {seconds} 秒",
   "{seconds} s ÷ ×{factor} cast speed": "{seconds} 秒 ÷ ×{factor} 施法速度",
   "{seconds} s ÷ ×{factor} recovery": "{seconds} 秒 ÷ ×{factor} 恢復速度",
+  "{seconds} s, {count} frames, {factor}/s": "{seconds} 秒，{count} 幀，{factor}/秒",
   "{seconds}-second average": "{seconds} 秒平均",
   "{seconds}-second dummy window": "{seconds} 秒木樁時段",
   "{seconds} s window": "{seconds} 秒時段",
@@ -3146,7 +3147,6 @@ export const ZH_TW = Object.freeze({
   "Curse Effects on the target": "目標身上的詛咒效果",
   "Affliction's added effect": "加劇的附加效果",
   "full channel": "滿層引導",
-  "Other skills' Ignite: no Bard penalty": "其他技能的點燃：無吟遊懲罰",
   "Total Intelligence": "總智慧",
   "Stalker stacks": "追獵層數",
   "Added flat damage to Minions": "召喚物附加固定傷害",
@@ -3368,5 +3368,8 @@ export const ZH_TW = Object.freeze({
   "{count} items set to {tier}": "已將 {count} 件物品設為 {tier}",
   "Undo": "復原",
   "The items are back as they were": "物品已恢復原樣",
-  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "「設定階級」，將所有已裝備的打造物品設為 T0、T1 或 T2。"
+  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "「設定階級」，將所有已裝備的打造物品設為 T0、T1 或 T2。",
+  "This Focus Skill is already on the board; one copy is counted": "該貫注技能已在技能欄中；只計算一個",
+  "Focus Skills only work in an Active slot with the core talent Knowledgeable": "只有擁有核心天賦「博聞強識」時，貫注技能才能在主動技能槽位生效",
+  "This Spirit Magus is already on the board; one copy is counted": "該魔靈已在技能欄中；只計算一個"
 });

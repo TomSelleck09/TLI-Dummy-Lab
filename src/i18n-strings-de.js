@@ -2738,6 +2738,7 @@ export const DE = Object.freeze({
   "{seconds} s base": "{seconds} s Basis",
   "{seconds} s ÷ ×{factor} cast speed": "{seconds} s ÷ ×{factor} Wirkgeschwindigkeit",
   "{seconds} s ÷ ×{factor} recovery": "{seconds} s ÷ ×{factor} Regeneration",
+  "{seconds} s, {count} frames, {factor}/s": "{seconds} s, {count} Frames, {factor}/s",
   "{seconds}-second average": "{seconds}-Sekunden-Durchschnitt",
   "{seconds}-second dummy window": "{seconds}-Sekunden-Dummy-Fenster",
   "{seconds} s window": "{seconds}-s-Fenster",
@@ -3146,7 +3147,6 @@ export const DE = Object.freeze({
   "Curse Effects on the target": "Fluch-Effekte am Ziel",
   "Affliction's added effect": "Zusatzeffekt von Qual",
   "full channel": "volle Kanalisierung",
-  "Other skills' Ignite: no Bard penalty": "Entzünden anderer Skills: kein Abzug durch Wandern",
   "Total Intelligence": "Gesamte Intelligenz",
   "Stalker stacks": "Pirscher-Stapel",
   "Added flat damage to Minions": "Hinzugefügter fester Schaden für Schergen",
@@ -3368,5 +3368,8 @@ export const DE = Object.freeze({
   "{count} items set to {tier}": "{count} Gegenstände auf {tier} gesetzt",
   "Undo": "Rückgängig",
   "The items are back as they were": "Die Gegenstände sind wie zuvor",
-  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "auf „T-Level setzen“, um alle angelegten hergestellten Teile auf T0, T1 oder T2 zu setzen."
+  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "auf „T-Level setzen“, um alle angelegten hergestellten Teile auf T0, T1 oder T2 zu setzen.",
+  "This Focus Skill is already on the board; one copy is counted": "Dieser Kanalisierungsskill ist bereits ausgerüstet; nur einer zählt",
+  "Focus Skills only work in an Active slot with the core talent Knowledgeable": "Kanalisierungsskills wirken in einem aktiven Skill-Slot nur mit dem Haupt-Talent Kenntnisreich",
+  "This Spirit Magus is already on the board; one copy is counted": "Dieser Geistermagus ist bereits ausgerüstet; nur einer zählt"
 });

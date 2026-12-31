@@ -1584,9 +1584,9 @@ export function repentanceLayer(ctx) {
 // life when the skill text gives them. In the actor order, after the player's. Without layer followerActor each cast is taken at the rate
 // the planner gives it, all from t = 0. With it the follower is one actor (client AI_SelectMercenarySkill, chunk 14): one cast at a time, each skill at
 // its Split's use time, ready again after its cooldown from the press, the first ready skill after the last one used going next, slot 1 first. An area
-// is not a gate: a recast replaces it (follower-area-recast). An area skill (src/follower-model.js followerDamageSources' `area`: Nether Grasp,
+// is not a gate: a recast replaces it, once as many stand as its Split allows (follower-area-recast: one, Lightning Storm 40). An area skill (src/follower-model.js followerDamageSources' `area`: Nether Grasp,
 // Frost Terra, Lightning Storm, Tidewell; 2026-11-19) holds one area per cast on the engine (effect areaStream): its strikes every N s from one
-// interval in (open question tick-area-ticks; Tidewell's Torrents on Split 204541's 0.8 s timer, at most 7) and its damage per second frame by
+// interval in, or from the cast itself where the Split's timer has no delay (Lightning Storm) (open question tick-area-ticks; Tidewell's Torrents on Split 204541's 0.8 s timer, at most 7) and its damage per second frame by
 // frame over the area's life; a recast replaces the area and the run part of its next tick lands then. A ring pressing it sooner than the
 // area ends deals the area's own tick rate: one held area's rate where the strikes fill the area (Nether Grasp 12 × 0.5 s = 6 s), one
 // strike per interval where they do not (Tidewell 7 × 0.8 s = 5.6 s of a 6 s area), as the closed form (src/follower-model.js areaDamageUses).
@@ -1598,7 +1598,9 @@ export function followerProgram(ctx) {
   const sources = new Map(follower.damageSources.map((source) => [source.skill, source]));
   const ringSkills = (follower.cadence || []).filter((entry) => entry.castsPerSecond > 0);
   const inRing = ctx.options.followerOrder === undefined || ctx.options.followerOrder === "ring";
-  const queued = (entry) => ({ queue: "follower", useSeconds: entry.castSeconds, ...(inRing ? { ring: ringSkills.indexOf(entry), ringSize: ringSkills.length } : {}), ...(entry.cooldownSeconds > entry.castSeconds ? { cooldown: { baseSeconds: entry.cooldownSeconds } } : {}) });
+  // The cadence holds 4 decimals (2 frames as 0.0667 s), which would read as a frame more than it is: a time that is a whole number of frames goes in as one.
+  const frameTime = (seconds) => { const frames = seconds * 30, whole = Math.round(frames); return Math.abs(frames - whole) < 0.002 ? whole / 30 : seconds; };
+  const queued = (entry) => ({ queue: "follower", useSeconds: frameTime(entry.castSeconds), ...(inRing ? { ring: ringSkills.indexOf(entry), ringSize: ringSkills.length } : {}), ...(entry.cooldownSeconds > entry.castSeconds ? { cooldown: { baseSeconds: frameTime(entry.cooldownSeconds) } } : {}) });
   const order = oneActor ? ringSkills : follower.damageSources.map((source) => ({ skill: source.skill }));
   const followerModifiers = (source) => { const modifier = ctx.followerModifiers?.get(source.key); return modifier ? [modifier] : []; };
   for (const entry of order) {
@@ -1609,7 +1611,7 @@ export function followerProgram(ctx) {
     const onStrike = ctx.followerEvents.get(source.skill) || [];
     const area = source.area;
     if (area) {
-      // A held area: its strikes and its damage per second as streams one area at a time (a recast replaces them).
+      // Its strikes and its damage per second as streams, one area at a time (a recast replaces them) or side by side up to the area's `limit`.
       const effects = [], streamKey = `follower-area:${source.key}`;
       const strikeKey = `${source.key}:strike`, dotKey = `${source.key}:dot`, dotTicks = Math.round(area.seconds * 30);
       if (live) {
@@ -1617,7 +1619,12 @@ export function followerProgram(ctx) {
         if (area.strikes) ctx.paths[strikeKey] = { ...ctx.paths[source.key], key: strikeKey, source: source.key, parts: [{ key: "hit", type: source.type, base: source.perUse * area.strikes.share / area.strikes.count, increasedPercent: 0, additionalFactor: 1 }] };
         if (area.dot) ctx.paths[dotKey] = { ...ctx.paths[source.key], key: dotKey, source: source.key, parts: [{ key: "hit", type: source.type, base: source.perUse * area.dot.share / dotTicks, increasedPercent: 0, additionalFactor: 1 }] };
       }
-      if (area.strikes) effects.push({ kind: "areaStream", stream: `${streamKey}:strike`, everySeconds: area.strikes.everySeconds, count: area.strikes.count, effect: live ? { kind: "hit", path: strikeKey, onHit: onStrike } : { kind: "event", effects: onStrike } });
+      if (area.strikes) {
+        // An area that strikes as it lands (`firstSeconds` 0: Lightning Storm) has its first strike with the cast, the rest one interval apart after it.
+        const strike = live ? { kind: "hit", path: strikeKey, onHit: onStrike } : { kind: "event", effects: onStrike }, atOnce = area.strikes.firstSeconds === 0 ? 1 : 0;
+        if (atOnce) effects.push(strike);
+        effects.push({ kind: "areaStream", stream: `${streamKey}:strike`, everySeconds: area.strikes.everySeconds, count: area.strikes.count - atOnce, ...(area.limit ? { limit: area.limit } : {}), effect: strike });
+      }
       // A DoT-only area keeps its one event per cast (no hits to carry them).
       else if (onStrike.length) effects.push({ kind: "event", effects: onStrike });
       if (area.dot && live) effects.push({ kind: "areaStream", stream: `${streamKey}:dot`, everySeconds: 1 / 30, count: dotTicks, effect: { kind: "hit", path: dotKey } });

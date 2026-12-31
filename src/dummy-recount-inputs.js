@@ -11,6 +11,7 @@
 //   20 s sources (damage-path builds), with their recovery, settled seconds and settle scales.
 import { retainedAilmentBaseSumForSuccesses } from "./theoretical-damage.js";
 import { expectedStrongestStacks, pooledAilmentStacksPerSuccess } from "./ailment-model.js";
+import { reapRecoveryInWholeFrames } from "./tick-frames.js";
 import { averagedResistanceFactor } from "./max-affliction-resistance.js";
 import { normalizeRecountOptions, RECOUNT_STEP_SECONDS } from "./dummy-recount.js";
 
@@ -381,7 +382,7 @@ export function collectDummyRecountInputs({
         duration: source.baseDurationSeconds > 0 && source.minimum.effectiveDurationSeconds > 0 ? { basisPercent: { ignite: 100 * source.minimum.effectiveDurationSeconds / source.baseDurationSeconds }, recentPercent: 0, recent: [], terms: (igniteReaping.durationSources || []).map(({ source: from, text, value }) => ({ source: from, text: text ?? null, value })) } : null
       });
     });
-    if (igniteReaping.sources.length) assumptions.push({ id: "reapTickFloor", value: "continuous", text: "The Ignite path's Reap recovery is continuous, base ÷ Reaping Recovery Speed, at most one Reap a 1/30 s frame (user decision 2026-12-20; the tick engine carries the remainder, src/tick-frames.js), as on the multi-source Reaping." });
+    if (igniteReaping.sources.length) assumptions.push({ id: "reapTickFloor", value: "continuous", text: "The Ignite path's Reap recovery is continuous, base ÷ Reaping Recovery Speed, at most one Reap a 1/30 s frame (user decision 2026-12-20; the tick engine carries the remainder, src/tick-frames.js), as on the multi-source Reaping." + (igniteReaping.sources.some((source) => reapRecoveryInWholeFrames(source.trigger, source.afflictionRemovedPercent)) ? " A Reap that waits for full Affliction and removes it takes whole frames, rounded up (user decision 2026-12-31)." : "") });
   }
 
   // Channeled stacks need a skill use, so they ramp from the minimum (skill-built buffs start at 0, user rule 2026-12-17).

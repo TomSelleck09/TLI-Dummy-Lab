@@ -1,3 +1,5 @@
+import { INNATE_ADDITIONAL_SPEED, INNATE_REAPING_DURATION } from "./follower-innate.js";
+import { clientUseTimeRatio } from "./client-use-time.js";
 import { followerAllySpeeds } from "./follower-ally-buffs.js";
 import { followers, followerRarities, followerSlotCountSource, followerInitialSkillSource } from "./data/followers/followers.generated.js";
 import { tartarusSkills, tartarusKeywords } from "./data/followers/tartarus-skills.generated.js";
@@ -281,10 +283,12 @@ export function followerWithAllyBuffs(selection, allyBuffs) {
 //     instance 1000N is slot N; the writer of the last-used field is not traced). followerRotation runs that ring.
 //   - Use time, speed type and cooldown come from the stone's Split (src/data/followers/tartarus-skill-timing.generated.js). reference data's "Cast Speed 1.54"
 //     is casts per second, 1 ÷ 0.65 s, as on a module (chunk 10). config_mercenary_attr holds no speed and the letters' weapons (620, 820, 1120, 1436…)
-//     are retired items with no base rows, so an Attack Skill runs at its Split's 1 s (provisional, follower-attack-speed). An instant skill takes no time
+//     are retired items with no base rows, so an Attack Skill starts from its Split's 1 s; the follower's own NPC record speeds it x5, a Spell x3
+//     (2026-12-30, src/follower-innate.js; follower-attack-speed). An instant skill takes no time
 //     (2026-12-30: eight of them, among them Speed Phantom, Blink and the Terras, whose Split's 1 s was charged until then).
-//   - Nothing holds a skill back for its area: a Terra, Tidewell's Water Area and Lightning Storm come up again on cooldown. A recast replaces the area
-//     (inferred from the areaLimit nodes of their Splits, follower-area-recast), so one area's damage stands (heldUses) and the cast only takes time.
+//   - Nothing holds a skill back for its area: a Terra, Tidewell's Water Area and Lightning Storm come up again on cooldown. How many may stand at once is
+//     their Split's spawn limit (`areaLimit` in the timing file; follower-area-recast): one Water Area or Terra, so a recast replaces it, its damage is one
+//     held area's (heldUses) and the cast only takes time; 40 Lightning Storms, so each cast's storm runs its whole life beside the others.
 //   - Skill rules from the text: Blink "+20% additional Cooldown Recovery Speed for each enemy within 10m" (the dummy: ×1.2);
 //     Shadow Dash "+20% Cooldown Recovery Speed for each cast of a Mobility Skill other than this skill recently" (the
 //     follower's other Mobility casts in the last 4 s, up to 10); Origin Focused Slash "-70% additional Attack Speed".
@@ -352,10 +356,9 @@ export function followerRotation(entries, seconds = ROTATION_SECONDS) {
 // pass, so the pick is read as one server frame, on the ring as on the loop (src/tick-engine.js: a queue frees at the end of a frame at the earliest);
 // at 0 a ring of instants with no cooldown would never move on. Not traced: open question follower-mystic-spread holds its size.
 const INSTANT_CAST_SECONDS = 1 / TICKS_PER_SECOND;
-// A factor on every use time by its speed type, before any affix: the place of the follower's own +400% additional Attack Speed and +200% additional
-// Cast Speed (its NPC record; proven 2026-12-30, research/open-questions-client-2026-12-30.md question 4). Not applied: a user decision (open question
-// follower-attack-speed). Warcries (their own type) and instants are not in it.
-const INNATE_SPEED_FACTOR = Object.freeze({ "attack-speed": 1, "cast-speed": 1 });
+// The follower's AI starts its next cast from its own update, so a use time ends on a whole frame, rounded up, and is one frame at least (inferred;
+// yours carries the part of a frame over).
+const wholeFrames = (seconds) => Math.max(1, Math.ceil(seconds * TICKS_PER_SECOND - 1e-6)) / TICKS_PER_SECOND;
 const SPEED_TEXT = { attackSpeed: "Attack Speed", castSpeed: "Cast Speed", cooldownRecovery: "Cooldown Recovery Speed" };
 const allyNote = (ally, key) => ally.sources.filter((item) => item.key === key).map((item) => `+${round(item.percent)}% ${item.additional ? "additional " : ""}${SPEED_TEXT[key]} from ${item.source}, an ally buff that reaches the follower (buff ${item.buff})`);
 function cadencePass(skills, shadowDashStacks, castSpeedPercent = 0, ally = null) {
@@ -365,22 +368,23 @@ function cadencePass(skills, shadowDashStacks, castSpeedPercent = 0, ally = null
     const timing = tartarusSkillTiming[skill.name] ?? null;
     // Header atkSpeedType: 1 Attack Speed, 2 Cast Speed, 3 a Warcry's own, 5 fixed. Attack and Cast Speed lines read only the first two.
     const speedScaled = !timing || timing.speedType === "attack-speed" || timing.speedType === "cast-speed";
-    let cast = (timing?.useTime ?? 1) / (INNATE_SPEED_FACTOR[timing?.speedType] ?? 1);
     // Attack Speed (attr 6001) or Cast Speed (6002) by the Split's type: every increased write (mod 3: the follower's own, its support affix's, an ally
-    // buff's) in one sum, each additional one its own factor.
-    const speed = affixMatches(skill, AFFIX_CADENCE.speed, "speed"), scaled = speed.length && speedScaled;
+    // buff's) in one sum, each additional one its own factor, the follower's innate one first. Three Splits weigh the speeds (clientUseTimeRatio).
+    const speed = affixMatches(skill, AFFIX_CADENCE.speed, "speed"), scaled = speed.length && speedScaled, baseSeconds = timing?.useTime ?? 1;
     const own = timing?.speedType === "cast-speed" ? castSpeedPercent : 0;
     const allyKey = { "attack-speed": "attackSpeed", "cast-speed": "castSpeed" }[timing?.speedType], given = ally?.[allyKey] ?? { increased: 0, additional: 1 };
-    const speedNotes = [];
+    const slow = skill.lines.join("\n").match(/^-(\d+(?:\.\d+)?)% additional Attack Speed for this skill$/im);
+    const innate = INNATE_ADDITIONAL_SPEED[timing?.speedType] ?? [], speedNotes = [];
+    for (const percent of innate) speedNotes.push(`the follower's own +${round(percent)}% additional ${SPEED_TEXT[allyKey]}`);
     if (own) speedNotes.push(`the follower's +${round(own)}% Cast Speed`);
     if (scaled) speedNotes.push(`its support affix "${speed.map((match) => match[0]).join("\", \"")}"`);
     if (given.increased || given.additional !== 1) speedNotes.push(...allyNote(ally, allyKey));
-    if (speedNotes.length) {
-      cast /= (1 + (own + given.increased + (scaled ? increasedSum(speed) : 0)) / 100) * given.additional * (scaled ? additionalFactor(speed) : 1);
-      notes.push(`cast time ${round(cast)} s with ${speedNotes.join(", ")}`);
-    }
-    const slow = skill.lines.join("\n").match(/^-(\d+(?:\.\d+)?)% additional Attack Speed for this skill$/im);
-    if (slow) { cast /= 1 - Number(slow[1]) / 100; notes.push(`cast time ${round(cast)} s after "${slow[0]}"`); }
+    if (slow) speedNotes.push(`"${slow[0]}"`);
+    const increasedPercent = own + given.increased + (scaled ? increasedSum(speed) : 0);
+    const additionalPercents = [...innate, ...(given.additional !== 1 ? [(given.additional - 1) * 100] : []), ...(scaled ? [(additionalFactor(speed) - 1) * 100] : []), ...(slow ? [-Number(slow[1])] : [])].filter(Boolean);
+    let cast = baseSeconds / ((1 + increasedPercent / 100) * additionalPercents.reduce((factor, percent) => factor * (1 + percent / 100), 1));
+    if (timing?.speedMoreEffect || timing?.extraSpeed) cast *= clientUseTimeRatio({ baseSeconds, increasedPercent, additionalPercents, extraSpeed: timing.extraSpeed ?? 0, speedMoreEffect: timing.speedMoreEffect ?? 1 });
+    if (speedNotes.length) { cast = wholeFrames(cast); notes.push(`cast time ${round(cast)} s with ${speedNotes.join(", ")} (whole frames)`); }
     if (timing?.instant) { cast = INSTANT_CAST_SECONDS; notes.push("instant: no cast time (one 1/30 s frame of its AI)"); }
     let cooldown = Number(timing?.cooldown ?? skill.cooldown) || 0;
     const added = affixMatches(skill, AFFIX_CADENCE.cooldownAdded).reduce((sum, match) => sum + Number(match[1]), 0);
@@ -396,9 +400,10 @@ function cadencePass(skills, shadowDashStacks, castSpeedPercent = 0, ally = null
     const duration = affixMatches(skill, AFFIX_CADENCE.duration, "duration");
     const durationFactor = duration.length ? (1 + increasedSum(duration) / 100) * additionalFactor(duration) : 1;
     const area = (AREA_SECONDS[skill.name] || 0) * durationFactor;
-    if (area) notes.push(`one ${round(area)} s area held: a recast replaces it${durationFactor !== 1 ? ` (×${round(durationFactor)} Duration from its support affix)` : ""}`);
+    const areaLimit = timing?.areaLimit ?? 1;
+    if (area) notes.push(`${areaLimit > 1 ? `its ${round(area)} s areas stand side by side, up to ${areaLimit}` : `one ${round(area)} s area held: a recast replaces it`}${durationFactor !== 1 ? ` (×${round(durationFactor)} Duration from its support affix)` : ""}`);
     const recipeReadings = [...speed, ...recovery, ...duration].filter((match) => match.recipe).map((match) => ({ text: match.input, ...match.recipe }));
-    entries.push({ name: skill.name, skill, castSeconds: cast, ...(timing?.instant ? { instant: true } : {}), cooldownSeconds: cooldown, areaSeconds: area, durationFactor, notes, recipeReadings });
+    entries.push({ name: skill.name, skill, castSeconds: cast, ...(timing?.instant ? { instant: true } : {}), cooldownSeconds: cooldown, areaSeconds: area, ...(area ? { areaLimit } : {}), durationFactor, notes, recipeReadings });
   }
   const ring = followerRotation(entries);
   return entries.map((entry, index) => {
@@ -496,18 +501,18 @@ function withExtraTriggers(entry) {
   return { ...entry, extraCastsPerSecond: extra.extraCastsPerSecond, totalCastsPerSecond: entry.castsPerSecond + extra.extraCastsPerSecond, extraTrigger: { ...extra, text } };
 }
 const totalCasts = (entry) => entry ? (entry.totalCastsPerSecond ?? entry.castsPerSecond) || 0 : 0;
-// An area's damage: one held area, whatever the recasts (chunk 14: the rotation may press it again before it ends; provisional follower-area-recast).
-const heldUses = (entry) => entry?.areaSeconds > 0 ? Math.min(totalCasts(entry), 1 / entry.areaSeconds) : totalCasts(entry);
+// An area's damage: no more areas than its Split lets stand at once (follower-area-recast): one, whatever the recasts, or every cast's own (Lightning Storm).
+const heldUses = (entry) => entry?.areaSeconds > 0 ? Math.min(totalCasts(entry), (entry.areaLimit ?? 1) / entry.areaSeconds) : totalCasts(entry);
 
-// The damage uses of an area skill (2026-11-19): one held area's, as on the loop (src/tick-layers.js followerProgram, effect areaStream). An
+// The damage uses of an area skill (2026-11-19): the standing areas', as on the loop (src/tick-layers.js followerProgram, effect areaStream). An
 // area whose damage is only its strikes deals them from one interval in over strikes × every s; a recast inside that span replaces the
 // area and the run part of its next strike lands, so the ring pressing it sooner deals one strike per interval: perCast ÷ the strikes' span.
-// Where the strikes fill the area (Nether Grasp 12 × 0.5 s, Lightning Storm 6 × 0.25 s) or the area has a damage per second, the area's life
+// Where the strikes fill the area (Nether Grasp 12 × 0.5 s) or the area has a damage per second, the area's life
 // (heldUses). Tidewell: 7 Torrents × 0.8 s = 5.6 s of its 6 s area, 50 ÷ 0.8 s.
 function areaDamageUses(entry, model) {
   const area = model?.area;
   if (!(entry?.areaSeconds > 0) || !area || area.perSecond > 0 || !(area.strikes > 0 && area.everySeconds > 0)) return heldUses(entry);
-  return Math.min(totalCasts(entry), 1 / Math.min(entry.areaSeconds, area.strikes * area.everySeconds));
+  return Math.min(totalCasts(entry), (entry.areaLimit ?? 1) / Math.min(entry.areaSeconds, area.strikes * area.everySeconds));
 }
 
 const cadenceText = (entry) => entry ? `cast every ${round(entry.periodSeconds)} s (${entry.notes.join("; ") || "on cooldown"})` : "not cast";
@@ -809,9 +814,54 @@ export function reapingStacksHeld({ reapsPerSecond = 0, windowSeconds = SCORCHIN
   return { reapsPerSecond: rate, windowSeconds, reapsInWindow, cap, capped: reapsInWindow >= cap, stacks, perStackPercent, percent: perStackPercent * stacks };
 }
 
-// The follower's damage over time on the dummy, one window per cast: its own DoT (OWN_DAMAGE "N per second for S s") and the
-// ailments its damaging skill inflicts every cast (a 100% Ignite / Wilt / Trauma chance support affix, or Wilt Spike's own Wilt),
-// each at its base duration (no follower duration stat is published).
+// The ailments every landing hit of a follower's skill inflicts: a 100% Ignite / Wilt / Trauma chance support affix (the game's pools hold no smaller one,
+// and give one only to skills that hit), or Wilt Spike's own Wilt.
+const ailmentsOnHit = (entry) => new Set([...(entry?.skill?.affixLines || []).map((text) => clean(text).match(AILMENT_CHANCE)).filter((match) => match && Number(match[1]) >= 100).map((match) => match[2]),
+  ...((entry?.skill?.lines || []).some((text) => SKILL_WILT_LINE.test(clean(text))) ? ["Wilt"] : [])]);
+// How long one stack lasts: the ailment's base duration; the Plague letter's own "-30% additional Wilt Duration" (record 334360768) on its Wilt.
+const followerAilmentSeconds = (selection, name) => ailmentDefinitions[name.toLowerCase()].baseDurationSeconds * (name === "Wilt" ? Math.max(0, 1 - wiltDurationLoss(selection) / 100) : 1);
+const wiltDurationLoss = (selection) => (selection?.follower?.traitLines || []).reduce((sum, text) => sum + (Number(String(text).match(/^-(\d+(?:\.\d+)?)% additional Wilt Duration$/i)?.[1]) || 0), 0);
+/** The seconds after a cast's end at which each of its hits lands on the dummy (OWN_DAMAGE's area strikes, else OWN_HITS_PER_USE hits together). */
+function landingOffsets(entry) {
+  const area = OWN_DAMAGE[entry?.name]?.area, hits = OWN_DAMAGE[entry?.name] ? hitsPerUse(entry.name) : 0;
+  return Array.from({ length: hits }, (_, index) => area?.strikes ? (area.firstSeconds ?? area.everySeconds) + index * area.everySeconds : ownHitDelay(entry.skill));
+}
+/**
+ * Every landing hit of the follower on its ring's clock: a list of times per entry of `ring` (cadence entries in slot order). An area past its Split's
+ * limit ends at the cast that replaces it; Flame Core sends a shockwave every 1 s from its first cast and one per Spell the follower casts.
+ */
+function ringLandings(ring, seconds = TIMELINE_SECONDS) {
+  const casts = ring.map(() => []);
+  for (const cast of followerRingTimeline(ring, seconds)) casts[cast.index].push(cast.fire);
+  return ring.map((entry, index) => {
+    if (Number.isFinite(OWN_DAMAGE[entry.name]?.perShockwave)) {
+      const first = casts[index][0] ?? Infinity, spells = ring.flatMap((other, at) => at !== index && other.skill.tags.includes("Spell") ? casts[at].filter((time) => time > first) : []);
+      return [...Array.from({ length: Math.max(0, Math.ceil(seconds - first)) }, (_, wave) => first + wave), ...spells].sort((a, b) => a - b);
+    }
+    const offsets = landingOffsets(entry);
+    return casts[index].flatMap((at, k) => { const end = entry.areaSeconds > 0 ? casts[index][k + (entry.areaLimit ?? 1)] ?? Infinity : Infinity; return offsets.map((offset) => at + offset).filter((time) => time <= end + 1e-9); }).sort((a, b) => a - b);
+  });
+}
+/**
+ * Stacks that each keep their own time, from `landings` ([time, stacks]): { stacks, value (the time averages over `from`–`to`, `value` of the capped
+ * count), low, high (the count's range there), points ([[time, value]] up to `horizon`), counts (the same with the count) }.
+ */
+export function ownTimerStacks(landings, seconds, { cap = Infinity, value = (stacks) => stacks, from = STEADY_FROM, to = STEADY_TO, horizon = STEPS_HORIZON_SECONDS } = {}) {
+  const changes = new Map(), add = (time, stacks) => { const key = Math.round(time * 1e6) / 1e6; changes.set(key, (changes.get(key) || 0) + stacks); };
+  for (const [time, stacks] of landings) { add(time, stacks); add(time + seconds, -stacks); }
+  const times = [...changes.keys()].sort((a, b) => a - b), points = [], counts = [];
+  let total = 0, stackSeconds = 0, valueSeconds = 0, low = Infinity, high = 0;
+  times.forEach((time, index) => {
+    total += changes.get(time);
+    const held = Math.min(cap, Math.max(0, Math.round(total * 1e6) / 1e6)), worth = value(held), span = Math.min(times[index + 1] ?? time, to) - Math.max(time, from);
+    if (span > 0) { stackSeconds += held * span; valueSeconds += worth * span; low = Math.min(low, held); high = Math.max(high, held); }
+    if (time < horizon) { points.push([time, worth]); counts.push([time, held]); }
+  });
+  return { stacks: stackSeconds / (to - from), value: valueSeconds / (to - from), low: Number.isFinite(low) ? low : 0, high, points, counts };
+}
+
+// The follower's damage over time on the dummy, one window per cast: its own DoT (OWN_DAMAGE "N per second for S s") and the ailments its hits inflict
+// (ailmentsOnHit), each from the cast's first landing hit to its duration after the last one.
 const FOLLOWER_OWN_DOT = /(\d+(?:\.\d+)?) per second for (?:its )?(\d+(?:\.\d+)?) s/;
 const SKILL_WILT_LINE = /^Inflicts \d+ stack\(s\) of Wilt when this skill hits$/i;
 /** The follower's DoT windows on the dummy: [{ skill, shortName, label, seconds, periodSeconds, firstSeconds }]. */
@@ -823,10 +873,9 @@ export function followerDotWindows(selection, cadence = followerCadence(selectio
     const windows = [];
     const own = model.text.match(FOLLOWER_OWN_DOT);
     if (own) windows.push({ label: `its own damage over time (${own[1]} per second for ${own[2]} s)`, seconds: Number(own[2]) });
-    const ailments = new Set((entry.skill?.affixLines || []).map((text) => clean(text).match(AILMENT_CHANCE)).filter((match) => match && Number(match[1]) >= 100).map((match) => match[2]));
-    if (skill.lines.some((text) => SKILL_WILT_LINE.test(clean(text)))) ailments.add("Wilt");
-    for (const name of ailments) { const seconds = ailmentDefinitions[name.toLowerCase()].baseDurationSeconds; windows.push({ label: `${name} (${seconds} s base duration)`, seconds }); }
-    return windows.map((window) => ({ ...window, skill: skill.name, shortName: skill.shortName, periodSeconds: entry.periodSeconds, firstSeconds: entry.firstUseSeconds }));
+    const offsets = landingOffsets(entry).filter((offset) => !(entry.areaSeconds > 0) || (entry.areaLimit ?? 1) > 1 || offset <= entry.periodSeconds + 1e-9);
+    if (offsets.length) for (const name of ailmentsOnHit(entry)) { const lasts = followerAilmentSeconds(selection, name); windows.push({ label: `${name} (${ailmentDefinitions[name.toLowerCase()].baseDurationSeconds} s base duration)`, seconds: offsets.at(-1) - offsets[0] + lasts, after: offsets[0] }); }
+    return windows.map(({ after = 0, ...window }) => ({ ...window, skill: skill.name, shortName: skill.shortName, periodSeconds: entry.periodSeconds, firstSeconds: entry.firstUseSeconds + after }));
   });
 }
 
@@ -1239,7 +1288,7 @@ export const FOLLOWER_BUFFS = [
     recipe: { 1: { concept: "damageTaken", bucket: "additional" }, 2: { concept: "damageTaken", field: "count" } },
     // R1 remainder (2026-11-22): the layers come from the beam's own hits (OWN_HITS_PER_USE: 3 a cast), so they build from its first cast on the ring
     // (castSteps) to the cap the planner holds, then stay (renewed by the next hits: the held reading).
-    derive: (match, ctx) => { const v = Number(match[1]) / 100, cap = Number(match[2]), value = round(((1 + v) ** cap - 1) * 100), schedule = castSteps([ctxEntry(ctx)], { perCast: OWN_HITS_PER_USE["Tartarus: Lightning Beam"], cap, value: (stacks) => (1 + v) ** stacks - 1, sustained: value / 100 }); return { stepParts: [stepsPart(schedule)].filter(Boolean), uptime: { entry: ctxEntry(ctx), stacks: { average: cap, max: cap }, schedule, level: stacksOfLevel(v, cap) }, text: `+${value}% additional Spell Damage taken`, origin: "derived", summary: `${match[2]} stacks × ${round(Number(match[1]))}% (multiplies): +${value}% additional Spell Damage taken` }; },
+    derive: (match, ctx) => { const v = Number(match[1]) / 100, cap = Number(match[2]), value = round(((1 + v) ** cap - 1) * 100), schedule = castSteps([ctxEntry(ctx)], { perCast: hitsPerUse("Tartarus: Lightning Beam"), cap, value: (stacks) => (1 + v) ** stacks - 1, sustained: value / 100 }); return { stepParts: [stepsPart(schedule)].filter(Boolean), uptime: { entry: ctxEntry(ctx), stacks: { average: cap, max: cap }, schedule, level: stacksOfLevel(v, cap) }, text: `+${value}% additional Spell Damage taken`, origin: "derived", summary: `${match[2]} stacks × ${round(Number(match[1]))}% (multiplies): +${value}% additional Spell Damage taken` }; },
     reason: "best case: the follower casts Lightning Beam (3 beams, no cooldown) at the dummy, so the stacks stay at max, held from t = 0 in the 5 s / 20 s windows; Spell hits and a Spell skill's own damage over time (and its Reaps), not ailments (the record writes the Spell tag, no Hit tag; user decision 2026-11-13)"
   },
   {
@@ -1665,18 +1714,20 @@ export const FOLLOWER_BUFFS = [
     // attrs 5003 / 5120 / 5121 / 5122 (Physical, Fire, Cold, Lightning) on the buff bearer and is injected into Wilt; recipe
     // 334360768: "-30% additional Wilt Duration" on the follower itself). Reading (2026-10-27, provisional; open question
     // follower-special-plague): the injection rides the Wilt the follower inflicts (the modifier sits on the follower) and each
-    // Wilt stack carries it, so it multiplies per stack: (1.01)^stacks − 1. Follower Wilt stacks = Σ applications per second ×
-    // Wilt's 1.5 s base duration × (1 − 30%), up to 30 (Wilt stacks are independent: src/ailment-model.js).
+    // Wilt stack carries it, so it multiplies per stack: (1.01)^stacks − 1. Each landing hit of a skill with the 100% Wilt chance adds one stack for
+    // Wilt's 1.5 s base duration × (1 − 30%), up to 30 (Wilt stacks are independent: src/ailment-model.js), counted on the ring's own casts
+    // (ringLandings; one a cast until 2026-12-31). Sustained: the time average of the multiplied value; the windows and the loop build from 0.
     id: "followerPlague", trait: "plague", label: "Plague: Non-Erosion Damage taken", target: "enemy", needsNear: false, engine: "all",
     pattern: /^Inflicted Wilt gains an additional effect: \+(\d+(?:\.\d+)?)% additional Non-Erosion Damage taken \(multiplies\)$/i,
     derive: (match, ctx) => {
-      const shorter = (ctx?.selection?.follower?.traitLines || []).reduce((sum, text) => sum + (Number(String(text).match(/^-(\d+(?:\.\d+)?)% additional Wilt Duration$/i)?.[1]) || 0), 0);
-      const seconds = ailmentDefinitions.wilt.baseDurationSeconds * Math.max(0, 1 - shorter / 100);
-      const windows = followerDotWindows(ctx?.selection, ctx?.cadence || followerCadence(ctx?.selection)).filter((window) => /^Wilt\b/.test(window.label));
-      const stacks = Math.min(30, windows.reduce((sum, window) => sum + seconds / window.periodSeconds, 0));
+      const shorter = wiltDurationLoss(ctx?.selection), seconds = followerAilmentSeconds(ctx?.selection, "Wilt"), perStack = Number(match[1]) / 100;
+      const ring = [...(ctx?.cadence || followerCadence(ctx?.selection)).values()], landings = ringLandings(ring);
+      const wilting = ring.map((entry, index) => ({ entry, hits: landings[index] })).filter((item) => item.hits.length && ailmentsOnHit(item.entry).has("Wilt"));
+      // (An extra trigger's or its Spell Burst's casts ride on its own casts, an even share each, as their damage does on the loop.)
+      const held = ownTimerStacks(wilting.flatMap(({ entry, hits }) => hits.map((time) => [time, totalCasts(entry) / entry.castsPerSecond])), seconds, { cap: 30, value: (stacks) => (1 + perStack) ** stacks - 1 }), stacks = held.stacks;
       if (!(stacks > 0)) return { inactive: "the follower inflicts no Wilt (its Witch Rat skills inflict none unless a support affix adds a 100% Wilt chance to a damaging skill)" };
-      const value = round(((1 + Number(match[1]) / 100) ** stacks - 1) * 100);
-      return { uptime: { seconds, stacks: { average: stacks, max: 30 } }, text: `+${value}% additional Physical Damage taken`, texts: ["Fire", "Cold", "Lightning"].map((type) => ({ text: `+${value}% additional ${type} Damage taken`, origin: "derived" })), origin: "derived", summary: `the follower's Wilt: ${round(stacks)} stack(s) (${windows.map((window) => `${window.shortName} every ${round(window.periodSeconds)} s`).join(", ")} × ${round(seconds)} s: Wilt's ${ailmentDefinitions.wilt.baseDurationSeconds} s × (1 − ${shorter}%)) × ${match[1]}% (multiplies) = +${value}% additional Physical, Fire, Cold and Lightning Damage taken` };
+      const value = round(held.value * 100), schedule = { kind: "steps", points: held.points, sustained: value / 100 };
+      return { uptime: { seconds, stacks: { average: stacks, max: 30 }, schedule, level: stacksOfLevel(perStack, 30) }, stepParts: ["Physical", "Elemental"].map((type) => stepsPart(schedule, { type })), text: `+${value}% additional Physical Damage taken`, texts: ["Fire", "Cold", "Lightning"].map((type) => ({ text: `+${value}% additional ${type} Damage taken`, origin: "derived" })), origin: "derived", summary: `the follower's Wilt: ${round(stacks)} stack(s) on average, ${round(held.low)} to ${round(held.high)} (${wilting.map(({ entry }) => `${entry.skill.shortName} every ${round(entry.periodSeconds)} s, ${hitsPerUse(entry.name)} hit(s)`).join("; ")}; each hit one stack for ${round(seconds)} s: Wilt's ${ailmentDefinitions.wilt.baseDurationSeconds} s × (1 − ${shorter}%)) × ${match[1]}% (multiplies) = +${value}% additional Physical, Fire, Cold and Lightning Damage taken` };
     },
     reason: "game recipes 589368960 / 334360768: the effect rides the Wilt the follower inflicts; best case: its Wilt-inflicting skill keeps hitting the dummy (provisional: per stack, the follower's Wilt only)"
   },
@@ -1703,7 +1754,7 @@ export const FOLLOWER_BUFFS = [
 
 // ---- Skill-specific readings (no switch) -----------------------------------------------------------------------------
 // Lines the generic rules below would misread, with the reading for one dummy.
-// The Resonances' events on the ring: each cast of a carrying skill, its strikes as one roll (an area's from one interval in until its last or a recast).
+// The Resonances' events on the ring: each cast of a carrying skill, its strikes as one roll (an area's from its first until its last or a cast that replaces it).
 /** Whether the follower's Elemental Resonance needs the share of the time your own Ignite is up (src/planner.js measures it: state.ownIgniteShare). */
 export const followerReadsOwnIgnite = (selection) => (selection?.skills || []).some((entry) => entry.skill?.name === ELEMENTAL_RESONANCE.skill) && selection.skills.some((entry) => (entry.affixes || []).some((item) => item.lines.some((text) => clean(text).match(AILMENT_CHANCE)?.[2] === "Ignite")));
 function resonanceState(ctx) {
@@ -1715,11 +1766,11 @@ function resonanceState(ctx) {
   const yours = buffs?.holds("Ignite", { by: ["you"] }) ? ctx.state.ownIgniteShare ?? buffs.share("Ignite", { by: ["you"] }) : 0;
   const frostbite = onDummy(ctx, "Frostbite") ? buffs?.share("Frostbite") || 1 : 0;
   const events = (entry, index, chance, { damage = false } = {}) => {
-    const area = OWN_DAMAGE[entry.name]?.area, hits = (OWN_HITS_PER_USE[entry.name] ?? 1) > 0;
+    const area = OWN_DAMAGE[entry.name]?.area, hits = hitsPerUse(entry.name) > 0, limit = entry.areaLimit ?? 1;
     if (!OWN_DAMAGE[entry.name] || !(chance > 0) || !(hits || damage)) return [];
     return casts[index].map((at, k) => {
-      const next = casts[index][k + 1] ?? Infinity, last = area ? Math.min(at + entry.areaSeconds, next) : at;
-      if (area?.strikes && !(damage && area.perSecond > 0)) { const count = Math.min(area.strikes, Math.floor((last - at) / area.everySeconds + 1e-9)); return count > 0 ? { from: at + area.everySeconds, to: at + count * area.everySeconds, chance } : null; }
+      const next = casts[index][k + limit] ?? Infinity, last = area ? Math.min(at + entry.areaSeconds, next) : at;
+      if (area?.strikes && !(damage && area.perSecond > 0)) { const first = area.firstSeconds ?? area.everySeconds, count = Math.min(area.strikes, Math.floor((last - at - first) / area.everySeconds + 1e-9) + 1); return count > 0 ? { from: at + first, to: at + first + (count - 1) * area.everySeconds, chance } : null; }
       return { from: at, to: last, chance };
     }).filter(Boolean);
   };
@@ -2180,7 +2231,7 @@ export const AFFIX_EFFECTS = [
     derive: (match, ctx) => {
       const entry = ctxEntry(ctx), per = Number(match[1]), cap = Number(match[2]), seconds = Number(match[3]);
       if (!dealsDamage(ctx) || !(entry?.castsPerSecond > 0)) return { inactive: "the skill lands no hit on the dummy, so it grants no layer" };
-      const hitsPerUse = OWN_HITS_PER_USE[ctx.skill.name] ?? 1, rate = entry.castsPerSecond * hitsPerUse;
+      const rate = entry.castsPerSecond * hitsPerUse(ctx.skill.name);
       const meanAt = (mean) => { let total = 0, p = Math.exp(-mean), below = 0; for (let k = 0; k < cap; k += 1) { total += p * k; below += p; p *= mean / (k + 1); } return total + (1 - below) * cap; };
       const layers = meanAt(rate * seconds);
       const first = Math.max(0, Number(entry.firstUseSeconds) || 0), points = [];
@@ -2582,7 +2633,10 @@ function readAffixLine(line, base) {
 const OWN_DAMAGE = {
   "Tartarus: Black Hole": { type: "Erosion", perCast: 400, text: "100 per second for its 4 s" },
   "Tartarus: Thunder Spike": { type: "Lightning", perCast: 50, text: "one thrust (its Shadow is not counted)" },
-  "Tartarus: Lightning Storm": { type: "Lightning", perCast: 300, text: "6 strikes (every 0.25 s for 1.5 s)", area: { strikes: 6, everySeconds: 0.25, perStrike: 50 } },
+  // Split 725557: a timer of 0.25 s with no delay in a 1.5 s area, so it strikes as it lands and then every 0.25 s, on frames 0, 7, 15, 22, 30, 37 and 45 by the
+  // client's timer (0x14222c5b0). The first six are proven but for one link (that this kind of area runs that timer); the seventh is raised on the area's last
+  // frame, and that it still lands is inferred (open question follower-area-recast).
+  "Tartarus: Lightning Storm": { type: "Lightning", perCast: 350, text: "7 strikes (every 0.25 s for 1.5 s, the first as it lands)", area: { strikes: 7, everySeconds: 0.25, firstSeconds: 0, perStrike: 50 } },
   "Tartarus: Double Thrusts": { type: "Physical", perCast: 100, text: "two thrusts (its Shadow is not counted)" },
   "Tartarus: Ice Lances": { type: "Cold", perCast: 50, text: "one lance (its jumps need other enemies)" },
   "Tartarus: Forking Thunder": { type: "Lightning", perCast: 75, text: "one spear, always a crit (×1.5 assumed; its forks need other enemies)" },
@@ -2620,11 +2674,13 @@ const OWN_DAMAGE = {
 };
 // Hits per use on one dummy (the hits each skill's text above names; default 1): a damage-over-time area 0 (its ticks are no hits), several
 // thrusts, strikes, Torrents, grasps, beams or explosions their count; a Shadow Strike skill's own Shadows not counted, as in its damage.
+// An area that strikes has its count in OWN_DAMAGE. Every reader of the follower's hits takes hitsPerUse: its hits a second, its stacks per hit and the
+// ailments it inflicts (one application per landing hit).
 const OWN_HITS_PER_USE = Object.freeze({
   "Tartarus: Black Hole": 0, "Tartarus: Frost Terra": 0, "Origin Tartarus: Black Hole": 0,
-  "Tartarus: Lightning Storm": 6, "Tartarus: Double Thrusts": 2, "Tartarus: Blazing Meteor": 2, "Tartarus: Speed Phantom": 2, "Tartarus: Nether Grasp": 12,
-  "Tartarus: Frost Spike": 3, "Tartarus: Tidewell": 7, "Tartarus: Lightning Beam": 3
+  "Tartarus: Double Thrusts": 2, "Tartarus: Blazing Meteor": 2, "Tartarus: Speed Phantom": 2, "Tartarus: Frost Spike": 3, "Tartarus: Lightning Beam": 3
 });
+const hitsPerUse = (name) => OWN_DAMAGE[name]?.area?.strikes ?? OWN_HITS_PER_USE[name] ?? 1;
 const OWN_DAMAGE_LINE = /\b(?:Deals?|dealing)\b[^.]*?\d+(?:\.\d+)? ?- ?\d+(?:\.\d+)?|^\d+(?:\.\d+)? ?- ?\d+(?:\.\d+)? (?:Attack|Spell|Hit|Persistent)|Shockwaves deal \d|reaps? \d|Strikes once every|Creates a Nether Grasp/i;
 
 /**
@@ -2652,28 +2708,28 @@ export function followerDamageSources(selection, { resistanceFor = (type) => (ty
   });
 }
 
-// A held area's content on the loop (src/tick-layers.js followerProgram; 2026-11-19): its strikes (a hit each, `everySeconds` apart, the
-// first one interval in: open question tick-area-ticks) and its damage per second over the area's life (a DoT part, no hit), each as its
+// An area's content on the loop (src/tick-layers.js followerProgram; 2026-11-19): its strikes (a hit each, `everySeconds` apart, the
+// first one interval in, or `firstSeconds` where its Split says so: open question tick-area-ticks) and its damage per second over the area's life (a DoT part, no hit), each as its
 // share of the cast's damage (perCast). The closed form keeps one held area's damage (heldUses: perUse ÷ the area's life while the ring
-// recasts inside it; follower-area-recast); on the loop a recast replaces the area: the old one stops and the part of the tick it had run lands.
+// recasts inside it; follower-area-recast); on the loop a recast past the area's limit replaces the oldest: it stops and the part of the tick it had run lands.
 function followerAreaContent(model, entry, skillName) {
   if (!model?.area || !(entry?.areaSeconds > 0)) return null;
   const { strikes = 0, everySeconds = 0, perStrike = 0, perSecond = 0 } = model.area;
   return {
-    seconds: entry.areaSeconds,
-    strikes: strikes > 0 && everySeconds > 0 ? { count: strikes, everySeconds, share: strikes * perStrike / model.perCast } : null,
+    seconds: entry.areaSeconds, ...((entry.areaLimit ?? 1) > 1 ? { limit: entry.areaLimit } : {}),
+    strikes: strikes > 0 && everySeconds > 0 ? { count: strikes, everySeconds, ...(Number.isFinite(model.area.firstSeconds) ? { firstSeconds: model.area.firstSeconds } : {}), share: strikes * perStrike / model.perCast } : null,
     dot: perSecond > 0 ? { share: perSecond * (AREA_SECONDS[skillName] || 0) / model.perCast } : null
   };
 }
 
 /**
  * The follower's hits on the dummy per second (record 7483005's trigger 1000033 with no tag: every hit it lands): each damaging skill's uses per
- * second (followerDamageSources: an area held once, a Flame Core's shockwaves) × its hits per use (OWN_HITS_PER_USE). { perSecond, sources }.
+ * second (followerDamageSources: an area held once, a Flame Core's shockwaves) × its hits per use (hitsPerUse). { perSecond, sources }.
  */
 export function followerHitsPerSecond(selection) {
   const sources = followerDamageSources(selection).map((source) => {
     const skill = (selection?.skills || []).find((entry) => entry.skill.name === source.skill)?.skill;
-    const perUse = OWN_HITS_PER_USE[source.skill] ?? 1;
+    const perUse = hitsPerUse(source.skill);
     return { skill: source.skill, shortName: skill?.shortName || source.skill, hitsPerUse: perUse, hitsPerSecond: source.usesPerSecond * perUse };
   }).filter((item) => item.hitsPerSecond > 0);
   return { perSecond: sources.reduce((sum, item) => sum + item.hitsPerSecond, 0), sources };
@@ -2705,10 +2761,11 @@ export function followerReapSources(selection, requested = {}, { reapingRecovery
   const heatPercent = heat?.percent || 0;
   const ownDurationPercent = stacks.percent + heatPercent;
   const ownDurationWindows = { 5: stacks.windows[5].percent + heatPercent, 20: stacks.windows[20].percent + heatPercent };
-  const durationText = `${round(ownDurationPercent)}% follower Reaping Duration${stacks.stacks > 0 ? `: ${round(stacks.stacks)} Scorching Pulse stack(s) × ${stacks.perStackPercent}%` : ""}${heat ? ` + ${heat.text}` : ""}`;
+  const ownDotDurationFactors = INNATE_REAPING_DURATION, traumaText = `, ×${round(INNATE_REAPING_DURATION.trauma)} on a Trauma (its own affix)`;
+  const durationText = `${round(ownDurationPercent)}% follower Reaping Duration${stacks.stacks > 0 ? `: ${round(stacks.stacks)} Scorching Pulse stack(s) × ${stacks.perStackPercent}%` : ""}${heat ? ` + ${heat.text}` : ""}${traumaText}`;
   const agony = followerReapRate(selection, cadence).parts.filter((part) => part.key === "agony").map((part) => ({
     source: part.reapSource, trigger: "skill use", baseDurationSeconds: part.reapSeconds, baseRecoverySeconds: 1 / part.reapsPerSecond, usesPerSecond: part.reapsPerSecond, fixedRecovery: true,
-    firstReapSeconds: Number.isFinite(part.schedule.firstSeconds) ? part.schedule.firstSeconds : null, ownDurationPercent, ownDurationWindows, follower: true, reapingAgony: true, risingHeat: heat,
+    firstReapSeconds: Number.isFinite(part.schedule.firstSeconds) ? part.schedule.firstSeconds : null, ownDurationPercent, ownDotDurationFactors, ownDurationWindows, follower: true, reapingAgony: true, risingHeat: heat,
     note: `${part.label}: Reaps ${part.reapSeconds} s × (1 + ${durationText}) of your damage over time ${round(part.reapsPerSecond)} times a second (one per its ${part.recoverySeconds} s gate while the follower deals damage over time, from ${round(part.schedule.firstSeconds)} s; your Reaping Duration and Recovery Speed do not apply). Game affix ${REAPING_AGONY_DATA.affix}: node ${REAPING_AGONY_DATA.reapNode} with reapFromSelf true compares root owners, and the follower's is you (SS14 client; provisional: open question follower-reaping-agony-owner)`
   }));
   if (requested.followerScorchingPulseReap === false) return agony;
@@ -2724,7 +2781,7 @@ export function followerReapSources(selection, requested = {}, { reapingRecovery
     const reap = [textReap[0], String(followerRecipeNumber(clean(reapLine), Number(textReap[1]), { concept: "reap" }).value)];
     const usesPerSecond = Math.min(1 / REAP_TICK_SECONDS, totalCasts(entry));
     const extraText = entry.extraTrigger ? ` plus ${entry.extraTrigger.text}` : "";
-    return [{ source: `${selection.follower.displayName}: ${skill.shortName} (follower)`, trigger: "skill use", baseDurationSeconds: Number(reap[1]), baseRecoverySeconds: 1 / usesPerSecond, usesPerSecond, ownDurationPercent, ownDurationWindows, follower: true, risingHeat: heat,
+    return [{ source: `${selection.follower.displayName}: ${skill.shortName} (follower)`, trigger: "skill use", baseDurationSeconds: Number(reap[1]), baseRecoverySeconds: 1 / usesPerSecond, usesPerSecond, ownDurationPercent, ownDotDurationFactors, ownDurationWindows, follower: true, risingHeat: heat,
       note: `${skill.shortName}: Reaps ${reap[1]} s × (1 + ${round(ownDurationPercent)}% follower Reaping Duration: ${round(stacks.stacks)} Scorching Pulse stack(s) × ${stacks.perStackPercent}%${heat ? ` + ${heat.text}` : ""}) of every DoT on the dummy per cast, yours included (game affix ${SCORCHING_PULSE_DATA.reapAffix}: "all Damage Over Time"), ${cadenceText(entry)}${extraText} = ${round(usesPerSecond)} Reaps/s; 5 s / 20 s windows: +${round(ownDurationWindows[5])}% / +${round(ownDurationWindows[20])}% (stacks from a clean start)` }];
   })];
 }

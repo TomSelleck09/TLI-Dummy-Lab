@@ -6,13 +6,14 @@
 //   skill nothing casts for you is then not cast (src/press-schedule.js notCastByYouKeys).
 // - an Aura's switch is "Active": it writes skills.setupEnabled (an Aura is on while slotted; off, no buff and no seal). The board is pinned
 //   into skills.boardSlots first, so a switched-off Aura keeps its slot and stays listed (pinBoardSlots).
+// - a Focus Skill in an active slot (src/magus-active-slot.js) works by itself like an Aura, so its row there has the Aura's "Active" switch.
 // - an active skill the first version of this section switched off by setupEnabled (2026-12-20) keeps its row while its key holds its slot,
 //   marked unequipped; its switch equips it again.
 // - a skill a hero trait puts in an active slot (Vendetta, Endless Vendetta, Youga's Trait Skills) has its row there, tagged Hero trait, with
 //   the same "Used by you" switch under its own key trait:<skill> (user request 2026-12-23); the user's skill it replaces has none.
 // Pure functions; src/configuration-panel.js draws the rows and src/app.js writes the state.
 import { skillBoardRows } from "./skill-board-slots.js";
-import { setupBoardTab } from "./magus-active-slot.js";
+import { isFocusSkill, isPassiveInActiveSlot, setupBoardTab } from "./magus-active-slot.js";
 import { setupTrigger, skillUseChoice } from "./press-schedule.js";
 
 export const BOARD_TABS = Object.freeze({ skills: 5, auras: 4 });
@@ -45,7 +46,8 @@ function boardSlotsWithOff(setups, skills, tab, { traitGrants = false } = {}) {
 /**
  * Rows for the Config section: { skills: [...], auras: [...] }, each in board order, a row { setupKey, name, on, main, setup, slot, kind }.
  * Active rows (kind "use"): `on` = used by you (no saved Never), `equipped` false for a setup switched off by setupEnabled (kind "equip"),
- * `castBy` what still casts it when it is not used by you. Aura rows (kind "active"): `on` = setupEnabled. `main` the Main Skill:
+ * `castBy` what still casts it when it is not used by you. Aura rows and a Focus in an active slot (kind "active"): `on` = setupEnabled, `inactive`
+ * why the board leaves it out. `main` the Main Skill:
  * planner.mainSkill, or with it unequipped the setup that holds Active slot 1. `trait` a skill a hero trait grants: under a Hold it reads `heldModel`
  * (the held skill) where its own model still counts, else `heldOff` as the others. An item-granted Main Skill is left out.
  */
@@ -61,6 +63,7 @@ export function boardSkillToggleRows(planner, skills, combat = {}) {
       const equipped = isEquipped(skills, key);
       if (tab === "auras") return [{ setupKey: key, name: setup.name, on: equipped, main: false, setup, slot, kind: "active" }];
       const main = mainKey ? key === mainKey : slot === 0;
+      if (isPassiveInActiveSlot(setup) && isFocusSkill(setup)) return [{ setupKey: key, name: setup.name, on: equipped, main, setup, slot, kind: "active", ...(equipped && setup.slotInactive ? { inactive: setup.slotInactive } : {}) }];
       if (!equipped) return [{ setupKey: key, name: setup.name, on: false, main, setup, slot, kind: "equip", equipped: false }];
       const on = usedByYou(combat, key);
       // Under a Hold every other skill is not used by you either (the Hold rule); its own switch keeps its saved choice.

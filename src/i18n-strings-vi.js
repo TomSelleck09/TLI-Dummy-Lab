@@ -2738,6 +2738,7 @@ export const VI = Object.freeze({
   "{seconds} s base": "{seconds} giây cơ bản",
   "{seconds} s ÷ ×{factor} cast speed": "{seconds} giây ÷ ×{factor} tốc độ dùng phép",
   "{seconds} s ÷ ×{factor} recovery": "{seconds} giây ÷ ×{factor} tốc độ hồi",
+  "{seconds} s, {count} frames, {factor}/s": "{seconds} giây, {count} khung hình, {factor}/giây",
   "{seconds}-second average": "Trung bình {seconds} giây",
   "{seconds}-second dummy window": "Khoảng {seconds} giây trên hình nộm",
   "{seconds} s window": "Khoảng {seconds} giây",
@@ -3146,7 +3147,6 @@ export const VI = Object.freeze({
   "Curse Effects on the target": "Hiệu ứng Nguyền Rủa trên mục tiêu",
   "Affliction's added effect": "Hiệu ứng thêm của Nguy Kịch",
   "full channel": "dẫn đầy lớp",
-  "Other skills' Ignite: no Bard penalty": "Đốt Cháy của kỹ năng khác: không chịu mức giảm của Ngâm Du",
   "Total Intelligence": "Tổng Trí Tuệ",
   "Stalker stacks": "Số lớp Săn Bắt",
   "Added flat damage to Minions": "Sát thương cố định cộng thêm cho Minion",
@@ -3368,5 +3368,8 @@ export const VI = Object.freeze({
   "{count} items set to {tier}": "Đã đặt {count} vật phẩm thành {tier}",
   "Undo": "Hoàn tác",
   "The items are back as they were": "Vật phẩm đã trở lại như cũ",
-  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "vào “Đặt cấp T” để đặt mọi vật phẩm rèn đang trang bị thành T0, T1 hoặc T2."
+  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "vào “Đặt cấp T” để đặt mọi vật phẩm rèn đang trang bị thành T0, T1 hoặc T2.",
+  "This Focus Skill is already on the board; one copy is counted": "Kỹ năng Tập Trung này đã được trang bị; chỉ tính một",
+  "Focus Skills only work in an Active slot with the core talent Knowledgeable": "Kỹ năng Tập Trung chỉ hoạt động ở vị trí kỹ năng chủ động khi có thiên phú cốt lõi Thông Minh Uyên Bác",
+  "This Spirit Magus is already on the board; one copy is counted": "Hồn Ma này đã được trang bị; chỉ tính một"
 });

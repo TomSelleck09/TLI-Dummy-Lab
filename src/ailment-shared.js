@@ -47,6 +47,14 @@ const AILMENT_DAMAGE_TYPE = { ignite: "Fire", trauma: "Physical", wilt: "Erosion
 // (src/theoretical-sources.js), so it is main-scoped too (30 T Serpent Beam audit G7, 2026-12-18: it reached another skill's Ignite).
 export const MAIN_SKILL_SCOPED_SOURCE = /^Support: |^Scorching Beam level \d+$|^Disintegrate \(Noble\): stars$/;
 
+// Lines of the beam's own Ignite in its ledger, which no other skill's Ignite reads from there: Disintegrate's stack line, the beam's Bard line
+// (src/ailment-applications.js applies Bard per Channeled skill), Elegy of Immortality's Channeled line (the same) and Fiery Fantasy at the beam's chance
+// (the generic model computes it from its own). src/beam-ignite-streams.js takes them off the beam's strength for the other skills' streams.
+const CHANNELED_AILMENT_LINE = /additional Ailment Damage dealt by Channeled Skills$/i;
+export const beamIgniteOnlyLine = (line) => CHANNELED_AILMENT_LINE.test(line.text || "") || (line.category === "Additional Ignite damage" && /^Disintegrate \(Noble\): additionally inflicted stacks$|^Core talent: Fiery Fantasy$|^Selena: Bard state \(Channeled Ignite\)$/.test(line.source || ""));
+/** Those of them written on "ailment damage" (attribute 3604: Bard 311410880, Elegy 144600752), which Scorch compares (src/scorch-store.js). */
+export const comparedAilmentLine = (line) => /^Selena: Bard state \(Channeled Ignite\)$/.test(line.source || "") || CHANNELED_AILMENT_LINE.test(line.text || "");
+
 // "−X% All Resistance when the enemy has max Affliction" (user decision 2026-10-21): every DoT of a type "All Resistance" writes
 // (Fire, Cold, Lightning, Erosion; src/max-affliction-resistance.js) takes it for the time the dummy sits at max Affliction, like
 // the Ignite path. `maxAfflictionResistance` = { reductionPercent, firstMaxSeconds, steadyFraction, sources } (src/planner.js), or
@@ -71,10 +79,8 @@ export function buildAilmentSharedLayers({ theoretical, modifierTexts = [], cond
   const isDazeLine = (line) => /^Daze · Blur active$/.test(line.source || "");
   const dazeLedgerLine = ledger.find((line) => line.category === "Additional damage" && isDazeLine(line));
   // Generic Ignite also takes the ledger's build-wide "Additional Ignite damage" lines ("+50% additional Ignite Damage", game recipe
-  // 726707; batch 1 2026-10-27: before, only the beam's Ignite read them). Left out: the beam's own Disintegrate stack line, the beam's Bard line (src/ailment-applications.js applies Bard per
-  // Channeled skill) and the ledger's Fiery Fantasy line (the generic model computes Fiery Fantasy from its own chance); "Support: …" lines are main-scoped below.
-  const igniteOnlyAdditional = (line) => ailmentKey === "ignite" && line.category === "Additional Ignite damage" && !/^Disintegrate \(Noble\): additionally inflicted stacks$|^Core talent: Fiery Fantasy$|^Selena: Bard state \(Channeled Ignite\)$/.test(line.source || "");
-  const additional = ledger.filter((line) => (["Additional damage", "Additional main-stat damage", "Additional ailment damage"].includes(line.category) || igniteOnlyAdditional(line)) && keep(line) && !isDazeLine(line));
+  // 726707; batch 1 2026-10-27: before, only the beam's Ignite read them), without the beam's own (beamIgniteOnlyLine); "Support: …" lines are main-scoped below.
+  const additional = ledger.filter((line) => (["Additional damage", "Additional main-stat damage", "Additional ailment damage"].includes(line.category) || (ailmentKey === "ignite" && line.category === "Additional Ignite damage")) && !(ailmentKey === "ignite" && beamIgniteOnlyLine(line)) && keep(line) && !isDazeLine(line));
   const mainScoped = additional.filter((line) => MAIN_SKILL_SCOPED_SOURCE.test(line.source || ""));
   // "… dealt by Area Skills" lines: active ones carry `requiresSkillTag` (the main skill has the tag); the
   // ledger lists the ones the main skill lacks in `inactiveSources`. Both are re-gated per inflicting skill.

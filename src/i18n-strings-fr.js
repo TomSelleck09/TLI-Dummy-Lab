@@ -2738,6 +2738,7 @@ export const FR = Object.freeze({
   "{seconds} s base": "{seconds} s de base",
   "{seconds} s ÷ ×{factor} cast speed": "{seconds} s ÷ ×{factor} vitesse d'incantation",
   "{seconds} s ÷ ×{factor} recovery": "{seconds} s ÷ ×{factor} récupération",
+  "{seconds} s, {count} frames, {factor}/s": "{seconds} s, {count} images, {factor}/s",
   "{seconds}-second average": "Moyenne sur {seconds} secondes",
   "{seconds}-second dummy window": "Fenêtre de {seconds} secondes sur mannequin",
   "{seconds} s window": "Fenêtre de {seconds} s",
@@ -3146,7 +3147,6 @@ export const FR = Object.freeze({
   "Curse Effects on the target": "Effets de Malédiction sur la cible",
   "Affliction's added effect": "Effet ajouté de l'affliction",
   "full channel": "canalisation complète",
-  "Other skills' Ignite: no Bard penalty": "Ignition des autres compétences : pas de pénalité de Barde",
   "Total Intelligence": "Intelligence totale",
   "Stalker stacks": "Cumuls de Rôdeur",
   "Added flat damage to Minions": "Dégâts fixes ajoutés aux sbires",
@@ -3368,5 +3368,8 @@ export const FR = Object.freeze({
   "{count} items set to {tier}": "{count} objets passés en {tier}",
   "Undo": "Annuler",
   "The items are back as they were": "Les objets sont comme avant",
-  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "sur « Définir les rangs » pour passer tous les objets fabriqués équipés en T0, T1 ou T2."
+  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "sur « Définir les rangs » pour passer tous les objets fabriqués équipés en T0, T1 ou T2.",
+  "This Focus Skill is already on the board; one copy is counted": "Cette compétence d'afflux est déjà équipée ; une seule compte",
+  "Focus Skills only work in an Active slot with the core talent Knowledgeable": "Les compétences d'afflux ne fonctionnent dans un emplacement de compétence active qu'avec le talent noyau Bien informé",
+  "This Spirit Magus is already on the board; one copy is counted": "Cet Esprit Magus est déjà équipé ; un seul compte"
 });

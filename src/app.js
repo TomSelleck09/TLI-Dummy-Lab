@@ -77,7 +77,7 @@ import { divinitySlateAffixesSs13, divinitySlateTreeFamiliesSs13 } from "./data/
 import { netherKingFixedAffixesSs13 } from "./data/nether-king-slate-affixes-ss13.js";
 import { assignSkillBoardSlot, moveSkillBoardSlot, skillBoardRows } from "./skill-board-slots.js";
 import { PLANNER_SEARCH_DEBOUNCE_MS, PLANNER_SEARCH_FOLLOW_MS, PLANNER_SEARCH_LIMIT, PLANNER_SEARCH_MIN_LENGTH, buildCardSearchLines, createSearchIndex, domSearchRows, elementAtPath, elementPath, elementRowLabel, flatSearchResults, areasForPage, highlightChipLabel, highlightSearchText, htmlToSearchLines, normalizeSearchText, plannerSearchShortcut, scrollClearOfPanel, searchCountLabel, searchPlannerIndex, searchResultKey, searchTargetsByKey, withoutPrefixLines } from "./planner-search.js";
-import { isSpiritMagusSkill } from "./magus-active-slot.js";
+import { focusActiveSlotSource, isFocusSkill, isSpiritMagusSkill } from "./magus-active-slot.js";
 import { boardSkillChoices, minionInherentSkills, removeActiveSlotMagi } from "./minion-skill-owners.js";
 import { isModuleSkillName, moduleAffixById, normalizeModuleProtocols } from "./module-protocols.js";
 import { clearModuleAffix, moduleCrafterApplies, moduleCrafterGroups, moduleCrafterRows, openModuleRow, pickModuleAffix } from "./module-crafter.js";
@@ -5825,7 +5825,7 @@ function renderSkills() {
   const boardRows = Array.from({length:activeSkillBoardTab === "auras" ? 4 : 5}, (_,row) => boardSetups[row] || null);
   liveView("#skill-groups").html = boardRows.map((skill,row) => {
     const supports = skill ? supportSlots(skill) : [];
-    return `<article class="catalogue-skill-row${boardGranted(skill)?" trait-granted-row":""}${skill?.slotInactive?" curse-limit-row":""}${activeSkillBoardTab!=="auras"&&curseSkillOverLimit(skill?.name)?" curse-limit-row":""}" data-skill-board-row="${row}"><button type="button" class="skill-primary-socket ${skill ? "" : "empty-skill-slot"}${boardGranted(skill)?" trait-granted-socket":""}" ${boardGranted(skill)?"":'data-open-catalog="skill"'} data-selector-row="${row}" ${skill?`data-skill-tooltip="${escapeHtml(skill.name)}"`:""} ${skill?"":`title="${t("Select skill")}"`} aria-label="${skill?.traitGranted ? t("{name}, granted by {source}",{name:gameName("skill",skill.name),source:gameName("trait",skill.traitGranted.trait)}) : skill?.itemGranted ? t("{name}, from {source}",{name:gameName("skill",skill.name),source:gameName("item",skill.itemGranted.item)}) : skill ? t("Replace {name}",{name:gameName("skill",skill.name)}) : activeSkillBoardTab === "auras" ? t("Select Aura {number}",{number:row+1}) : t("Select Active {number}",{number:row+1})}">${skill ? artwork(tliArt.skills[skill.name],skill.name,"skill-glyph") : "−"}</button><div class="skill-row-name" ${skill?`data-skill-tooltip="${escapeHtml(skill.name)}"`:""}>${activeSkillBoardTab!=="auras"&&curseSkillOverLimit(skill?.name)?curseOffBadge(curseLimitState()?.warning):""}${skill?.slotInactive?`<em class="curse-off-badge" title="${escapeHtml(skill.slotInactive)}" aria-label="${escapeHtml(skill.slotInactive)}">${t("INACTIVE")}</em>`:""}<strong>${skill ? gameName("skill",skill.name) : (activeSkillBoardTab === "auras" ? t("Aura {number}",{number:row+1}) : t("Active {number}",{number:row+1}))}</strong>${skill ? `<small>${skillLevelLabel(skill)}${skill.traitGranted ? ` · ${(skill.traitGranted.replaces ? t("replaces {name}",{name:gameName("skill",skill.traitGranted.replaces)}) : t("trait skill"))}` : ""}</small>` : ""}</div><div class="skill-support-sockets">${Array.from({length:5},(_,slot) => { const support=supports[slot]; return `<button type="button" class="skill-support-socket ${support?"":"empty-support-socket"}${support?.traitGranted?" trait-granted-socket":""}" ${support?.traitGranted?"":'data-open-catalog="support"'} data-selector-row="${row}" data-selector-support-slot="${slot}" ${support?`data-support-tooltip="${escapeHtml(support.name)}" data-parent-skill="${escapeHtml(skill?.name||"")}"`:""} ${skill ? "" : "disabled"} title="${support?.traitGranted?t("Granted by {source}",{source:gameName("trait",support.traitGranted.trait)}):support?t("Drag to move · right-click while dragging to duplicate"):t("Add support")}" aria-label="${support ? t("Replace {name}",{name:gameName("support",support.name)}) : t("Add support {number} to {skill}",{number:slot+1,skill:skill?gameName("skill",skill.name):t("empty skill")})}">${support ? artwork(tliArt.supports[support.name],support.name,"lane-support-art") : ""}</button>`; }).join("")}</div><strong class="skill-row-energy">${skill ? slotEnergy(skill) : "−"}</strong></article>`;
+    return `<article class="catalogue-skill-row${boardGranted(skill)?" trait-granted-row":""}${skill?.slotInactive?" curse-limit-row":""}${activeSkillBoardTab!=="auras"&&curseSkillOverLimit(skill?.name)?" curse-limit-row":""}" data-skill-board-row="${row}"><button type="button" class="skill-primary-socket ${skill ? "" : "empty-skill-slot"}${boardGranted(skill)?" trait-granted-socket":""}" ${boardGranted(skill)?"":'data-open-catalog="skill"'} data-selector-row="${row}" ${skill?`data-skill-tooltip="${escapeHtml(skill.name)}"`:""} ${skill?"":`title="${t("Select skill")}"`} aria-label="${skill?.traitGranted ? t("{name}, granted by {source}",{name:gameName("skill",skill.name),source:gameName("trait",skill.traitGranted.trait)}) : skill?.itemGranted ? t("{name}, from {source}",{name:gameName("skill",skill.name),source:gameName("item",skill.itemGranted.item)}) : skill ? t("Replace {name}",{name:gameName("skill",skill.name)}) : activeSkillBoardTab === "auras" ? t("Select Aura {number}",{number:row+1}) : t("Select Active {number}",{number:row+1})}">${skill ? artwork(tliArt.skills[skill.name],skill.name,"skill-glyph") : "−"}</button><div class="skill-row-name" ${skill?`data-skill-tooltip="${escapeHtml(skill.name)}"`:""}>${activeSkillBoardTab!=="auras"&&curseSkillOverLimit(skill?.name)?curseOffBadge(curseLimitState()?.warning):""}${skill?.slotInactive?`<em class="curse-off-badge" title="${escapeHtml(t(skill.slotInactive))}" aria-label="${escapeHtml(t(skill.slotInactive))}">${t("INACTIVE")}</em>`:""}<strong>${skill ? gameName("skill",skill.name) : (activeSkillBoardTab === "auras" ? t("Aura {number}",{number:row+1}) : t("Active {number}",{number:row+1}))}</strong>${skill ? `<small>${skillLevelLabel(skill)}${skill.traitGranted ? ` · ${(skill.traitGranted.replaces ? t("replaces {name}",{name:gameName("skill",skill.traitGranted.replaces)}) : t("trait skill"))}` : ""}</small>` : ""}</div><div class="skill-support-sockets">${Array.from({length:5},(_,slot) => { const support=supports[slot]; return `<button type="button" class="skill-support-socket ${support?"":"empty-support-socket"}${support?.traitGranted?" trait-granted-socket":""}" ${support?.traitGranted?"":'data-open-catalog="support"'} data-selector-row="${row}" data-selector-support-slot="${slot}" ${support?`data-support-tooltip="${escapeHtml(support.name)}" data-parent-skill="${escapeHtml(skill?.name||"")}"`:""} ${skill ? "" : "disabled"} title="${support?.traitGranted?t("Granted by {source}",{source:gameName("trait",support.traitGranted.trait)}):support?t("Drag to move · right-click while dragging to duplicate"):t("Add support")}" aria-label="${support ? t("Replace {name}",{name:gameName("support",support.name)}) : t("Add support {number} to {skill}",{number:slot+1,skill:skill?gameName("skill",skill.name):t("empty skill")})}">${support ? artwork(tliArt.supports[support.name],support.name,"lane-support-art") : ""}</button>`; }).join("")}</div><strong class="skill-row-energy">${skill ? slotEnergy(skill) : "−"}</strong></article>`;
   }).join("");
   if (instantPass) return; // the inspector below shows calculated values and is not on the page's tabs
 
@@ -5869,7 +5869,7 @@ function renderSkills() {
 function selectorEntries() {
   // A Minion's own skills (Blazing Dance, Overpower, Firebird, …) belong to its summon, not the player: never offered on any
   // tab (src/minion-skill-owners.js; game stone tag "Minion Skill").
-  if (selectorKind === "skill") return boardSkillChoices(refdataSkillCatalogSs13, { tab: activeSkillBoardTab, heroId: plannerState.hero.selectedHeroId });
+  if (selectorKind === "skill") return boardSkillChoices(refdataSkillCatalogSs13, { tab: activeSkillBoardTab, heroId: plannerState.hero.selectedHeroId, focus: activeSkillBoardTab !== "auras" && Boolean(focusActiveSlotSource(currentPlanner().modifierTexts)) });
   if (selectorKind === "hero-support") return heroTraitSupportOptions();
   const setup = selectorTargetSetup();
   if (!setup) return refdataSupportCatalogSs13;
@@ -5935,10 +5935,10 @@ function selectorInstalledChoice(entry) {
   const installed=selectorTargetSupport(); return { level:installed.level, config:selectorTierConfig(entry,installedSupportConfig(installed)) };
 }
 const installedSupportConfig=(installed)=>({ ...defaultConfigurableSupportConfig(installed.name, installed.effects), ...(normalizeProgressionSupportConfig(installed.name, installed.specialConfig) || {}) });
-/** Confirm is off for a support the skill has in another socket (or from an item), and for an Aura or Spirit Magus on another slot of the board. */
+/** Confirm is off for a support the skill has in another socket (or from an item), and for an Aura, a Spirit Magus or a Focus on another slot of the board. */
 function selectorInstalledElsewhere(entry,setup,currentSupportName) {
   if(selectorKind==="support")return Boolean(setup?.supports.some((support) => support.enabled && support.name === entry.name && support.name !== currentSupportName));
-  return selectorKind!=="hero-support" && (activeSkillBoardTab === "auras" || isSpiritMagusSkill(entry)) && currentEditedSetups().some((other) => (other.enabled || other.slotInactive) && other.role === "aura" && setupStateKey(other) !== setupStateKey(setup) && auraFamilyName(other.name) === auraFamilyName(entry.name));
+  return selectorKind!=="hero-support" && (activeSkillBoardTab === "auras" || isSpiritMagusSkill(entry) || isFocusSkill(entry)) && currentEditedSetups().some((other) => (other.enabled || other.slotInactive) && other.role === "aura" && setupStateKey(other) !== setupStateKey(setup) && auraFamilyName(other.name) === auraFamilyName(entry.name));
 }
 /** Five supports in, and the clicked socket not one of them. */
 function selectorSocketsFull(setup) {
@@ -8220,7 +8220,7 @@ document.addEventListener("click", (event) => {
         plannerState.skills.skillLevels[replacedKey]={baseLevel:selectorLevel};
       } else {
         if(replaced){ const replacedKey=setupStateKey(replaced), customIndex=plannerState.skills.customSetups.findIndex((setup)=>(setup.instanceId||setup.name)===replacedKey); if(customIndex>=0)plannerState.skills.customSetups.splice(customIndex,1);else plannerState.skills.setupEnabled[replacedKey]=false; }
-        const magusActiveSlot=activeSkillBoardTab!=="auras"&&entry.role==="aura", disabledExisting=magusActiveSlot?null:currentEditedSetups().find((setup)=>setup.name===entry.name&&!setup.enabled&&!setup.slotInactive);
+        const passiveInActiveSlot=activeSkillBoardTab!=="auras"&&entry.role==="aura", disabledExisting=passiveInActiveSlot?null:currentEditedSetups().find((setup)=>setup.name===entry.name&&!setup.enabled&&!setup.slotInactive);
         if(disabledExisting&&!currentEditedSetups().some((setup)=>setup.name===entry.name&&setup.enabled)){
           const existingKey=setupStateKey(disabledExisting); plannerState.skills.setupEnabled[existingKey]=true; plannerState.skills.skillLevels[existingKey]={baseLevel:selectorLevel};
           plannerState.skills.supportOrder[existingKey]=["","","","",""];
@@ -8228,7 +8228,7 @@ document.addEventListener("click", (event) => {
           selectorTargetSetupName=existingKey;
         } else {
           const instanceId=`skill-${Date.now()}-${Math.random().toString(36).slice(2,7)}`;
-          plannerState.skills.customSetups.push({ instanceId, role:entry.role, name:entry.name, baseLevel:selectorLevel, addedLevels:0, supports:[], enabledSupportSlots:0, ...(Number.isFinite(entry.sealedManaPercent)?{sealedManaPercent:entry.sealedManaPercent}:{}), ...(magusActiveSlot?{boardTab:"skills"}:{}), source:entry.source, custom:true });
+          plannerState.skills.customSetups.push({ instanceId, role:entry.role, name:entry.name, baseLevel:selectorLevel, addedLevels:0, supports:[], enabledSupportSlots:0, ...(Number.isFinite(entry.sealedManaPercent)?{sealedManaPercent:entry.sealedManaPercent}:{}), ...(passiveInActiveSlot?{boardTab:"skills"}:{}), source:entry.source, custom:true });
           plannerState.skills.supportOrder[instanceId]=["","","","",""];
           selectorTargetSetupName=instanceId;
         }
@@ -8722,7 +8722,7 @@ document.addEventListener("click", (event) => {
 });
 // "Skills on the board" (src/configuration-panel.js, src/config-board-skills.js; user request 2026-12-20, user decision 2026-12-21): an
 // active skill's "Used by you" switch writes the Skill use Never choice (combat.skillUse; the previous choice kept and restored), the same
-// state as Your choices; an Aura's "Active" switch (and an active skill's "Equip" switch, left by the first version) writes
+// state as Your choices; the "Active" switch of an Aura or of a Focus in an active slot (and an active skill's "Equip" switch, left by the first version) writes
 // skills.setupEnabled after pinning the board into skills.boardSlots (deferBoardEdit: the pin reads the setups). "All off" leaves the
 // Main Skill on.
 const writeSkillsUsed = (keys, on) => {
@@ -8750,7 +8750,7 @@ document.addEventListener("click", (event) => {
   const on = button.dataset.configBoardAll === "on";
   const group = button.closest("[data-board-group]");
   const keysOf = (attr) => [...(group?.querySelectorAll(`[${attr}]`) || [])].filter((input) => on || !input.dataset.boardMain).map((input) => input.getAttribute(attr));
-  const used = keysOf("data-config-board-use"), equip = on || group?.dataset.boardGroup === "auras" ? keysOf("data-config-board-equip") : [];
+  const used = keysOf("data-config-board-use"), equip = keysOf("data-config-board-equip");
   if (used.length) {
     const next = setSkillsUsed(plannerState.combat.skillUse, used, on);
     if (next) plannerState.combat.skillUse = next; else delete plannerState.combat.skillUse;

@@ -167,7 +167,7 @@ export function statSheetModel(planner, selectedKey, resources = {}) {
         { label: `${source.source} · trigger`, value: source.trigger },
         { label: `${source.source} · successful Ignites/s`, value: Number.isFinite(source.successfulApplicationsPerSecond) ? source.successfulApplicationsPerSecond : null },
         { label: `${source.source} · between Reaps`, value: Number.isFinite(source.minimum.triggerIntervalSeconds) ? `${source.minimum.triggerIntervalSeconds}s` : "Depends on application rate" },
-        { label: `${source.source} · recovery`, value: reapRecoveryLabel(source.minimum.recoverySeconds) },
+        { label: `${source.source} · recovery`, value: reapRecoveryLabel(source.minimum.recoverySeconds, source.minimum.continuousRecoverySeconds) },
         { label: `${source.source} · duration`, value: `${source.minimum.effectiveDurationSeconds}s` },
         { label: `${source.source} · DPS`, value: Number.isFinite(source.minimum.triggerIntervalSeconds) ? `${source.minimum.reapingDps.toFixed(0)}–${source.maximum.reapingDps.toFixed(0)}` : "Not modeled" }
       ]) || []),

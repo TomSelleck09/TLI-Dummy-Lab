@@ -18,7 +18,8 @@
 // From 2026-12-19 (user decision, "Yes to the reap frames") to 2026-12-20 every Reap's recovery was whole frames in the sustained figure too.
 // Since 2026-12-20 (user decision, "lets do continuous", observed in game: research/reap-frames-ab-test-2026-12-20.md) a Reap's recovery is
 // continuous in the closed form and on the loop (the engine carries the remainder: src/tick-frames.js reapGateReady / reapGateRestart);
-// frameSnap on a Reap model rounds the recovery up again (research only).
+// frameSnap on a Reap model rounds the recovery up again (research only). Since 2026-12-31 (user decision) the full-Affliction Reap that removes
+// Affliction (Torturer's Touch) takes whole frames for good: src/tick-frames.js reapRecoveryInWholeFrames.
 
 /** One server frame (the ~30 Hz tick; equals REAP_TICK_SECONDS in src/reaping-model.js). */
 export const SERVER_FRAME_SECONDS = 1 / 30;

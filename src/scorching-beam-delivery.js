@@ -248,7 +248,8 @@ export function estimateFiveSecondOpening({ delivery, nativeCycle, strongestOneS
   // steady share of time at max; this window (clean dummy) uses its own share (max-affliction-resistance.js).
   const maxAfflictionScale = maxAfflictionWindowScale(strongestOneStack.maxAffliction, seconds);
   // Scorch at a limit above one application brings its own rule's window (src/scorch-store.js, a window average).
-  const scorchWindow = strongestOneStack.scorchWindows?.[seconds];
+  // Several igniting skills bring theirs from their own streams (src/beam-ignite-streams.js).
+  const scorchWindow = strongestOneStack.scorchWindows?.[seconds] ?? strongestOneStack.streamWindows?.[seconds];
   const igniteDamage = (Number.isFinite(scorchWindow) ? scorchWindow * seconds : expectedSharedTimerIgniteBaseIntegral({
     baseRange, chancePercent: strongestOneStack.applicationChancePercent, notIgnitedChancePercent: strongestOneStack.notIgnitedApplicationChancePercent ?? strongestOneStack.applicationChancePercent, castsPerSecond: rate,
     durationSeconds: duration, maximumActiveStacks: strongestOneStack.maximumActiveStacks,

@@ -34,7 +34,7 @@ import { activationMediumUsesSkill } from "./activation-medium-use.js";
 import { buffTiming } from "./empower-buffs.js";
 import { TERRAIN_AREA_SECONDS, TERRAIN_COOLDOWN_SECONDS, terrainDurationFactor, terrainDurationLines } from "./terrain-curse.js";
 import { skillTimingSs13 } from "./data/skills/skill-timing-ss13.generated.js";
-import { setupBoardTab } from "./magus-active-slot.js";
+import { isFocusSkill, setupBoardTab } from "./magus-active-slot.js";
 import { BASE_BLESSING_SECONDS, longestRefreshGap } from "./blessing-layers.js";
 import { classifyHitLine } from "./skill-hit-lines.js";
 import { skillTagsWithSupportChanges } from "./support-compatibility.js";
@@ -227,7 +227,8 @@ export function resolveSkillUse(saved, setups = [], { mainKey = null, tangleKeys
   for (const [key, raw] of entries) {
     if (key !== mainKey || !mainKey) continue;
     const setup = setups.find((item) => item?.setupKey === key);
-    if (setup && skillUseChoice(raw)?.mode === "never") mainNever = { key, name: setup.name };
+    // (Never means no presses of yours; a Focus in slot 1 has none to take away.)
+    if (setup && !isFocusSkill(setup) && skillUseChoice(raw)?.mode === "never") mainNever = { key, name: setup.name };
   }
   for (const [key, raw] of entries) {
     let choice = skillUseChoice(raw);
@@ -476,7 +477,8 @@ export function collectPressInputs(inputs = {}) {
   const counted = new Map();
   for (const setup of setups) {
     if (!setup || setup.enabled === false || !activeNames.has(setup.name) || setup.setupKey === mainKey || setup.role === "support" || setupBoardTab(setup) !== "skills") continue;
-    if (String(setup.setupKey || "").startsWith("item-trigger")) continue;
+    // A Focus in an active slot strikes by itself (its Focus Pts), as in an Aura slot: nothing to press.
+    if (String(setup.setupKey || "").startsWith("item-trigger") || isFocusSkill(setup)) continue;
     const key = setup.setupKey, name = setup.name;
     const hit = skillHits.find((item) => item.setupKey === key && castOnDummy(item));
     const clauses = setup.supportEffects?.clauses || [];

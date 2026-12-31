@@ -102,6 +102,18 @@ function tickTimes(detail, reading) {
   return reading === "planner" && rest > 1e-9 ? [...ticks, { seconds: over, share: rest / total }] : ticks;
 }
 
+// A skill whose profile states hits over a duration (Frost Shield: 20 hits, one every 0.25 s for 5 s; the component's `everySeconds`,
+// src/skill-hit-profiles.js) lands them one by one from the use's end, as an area's ticks, whoever casts it (2026-12-31: a triggered Frost Shield
+// landed its 20 hits, and their 20 Ignite attempts, on one frame every 5 s). A support that changes the count changes the duration (Lightning Storm's
+// Duration lines); one that turns it into a tick spec states both (Sparkle). Returns the interval and the duration as TICK_DETAIL's match does.
+function spreadHits(hit, component) {
+  const own = component ? (hit.profile?.components || []).find((item) => item.key === baseKey(component.key)) : null;
+  if (!(own?.everySeconds > 0)) return null;
+  const spec = typeof own.perUse === "number" ? { intervalSeconds: own.everySeconds, durationSeconds: own.perUse * own.everySeconds } : own.perUse;
+  return spec?.intervalSeconds > 0 && spec.durationSeconds > spec.intervalSeconds ? [null, null, spec.intervalSeconds, spec.durationSeconds] : null;
+}
+export const landsOverTime = (hit) => !hit.rate?.rateComponents?.length && !hit.rate?.bombs && (hit.components || []).some((component) => spreadHits(hit, component));
+
 // The parts that land on one schedule (the same tick interval and life, or one hit at the same moment) are one sub-path, so a tick is one hit
 // record of the skill: its typed parts (one strike's damage types, conversions, added parts) and its strikes count once in the trigger bus's
 // event (src/trigger-bus.js eventFor: one event per landing of each strike, the typed parts of a strike sharing it) and fire the layers' on-hit
@@ -110,7 +122,7 @@ export function areaEffects(hit, path, reading, paths) {
   const effects = [], counts = [], groups = new Map();
   path.parts.forEach((part, index) => {
     const component = componentOf(hit, part);
-    const detail = String(component?.hitsDetail ?? "").match(TICK_DETAIL);
+    const detail = String(component?.hitsDetail ?? "").match(TICK_DETAIL) || spreadHits(hit, component);
     const at = detail ? null : ENDS_THE_AREA.test(component?.note ?? "") ? hit.rate.autoRecast?.lifeSeconds ?? hit.rate.terraDurationSeconds : 0;
     const schedule = detail ? `ticks:${detail[2]}:${detail[3]}` : `at:${at}`;
     if (!groups.has(schedule)) groups.set(schedule, { key: `${hit.key}:part${index}`, detail, at, parts: [], labels: [] });
@@ -385,12 +397,14 @@ export function compilePlainProgram(planner, hits, staticPaths, readings = {}, a
       const retrigger = kind === "cast" && rate.steepRetrigger?.usesPerSecond > 0 && rate.steepRetrigger.perUse > 0 && hit.combat?.perUse > 0 && rate.usesPerSecond > rate.steepRetrigger.usesPerSecond ? rate.steepRetrigger : null;
       const own = retrigger ? { ...hit, rate: { ...rate, usesPerSecond: rate.usesPerSecond - retrigger.usesPerSecond } } : hit;
       const { batch, ...timing } = useTiming(own, speedKey);
+      const spread = !retrigger && landsOverTime(hit) ? areaEffects(hit, path, readings.areaTicks ?? "planner", paths) : null;
+      const strikes = spread ? spread.effects.map((effect) => onHit.length ? withOnHit(effect, onHit) : effect) : null;
       const ownCount = retrigger ? (hit.combat.dps - retrigger.usesPerSecond * retrigger.perUse) / (own.rate.usesPerSecond * hit.combat.perUse) : 1;
       // A use effect is the bus's (src/trigger-bus.js useEffectBySource): the other uses raise its other sources, the triggered casts its triggered one.
       // A layer's effect of your own uses (`ownUse`) is left out of the triggered casts.
       const bySource = (effect, triggered) => effect.kind === "use" && bus?.useEffectBySource ? bus.useEffectBySource(effect, triggered) : effect.ownUse && triggered ? null : effect;
       const ownOnUse = retrigger ? onUse.map((effect) => bySource(effect, false)).filter(Boolean) : onUse;
-      const ownAction = { ...base, ...timing, effects: repeatEffects([...ownOnUse, retrigger ? { ...strike, count: ownCount } : strike, ...after, ...dotEffects], batch) };
+      const ownAction = { ...base, ...timing, effects: repeatEffects([...ownOnUse, ...(strikes || [retrigger ? { ...strike, count: ownCount } : strike]), ...after, ...dotEffects], batch) };
       actions.push(ownAction);
       const triggeredOnUse = onUse.map((effect) => bySource(effect, true)).filter(Boolean);
       // Banishment's triggered casts at `scale` of their rate (1 here; the hands split below scales them where the presses are queued).
@@ -428,7 +442,7 @@ export function compilePlainProgram(planner, hits, staticPaths, readings = {}, a
         }
         handsSplit.set(base.key, { hands, free, paths: freePaths, steep: retrigger ? { key: `${hit.key}:steepRetrigger`, freeShare: rate.handsFree?.steepFreeShare ?? 0, at: steepAction } : null });
       }
-      assumptions.push({ id: `tick:plain:${hit.setupKey}`, value: kind, text: `${hit.name}: one use per ${Math.round(1e4 / rate.usesPerSecond) / 1e4} s, the hit landing as the use ends${speedKey ? ", its use time read at the press from the live Cast Speed" : ""}${batch > 1 ? `; faster than one use per frame, so ${batch} uses land together every ${batch} intervals` : ""}.` });
+      assumptions.push({ id: `tick:plain:${hit.setupKey}`, value: kind, text: `${hit.name}: one use per ${Math.round(1e4 / rate.usesPerSecond) / 1e4} s, ${spread ? `its hits landing over their duration from the use's end (${spread.text})` : "the hit landing as the use ends"}${speedKey ? ", its use time read at the press from the live Cast Speed" : ""}${batch > 1 ? `; faster than one use per frame, so ${batch} uses land together every ${batch} intervals` : ""}.` });
     }
   }
   // A skill that only applies a DoT (Frost Terra): its casts, at the planner's rate.

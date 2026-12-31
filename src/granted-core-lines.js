@@ -87,7 +87,7 @@ export function grantedCoreNames(modifierTexts = []) {
 // every reader sees, its gear lines leave the item's lines (src/engine.js effectiveGearModifierTexts), and its badge reads
 // Inactive "core already active from <source>" (src/calculation-coverage.js).
 // The core catalogue src/core-talent-keywords.js uses (the talent trees' coreTalents).
-const CORE_DESCRIPTIONS = new Map(Object.values(allProfessionTalentCatalogueSs13).flatMap((tree) => (tree.coreTalents || []).map((core) => [core.name, String(core.description || "")])));
+export const CORE_DESCRIPTIONS = new Map(Object.values(allProfessionTalentCatalogueSs13).flatMap((tree) => (tree.coreTalents || []).map((core) => [core.name, String(core.description || "")])));
 export const CORE_TALENT_NAMES = new Set(CORE_DESCRIPTIONS.keys());
 const SLATE_CORE = /Core Talent:\s*([A-Z][^—|·:]*?) — /;
 /** A slate affix that is only a core's name ("Daze", "Barrier of Radiance": the captured Pedigree of Gods), else null. */

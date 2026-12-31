@@ -2738,6 +2738,7 @@ export const KO = Object.freeze({
   "{seconds} s base": "기본 {seconds}초",
   "{seconds} s ÷ ×{factor} cast speed": "{seconds}초 ÷ ×{factor} 시전 속도",
   "{seconds} s ÷ ×{factor} recovery": "{seconds}초 ÷ ×{factor} 회복 속도",
+  "{seconds} s, {count} frames, {factor}/s": "{seconds}초, {count}프레임, {factor}/초",
   "{seconds}-second average": "{seconds}초 평균",
   "{seconds}-second dummy window": "{seconds}초 허수아비 구간",
   "{seconds} s window": "{seconds}초 구간",
@@ -3146,7 +3147,6 @@ export const KO = Object.freeze({
   "Curse Effects on the target": "대상의 저주 효과",
   "Affliction's added effect": "심화의 추가 효과",
   "full channel": "최대 채널링",
-  "Other skills' Ignite: no Bard penalty": "다른 스킬의 점화: 음유 페널티 없음",
   "Total Intelligence": "총 지혜",
   "Stalker stacks": "추격 중첩",
   "Added flat damage to Minions": "소환체 추가 고정 대미지",
@@ -3368,5 +3368,8 @@ export const KO = Object.freeze({
   "{count} items set to {tier}": "아이템 {count}개를 {tier}로 설정했습니다",
   "Undo": "되돌리기",
   "The items are back as they were": "아이템을 원래대로 되돌렸습니다",
-  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "T레벨 설정: 착용한 제작 아이템을 모두 T0, T1 또는 T2로 바꿉니다."
+  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "T레벨 설정: 착용한 제작 아이템을 모두 T0, T1 또는 T2로 바꿉니다.",
+  "This Focus Skill is already on the board; one copy is counted": "이 주입 스킬은 이미 장착되어 있어 하나만 계산합니다",
+  "Focus Skills only work in an Active slot with the core talent Knowledgeable": "주입 스킬은 핵심 재능 '박학다식'이 있어야 액티브 스킬 슬롯에서 작동합니다",
+  "This Spirit Magus is already on the board; one copy is counted": "이 마령은 이미 장착되어 있어 하나만 계산합니다"
 });

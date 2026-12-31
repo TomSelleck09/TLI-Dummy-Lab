@@ -2,14 +2,16 @@
 // stat sheet opens on, whether the damage paths or the beam's Ignite path give its total, and the total's sum. Pure, no display text: src/stat-sheet.js
 // builds its model on it, and calculateSustained (src/planner.js) reads the figure from a pass that has nothing else (2026-12-27).
 import { sustainedBeamDps } from "./scorching-beam-delivery.js";
+import { isFocusSkill, isPassiveInActiveSlot } from "./magus-active-slot.js";
 
 // The Spirit Magus summons keep the catalog's Aura role (they seal Mana like an Aura) in an Aura slot and, on Iris 1 / 2, in an
 // active slot (src/magus-active-slot.js), but deal damage through their Minion: a setup the planner lists as a Minion damage
 // source (src/skill-damage-profiles.js, engine "minion") is a damage skill here whatever its role (2026-10-21: a new Iris build
-// with only a Magus showed "No active skill" and an empty list).
+// with only a Magus showed "No active skill" and an empty list). So is a Focus in an active slot (2026-12-31): its strikes are its own hits.
+const activeSlotFocus = (setup) => isPassiveInActiveSlot(setup) && isFocusSkill(setup);
 export function statSheetSkillOptions(planner) {
   const minionSummons = new Set((planner.damageSources || []).filter((source) => source.profile?.engine === "minion").map((source) => source.setupKey));
-  return planner.activation.setups.filter((setup) => setup.enabled && (!["aura", "passive", "support"].includes(setup.role) || minionSummons.has(setup.setupKey)));
+  return planner.activation.setups.filter((setup) => setup.enabled && (!["aura", "passive", "support"].includes(setup.role) || minionSummons.has(setup.setupKey) || activeSlotFocus(setup)));
 }
 
 // On the damage-path branch the sustained total also takes Ill Omen and Spacetime Turbulence, as damagePaths.sustained.totalDps does (Turbulence
@@ -25,6 +27,7 @@ export function shownDamage(planner, selectedKey) {
   // pressed while another skill is held, Config tab Skill use) yields to the next one that deals damage.
   const dealsDamage = (setup) => setup?.name === "Scorching Beam" || (planner.skillHits || []).some((hit) => hit.modeled && hit.setupKey === setup?.setupKey) || (planner.skillDots || []).some((dot) => dot.modeled && dot.setupKey === setup?.setupKey) || (planner.minions || []).some((item) => item.modeled && item.setupKeys?.includes(setup?.setupKey));
   const skill = options.find((setup) => setup.setupKey === selectedKey || setup.name === selectedKey)
+    || options.find((setup) => activeSlotFocus(setup) && setup.setupKey === planner.mainSkill?.setupKey && dealsDamage(setup))
     || options.find((setup) => modeledNames.has(setup.name) && dealsDamage(setup)) || options.find((setup) => modeledNames.has(setup.name)) || options[0];
   const active = Boolean(skill && planner.activation.activeNames.has(skill.name));
   const beam = active && skill?.name === "Scorching Beam";

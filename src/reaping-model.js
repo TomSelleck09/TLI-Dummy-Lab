@@ -1,7 +1,7 @@
 import { readReapingSource, reapingRecoveryFixedShare } from "./reaping-sources.js";
 import { collectAilmentTypedSources } from "./ailment-model.js";
 import { frameSnap as snapToFrames } from "./frame-snapping.js";
-import { TICKS_PER_SECOND, afflictionRefillFrames, fullAfflictionReapRead } from "./tick-frames.js";
+import { TICKS_PER_SECOND, afflictionRefillFrames, fullAfflictionReapRead, reapRecoveryInWholeFrames, reapRecoverySeconds } from "./tick-frames.js";
 import { normalizePercentageText } from "./percentage-text.js";
 
 // Reaping over every active damage-over-time ailment.
@@ -36,8 +36,8 @@ const rawInterval = (source, recoverySeconds, totalDotDps, successfulApplication
   : source.trigger === "Reaping" ? 1 / Math.max(1e-9, source.usesPerSecond || 0)
   // A full-Affliction Reap waits for the rating its own removal takes off to refill; one that removes nothing (Traceless Pain: record 523087 is a
   // node 631 Reap gated on state 4000900 with no node 627) fires at its recovery while the rating is full (2026-11-12, research/build-20t-mind-control-audit-2026-11-12.md G1).
-  // The refill in whole frames, as the engine fires it (src/tick-frames.js afflictionRefillFrames: the rating's per-frame gain); the recovery
-  // continuous (user decision 2026-12-20).
+  // The refill in whole frames, as the engine fires it (src/tick-frames.js afflictionRefillFrames: the rating's per-frame gain); its
+  // recovery in whole frames where it removes Affliction (user decision 2026-12-31), else continuous.
   : source.trigger === "full Affliction" ? Math.max(recoverySeconds, afflictionRefillFrames(source.afflictionRemovedPercent ?? 100, afflictionPerSecond) / TICKS_PER_SECOND)
   : recoverySeconds + 1 / successfulApplicationsPerSecond;
 const perAilmentType = /^When Reaping, \+(\d+(?:\.\d+)?)% additional Reaping Duration for each type of Damaging Ailment the enemy has$/i;
@@ -96,7 +96,8 @@ export function collectAllReapingSources(modifierTexts = [], { parse = readReapi
 // the 2026-12-19 whole frames): every source's Recovery Time is base ÷ speed, so a recovery-bound Reap fires speed ÷ base times a second, at most 30
 // (the tick engine carries the remainder: src/tick-frames.js reapGateReady / reapGateRestart). Event-driven waits (the next successful application,
 // the uses to max channeled stacks, a skill use) stay as they are. A full-Affliction refill stays whole frames, the rating's per-frame gain
-// (src/tick-frames.js afflictionRefillFrames): the Reap fires every max(recovery, refill frames). Open question reap-recovery-continuous.
+// (src/tick-frames.js afflictionRefillFrames): the Reap fires every max(recovery, refill frames). A full-Affliction Reap that removes Affliction takes
+// its recovery in whole frames (user decision 2026-12-31; src/tick-frames.js reapRecoveryInWholeFrames). Open question reap-recovery-continuous.
 // frameSnap (optional, off; research): each source's Recovery Time is rounded up to whole 1/30 s frames, and a timed trigger's interval too.
 // `modifiers` (optional): the Reaping Duration / Recovery lists already collected (collectReapingModifiers shape), e.g. from the game
 // recipes for a Trauma build (src/recipe-trauma-layers.js traumaReapingModifiers); `extraRecoverySources` must already be in it.
@@ -143,8 +144,10 @@ export function calculateMultiSourceReaping({ modifierTexts = [], dots = [], ext
     // A Reap with a stated Cooldown (Dual Kismet: Plague Source, `fixedRecovery`) keeps it: Reaping Recovery Speed shortens
     // Reaping recovery, not a cooldown (provisional; pact scripted-effects batch 2026-10-13).
     // The speed factor is the one the tick engine reads (src/dummy-recount-inputs.js timing.speedFactor).
-    const continuousRecoverySeconds = source.fixedRecovery ? source.baseRecoverySeconds : source.baseRecoverySeconds / Math.max(0.0001, (1 + recoveryPercent / 100) * additionalRecoveryFactor * (source.additionalRecoveryFactor || 1));
-    const recoverySeconds = snapToFrames(continuousRecoverySeconds, frameSnap);
+    const recoverySpeedFactor = source.fixedRecovery ? 1 : Math.max(0.0001, (1 + recoveryPercent / 100) * additionalRecoveryFactor * (source.additionalRecoveryFactor || 1));
+    const continuousRecoverySeconds = source.baseRecoverySeconds / recoverySpeedFactor;
+    const wholeFrames = reapRecoveryInWholeFrames(source.trigger, source.afflictionRemovedPercent);
+    const recoverySeconds = wholeFrames ? reapRecoverySeconds(source.baseRecoverySeconds, recoverySpeedFactor, true) : snapToFrames(continuousRecoverySeconds, frameSnap);
     // "when inflicting Trauma / Wilt" (gear-pact batch chunk 3): that ailment's successful applications only.
     const ailmentTrigger = source.trigger.match(/^inflicting (Ignite|Trauma|Wilt)$/)?.[1]?.toLowerCase();
     const successes = ailmentTrigger && Number.isFinite(successesByAilment?.[ailmentTrigger]) ? successesByAilment[ailmentTrigger] : ailmentTrigger && ailmentTrigger !== "ignite" ? 0 : successfulApplicationsPerSecond;
@@ -165,7 +168,7 @@ export function calculateMultiSourceReaping({ modifierTexts = [], dots = [], ext
     const perDot = dots.map((dot) => {
       // A Reap another unit deals (the follower's Scorching Pulse, src/follower-model.js followerReapSources: `ownDurationPercent`)
       // lasts its own Reaping Duration; yours does not apply to it (2026-10-17, provisional).
-      const seconds = Number.isFinite(source.ownDurationPercent) ? source.baseDurationSeconds * (1 + source.ownDurationPercent / 100)
+      const seconds = Number.isFinite(source.ownDurationPercent) ? source.baseDurationSeconds * (1 + source.ownDurationPercent / 100) * (source.ownDotDurationFactors?.[dot.key] ?? 1)
         : source.baseDurationSeconds * (1 + (durationPercent + recentReapPercent + (dot.typedDurationPercent || 0)) / 100) * additionalDurationFactor;
       // Full-Affliction triggers settle the DoT at 100 Affliction rating, but for the short share of a removing one (shortSettle above). `trueDamageScale`: the Reap's settle scale, 1 since the client
       // keeps the "damage applied to Life" term on Reaps (src/true-damage.js).
@@ -179,7 +182,7 @@ export function calculateMultiSourceReaping({ modifierTexts = [], dots = [], ext
     });
     const damagePerReap = perDot.reduce((sum, item) => sum + item.damage, 0);
     const reapsPerSecond = Number.isFinite(intervalSeconds) && intervalSeconds > 0 ? 1 / intervalSeconds : 0;
-    return { ...source, successfulApplicationsPerSecond: ["inflicting an ailment", "inflicting Ignite", "inflicting Trauma", "inflicting Wilt"].includes(source.trigger) ? successes : null, recoverySeconds, ...(frameSnap ? { continuousRecoverySeconds } : {}), intervalSeconds, ...(shortSettle ? { shortSettle } : {}), reapsPerSecond, perDot, damagePerReap, reapingDps: damagePerReap * reapsPerSecond };
+    return { ...source, successfulApplicationsPerSecond: ["inflicting an ailment", "inflicting Ignite", "inflicting Trauma", "inflicting Wilt"].includes(source.trigger) ? successes : null, recoverySeconds, ...(frameSnap || wholeFrames ? { continuousRecoverySeconds } : {}), intervalSeconds, ...(shortSettle ? { shortSettle } : {}), reapsPerSecond, perDot, damagePerReap, reapingDps: damagePerReap * reapsPerSecond };
   });
   return {
     sources: modeled,

@@ -16,6 +16,8 @@ import { ITEM_GRANTED_SKILLS_SS14 } from "./data/skills/item-granted-skills-ss14
 //     castSpeedScaled, falloff } for ground effects and barrages); DoT components (ground-effect
 //     "Persistent damage every second") go through the skill-DoT engine (src/skill-dot-model.js) as a
 //     status refreshed while the target stands in the area.
+//     A plain count spread over time carries `everySeconds` (one hit every N s from the use's end, as its own text states): the tick loop
+//     lands the hits over their duration (src/tick-plain-skills.js spreadHits, 2026-12-31); no count, rate or closed form reads it.
 //   - base: src/data/skills/skill-hit-damage-ss13.generated.js (typed min/max per level 1–20 and the +0x08
 //     "effectiveness of added damage" per group);
 //   - timing: src/data/skills/skill-timing-ss13.generated.js (use time, speed type, cooldown, charges), a
@@ -56,9 +58,9 @@ const DEFINITIONS = [
     { key: "hit", label: "Lightning Beam", groupId: 900, perUse: 1, ...text("one beam hit per cast") },
     { key: "thunderbolts", label: "Thunderbolts", groupId: 900, perUse: { heldEntities: { everyUses: 2, durationSeconds: 6, cap: 3, intervalSeconds: 0.65 } }, ...provisional("game text: one Thunderbolt every 2 casts, up to 3, 6 s, each casting the skill by itself; Split 163969's ghost 10020: trigger interval 0.65 s, frequencyAtkSpeedPercent 0, so Cast Speed does not speed it. Best case: every cast reaches the dummy, as it follows you") }
   ], notes: ["Lightning Beam: the Thunderbolts' limit rises +1 per +1 Beam (skill text): not read."] },
-  { name: "Lightning Storm", delivery: "spell-area", components: [{ key: "hit", label: "Lightning Storm strikes", groupId: 571, perUse: 10, ...provisional("Reference data: strikes once every 0.5 s for 5 s = 10 strikes per storm; best case assumes every strike lands on the dummy") }], notes: ["Lightning Storm: 2 s cooldown (game); storms overlap (up to 40), so each cast adds 10 strikes over 5 s."] },
+  { name: "Lightning Storm", delivery: "spell-area", components: [{ key: "hit", label: "Lightning Storm strikes", groupId: 571, perUse: 10, everySeconds: 0.5, ...provisional("Reference data: strikes once every 0.5 s for 5 s = 10 strikes per storm; best case assumes every strike lands on the dummy") }], notes: ["Lightning Storm: 2 s cooldown (game); storms overlap (up to 40), so each cast adds 10 strikes over 5 s."] },
   { name: "Ring of Ice", delivery: "spell-area", components: [{ key: "hit", label: "Icy Ring", groupId: 231, perUse: 1, ...text("one ring hit per cast") }] },
-  { name: "Sparkle", delivery: "spell-projectile", components: [{ key: "hit", label: "Sparkle", groupId: 281, perUse: 6, ...provisional("Reference data: projectiles hit once every 0.25 s for 1.5 s = 6 hits per projectile (Split 564131: hitTimeLimit 0.25 s, life 1.5 s). Best case (user decision 2026-11-13): every projectile's 6 hits land on the dummy, standing where the orb stops") }] },
+  { name: "Sparkle", delivery: "spell-projectile", components: [{ key: "hit", label: "Sparkle", groupId: 281, perUse: 6, everySeconds: 0.25, ...provisional("Reference data: projectiles hit once every 0.25 s for 1.5 s = 6 hits per projectile (Split 564131: hitTimeLimit 0.25 s, life 1.5 s). Best case (user decision 2026-11-13): every projectile's 6 hits land on the dummy, standing where the orb stops") }] },
   { name: "Thunderbolt Overload", delivery: "spell-projectile",
     // "When this skill's Split Quantity exceed 3, +30% additional damage for each additional Split (this effect does not include Split
     // Quantity provided by the Support Skill)": record 753715648 (1000069 on this skill; node 624 attr 57191 mod 4 = max(0,
@@ -84,7 +86,7 @@ const DEFINITIONS = [
       { key: "terra-dot", label: "Flame Terra", groupId: 263, kind: "dot", durationSeconds: 2, appliedPerUse: true, buffArea: { split: 869450, buff: 10210, checkIntervalSeconds: 0.1, seconds: 6, source: "Split 869450 buffArea (6 s × Skill Effect Duration, a check every 0.1 s, persistent, not hit-once; buff 10210)" }, ...text("Reference data: 373 Persistent Fire Damage every second for 2 s; applied once per Terra cast, so 2 s of each 6 s Terra (Flame Jet Lv16 dummy run 2026-10-11: 21 s average 121 = hits + DoT × 2/6; a continuously refreshed status would read ~192)") }
     ],
     notes: ["Flame Jet: group 266 (Fire 5, chain-linked only) is not modeled; its role is not described."] },
-  { name: "Frost Shield", delivery: "spell-other", components: [{ key: "shield", label: "Frost Shield orbits", groupId: 191, perUse: 20, ...provisional("game description: 3 orbiting shields that damage enemies they touch at most every 0.25 s for the buff duration (reference data 5 s, game description 4 s); best case taken as one shield in contact for 5 s = 20 hits per cast (3 shields would be 60)") }],
+  { name: "Frost Shield", delivery: "spell-other", components: [{ key: "shield", label: "Frost Shield orbits", groupId: 191, perUse: 20, everySeconds: 0.25, ...provisional("game description: 3 orbiting shields that damage enemies they touch at most every 0.25 s for the buff duration (reference data 5 s, game description 4 s); best case taken as one shield in contact for 5 s = 20 hits per cast (3 shields would be 60)") }],
     notes: ["Frost Shield: 6 s cooldown (game; the description says 10 s). Its -29% Physical / Fire damage taken is defensive (no DPS effect)."] },
   { name: "Haunting Abomination", delivery: "spell-terra", useModel: terra(), terraCharge: TERRA_CHARGE,
     components: [{ key: "ticks", label: "Haunting Terra hits", groupId: 830, perUse: { perTick: 1, intervalSeconds: 0.65, castSpeedScaled: true }, ...text("Reference data: hits enemies within the Terra every 0.65 s (cast-speed scaled) for 6 s") }],

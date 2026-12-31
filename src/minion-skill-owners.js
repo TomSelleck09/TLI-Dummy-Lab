@@ -6,7 +6,7 @@
 // becomes its summon on read (migrateMinionOwnedSetups).
 import { minionSkillOwnersSs13 } from "./data/skills/minion-skill-owners-ss13.generated.js";
 import { selenaCompleteSkillLoadoutSs13 } from "./data/skills/selena-complete-skill-loadout-ss13.js";
-import { heroCanPlaceMagusInActiveSlot, isSpiritMagusSkill, setupBoardTab } from "./magus-active-slot.js";
+import { heroCanPlaceMagusInActiveSlot, isFocusSkill, isPassiveInActiveSlot, isSpiritMagusSkill, setupBoardTab } from "./magus-active-slot.js";
 import { traitGrantedSkills } from "./data/heroes/trait-granted-skills.generated.js";
 
 export const MAGUS_SKILL_ROLE_LABELS = Object.freeze({ base: "Base Skill", empower: "Empower Skill", enhanced: "Enhanced Skill", ultimate: "Ultimate" });
@@ -31,11 +31,12 @@ const TRAIT_GRANTED = new Set(traitGrantedSkills.map((skill) => skill.name));
 
 /**
  * The skill selector's choices for a board tab: Aura-role skills on the Aura tab; every other skill on the skills tab, plus the
- * Spirit Magus summons for Iris 1 / Iris 2 only (src/magus-active-slot.js). A Minion's own skills and the hero-trait-granted
+ * Spirit Magus summons for Iris 1 / Iris 2 only and the Focus Skills while the build lets them sit there (`focus`: focusActiveSlotSource of its lines;
+ * src/magus-active-slot.js). A Minion's own skills and the hero-trait-granted
  * skills (the trait puts them on the board) are never offered.
  */
-export function boardSkillChoices(catalog, { tab = "skills", heroId = null } = {}) {
-  return catalog.filter((entry) => !isMinionOwnedSkill(entry.name) && !TRAIT_GRANTED.has(entry.name) && (tab === "auras" ? entry.role === "aura" : entry.role !== "aura" || heroCanPlaceMagusInActiveSlot(heroId) && isSpiritMagusSkill(entry)));
+export function boardSkillChoices(catalog, { tab = "skills", heroId = null, focus = false } = {}) {
+  return catalog.filter((entry) => !isMinionOwnedSkill(entry.name) && !TRAIT_GRANTED.has(entry.name) && (tab === "auras" ? entry.role === "aura" : entry.role !== "aura" || heroCanPlaceMagusInActiveSlot(heroId) && isSpiritMagusSkill(entry) || focus && isFocusSkill(entry)));
 }
 
 // Drops custom setups by key with their setup-keyed state; their board slots (positional, src/skill-board-slots.js) are emptied.
@@ -58,12 +59,12 @@ export function dropSetups(skills, customSetups, removed) {
  * User decision 2026-10-21: only Iris 1 / Iris 2 can hold a Spirit Magus summon in an active skill slot. For any other hero an
  * active-slot Magus (role "aura", boardTab "skills") is removed from the board, its slot left empty. Used on a hero switch
  * (src/app.js) and on read (src/planner-state.js). The skill board is build-wide, not per hero (src/hero-loadouts.js keeps traits
- * and memories only), so switching back to Iris does not bring the Magus back. Returns the same object when nothing changes.
+ * and memories only), so switching back to Iris does not bring the Magus back. A Focus Skill stays: no hero decides it. Returns the same object when nothing changes.
  */
 export function removeActiveSlotMagi(skills, heroId) {
   const custom = Array.isArray(skills?.customSetups) ? skills.customSetups : [];
   if (heroCanPlaceMagusInActiveSlot(heroId)) return { skills, removed: [] };
-  const isActiveSlotMagus = (setup) => setup?.role === "aura" && setupBoardTab(setup) === "skills";
+  const isActiveSlotMagus = (setup) => isPassiveInActiveSlot(setup) && !isFocusSkill(setup);
   const removedSetups = custom.filter(isActiveSlotMagus);
   if (!removedSetups.length) return { skills, removed: [] };
   return { skills: dropSetups(skills, custom.filter((setup) => !isActiveSlotMagus(setup)), new Set(removedSetups.map((setup) => setup.instanceId || setup.name))), removed: removedSetups.map((setup) => setup.name) };

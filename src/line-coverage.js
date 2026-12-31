@@ -1,5 +1,6 @@
 import { MOBILITY_COOLDOWN_LINE } from "./mobility-cooldown.js";
 import { aimAverageAt } from "./aim-model.js";
+import { isFocusSkill, isFocusSlotLine, isPassiveInActiveSlot } from "./magus-active-slot.js";
 import { perMetreReads } from "./metres-per-use.js";
 import { playerMoveSpeed } from "./dummy-target.js";
 import { enemyBuffSet, ownBlurHeldShare } from "./unit-buff-set.js";
@@ -79,6 +80,7 @@ import { TROOP_FAMILIES } from "./moto-iris-traits.js";
 import { MAGMASKULL_AFFLICTION_FIRE_LINE, MAX_AFFLICTION_FIRE_LINE, TRUE_FLAME_CORE_LINE } from "./affliction-fire-hits.js";
 import { isFocusRateProfile } from "./focus-speed.js";
 import { transcendenceLineReading } from "./focus-pool.js";
+import { burstRecoveryLineMoves } from "./rehan-traits.js";
 import { nightfallLineStatus } from "./approaching-nightfall.js";
 import { mobilityPressInterval } from "./press-schedule.js";
 import { BASE_BLESSING_SECONDS } from "./blessing-layers.js";
@@ -1288,6 +1290,8 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
     return "In calc";
   }
   // Residual (C) wordings that cannot change dummy damage (src/line-families.js RESIDUAL_C_RULES).
+  const focusSlot = focusSlotLineStatus(text, planner);
+  if (focusSlot) return focusSlot;
   const channelCharges = channelChargeLineStatus(text, planner);
   if (channelCharges) return channelCharges;
   const residual = residualNonDamageStatus(text);
@@ -1347,6 +1351,10 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
   // Thea – Wisdom of The Gods (src/thea-traits.js wisdomState): God's Boon's buffs read Skill Effect Duration (tag 5100310) while they are up part of
   // the time or their stacks sit below the cap they read, and its cadence Cooldown Recovery Speed where the cooldown, not the Focus refill, binds.
   const boon = planner?.lineEffects?.state?.thea?.wisdom;
+  // Rehan – Anger: Burst's and Furious Roar's gates divide their cooldown by general Cooldown Recovery Speed (src/rehan-traits.js): In calc where the
+  // line changes Burst's rate.
+  const burstRecovery = normalizePercentageText(text).match(/^([+-][\d.]+)% (additional )?Cooldown Recovery Speed$/i);
+  if (burstRecovery && planner?.lineEffects?.state?.rehan?.burst && burstRecoveryLineMoves(planner.lineEffects.state.rehan, Number(burstRecovery[1]), { additional: Boolean(burstRecovery[2]), carried: (planner.modifierTexts || []).some((line) => normalizePercentageText(String(line.text ?? "")).trim() === normalizePercentageText(text)) })) return "In calc";
   if (aimTiming && boon?.cycle && (/Duration/i.test(aimTiming[2]) ? boon.cycle.uptime < 1 || (boon.boonLayers && boon.boonLayers.layers < boon.boonLayers.max) || [boon.reincarnation, boon.farewell].some((buff) => buff && buff.stacks < buff.capWithPurity) : boon.cooldownBinds)) return "In calc";
   // Transcendence (src/focus-pool.js): its 4 s read Skill Effect Duration (tag 5100310), which moves a build where it lapses.
   if (aimTiming && /Duration/i.test(aimTiming[2]) && (planner?.skillHits || []).some((hit) => hit.rate?.focusPlan?.up < 1 - 1e-9)) return "In calc";
@@ -2552,6 +2560,9 @@ function channelChargeLineStatus(text, planner) {
   if (skills.some((item) => item.charged)) return "In calc";
   return (planner.activation?.setups || []).some((setup) => setup.enabled !== false && (setup.tags || []).includes("Channeled") && planner.activation.activeNames?.has(setup.name)) ? "No DPS effect" : null;
 }
+// "Focus Skills can be equipped to Active Skill slots" (server affix 10020 on Knowledgeable; src/magus-active-slot.js): In calc where a Focus works in an
+// Active slot through it, else No DPS effect; null for any other text.
+const focusSlotLineStatus = (text, planner) => (!isFocusSlotLine(text) ? null : (planner?.activation?.setups || []).some((setup) => setup.enabled !== false && isPassiveInActiveSlot(setup) && isFocusSkill(setup)) ? "In calc" : "No DPS effect");
 // A Max Charges line (src/max-charges.js; G5 2026-11-30 for the plain "+N Max Charges", since 2026-12-03 also "+N Max <Tag> Skill Charges" and
 // "+N Max Charges for <Skill>", user decision): read where Mass Effect's per-charge Effect reads it below its cap, on Aim (src/aim-model.js
 // chargeSources `untagged`; Mass Effect counts the charges gained, not Aim's base) or on an Empower skill (src/empower-effects.js `chargeLines`).
@@ -2649,6 +2660,8 @@ export function refineCoverage(status, text, planner = context, baseForClause = 
   // decides (Provisional where its cast Reaps a DoT of yours, Inactive with no Reap or DoT of yours, Not modeled where the cast is not read).
   const reapCast = reapCastLineStatus(text, planner);
   if (reapCast) return reapCast;
+  const focusSlot = focusSlotLineStatus(text, planner);
+  if (focusSlot) return focusSlot;
   const channelCharges = channelChargeLineStatus(text, planner);
   if (channelCharges) return channelCharges;
   const armorSource = armorSourceLineStatus(text, planner);

@@ -21,6 +21,7 @@ import { FIXED_BLUR_RATING } from "./blur-sources.js";
 import { followerGeometryBuffIds } from "./follower-model.js";
 import { allProfessionTalentCatalogueSs13 } from "./data/talents/all-profession-trees-ss13.generated.js";
 import { isMaxActiveDivinityAffix } from "./candidate-sources.js";
+import { isFocusSkill, isPassiveInActiveSlot } from "./magus-active-slot.js";
 
 const names = (list, pick = (item) => item?.name) => (list || []).map(pick).filter(Boolean);
 const count = (list, name) => list.filter((item) => item === name).length;
@@ -81,6 +82,7 @@ const modeledMinions = (ctx) => ctx.minions.filter((minion) => minion?.modeled &
 const followerOnLoop = (ctx) => (ctx.planner.follower?.damageSources || []).length > 0;
 const wholeTicks = (seconds) => Number.isFinite(seconds) && Math.abs(seconds * 30 - Math.round(seconds * 30)) < 1e-9;
 const dance = (ctx) => ctx.heroId === "selena-dance-of-the-deep" && ctx.planner.danceOfTheDeep?.selected ? ctx.planner.danceOfTheDeep : null;
+const activeSlotFocus = (ctx) => (ctx.planner?.activation?.setups || []).filter((setup) => setup.enabled !== false && isPassiveInActiveSlot(setup) && isFocusSkill(setup));
 const activeEntries = (state) => (state?.entries || []).filter((entry) => entry?.active);
 
 // Answered items stay out (e.g. Freeze at 100+ Frostbite Rating, user-confirmed 2026-10-18).
@@ -622,14 +624,14 @@ export const OPEN_QUESTIONS = Object.freeze([
   },
   {
     id: "ignite-fold-cataclysm-share",
-    title: "Other skills' Ignite folded into the beam's ledger: their own Cataclysm",
-    question: "When Scorching Beam and another skill both Ignite, does each Ignite stack keep its own inflicting skill's \"Affliction grants an additional effect\"?",
+    title: "Scorching Beam and another skill Igniting: each application keeps its own skill's layers",
+    question: "When Scorching Beam and a weaker skill (Frost Shield, Fire Burst) both Ignite the dummy, is each application its own, at its own skill's strength and stacks, on the one Ignite limit?",
     evidence: "provisional",
-    current: "Game recipe 943784 scopes the effect to the supported skill; the planner applies a combat factor Σ shareᵢ × Fᵢ ÷ F_beam to the beam's Ignite ledger, shares by attempts at the beam's chance.",
-    alternatives: [{ reading: "the strongest stacks (beam) dominate the held stacks", effect: "the beam's factor for all held stacks" }],
-    test: "Beam + Flame Jet with Cataclysm on one of them, dummy runs.",
-    source: "CLAUDE.md batch 1 bullet (2026-10-27)",
-    appliesWhen: (ctx) => ctx.setups.some((setup) => setup.name === "Scorching Beam") && ctx.setups.some((setup) => (setup.supports || []).some((support) => support && support.enabled !== false && support.name === "Cataclysm"))
+    current: "Since 2026-12-31 each skill is its own stream beside the beam's (src/beam-ignite-streams.js): its own rate, chance, stacks and strength, by the same rules Trauma, Wilt and the Ignite of builds without the beam use (the held stack, Scorch's own rule, or the strongest stacks). Its own Cataclysm scales its own stream only (game recipe 943784: the supported skill). Under Scorch the compare reads the ailment damage lines alone, Bard's -20% on the beam included (record 311410880, attribute 3604). Inferred: that the client treats the beam's applications like any other skill's. A weak second igniter can then lower the figure: it takes stack slots from the beam.",
+    alternatives: [{ reading: "The other skill's successes count as more of the beam's own (the planner until 2026-12-31)", effect: "On a Scorching Beam build with a Frost Shield every 5 s: sustained x0.99, 60 s average x0.73" }],
+    test: "Scorching Beam with a skill that Ignites weakly beside it, a dummy run with that skill and one without.",
+    source: "CLAUDE.md, the 2026-12-31 bullet on Scorching Beam's Ignite streams",
+    appliesWhen: (ctx) => (ctx.planner?.theoretical?.combat?.expectedActiveIgnite?.streams || []).length > 1
   },
   {
     id: "slate-effect-scale-link",
@@ -1466,27 +1468,28 @@ export const OPEN_QUESTIONS = Object.freeze([
   },
   {
     id: "follower-area-recast",
-    title: "A follower recasting an area before it ends",
-    question: "The follower's AI gates a skill by its cooldown only, so Tidewell (1 s cooldown, 6 s area), a Terra (0.5 s, 6 s) and Lightning Storm (0.5 s, 1.5 s) come up again before their area ends. Does the new cast replace the old area, or do they run side by side?",
-    evidence: "provisional",
-    current: "Provisional (chunk 14, 2026-11-01): a recast replaces the area, so the skill's damage is one held area's and the cast only takes the follower's time. Inferred from the areaLimit nodes of the Terra and Tidewell Splits and modify_limit on Lightning Storm's; their limits were not read. Tidewell's Torrents fall every 0.8 s, as Split 204541 reads (user decision 2026-11-19: game files over the tooltip text's 0.7 s), so a 6 s Water Area holds 7 from one interval in (0.8 … 5.6 s). On the tick loop (2026-11-19) each cast lays its area, which runs its strikes and its damage per second, and a recast replaces it: the old area stops and the run part of its next tick lands then (open question tick-area-ticks), so the loop keeps one held area's rate; the closed form reads the same rule (src/follower-model.js areaDamageUses): with the ring recasting Tidewell inside the Torrents' 5.6 s, one Torrent per 0.8 s, 50 ÷ 0.8 s before scaling.",
+    title: "The follower's Lightning Storm: 6 or 7 strikes, and storms side by side",
+    question: "Do the follower's Lightning Storms stand beside each other when it casts the next one within 1.5 s, and does each strike 7 times (as it lands, then every 0.25 s up to its last moment)?",
+    evidence: "game data (partial)",
+    current: "Yes to both. The game's files say how many of an area may stand at once: 40 Lightning Storms, so every cast's storm runs its whole life; one Water Area (Tidewell) and one Terra (Nether Grasp, Frost Terra), so there the next cast replaces the area. The storm's timer has no delay: a strike as it lands and one every 0.25 s for 1.5 s. The seventh falls on the storm's last moment; that it still hits is inferred (the code that makes a strike does not tie it to the storm). Every strike is a hit of its own: it can inflict Wilt, Ignite and Numbed. Seen in game (two pictures of a dummy, 2026-12-31): 16 and 18 stacks of this follower's Wilt, where the planner reads 12 to 18, 16 on average.",
     alternatives: [
-      { reading: "Areas run side by side", effect: "× the casts inside one area: Tidewell's Torrents and Double Damage window up to ×2.8 on the Youga rotation; its own hits are 35 damage each" },
-      { reading: "Torrents every 0.7 s (the tooltip text), up to 8 per area", effect: "×1.143 on Tidewell's own hits" }
+      { reading: "Each storm strikes 6 times", effect: "x0.982 on the build with the Plague follower it was read on (10 to 16 Wilt stacks)" },
+      { reading: "A new storm replaces the old one (the reading until 2026-12-31)", effect: "x0.933 there (9 stacks on average)" }
     ],
-    test: "A follower with Tidewell and one other skill: count the Water Areas on the ground over 20 s, and the Torrents per second.",
-    source: "SkillEditor Splits 204541, 489942, 699508, 725557; src/follower-model.js heldUses; research/followers-chunk14-2026-11-01.md §3",
-    appliesWhen: (ctx) => (ctx.planner.follower?.selection?.skills || []).some((entry) => ["Tartarus: Tidewell", "Tartarus: Frost Terra", "Tartarus: Nether Grasp", "Tartarus: Lightning Storm"].includes(entry.skill?.name))
+    test: "A follower with Lightning Storm and nothing else fast beside a dummy: count the Lightning numbers of one storm, 6 or 7.",
+    source: "SkillEditor Splits 725557 (limit 40; timer 0.25 s, delay 0), 204541, 489942, 699508 (limit 1): struct 980883; client 0x14240a040, 0x14222c5b0, 0x1421cfa50; src/data/followers/tartarus-skill-timing.generated.js areaLimit; src/follower-model.js ringLandings",
+    appliesWhen: (ctx) => (ctx.planner.follower?.selection?.skills || []).some((entry) => entry.skill?.name === "Tartarus: Lightning Storm")
   },
+
   {
     id: "follower-attack-speed",
     title: "A follower's Attack Speed and Cast Speed",
-    question: "Does a follower have an Attack Speed and Cast Speed of its own? Every follower's NPC record holds +400% additional Attack Speed and +200% additional Cast Speed, but the step that puts that list on the follower you hire was not read.",
-    evidence: "provisional",
-    current: "Provisional: none (user decision 2026-12-30: check in game first). An Attack Skill is used once a second (the Split's 1 s) and a Spell at its Split's use time, as the skill cards print; only its letter's trait and its support affixes speed them up. No weapon or stat table of a follower gives a speed.",
-    alternatives: [{ reading: "The NPC record's speeds hold: Attack Speed x5, Cast Speed x3", effect: "49 of 74 saved builds with a follower change: up to x1.58 where its Ice Shot's Projectile Amplification then sits at its cap of 40, x1.27 to x1.34 with Origin Thunder Slash, x1.03 to x1.07 with Origin Arcane Circle, a few builds down to x0.96; most move only in the first 5 to 20 s" }],
-    test: "Give a follower Origin Tartarus: Ice Shot and nothing else fast, and stand beside it at a dummy: the Projectile Amplification icon at about 40 stacks means the speeds are real, 7 to 12 stacks means they are not.",
-    source: "config_npc 5040010 to 5040041: affixes 649800 [400] and 106144 [200]; client 0x141fa58b0 (which list it installs is inferred); config_mercenary, config_mercenary_attr; research/follower-mystic-spread-2026-12-30.md §2.4 and §5.1",
+    question: "Does a follower attack 5 times and cast 3 times as fast as its skill cards print? Every follower carries +400% additional Attack Speed and +200% additional Cast Speed by itself.",
+    evidence: "game code (not tested)",
+    current: "Yes (applied 2026-12-30). All 32 follower records hold the two affixes, the client puts that list on the follower at its creation, and its use times divide by them: an Attack Skill about 5 times a second, a Spell of 0.65 s every 0.23 s. Leap Attack, Origin Spiral Strike and Swift Shadow Raid weigh the speed and get x4.2. Warcries and instant skills take no speed. Inferred: an attack starts from its own 1 s (the follower's weapons have no stats), a use time ends on a whole 1/30 s frame, rounded up, and its casts follow each other with no pause. Not read into its cast time: the part-time speed buffs it gives itself (Hasten, Spell Aggression, Attack Aggression). One sight of it in game: 16 and 18 stacks of a Bubo Plague follower's Wilt on a player's dummy (two pictures, 2026-12-31), which cast times as printed cannot give.",
+    alternatives: [{ reading: "No speed of its own: 1 attack a second, Spells as printed (the reading until 2026-12-30)", effect: "x0.64 with Ice Shot (15 T Rosa, 10 T Frost Spike: Projectile Amplification at 7 to 13 stacks, not its cap of 40), x0.75 to x0.79 with Origin Thunder Slash, x0.83 with Origin Frost Spike, x0.93 to x0.97 with two Warcries, Arcane Circle or High Voltage, x1.03 on 6 T Corrosive Throw; most other builds change only in the first 5 to 20 s" }],
+    test: "Give a follower one Attack Skill and stand beside it at a dummy: about 5 attacks a second means the speeds are real, 1 means they are not. With Ice Shot the Projectile Amplification icon shows about 40 stacks, not 4 to 12.",
+    source: "config_npc 5040010 to 5040041: affixes 649800 [400] and 106144 [200]; client 0x141994c30, 0x141fa58b0, 0x141d428e0 (the list is put on), 0x141f564d0, 0x141f55e80 (the use time); src/follower-innate.js; research/open-questions-client-2026-12-30.md question 4, research/follower-mystic-spread-2026-12-30.md §5.1",
     appliesWhen: (ctx) => (ctx.planner.follower?.selection?.skills || []).some((entry) => ["Attack", "Spell"].some((tag) => entry.skill?.tags?.includes(tag)))
   },
   {
@@ -1509,12 +1512,12 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "How many Mystic Spread stacks the follower holds",
     question: "Origin Arcane Circle gives a stack at each cast and at each Spell Burst activation of the follower while you stand in its area, 8 s each. How many do you hold, and does the area stay on you?",
     evidence: "game data (partial)",
-    current: "Its records and the client give the rule: the follower has a Spell Burst of its own (2 s to charge, Max Spell Burst from its affixes alone), each activation rolls 50% for each stack consumed, and the stacks add, 14% each. Read on its skill order with instant skills taking one 1/30 s frame, and with a module's Cooldown Recovery Speed for allies on the follower too: about 5 stacks at a cap of 6 with one quick Spell. The area is read as following the follower beside you, up 6 s from 0.3 s after each cast, so it drops for a moment when the next cast comes late.",
+    current: "Its records and the client give the rule: the follower has a Spell Burst of its own (2 s to charge, Max Spell Burst from its affixes alone), each activation rolls 50% for each stack consumed, and the stacks add, 14% each. Read on its skill order with instant skills taking one 1/30 s frame, and with a module's Cooldown Recovery Speed for allies on the follower too: about 5.5 stacks at a cap of 6 with one quick Spell. The area is read as following the follower beside you, up 6 s from 0.3 s after each cast, so it drops for a moment when the next cast comes late.",
     alternatives: [
-      { reading: "An instant skill costs the follower no frame at all", effect: "x1.014 on the build it was read on (5.13 stacks for 5.05), x1.002 on the other saved one" },
-      { reading: "A module's +20% Cooldown Recovery Speed for allies does not reach the follower", effect: "x0.975 on that build (Arcane Circle every 6 s, not 5)" },
-      { reading: "The follower's own Cast Speed x3 holds (question follower-attack-speed)", effect: "x1.035 and x1.065" },
-      { reading: "A full charge takes 61 frames, not 60", effect: "x1 as read; x0.98 with the Cast Speed x3" },
+      { reading: "An instant skill costs the follower no frame at all", effect: "x1.007 on the build it was read on, x1.002 on the other saved one" },
+      { reading: "A module's +20% Cooldown Recovery Speed for allies does not reach the follower", effect: "x0.971 on that build (Arcane Circle every 6 s, not 5)" },
+      { reading: "The follower has no Cast Speed of its own (question follower-attack-speed)", effect: "x0.962 and x0.939" },
+      { reading: "A full charge takes 61 frames, not 60, at Max Spell Burst 3, 5, 6 or 7 (the client adds the charge a frame at a time, and the sum can end a hair short; at 2 it is 60)", effect: "x1 and x0.977" },
       { reading: "Burst Overload's +1 s Cooldown also reaches a skill with no cooldown", effect: "x1 (such a skill cannot trigger Spell Burst either way)" },
       { reading: "You are not in the area", effect: "no bonus at all" }
     ],
@@ -1597,9 +1600,10 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Plague (ULT follower): whose Wilt gains the Non-Erosion Damage taken?",
     question: "The Plague letter's special effect reads '-30% additional Wilt Duration' and 'Inflicted Wilt gains an additional effect: +1% additional Non-Erosion Damage taken (multiplies)'. Does it act on your Wilt on the dummy or only on Wilt the follower inflicts, and is the +1% per Wilt stack?",
     evidence: "game data (partial)",
-    current: "Provisional (census item #10, 2026-10-27): game recipe 589368960 injects the +1% (damage taken attrs 5003 / 5120–5122) into Wilt and 334360768 puts the -30% Wilt Duration on the follower itself, so both act on the Wilt the follower inflicts: (1.01)^stacks − 1 additional Physical, Fire, Cold and Lightning Damage taken, stacks = the follower's Wilt applications per second × 1.5 s × 0.7, up to 30 (its Witch Rat skills inflict Wilt only with a 100% Wilt chance support affix such as Improved Corrosion). Your Wilt neither carries it nor is shortened.",
+    current: "Provisional (census item #10, 2026-10-27): game recipe 589368960 injects the +1% (damage taken attrs 5003 / 5120–5122) into Wilt and 334360768 puts the -30% Wilt Duration on the follower itself, so both act on the Wilt the follower inflicts: (1.01)^stacks − 1 additional Physical, Fire, Cold and Lightning Damage taken, up to 30 stacks. Its Witch Rat skills inflict Wilt only with a 100% Wilt chance support affix such as Improved Corrosion, and since 2026-12-31 each landing hit of such a skill is a stack of its own for 1.5 s × 0.7 (Lightning Storm 7 a cast, Blazing Meteor 2: the projectile and one Ash explosion), counted cast by cast from an empty dummy; one a cast before. Seen in game (2026-12-31, two pictures): 16 and 18 stacks, planner 12 to 18. Your Wilt neither carries it nor is shortened.",
     alternatives: [
       { reading: "Your Wilt gains it, +1% per stack (multiplies)", effect: "up to about ×1.35 on your non-Erosion damage at 30 Wilt stacks, and your Wilt lasts 30% less" },
+      { reading: "The Ash is out of the next meteor's reach, so Blazing Meteor hits once", effect: "x0.982 on the build it was read on (14 stacks for 16)" },
       { reading: "Only the follower's own Wilt gains it", effect: "nothing for a build whose follower inflicts no Wilt" }
     ],
     test: "Dummy run with a Wilt build and a non-Erosion hit: the Plague follower against another Witch Rat letter, comparing the hit damage and the Wilt duration.",
@@ -2530,6 +2534,29 @@ export const OPEN_QUESTIONS = Object.freeze([
     appliesWhen: (ctx) => Boolean(ctx.planner?.pressRotation?.assumptions?.some((item) => item.id === "pressRotation" || item.id === "pressRotation:unresolved"))
   },
   {
+    // Focus Skills in Active slots (the core talent Knowledgeable; src/magus-active-slot.js, 2026-12-31).
+    id: "focus-active-slot-levels",
+    title: "A Focus Skill in an Active slot: Active Skill Level and Energy",
+    question: "With Knowledgeable, does a Focus Skill in an Active slot take \"+N Active Skill Level\" lines, and do its support slots cost the Energy of an Active or of a Passive Skill slot?",
+    evidence: "unknown",
+    current: "Read as a Spirit Magus in an Active slot (its levels user-confirmed 2026-10-19): it takes the Active Skill Level lines beside the Passive ones, and its supports cost Passive-slot Energy. The game files don't settle either: the lines write on tag 6000200 (Active), and a Focus stone holds 6000201 (Passive), as a Magus's does.",
+    alternatives: [{ reading: "Passive Skill Level lines only, as in a Passive slot", effect: "about ×0.90 on the Focus's own strikes for each Active Skill Level line past level 20" }],
+    test: "Knowledgeable, a Focus Skill in a Passive slot, one \"+N Active Skill Level\" item: note the skill's level, move it to an Active slot and read the level again.",
+    source: "config_server_affix 10020; config_skill_stone types and tags; src/magus-active-slot.js",
+    appliesWhen: (ctx) => activeSlotFocus(ctx).length > 0
+  },
+  {
+    id: "focus-main-skill-triggers",
+    title: "A Focus Skill as the Main Skill: what can trigger it",
+    question: "With a Focus Skill in slot 1, which \"Triggers the Main Skill\" effects cast it?",
+    evidence: "game data (partial)",
+    current: "It is the Main Skill: the client gives the Main tag by slot, to stones of a Focus's type too. The interval lines, Hunter's Hand, Solid River, Banishment and Miraculous Gain cast a slot-1 skill with the Active tag 6000200, which no Focus has, so they cast none. Miniature Void Sea's record 738426 has no tag filter and does. Its own strikes count as triggered uses of the Main Skill, never as your presses.",
+    alternatives: [{ reading: "Miniature Void Sea does not cast it either", effect: "no gear, the Focus's own strikes ×0.83 (Ice), ×0.80 (Corrosion), ×0.63 (Acuteness), ×0.34 (Thunder)" }],
+    test: "A Focus Skill in slot 1, no other skill, Miniature Void Sea on: walk near the dummy with no Focus Pts and look for strikes.",
+    source: "records 1033360239, 66988124, 448225344, 493789504, 378286592, 944547904, 738426 (node 2320 filterTag); src/main-skill-retriggers.js",
+    appliesWhen: (ctx) => activeSlotFocus(ctx).some((setup) => setup.setupKey === ctx.planner.mainSkill?.setupKey)
+  },
+  {
     id: "main-skill-slot-one",
     title: "The Main Skill is Active skill slot 1",
     question: "The Main Skill is the Active skill in slot 1 (game manual rule 1001000722), whatever kind of skill sits there (an Empower such as Mana Boil, a Spirit Magus in an active slot). Is that so in game, and with slot 1 empty (or holding a skill that cannot be used), is there no Main Skill at all? And while the Main Skill is one you do not cast (Mana Boil), is the skill you hold down (Berserking Blade) the one whose time a pressed Groundshaker takes, as the planner reads it since 2026-11-29?",
@@ -3182,7 +3209,7 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Anger: Burst's hit and how often it fires",
     question: "What does one Burst hit deal on the dummy, and how many level lines does it take? Row, multipliers and trigger are in the game files: the level it starts at, and which \"+N Skill Level\" lines reach it, are not.",
     evidence: "game data (partial)",
-    current: "Game data (chunk 1, 2026-11-01): stone 401100, tags Trigger, Area, Physical, Hit, Attack, Melee, Burst, Trait Skill, Strength, Dexterity; row 90000, 340% Weapon Damage (Burst Blast: stone 401101, row 90003, 1166–1944 Spell Physical at 288%). Record 990447 reads stat source 1 in steps of 1: +3.7% additional Burst Damage per character level. Stone affix 918942: (1 + 10%)^(level − 1), one additional write. The on-hit row is once per source, while Berserk, gated at p0 ÷ max(attr 7010, 0.01), so general Cooldown Recovery Speed lines are not read. Provisional: level 1 + the build's tag-matching \"+N Skill Level\" lines (Active / Main Skill Level lines not counted). Burst's ailments take Tunnel Vision's, the per-level and Furious Roar's lines (attr 3604 on Burst + Ignite / Wilt / Trauma), not Uncontrolled Anger's, which has no such write.",
+    current: "Game data (chunk 1, 2026-11-01): stone 401100, tags Trigger, Area, Physical, Hit, Attack, Melee, Burst, Trait Skill, Strength, Dexterity; row 90000, 340% Weapon Damage (Burst Blast: stone 401101, row 90003, 1166–1944 Spell Physical at 288%). Record 990447 reads stat source 1 in steps of 1: +3.7% additional Burst Damage per character level. Stone affix 918942: (1 + 10%)^(level − 1), one additional write. The on-hit row is once per source, while Berserk, gated at p0 ÷ max(attr 7010, 0.01), Burst Cooldown Recovery Speed, and the gate divides that again by general Cooldown Recovery Speed (attr 6007, at least 0.1; SS14 client, 2026-12-31). Provisional: level 1 + the build's tag-matching \"+N Skill Level\" lines (Active / Main Skill Level lines not counted). Burst's ailments take Tunnel Vision's, the per-level and Furious Roar's lines (attr 3604 on Burst + Ignite / Wilt / Trauma), not Uncontrolled Anger's, which has no such write.",
     alternatives: [
       { reading: "Burst's level starts above 1, or takes other level lines", effect: "+10% per level" },
       { reading: "A multi-hit attack is several source entities", effect: "more Bursts for those attacks, up to the cooldown" }
@@ -3194,15 +3221,17 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "rehan-burst-self-trigger",
     title: "Burst: does its own hit fire the next Burst?",
-    question: "Burst is an Attack, so its own hit passes the on-hit row. Once the cooldown is shorter than the delay of its own hit, does each Burst fire the next one?",
+    question: "Burst is an Attack, so its own hit passes the row that triggers it. The game's code gives that hit 2 server frames (0.0667 s) after the cast. Does Burst keep itself going in game once its cooldown is that short?",
     evidence: "game code (not tested)",
-    current: "Not read. The row has no notMine on the Burst tag, and the client's on-hit dispatch does not check for a triggered skill (SS13 copy). Burst's Split has no delay, so its hit comes a tick or two after the trigger and the gate only passes at a cooldown of about 0.033 to 0.067 s: Burst Cooldown Recovery Speed +350% to +800%, reached only with Rampaging and very high Attack Speed. Below that the planner's rate holds.",
+    current: "Read as yes (SS14 client, static, 2026-12-31). The row has no notMine and the dispatch no guard on a triggered skill; a Burst cast on frame F fires on F + 1 and hits on F + 2, and the gate opens on the first frame with cooldown ≤ elapsed. So at a cooldown of at most 2 frames (0.0667 s: ×4.5 of Burst and general Cooldown Recovery Speed together) it gives a Burst every 2 frames, 15 a second, until Berserk ends, whatever your attacks do; at 1 frame (×9) 30 a second. Furious Roar then takes Burst's crits too. A player reports having seen Burst chain (user-supplied, no cooldown given). Inferred: the general part reads untagged lines only. On 2 T Whirlwind it takes +92.52% more Attack Speed.",
     alternatives: [
-      { reading: "Burst chains on itself at such a cooldown", effect: "the rate stops depending on attacks: up to 15 to 30 Bursts/s in Berserk; no fixture" }
+      { reading: "Burst never triggers itself", effect: "past the threshold ×0.807 on 2 T Whirlwind with +92.52% Attack Speed (12 Bursts a second for 15), less with more Cooldown Recovery Speed; nothing below it" },
+      { reading: "Its hit comes 3 frames after the cast", effect: "it chains from 0.1 s, 10 a second; 2 T Whirlwind (0.0935 s) would chain, at 10 for 8.56" },
+      { reading: "Furious Roar takes Burst's crits above the threshold too (the same links say so; not applied)", effect: "all Bursts together ×1.01 to ×1.17 at a cooldown of 5 to 7 frames, ×1.02 to ×1.41 at 3 to 4; no saved build has Furious Roar" }
     ],
-    test: "Anger, Rampaging LV.5 with the moon, Burst Cooldown Recovery Speed above +350%: use one slow attack, then stop, in Berserk. Bursts should stop within a moment. A run of Bursts with no further attack means it chains.",
-    source: "research/hero-rehan-chunk1-2026-11-01.md §6",
-    appliesWhen: (ctx) => ctx.heroId === "rehan-anger" && Boolean(ctx.lineState.rehan?.burst?.rampagingShare)
+    test: "Anger in Berserk with a Burst cooldown under 0.0667 s (the planner's assumptions name it): use one attack, then stop. Bursts that go on, about 15 a second, mean it chains; none after a moment means it does not.",
+    source: "research/rehan-burst-chain-2026-12-31.md; SS14 client 0x141acf9e0 / 0x141ad7c90 / 0x141df2c00 / 0x1423fb4b0 / 0x141b21f30 / 0x141f57840 (static, private copy)",
+    appliesWhen: (ctx) => ctx.heroId === "rehan-anger" && Boolean(ctx.lineState.rehan?.burst)
   },
   {
     id: "rehan-tunnel-vision",
@@ -5717,7 +5746,7 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "How many ticks does a Terra or Sentry deal, and when is the first?",
     question: "An area deals a tick every N s over its life, so the planner's count is fractional (Flame Jet: 8.57 ticks in 6 s). The game can only deal whole ticks. Is the first one when the area lands, or one interval later?",
     evidence: "provisional",
-    current: "Provisional: the tick engine keeps the planner's count, the whole ticks at their real value and the leftover part of a tick as the area ends, so a use deals the planner's damage. Flame Jet's Lv16 run sits on whole ticks with the first one interval in: 126.5 and 114.6 against 126 and 114 in game, and 120.3 against 121 with the recount on the first hit. Flame Core's run does not choose. The follower's areas (Nether Grasp's grasps, Lightning Storm's strikes, Tidewell's Torrents, a Terra's damage per second; 2026-11-19) take the same reading on the loop: whole ticks from one interval in, and when a recast replaces the area the part of its next tick that has run lands then.",
+    current: "Provisional: the tick engine keeps the planner's count, the whole ticks at their real value and the leftover part of a tick as the area ends, so a use deals the planner's damage. Flame Jet's Lv16 run sits on whole ticks with the first one interval in: 126.5 and 114.6 against 126 and 114 in game, and 120.3 against 121 with the recount on the first hit. Flame Core's run does not choose. The follower's areas (Nether Grasp's grasps, Tidewell's Torrents, a Terra's damage per second; 2026-11-19; Lightning Storm strikes as it lands, question follower-area-recast) take the same reading on the loop: whole ticks from one interval in, and when a recast replaces the area the part of its next tick that has run lands then.",
     alternatives: [
       { reading: "Whole ticks, the first one interval in", effect: "Flame Jet's bombs ×0.933 (8 ticks of 8.57), Flame Core ×0.938 (9 of 9.6)" },
       { reading: "Whole ticks, the first as the area lands", effect: "Flame Jet's bombs ×1.05 (9 ticks), Flame Core ×1.042 (10)" }
@@ -5866,18 +5895,19 @@ export const OPEN_QUESTIONS = Object.freeze([
     appliesWhen: (ctx) => engineDrives(ctx) && (ctx.planner?.skillDots || []).some((dot) => [...(dot.ledger?.additional || []), ...(dot.ledger?.combatAdditional || [])].some((line) => /\b(?:against|to) (?:Frozen|Frostbitten|Cursed|Marked) enem/i.test(String(line.text || ""))))
   },
   // A Reap's recovery, continuous (user decision 2026-12-20, "lets do continuous"; research/reap-frames-ab-test-2026-12-20.md): shown on every
-  // build with a Reap of its own on the recount.
+  // build with a Reap of its own on the recount. Since 2026-12-31 (user decision) the full-Affliction Reap that removes Affliction takes whole frames.
   {
     id: "reap-recovery-continuous",
     title: "Does a Reap's recovery run continuously, or in whole 1/30 s frames?",
     question: "A Reap's recovery is its base time ÷ Reaping Recovery Speed. Does a Reap that is ready as soon as its recovery ends fire at that continuous rate (speed ÷ base a second), or only on whole 1/30 s server frames, ceil(30 × base ÷ speed) frames per Reap?",
     evidence: "user-supplied",
-    current: "Continuous (user decision 2026-12-20, from the user's in-game dummy runs; it overrides the client-code reading for this one timer, which the 2026-12-19 decision had applied). The closed form reads base ÷ speed; the tick engine fires a Reap on the first frame at or after its due time and keeps the remainder when it fires within one frame of it (src/tick-frames.js reapGateReady / reapGateRestart), so a recovery-bound Reap fires speed ÷ base times a second, at most 30. A full-Affliction refill stays whole frames (the rating's per-frame gain, client-proven), so a refill-bound remover (selena-1, selena-dummy-54s) does not move. Evidence, the user's Selena Trauma build (two Dark Gaze Scepters, 1 s ÷ 5.6625 = 0.1766 s, 5.30 frames): before, +353% Reaping Recovery Speed, 60 s runs 64.48 / 59.71 B and the 2026-12-02 22 s run 56.31 B; after, +393% (6.1625, 4.87 frames) with a ring and memory swap, 60 s runs 43.80 / 44.96 / 44.64 B. Planner 60 s averages before → after: continuous 63.55 → 44.59 B (×0.702), whole frames 57.95 → 43.83 B (×0.756); the game ×0.716. The 22 s run favours whole frames (54.79 against 60.43 B continuous for the game's 56.31 B).",
+    current: "Two rules. A Reap that waits for full Affliction and removes it (Torturer's Touch) takes whole frames, rounded up, and its timer restarts from the frame it fires on (user decision 2026-12-31; src/tick-frames.js reapRecoveryInWholeFrames): the client's timer rounds up, a player's frame-by-frame video test and the players' own Torturer's Touch calculators use whole-frame steps (research/torturers-touch-video-test-2026-12-31.md; that test's own recovery was a whole 30 frames, so it does not settle a recovery between two frames), and the runs behind the continuous rule used Dark Gaze only. So it fires every max(recovery frames, refill frames), and settles at 100 Affliction every time when its recovery is at least a frame longer than the refill, never otherwise. Every other Reap is continuous (user decision 2026-12-20, from the user's in-game dummy runs; it overrides the client-code reading for this one timer, which the 2026-12-19 decision had applied). The closed form reads base ÷ speed; the tick engine fires a Reap on the first frame at or after its due time and keeps the remainder when it fires within one frame of it (src/tick-frames.js reapGateReady / reapGateRestart), so a recovery-bound Reap fires speed ÷ base times a second, at most 30. A full-Affliction refill stays whole frames (the rating's per-frame gain, client-proven). Evidence for the continuous rule, the user's Selena Trauma build (two Dark Gaze Scepters, 1 s ÷ 5.6625 = 0.1766 s, 5.30 frames): before, +353% Reaping Recovery Speed, 60 s runs 64.48 / 59.71 B and the 2026-12-02 22 s run 56.31 B; after, +393% (6.1625, 4.87 frames) with a ring and memory swap, 60 s runs 43.80 / 44.96 / 44.64 B. Planner 60 s averages before → after: continuous 63.55 → 44.59 B (×0.702), whole frames 57.95 → 43.83 B (×0.756); the game ×0.716. The 22 s run favours whole frames (54.79 against 60.43 B continuous for the game's 56.31 B).",
     alternatives: [
-      { reading: "Whole frames: ceil(30 × base ÷ speed) frames per Reap, the client's speed-scaled timer (elapsed check cd ≤ elapsed, chunk 0 D1; the 2026-12-19 decision)", effect: "sustained ×0.911 on both Selena Trauma fixtures (5.66 → 5 Reaps a second per scepter), trauma-build ×0.841, mas0ny1 Serpent Beam ×0.862, 9 T Serpent Beam ×0.869, 8 T Thornfield ×0.904, 12 T Thea ×0.893, 30 T Serpent Beam ×0.969, 20 T Mind Control ×0.965, wilting-beam-ss14 ×0.976, the default state ×0.941 (its windows ×1.06: the faster remover settles more Reaps short of 100 on the loop)" }
+      { reading: "Torturer's Touch continuous too (2026-12-20 to 2026-12-31)", effect: "sustained ×0.959 on the default state, ×1.106 on 8 T Thornfield, ×0.929 on the 15 T Scorching Beam Ignite build; a refill-bound one (selena-1, selena-dummy-54s) ×1" },
+      { reading: "Whole frames for every Reap: ceil(30 × base ÷ speed) frames, the client's speed-scaled timer (elapsed check cd ≤ elapsed, chunk 0 D1; the 2026-12-19 decision)", effect: "sustained ×0.911 on both Selena Trauma fixtures (5.66 → 5 Reaps a second per scepter), trauma-build ×0.841, mas0ny1 Serpent Beam ×0.862, 9 T Serpent Beam ×0.869, 12 T Thea ×0.893, 30 T Serpent Beam ×0.969, 20 T Mind Control ×0.965, wilting-beam-ss14 ×0.976 (measured 2026-12-20)" }
     ],
     test: "Same build, a Reaping Recovery Speed change inside one whole-frame step (research/reap-frames-ab-test-2026-12-20.md option A: Psychic (4,0) and (5,0) 3 → 1 points): whole frames predict ×0.997 on the 60 s average, continuous ×0.938; 4 to 6 runs an arm.",
-    source: "research/reap-frames-ab-test-2026-12-20.md; src/tick-frames.js; src/reaping-model.js; src/theoretical-damage.js calculateReaping; src/tick-engine.js reapRecoveryGateReady",
+    source: "research/reap-frames-ab-test-2026-12-20.md; research/torturers-touch-video-test-2026-12-31.md; src/tick-frames.js; src/reaping-model.js; src/theoretical-damage.js calculateReaping; src/tick-engine.js reapRecoveryGateReady",
     appliesWhen: (ctx) => recountReaps(ctx).some((source) => source.holder !== "follower")
   },
   // Tick engine session 5 (2026-10-31; src/tick-engine.js, src/tick-ailments.js): shown when the engine drives the figure (chunk 15, 2026-11-01).
@@ -5886,12 +5916,12 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "What Affliction does a full-Affliction Reap settle at?",
     question: "Torturer's Touch fires when the dummy reaches 100 Affliction. Does its Reap deal the DoT at 100 Affliction, with the max-Affliction resistance term in full, or at the factor the last DoT tick had, before the rating reached 100?",
     evidence: "game code (not tested)",
-    current: "The last DoT tick's factor, in the tick engine (user-approved default, 2026-10-31) and since 2026-12-20 in the sustained figure too (research/reap-settle-short-gap-2026-12-20.md; src/tick-frames.js fullAfflictionReapRead). SS14 client, REA 2026-12-20: the Reap amount routine 0x141f96200 multiplies each DoT record's cached per-type values (record +0xe8) by a stored per-node scalar and the Reaping time, with no read of the rating or of the max-Affliction state at the fire (proven); the max-Affliction state 4000900 its gate needs is added in place by a listener (0x141d62160) when the rating's change reaches its max, in the gain at the end of a frame's Damage loop (proven; that the listener is registered on the rating resource inferred from its owner's layout); the scalar's per-pass writer is proven on SS13 (2026-10-07: 0x141c29e50 after each type-1 resolution), not re-found on SS14 (inferred). So a removing Reap that fires on the first frame the rating reads 100 settles the DoT pass of the frame before: the refill's last step below 100 and no max-Affliction term, wherever the Affix stage sits; one that waits a frame more settles a pass at 100. With a k-frame refill and a continuous recovery of R frames that is every fire when R ≤ k (selena-1 and selena-dummy-54s: 96.4 and 95.9), a share k + 1 − R between (the default: 0.366 at 97.29), none from R ≥ k + 1. A Reap that removes nothing (Traceless Pain) keeps reading 100; manual mode keeps the settle at 100; the planner's continuous recount (an audit, no figure) still settles at 100.",
+    current: "The last DoT tick's factor, in the tick engine (user-approved default, 2026-10-31) and since 2026-12-20 in the sustained figure too (research/reap-settle-short-gap-2026-12-20.md; src/tick-frames.js fullAfflictionReapRead). SS14 client, REA 2026-12-20: the Reap amount routine 0x141f96200 multiplies each DoT record's cached per-type values (record +0xe8) by a stored per-node scalar and the Reaping time, with no read of the rating or of the max-Affliction state at the fire (proven); the max-Affliction state 4000900 its gate needs is added in place by a listener (0x141d62160) when the rating's change reaches its max, in the gain at the end of a frame's Damage loop (proven; that the listener is registered on the rating resource inferred from its owner's layout); the scalar's per-pass writer is proven on SS13 (2026-10-07: 0x141c29e50 after each type-1 resolution), not re-found on SS14 (inferred). So a removing Reap that fires on the first frame the rating reads 100 settles the DoT pass of the frame before: the refill's last step below 100 and no max-Affliction term, wherever the Affix stage sits; one that waits a frame more settles a pass at 100. With a k-frame refill and a recovery of R whole frames (user decision 2026-12-31, open question reap-recovery-continuous) that is every fire when R ≤ k (selena-1 and selena-dummy-54s: 96.4 and 95.9) and none from R ≥ k + 1 (the default). A Reap that removes nothing (Traceless Pain) keeps reading 100; manual mode keeps the settle at 100; the planner's continuous recount (an audit, no figure) still settles at 100.",
     alternatives: [
-      { reading: "The Reap reads 100 Affliction and the max-Affliction term in full (the closed form until 2026-12-20; the engine's reapSettle \"atHundred\")", effect: "sustained ×1.1084 on the default, ×1.0851 on selena-1, ×1.0975 on selena-dummy-54s; on the engine the Reap ×1.085 on selena-dummy-54s and ×1.076 on selena-1 (session 5), one Reap more as the first hit lands first" },
+      { reading: "The Reap reads 100 Affliction and the max-Affliction term in full (the closed form until 2026-12-20; the engine's reapSettle \"atHundred\")", effect: "sustained ×1 on the default (every fire at 100 since 2026-12-31), ×1.0851 on selena-1, ×1.0975 on selena-dummy-54s; on the engine the Reap ×1.085 on selena-dummy-54s and ×1.076 on selena-1 (session 5), one Reap more as the first hit lands first" },
       { reading: "The max-Affliction state shows on the dummy a frame after the rating reaches 100", effect: "every removing Reap waits a frame more: it settles at 100, and its refill is a frame longer on both sides (the default's Torturer's Touch every 6 frames, refill-bound selena-1 and -54s every 7)" }
     ],
-    test: "On a build whose Affliction fills in about 5 ticks and whose Reap recovers in between 5 and 6 ticks, read Torturer's Touch's numbers: about a third should be the DoT at the refill's last step with no max-Affliction resistance term, the rest at 100 with it.",
+    test: "On a build whose Affliction fills in about 5 ticks and whose Reap recovers in between 5 and 6 ticks, read Torturer's Touch's numbers: one size every 6 ticks (the DoT at 100 with the max-Affliction resistance term) is a recovery in whole frames; a second, smaller size mixed in after 5 ticks is a continuous one.",
     source: "research/reap-settle-short-gap-2026-12-20.md; research/oq-r1-r2-rea-2026-11-04.md R1.5; research/reap-affliction-ordering-2026-10-07.md; research/tick-engine-prototype-2026-10-31.md (Session 5); src/tick-frames.js fullAfflictionReapRead; src/tick-engine.js settleReap",
     appliesWhen: (ctx) => engineDrives(ctx) && afflictionRemover(ctx)
   },

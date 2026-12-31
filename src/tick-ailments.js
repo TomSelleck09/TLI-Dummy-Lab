@@ -16,10 +16,12 @@
 // - Scorching Beam: one action, a cycle whose last use carries the explosion, the Bard residual as a stream every tick, and Scorch's scale
 //   read from the chain's run (scorchFraction).
 // - A Reap: one per source, on its own timer, base time and Reaping Recovery Speed from the inputs; the recovery is continuous, fired on the first
-//   tick at or after its due time with the remainder carried (user decision 2026-12-20, src/tick-frames.js reapGateRestart), as the closed form reads it. Each DoT it settles at the seconds and settle scale the recount reads. A source with a DoT that is not on
+//   tick at or after its due time with the remainder carried (user decision 2026-12-20, src/tick-frames.js reapGateRestart), as the closed form reads it; a full-Affliction Reap
+//   that removes Affliction takes whole frames (user decision 2026-12-31). Each DoT it settles at the seconds and settle scale the recount reads. A source with a DoT that is not on
 //   the loop stays averaged, whole. Ill Omen is a series made from the DoT and Reap series when the run ends.
 import { pooledAilmentStacksPerSuccess, strongestStacksEvaluator } from "./ailment-model.js";
 import { heldAttempt, heldExpire, heldGroup, heldRemove, heldStoreLevels, newHeldState } from "./held-ailment-store.js";
+import { igniteStreamRule, pooledStreamStacks, streamBase } from "./beam-ignite-streams.js";
 import { newScorchState, scorchAttempt, scorchExpire, scorchRemaining, scorchRemove, scorchSettlement, scorchStoreLevels } from "./scorch-store.js";
 import { scorchLabelHeld } from "./scorch-label.js";
 import { wholePercentRoll } from "./whole-percent-roll.js";
@@ -304,9 +306,20 @@ function streamsOf(planner, ailment, othersIgnite = null, curseOnDamage = null) 
     : { key: applier.key, name: applier.name, applicationsPerSecond: applier.applicationsPerSecond, ...chanceOf(applier), applier });
 }
 
+// The beam's Ignite with other skills Igniting beside it: the ledger's own streams (theoretical.combat.expectedActiveIgnite.streams,
+// src/beam-ignite-streams.js), each with its strength relative to the beam's, in the order of the loop's; null when the beam is the only igniter.
+function igniteStreamsOf(planner, ailment, streams) {
+  if (planner.ailments?.[ailment.key]) return null;
+  const listed = planner.theoretical?.combat?.expectedActiveIgnite?.streams;
+  const found = listed ? streams.map((stream) => listed.find((item) => item.key === stream.key)) : [];
+  return found.length && found.every(Boolean) ? found : null;
+}
+
 // Each stream's roll: the base range with its own scoped base and its own layers (src/ailment-model.js rollFor), its crit chance and Double chance.
 function streamRolls(planner, ailment, streams) {
   const own = planner.ailments?.[ailment.key], ignite = own ? null : planner.theoretical?.combat?.expectedActiveIgnite;
+  const several = igniteStreamsOf(planner, ailment, streams);
+  if (several) return several.map((stream) => { const base = streamBase(ignite.baseRange, stream); return { min: base.min * stream.scale, max: base.max * stream.scale, chancePercent: 100, critChancePercent: 0, critFactor: 1, doubleChancePercent: 0 }; });
   const main = streams.find((stream) => stream.applier?.main)?.applier ?? null;
   const range = own ? own.base : ignite.baseRange;
   // The beam's Ignite: its value (damagePerBase) is the beam ledger's, which already holds the beam's own layers,
@@ -326,7 +339,8 @@ function retainedOverStreams(planner, ailment, streams) {
   const rolls = streamRolls(planner, ailment, streams);
   // An ailment model's stacks per success pooled over its appliers' own extra stacks, as its steady chain reads them (src/ailment-model.js
   // pooledAilmentStacksPerSuccess); the beam's Ignite ledger already holds its own (theoretical totals.additionalInflictedStacks).
-  const stackLimit = own ? own.stackLimit : ignite.maximumActiveStacks ?? 1, stacksPerApplication = own ? pooledAilmentStacksPerSuccess(own.stacksPerApplication ?? 1, own.appliers) : ignite.stacksPerApplication ?? 1;
+  const several = igniteStreamsOf(planner, ailment, streams);
+  const stackLimit = own ? own.stackLimit : ignite.maximumActiveStacks ?? 1, stacksPerApplication = several ? pooledStreamStacks(several) : own ? pooledAilmentStacksPerSuccess(own.stacksPerApplication ?? 1, own.appliers) : ignite.stacksPerApplication ?? 1;
   const cap = ailment.retainedBase.length - 1, memo = new Map();
   // expectedStrongestStacks prepared once for these rolls (bit-identical; it keeps each roll's grid and heads across the count tuples).
   const evaluate = strongestStacksEvaluator({ stackLimit, stacksPerApplication, rolls });
@@ -354,6 +368,8 @@ function heldWeights(planner, ailment, streams) {
   }
   const ignite = ailment.key === "ignite" ? planner.theoretical?.combat?.expectedActiveIgnite : null;
   if (!ignite) return null;
+  const several = igniteStreamsOf(planner, ailment, streams);
+  if (several) return igniteStreamRule(several, Math.max(1, Number(ignite.maximumActiveStacks) || 1), false) === "held" ? several.map(() => Math.max(1, Number(ignite.maximumActiveStacks) || 1)) : null;
   const limit = Math.max(1, Number(ignite.maximumActiveStacks) || 1), per = Math.max(1, Number(ignite.stacksPerApplication) || 1);
   return per >= limit ? streams.map(() => Math.min(per, limit)) : null;
 }
@@ -394,15 +410,15 @@ function scorchStoreSpec(planner, ailment, streams, weights, aimBuff) {
   const own = planner.ailments?.[ailment.key], ignite = own ? null : planner.theoretical?.combat?.expectedActiveIgnite;
   if (!((own ? own.base : ignite?.baseRange)?.max > 0)) return null;
   const rolls = streamRolls(planner, ailment, streams);
-  const beam = own ? null : streams.find((stream) => stream.key === "beam")?.applier;
-  const compared = streams.map(({ applier }) => (applier.scorchScale || 1) / (beam?.scorchScale || 1));
-  const damage = streams.map(({ applier }, index) => (applier.scale ?? 1) / (own ? 1 : beam?.scale || 1) / compared[index]);
+  const beam = own ? null : streams.find((stream) => stream.key === "beam")?.applier, several = igniteStreamsOf(planner, ailment, streams);
+  const compared = several ? several.map((stream) => stream.compared) : streams.map(({ applier }) => (applier.scorchScale || 1) / (beam?.scorchScale || 1));
+  const damage = several ? several.map((stream) => stream.scale / stream.compared) : streams.map(({ applier }, index) => (applier.scale ?? 1) / (own ? 1 : beam?.scale || 1) / compared[index]);
   if (weights && damage.every((value) => Math.abs(value - damage[0]) <= 1e-9 * Math.abs(damage[0]))) return null;
   const variant = aimVariant(planner, ailment, aimBuff), factors = variant ? variant.factors : [1];
   const limit = Math.max(1, Number(own ? own.stackLimit : ignite.maximumActiveStacks) || 1), per = Math.max(1, Number((own ?? ignite).stacksPerApplication) || 1);
   const kinds = rolls.flatMap((roll, index) => {
     const whole = compared[index] * damage[index];
-    return factors.map((factor) => ({ min: roll.min / whole, max: roll.max / whole, critChance: roll.critChancePercent / 100, critFactor: roll.critFactor, doubleChance: roll.doubleChancePercent / 100, factor: compared[index] * factor, damage: damage[index], stacks: own ? per + (streams[index].applier?.extraStacks || 0) : per }));
+    return factors.map((factor) => ({ min: roll.min / whole, max: roll.max / whole, critChance: roll.critChancePercent / 100, critFactor: roll.critFactor, doubleChance: roll.doubleChancePercent / 100, factor: compared[index] * factor, damage: damage[index], stacks: several ? several[index].stacks : own ? per + (streams[index].applier?.extraStacks || 0) : per }));
   });
   const levels = scorchStoreLevels(kinds, { limit });
   return {

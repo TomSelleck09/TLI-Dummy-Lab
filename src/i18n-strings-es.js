@@ -2738,6 +2738,7 @@ export const ES = Object.freeze({
   "{seconds} s base": "{seconds} s base",
   "{seconds} s ÷ ×{factor} cast speed": "{seconds} s ÷ ×{factor} de velocidad de lanzamiento",
   "{seconds} s ÷ ×{factor} recovery": "{seconds} s ÷ ×{factor} de recuperación",
+  "{seconds} s, {count} frames, {factor}/s": "{seconds} s, {count} fotogramas, {factor}/s",
   "{seconds}-second average": "Promedio de {seconds} segundos",
   "{seconds}-second dummy window": "Intervalo de {seconds} segundos en el muñeco",
   "{seconds} s window": "Intervalo de {seconds} s",
@@ -3146,7 +3147,6 @@ export const ES = Object.freeze({
   "Curse Effects on the target": "Efectos de Maldición en el objetivo",
   "Affliction's added effect": "Efecto añadido de Aflicción",
   "full channel": "canalización completa",
-  "Other skills' Ignite: no Bard penalty": "Ignición de otras habilidades: sin penalización de Bardo",
   "Total Intelligence": "Inteligencia total",
   "Stalker stacks": "Capas de Retribución",
   "Added flat damage to Minions": "Daño fijo añadido a los esbirros",
@@ -3368,5 +3368,8 @@ export const ES = Object.freeze({
   "{count} items set to {tier}": "{count} objetos fijados en {tier}",
   "Undo": "Deshacer",
   "The items are back as they were": "Los objetos están como antes",
-  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "en «Fijar niveles T» para poner todos los objetos creados equipados en T0, T1 o T2."
+  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "en «Fijar niveles T» para poner todos los objetos creados equipados en T0, T1 o T2.",
+  "This Focus Skill is already on the board; one copy is counted": "Esta habilidad de Concentración ya está equipada; solo cuenta una",
+  "Focus Skills only work in an Active slot with the core talent Knowledgeable": "Las habilidades de Concentración solo funcionan en una ranura de habilidad activa con el talento núcleo Entendido",
+  "This Spirit Magus is already on the board; one copy is counted": "Este Hexpíritu ya está equipado; solo cuenta uno"
 });

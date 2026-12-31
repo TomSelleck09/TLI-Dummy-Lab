@@ -2738,6 +2738,7 @@ export const ID = Object.freeze({
   "{seconds} s base": "dasar {seconds} dtk",
   "{seconds} s ÷ ×{factor} cast speed": "{seconds} dtk ÷ ×{factor} kecepatan rapal",
   "{seconds} s ÷ ×{factor} recovery": "{seconds} dtk ÷ ×{factor} pemulihan",
+  "{seconds} s, {count} frames, {factor}/s": "{seconds} dtk, {count} frame, {factor}/dtk",
   "{seconds}-second average": "rata-rata {seconds} detik",
   "{seconds}-second dummy window": "jendela dummy {seconds} detik",
   "{seconds} s window": "jendela {seconds} dtk",
@@ -3146,7 +3147,6 @@ export const ID = Object.freeze({
   "Curse Effects on the target": "Efek Kutukan pada target",
   "Affliction's added effect": "Efek tambahan Perburukan",
   "full channel": "Panduan penuh",
-  "Other skills' Ignite: no Bard penalty": "Bakar dari skill lain: tanpa penalti Penyair",
   "Total Intelligence": "Total Kebijaksanaan",
   "Stalker stacks": "Stack Berburu",
   "Added flat damage to Minions": "Tambahan kerusakan tetap untuk Minion",
@@ -3368,5 +3368,8 @@ export const ID = Object.freeze({
   "{count} items set to {tier}": "{count} item diatur ke {tier}",
   "Undo": "Urungkan",
   "The items are back as they were": "Item kembali seperti semula",
-  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "“Atur Tier” untuk mengatur semua item buatan yang terpasang ke T0, T1, atau T2."
+  "Set tiers to put every equipped crafted item at T0, T1 or T2.": "“Atur Tier” untuk mengatur semua item buatan yang terpasang ke T0, T1, atau T2.",
+  "This Focus Skill is already on the board; one copy is counted": "Skill Konsentrasi ini sudah terpasang; hanya satu yang dihitung",
+  "Focus Skills only work in an Active slot with the core talent Knowledgeable": "Skill Konsentrasi hanya bekerja di slot Skill Aktif dengan talenta inti Meningkatkan pengetahuan",
+  "This Spirit Magus is already on the board; one copy is counted": "Spirit Magus ini sudah terpasang; hanya satu yang dihitung"
 });

@@ -15,7 +15,7 @@ const NAMED = textForms(
   "Minion of {name}", "Strongest {name}", "{name} (Shadows)", "{name} spell hit", "{name} talent ({node})", "{name} (Minion)", "{name} support", "{name} Damage", "{name} damage", "{name} level {level}", "{name} talent",
   "Added {name}", "{name} curse", "{name} Buff", "{name} core", "{name} hits", "{name} node", "{name} Lv.{level}", "{name} hit");
 const PLAIN = textForms(
-  "{percent}% damage taken per stack",
+  "{percent}% damage taken per stack", "{seconds} s, {count} frames, {factor}/s",
   "(base + flat + gear) × (1 + increased%) × additional = {count}", "Life after sealing {count} + Energy Shield {max} + Guard Barrier {second}", "Life after sealing {count} + Energy Shield {max} + Barrier {second}",
   "{count} expected damage at the {percent}% Fire Resistance dummy", "{percent}% additional damage taken by the selected enemy", "Dummy counts as a Boss (and Elite) within {meters} m",
   "{percent}% increased, {second}% additional, ×{factor} Ceaseless Tide", "{count} DPS before the target (primary component)", "{percent}% of Max Life once, after {second}% of life dealt",

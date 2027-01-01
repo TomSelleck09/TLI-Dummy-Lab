@@ -6,17 +6,16 @@ export const WIND_RHYTHM_TRIGGER = 848719744;
 
 // Cast-speed-scaled Activation Medium trigger cooldowns (shared by src/skill-hit-model.js and src/selena-dance.js).
 // Activation Medium: Wind Rhythm ("X% of the bonuses and additional bonuses for Cast Speed is also applied to the Cooldown
-// Recovery Speed of this Support Skill and the supported skill"; provisional reading): the trigger cooldown is divided by
-// (1 + Σ Cooldown Recovery Speed + share × Σ Cast Speed) × Π(additional factors). The build creator's calculator (DonTheCrown's
-// "Selena DoT Stat Calc" v0.3, user-provided 2026-10-13) uses cooldown ÷ ((1 + CDR + castSpeed × share) × (1 + additional cast
-// speed)). Skill hits pass their whole cast-speed bonus as `castIncreasedPercent` (additional factor 1) beside the skill's Cooldown Recovery Speed.
+// Recovery Speed of this Support Skill and the supported skill"): the trigger cooldown is divided by (1 + Σ Cooldown Recovery Speed +
+// share × Σ Cast Speed) × (1 + share × (Π additional Cast Speed - 1)) × Π(additional Cooldown Recovery Speed). The record (649220224: node 114
+// twice, mod 3 → mod 3 and mod 4 → mod 4, both at p0 ÷ 100) takes the additional bonus at the share too (user-approved 2027-01-01); the build
+// creator's calculator (DonTheCrown's "Selena DoT Stat Calc" v0.3, user-provided 2026-10-13) counts it in full.
 //
 // Whole server frames, rounded up, nothing carried (user decision 2026-12-31): its gate is node 251, the check of src/cooldown-gates.js, which a Reap's
 // recovery shares and was seen to keep in game (research/gate-rounding-2026-12-31.md); not seen on Wind Rhythm itself, open question wind-rhythm-terra.
-// Its second check, the supported skill's own cooldown (node 253), stays in continuous time beside it. The record of the share (649220224) writes
-// additional Cast Speed at X% too; it counts in full here, as in the sheet (no saved build has any on such a skill).
+// Its second check, the supported skill's own cooldown (node 253), stays in continuous time beside it.
 export function castSpeedScaledTriggerInterval(intervalSeconds, { share = 0, castIncreasedPercent = 0, castAdditionalFactor = 1, cooldownRecoveryPercent = 0, cooldownAdditionalFactor = 1 } = {}) {
-  const divisor = (1 + cooldownRecoveryPercent / 100 + share * castIncreasedPercent / 100) * castAdditionalFactor * cooldownAdditionalFactor;
+  const divisor = (1 + cooldownRecoveryPercent / 100 + share * castIncreasedPercent / 100) * (1 + share * (castAdditionalFactor - 1)) * cooldownAdditionalFactor;
   return gateFrames(intervalSeconds / Math.max(MIN_SPEED_FACTOR, divisor)) / TICKS_PER_SECOND;
 }
 
@@ -24,7 +23,7 @@ export function castSpeedScaledTriggerInterval(intervalSeconds, { share = 0, cas
 // Activation Medium whose progression text gives a trigger interval or cooldown ("Interval: X s", "Cooldown: X s", "when there is
 // a Boss / Elite within N m") triggers the DoT skill; a triggered skill acts without the casting action, so it has no use time.
 //   - Wind Rhythm (a "share of the Cast Speed bonus" detail): interval = cooldown ÷ ((1 + Σ CDR + share × Σ Cast Speed) ×
-//     Π(1 + additional Cast Speed) × Π(additional CDR)) (the build creator's calc v0.3, user-provided 2026-10-13; provisional);
+//     (1 + share × (Π(1 + additional Cast Speed) - 1)) × Π(additional CDR)) (record 649220224);
 //   - other mediums: the interval as written (as on skill hits, src/skill-hit-model.js).
 // The skill's own cooldown caps the rate: uses per second = 1 / max(trigger interval, cooldown ÷ (1 + Σ CDR) ÷ Π(additional CDR))
 // (user-confirmed 2026-10-12 for Activation Medium: Boss on Frost Shield). A Terra's Split cooldown is its Terra Charge gain, not

@@ -1262,11 +1262,16 @@ export function calculateSkillHit({ focusEconomy = null, skillEffectDurationPerc
   // Wind Rhythm (record 649220224: node 114 from Cast Speed 60021 into Cooldown Recovery Speed 60071 on [this skill], mod 3 → mod 3 and mod 4 →
   // mod 4): its share of the skill's Cast Speed is Cooldown Recovery Speed of the supported skill too, so it shortens the skill's own cooldown,
   // not only the trigger interval (cooldown note G3, user decision 2026-12-03). The skill's cast-rate ledger, as the trigger interval reads it.
+  // The record reads the supported skill's own Cast Speed, its supports' lines included, each bucket at the share (user-approved 2027-01-01).
   const beforeWindShare = supports.cooldown.length;
-  if (supports.castSpeedShare > 0 && speedType !== "attack-speed" && timing?.cooldownSeconds > 0) {
+  const windCastSpeed = supports.castSpeedShare > 0 && speedType !== "attack-speed" ? {
+    increasedPercent: (Number.isFinite(castSpeed?.increasedPercent) ? castSpeed.increasedPercent : ((castSpeed?.factor || 1) - 1) * 100) + supportIncreasedSpeed,
+    additionalFactor: (Number.isFinite(castSpeed?.additionalFactor) ? castSpeed.additionalFactor : 1) * supportAdditionalSpeed
+  } : null;
+  if (windCastSpeed && timing?.cooldownSeconds > 0) {
     const share = supports.castSpeedShare;
-    const increased = share * (Number.isFinite(castSpeed?.increasedPercent) ? castSpeed.increasedPercent : ((castSpeed?.factor || 1) - 1) * 100);
-    const additional = share * ((Number.isFinite(castSpeed?.additionalFactor) ? castSpeed.additionalFactor : 1) - 1) * 100;
+    const increased = share * windCastSpeed.increasedPercent;
+    const additional = share * (windCastSpeed.additionalFactor - 1) * 100;
     const source = supports.effects?.triggerDetail?.find((item) => item.kind === "castSpeedShare")?.source || "Support: Wind Rhythm";
     if (increased) supports.cooldown.push({ source, text: `+${round(increased)}% Cooldown Recovery Speed for the supported skill: ${round(share * 100)}% of its +${round(increased / share)}% Cast Speed (game record 649220224)`, value: round(increased), additional: false });
     if (additional) supports.cooldown.push({ source, text: `+${round(additional)}% additional Cooldown Recovery Speed for the supported skill: ${round(share * 100)}% of its additional Cast Speed (game record 649220224)`, value: round(additional), additional: true });
@@ -1359,7 +1364,6 @@ export function calculateSkillHit({ focusEconomy = null, skillEffectDurationPerc
   // penalty does not apply (provisional, open question `am-trigger-combo-step`). Before, the cycle ignored the trigger and took the
   // penalty (Serpent Beam + Activation Medium: Rhythm ×0.2) while the trigger clause read "only triggered".
   const triggerLine = !channel && !rateModel && !release && !inactiveReason ? supports.triggers[0] || null : null;
-  const castBonus = Math.max(0, (speedType === "cast-speed" ? castSpeed.factor || 1 : speedFactor) - 1);
   // Activation Medium: Multistrike (2026-10-14): one trigger per Max Multistrike Count event of the build's multistriking hits
   // (the planner's hit pass: multistrikeEventsPerSecond), at most one per the medium's interval; before the rate is measured
   // the medium's interval (best case for that pass); no events, no trigger (the skill is used manually).
@@ -1392,7 +1396,7 @@ export function calculateSkillHit({ focusEconomy = null, skillEffectDurationPerc
   // Wind Rhythm's own cooldown (record 848719744, node 251) takes the supported skill's Cooldown Recovery Speed; the share of its Cast Speed, a line of
   // that speed since G3, is counted here by the formula itself.
   const ownRecovery = cooldownRecovery.filter((line) => !windShareLines.has(line));
-  const windSeconds = triggerLine?.castSpeedScaled && triggerLine.interval > 0 ? castSpeedScaledTriggerInterval(triggerLine.interval, { share: supports.castSpeedShare ?? 0, castIncreasedPercent: castBonus * 100, cooldownRecoveryPercent: sum(ownRecovery.filter((line) => !line.additional)), cooldownAdditionalFactor: product(ownRecovery.filter((line) => line.additional)) }) : null;
+  const windSeconds = triggerLine?.castSpeedScaled && triggerLine.interval > 0 ? castSpeedScaledTriggerInterval(triggerLine.interval, { share: supports.castSpeedShare ?? 0, castIncreasedPercent: windCastSpeed?.increasedPercent ?? 0, castAdditionalFactor: windCastSpeed?.additionalFactor ?? 1, cooldownRecoveryPercent: sum(ownRecovery.filter((line) => !line.additional)), cooldownAdditionalFactor: product(ownRecovery.filter((line) => line.additional)) }) : null;
   const triggerInterval = amEventInterval_ !== undefined ? amEventInterval_ : maxMultistrikeInterval !== undefined ? maxMultistrikeInterval : triggerLine?.interval > 0 ? timerInterval(windSeconds ?? triggerLine.interval) : null;
   const triggered = triggerInterval > 0;
   // A triggered Combo skill: one cycle step per trigger (above); `triggerStepSeconds` is one trigger's interval (cooldown-capped).

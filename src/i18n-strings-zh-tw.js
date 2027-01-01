@@ -3379,7 +3379,7 @@ export const ZH_TW = Object.freeze({
   "From Cooldown Recovery Speed": "來自冷卻恢復速度",
   "Bursts per second (in Berserk)": "每秒爆裂次數（暴氣中）",
   "Casting itself": "自我觸發",
-  "Burst casts itself at {seconds} s. {percent} Attack Speed to go.": "冷卻降至 {seconds} 秒時，爆裂會自行觸發。還差 {percent} 攻擊速度。",
+  "Burst casts itself at {seconds} s. {percent} Attack Speed or {recovery} Cooldown Recovery Speed to go.": "冷卻降至 {seconds} 秒時，爆裂會自行觸發。還差 {percent} 攻擊速度或 {recovery} 冷卻恢復速度。",
   "Burst casts itself at {seconds} s. {percent} Cooldown Recovery Speed to go.": "冷卻降至 {seconds} 秒時，爆裂會自行觸發。還差 {percent} 冷卻恢復速度。",
   "Burst casts itself, {count} times a second, until Berserk ends.": "爆裂自行觸發，每秒 {count} 次，直到暴氣結束。",
   "1 frame": "1 幀",

@@ -3379,7 +3379,7 @@ export const RU = Object.freeze({
   "From Cooldown Recovery Speed": "От скорости перезарядки",
   "Bursts per second (in Berserk)": "Разрывов в секунду (Берсерк)",
   "Casting itself": "Срабатывает сам",
-  "Burst casts itself at {seconds} s. {percent} Attack Speed to go.": "Разрыв срабатывает сам при {seconds} с. Не хватает {percent} к скорости атаки.",
+  "Burst casts itself at {seconds} s. {percent} Attack Speed or {recovery} Cooldown Recovery Speed to go.": "Разрыв срабатывает сам при {seconds} с. Не хватает {percent} к скорости атаки или {recovery} к скорости перезарядки.",
   "Burst casts itself at {seconds} s. {percent} Cooldown Recovery Speed to go.": "Разрыв срабатывает сам при {seconds} с. Не хватает {percent} к скорости перезарядки.",
   "Burst casts itself, {count} times a second, until Berserk ends.": "Разрыв срабатывает сам, {count} раз в секунду, пока действует Берсерк.",
   "1 frame": "1 кадр",

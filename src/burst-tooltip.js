@@ -16,7 +16,7 @@ export const namesBurst = (text) => /(?<!Spell )\bBurst\b/.test(String(text ?? "
 /**
  * What the section shows, unrounded, or null without a Burst. `cadence`, `burst`: planner.lineEffects.state.rehan's.
  * `attackSpeed` / `recovery`: { percent, factor }, the increased % and the additional factor (1 without one); base ÷ ((1 + (attackSpeed.percent +
- * ragePercent) ÷ 100) × attackSpeed.factor × recovery) is the cooldown; `frames`: the whole server frames the gate stays shut. `self.needs`: the { stat, percent } missing until Burst casts itself.
+ * ragePercent) ÷ 100) × attackSpeed.factor × recovery) is the cooldown; `frames`: the whole server frames the gate stays shut. `self.needs`: the % missing until Burst casts itself, either one alone: { attackSpeed (null where no trait applies it), cooldownRecovery }.
  */
 export function burstTooltipFacts(cadence, burst) {
   if (!cadence || !burst) return null;
@@ -27,8 +27,8 @@ export function burstTooltipFacts(cadence, burst) {
   let self = null;
   if (burst.base) {
     const wanted = base / SELF_CAST_SECONDS, reached = Boolean(cadence.selfTrigger);
-    const missing = share > 0 ? { stat: "attackSpeed", percent: ((wanted / Math.max(EPS, additional * recovery) - 1) * 100 - percent) / share }
-      : { stat: "cooldownRecovery", percent: (wanted / Math.max(EPS, speed * general.factor) - 1) * 100 - general.percent };
+    // General Cooldown Recovery Speed always shortens it; Attack Speed only through the trait that applies it to Burst (share > 0).
+    const missing = { attackSpeed: share > 0 ? ((wanted / Math.max(EPS, additional * recovery) - 1) * 100 - percent) / share : null, cooldownRecovery: (wanted / Math.max(EPS, speed * general.factor) - 1) * 100 - general.percent };
     const open = cadence.gateFrames <= BURST_HIT_FRAMES;
     self = { reached, perSecond: reached ? cadence.selfTrigger.perSecond : null, share: open ? 1 : Math.min(0.99, SELF_CAST_SECONDS / cooldown), needs: open ? null : missing };
   }
@@ -63,8 +63,8 @@ export function burstTooltipHtml(facts, { pending = false } = {}) {
     const at = plain(SELF_CAST_SECONDS, 3);
     const line = self.reached ? t("Burst casts itself, {count} times a second, until Berserk ends.", { count: value(plain(self.perSecond, 1)) })
       : !self.needs ? ""
-      : self.needs.stat === "attackSpeed" ? t("Burst casts itself at {seconds} s. {percent} Attack Speed to go.", { seconds: at, percent: value(missingPercentText(self.needs.percent)) })
-      : t("Burst casts itself at {seconds} s. {percent} Cooldown Recovery Speed to go.", { seconds: at, percent: value(missingPercentText(self.needs.percent)) });
+      : self.needs.attackSpeed !== null ? t("Burst casts itself at {seconds} s. {percent} Attack Speed or {recovery} Cooldown Recovery Speed to go.", { seconds: at, percent: value(missingPercentText(self.needs.attackSpeed)), recovery: value(missingPercentText(self.needs.cooldownRecovery)) })
+      : t("Burst casts itself at {seconds} s. {percent} Cooldown Recovery Speed to go.", { seconds: at, percent: value(missingPercentText(self.needs.cooldownRecovery)) });
     if (line) rows.push(`<p class="burst-line">${line}</p>`);
   }
   return `<div class="burst-section${pending ? " is-pending" : ""}"><h4>${t("Burst")}</h4>${rows.join("")}</div>`;

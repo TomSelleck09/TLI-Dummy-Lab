@@ -3379,7 +3379,7 @@ export const ID = Object.freeze({
   "From Cooldown Recovery Speed": "Dari Kecepatan Pemulihan Cooldown",
   "Bursts per second (in Berserk)": "Meletus per detik (saat Ledakan Amarah)",
   "Casting itself": "Memicu sendiri",
-  "Burst casts itself at {seconds} s. {percent} Attack Speed to go.": "Meletus memicu dirinya sendiri pada {seconds} detik. Kurang {percent} Kecepatan Serangan.",
+  "Burst casts itself at {seconds} s. {percent} Attack Speed or {recovery} Cooldown Recovery Speed to go.": "Meletus memicu dirinya sendiri pada {seconds} detik. Kurang {percent} Kecepatan Serangan atau {recovery} Kecepatan Pemulihan Cooldown.",
   "Burst casts itself at {seconds} s. {percent} Cooldown Recovery Speed to go.": "Meletus memicu dirinya sendiri pada {seconds} detik. Kurang {percent} Kecepatan Pemulihan Cooldown.",
   "Burst casts itself, {count} times a second, until Berserk ends.": "Meletus memicu dirinya sendiri, {count} kali per detik, sampai Ledakan Amarah berakhir.",
   "1 frame": "1 frame",

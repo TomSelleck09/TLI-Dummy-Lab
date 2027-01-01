@@ -3379,7 +3379,7 @@ export const TH = Object.freeze({
   "From Cooldown Recovery Speed": "จากความเร็วฟื้นฟูคูลดาวน์",
   "Bursts per second (in Berserk)": "ระเบิดต่อวินาที (ขณะระเบิดอารมณ์)",
   "Casting itself": "ทริกเกอร์ตัวเอง",
-  "Burst casts itself at {seconds} s. {percent} Attack Speed to go.": "ระเบิดทริกเกอร์ตัวเองเมื่อคูลดาวน์ถึง {seconds} วินาที ยังขาด ATK SPD {percent}",
+  "Burst casts itself at {seconds} s. {percent} Attack Speed or {recovery} Cooldown Recovery Speed to go.": "ระเบิดทริกเกอร์ตัวเองเมื่อคูลดาวน์ถึง {seconds} วินาที ยังขาด ATK SPD {percent} หรือความเร็วฟื้นฟูคูลดาวน์ {recovery}",
   "Burst casts itself at {seconds} s. {percent} Cooldown Recovery Speed to go.": "ระเบิดทริกเกอร์ตัวเองเมื่อคูลดาวน์ถึง {seconds} วินาที ยังขาดความเร็วฟื้นฟูคูลดาวน์ {percent}",
   "Burst casts itself, {count} times a second, until Berserk ends.": "ระเบิดทริกเกอร์ตัวเองวินาทีละ {count} ครั้ง จนกว่าระเบิดอารมณ์จะสิ้นสุด",
   "1 frame": "1 เฟรม",

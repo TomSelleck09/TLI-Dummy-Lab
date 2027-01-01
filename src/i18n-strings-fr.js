@@ -3379,7 +3379,7 @@ export const FR = Object.freeze({
   "From Cooldown Recovery Speed": "Grâce à la récupération du rechargement",
   "Bursts per second (in Berserk)": "Éclatements par seconde (en Berserk)",
   "Casting itself": "Se déclenche seul",
-  "Burst casts itself at {seconds} s. {percent} Attack Speed to go.": "Éclatement se déclenche seul à {seconds} s. Il manque {percent} de vitesse d'attaque.",
+  "Burst casts itself at {seconds} s. {percent} Attack Speed or {recovery} Cooldown Recovery Speed to go.": "Éclatement se déclenche seul à {seconds} s. Il manque {percent} de vitesse d'attaque ou {recovery} de vitesse de récupération du rechargement.",
   "Burst casts itself at {seconds} s. {percent} Cooldown Recovery Speed to go.": "Éclatement se déclenche seul à {seconds} s. Il manque {percent} de vitesse de récupération du rechargement.",
   "Burst casts itself, {count} times a second, until Berserk ends.": "Éclatement se déclenche seul, {count} fois par seconde, jusqu'à la fin de Berserk.",
   "1 frame": "1 image",

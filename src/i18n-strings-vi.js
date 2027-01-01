@@ -3379,7 +3379,7 @@ export const VI = Object.freeze({
   "From Cooldown Recovery Speed": "Từ Tốc độ hồi CD",
   "Bursts per second (in Berserk)": "Số Bùng Nổ mỗi giây (khi Thịnh Nộ)",
   "Casting itself": "Tự kích hoạt",
-  "Burst casts itself at {seconds} s. {percent} Attack Speed to go.": "Bùng Nổ tự kích hoạt khi hồi chiêu còn {seconds} giây. Còn thiếu {percent} Tốc Đánh.",
+  "Burst casts itself at {seconds} s. {percent} Attack Speed or {recovery} Cooldown Recovery Speed to go.": "Bùng Nổ tự kích hoạt khi hồi chiêu còn {seconds} giây. Còn thiếu {percent} Tốc Đánh hoặc {recovery} Tốc độ hồi CD.",
   "Burst casts itself at {seconds} s. {percent} Cooldown Recovery Speed to go.": "Bùng Nổ tự kích hoạt khi hồi chiêu còn {seconds} giây. Còn thiếu {percent} Tốc độ hồi CD.",
   "Burst casts itself, {count} times a second, until Berserk ends.": "Bùng Nổ tự kích hoạt {count} lần mỗi giây cho đến khi Thịnh Nộ kết thúc.",
   "1 frame": "1 khung hình",

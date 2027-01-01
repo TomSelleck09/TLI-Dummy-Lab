@@ -3379,7 +3379,7 @@ export const ES = Object.freeze({
   "From Cooldown Recovery Speed": "Por recuperación de enfriamiento",
   "Bursts per second (in Berserk)": "Estallidos por segundo (en berserk)",
   "Casting itself": "Se activa solo",
-  "Burst casts itself at {seconds} s. {percent} Attack Speed to go.": "Estallido se activa solo a {seconds} s. Falta {percent} de velocidad de ataque.",
+  "Burst casts itself at {seconds} s. {percent} Attack Speed or {recovery} Cooldown Recovery Speed to go.": "Estallido se activa solo a {seconds} s. Falta {percent} de velocidad de ataque o {recovery} de velocidad de recuperación de enfriamiento.",
   "Burst casts itself at {seconds} s. {percent} Cooldown Recovery Speed to go.": "Estallido se activa solo a {seconds} s. Falta {percent} de velocidad de recuperación de enfriamiento.",
   "Burst casts itself, {count} times a second, until Berserk ends.": "Estallido se activa solo, {count} veces por segundo, hasta que termina berserk.",
   "1 frame": "1 fotograma",

@@ -3379,7 +3379,7 @@ export const KO = Object.freeze({
   "From Cooldown Recovery Speed": "쿨타임 회복 속도로",
   "Bursts per second (in Berserk)": "초당 폭발 횟수 (광분 중)",
   "Casting itself": "자체 발동",
-  "Burst casts itself at {seconds} s. {percent} Attack Speed to go.": "쿨타임이 {seconds}초가 되면 폭발이 스스로 발동합니다. 공격 속도 {percent} 더 필요.",
+  "Burst casts itself at {seconds} s. {percent} Attack Speed or {recovery} Cooldown Recovery Speed to go.": "쿨타임이 {seconds}초가 되면 폭발이 스스로 발동합니다. 공격 속도 {percent} 또는 쿨타임 회복 속도 {recovery} 더 필요.",
   "Burst casts itself at {seconds} s. {percent} Cooldown Recovery Speed to go.": "쿨타임이 {seconds}초가 되면 폭발이 스스로 발동합니다. 쿨타임 회복 속도 {percent} 더 필요.",
   "Burst casts itself, {count} times a second, until Berserk ends.": "폭발이 광분이 끝날 때까지 초당 {count}회 스스로 발동합니다.",
   "1 frame": "1프레임",

@@ -3379,7 +3379,7 @@ export const JA = Object.freeze({
   "From Cooldown Recovery Speed": "CD回復速度から",
   "Bursts per second (in Berserk)": "毎秒のバースト回数（レイジ中）",
   "Casting itself": "自己発動",
-  "Burst casts itself at {seconds} s. {percent} Attack Speed to go.": "CDが {seconds} 秒になるとバーストは自ら発動する。攻撃速度があと {percent} 必要。",
+  "Burst casts itself at {seconds} s. {percent} Attack Speed or {recovery} Cooldown Recovery Speed to go.": "CDが {seconds} 秒になるとバーストは自ら発動する。攻撃速度があと {percent}、またはCD回復速度があと {recovery} 必要。",
   "Burst casts itself at {seconds} s. {percent} Cooldown Recovery Speed to go.": "CDが {seconds} 秒になるとバーストは自ら発動する。CD回復速度があと {percent} 必要。",
   "Burst casts itself, {count} times a second, until Berserk ends.": "バーストはレイジが終わるまで、毎秒 {count} 回自ら発動する。",
   "1 frame": "1フレーム",

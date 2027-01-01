@@ -3379,7 +3379,7 @@ export const DE = Object.freeze({
   "From Cooldown Recovery Speed": "Durch Abklingzeit-Regeneration",
   "Bursts per second (in Berserk)": "Explosionen pro Sekunde (im Wüten)",
   "Casting itself": "Löst sich selbst aus",
-  "Burst casts itself at {seconds} s. {percent} Attack Speed to go.": "Explosion löst sich bei {seconds} s selbst aus. Es fehlen {percent} Angriffsgeschwindigkeit.",
+  "Burst casts itself at {seconds} s. {percent} Attack Speed or {recovery} Cooldown Recovery Speed to go.": "Explosion löst sich bei {seconds} s selbst aus. Es fehlen {percent} Angriffsgeschwindigkeit oder {recovery} Abklingzeit-Regeneration.",
   "Burst casts itself at {seconds} s. {percent} Cooldown Recovery Speed to go.": "Explosion löst sich bei {seconds} s selbst aus. Es fehlen {percent} Abklingzeit-Regeneration.",
   "Burst casts itself, {count} times a second, until Berserk ends.": "Explosion löst sich selbst aus, {count}-mal pro Sekunde, bis Wüten endet.",
   "1 frame": "1 Frame",

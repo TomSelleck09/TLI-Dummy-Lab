@@ -187,8 +187,8 @@ export const mercuryRules = ({ manaLocked = true, maxPts = 100, drainPerSecond =
   otherPtsPerSecond: devotion ? devotion.ptsPercent / 100 * maxPts / devotion.perMana * Math.max(0, Number(otherManaPerSecond) || 0) : 0
 });
 
-/** Engagement: Mystic Mercury, 0 Mercury Pts, full Mana. `opens` / `closes` count the Realm's openings and ends, `openedAt` its first opening. */
-export const mercuryStart = () => ({ realm: false, mana: 100, pts: 0, nextBaptism: 0, recorded: false, lastBaptism: -Infinity, moon: null, opens: 0, closes: 0, openedAt: null, baptisms: 0 });
+/** Engagement: Mystic Mercury, 0 Mercury Pts, full Mana. `opens` / `closes` count the Realm's openings and ends, `openedAt` its first opening, `gained` every Mercury Pt granted (those over the max too; nothing but the trait hover reads it). */
+export const mercuryStart = () => ({ realm: false, mana: 100, pts: 0, nextBaptism: 0, recorded: false, lastBaptism: -Infinity, moon: null, opens: 0, closes: 0, openedAt: null, baptisms: 0, gained: 0 });
 
 function openRealm(state, rules, t) {
   state.pts = rules.maxPts; state.realm = true; state.nextBaptism = t + (rules.baptism ? rules.baptism.intervalSeconds : Infinity);
@@ -203,7 +203,8 @@ export function mercuryUse(state, rules, t, weight = 1) {
     const full = !rules.fullySealed && state.mana >= costPercent * l0 - EPS;
     const cost = rules.fullySealed ? 0 : full ? costPercent * l0 : Math.min(state.mana, lowCostPercent * l0);
     state.mana = Math.max(0, state.mana - cost * weight);
-    state.pts += ((full || rules.fullySealed ? fullPts : lowPts) * l0 + rules.ptsPerDevotion * cost / 100 * rules.unsealedMana) * weight;
+    const gain = ((full || rules.fullySealed ? fullPts : lowPts) * l0 + rules.ptsPerDevotion * cost / 100 * rules.unsealedMana) * weight;
+    state.pts += gain; state.gained += gain;
   }
   if (state.realm) { state.pts = Math.min(rules.maxPts, state.pts); state.mana = Math.min(100, state.mana + rules.restorePercent * weight); }
   else if (state.pts >= rules.maxPts - EPS) openRealm(state, rules, t);
@@ -213,12 +214,12 @@ export function mercuryUse(state, rules, t, weight = 1) {
 /** The `dt` seconds that end at `t`: the other Mana's Pts, then in the Realm the drain, a Baptism that is due and the Realm's end. Returns true on a Baptism. */
 export function mercuryStep(state, rules, t, dt) {
   let cast = false;
-  if (rules.otherPtsPerSecond > 0) state.pts = Math.min(rules.maxPts, state.pts + rules.otherPtsPerSecond * dt);
+  if (rules.otherPtsPerSecond > 0) { state.pts = Math.min(rules.maxPts, state.pts + rules.otherPtsPerSecond * dt); state.gained += rules.otherPtsPerSecond * dt; }
   if (!state.realm && state.pts >= rules.maxPts - EPS) openRealm(state, rules, t);
   if (state.realm) {
     state.pts -= rules.drainPerSecond * dt;
     if (rules.baptism && state.recorded && state.nextBaptism <= t + EPS) {
-      state.pts = Math.min(rules.maxPts, state.pts + rules.baptism.pts);
+      state.pts = Math.min(rules.maxPts, state.pts + rules.baptism.pts); state.gained += rules.baptism.pts;
       if (rules.moon) state.moon = refreshGain(state.moon, t, { durationSeconds: rules.moon.seconds, maxStacks: rules.moon.maxStacks });
       state.lastBaptism = t; state.recorded = false; state.nextBaptism = t + rules.baptism.intervalSeconds; state.baptisms += 1; cast = true;
     }
@@ -238,11 +239,12 @@ export const mercuryInfiltrated = (state, t) => t - state.lastBaptism <= KEYWORD
  * The Mystic Mercury / Realm of Mercury cycle, simulated in small steps until it repeats (pure; exported for the tests): the rules above on even uses,
  * from 0 Mercury Pts; the averages leave out the first quarter. `openingSeconds` is the Realm's first opening at this rate (the 5 s / 20 s windows and
  * the recount run the same rules on the loop's own uses, src/tick-mercury.js).
- * @returns {{ realmShare, averagePts, realmBonusPercent, moonStacks, moonFactor, infiltrationShare, stalled, mysticSeconds, realmSeconds, baptismsPerSecond, openingSeconds }}
+ * `realmGainPerSecond` / `mysticGainPerSecond`: the Mercury Pts granted a second inside the Realm and outside it, those over the max included.
+ * @returns {{ realmShare, averagePts, realmBonusPercent, moonStacks, moonFactor, infiltrationShare, stalled, mysticSeconds, realmSeconds, baptismsPerSecond, realmGainPerSecond, mysticGainPerSecond, openingSeconds }}
  */
 export function mercuryCycle({ usesPerSecond = 0, horizonSeconds = 240, ...build } = {}) {
   const u = Math.max(0, Number(usesPerSecond) || 0);
-  if (!(u > EPS)) return { realmShare: 0, averagePts: 0, realmBonusPercent: 0, moonStacks: 0, infiltrationShare: 0, stalled: true, mysticSeconds: Infinity, realmSeconds: 0, baptismsPerSecond: 0, openingSeconds: Infinity };
+  if (!(u > EPS)) return { realmShare: 0, averagePts: 0, realmBonusPercent: 0, moonStacks: 0, infiltrationShare: 0, stalled: true, mysticSeconds: Infinity, realmSeconds: 0, baptismsPerSecond: 0, realmGainPerSecond: 0, mysticGainPerSecond: 0, openingSeconds: Infinity };
   const rules = mercuryRules(build), { moon } = rules;
   const dt = Math.min(0.01, 1 / u / 4);
   const horizon = Math.min(6000, Math.max(horizonSeconds, 8 * rules.maxPts / (KEYWORDS.mysticMercury.lowPts * u)));
@@ -250,10 +252,10 @@ export function mercuryCycle({ usesPerSecond = 0, horizonSeconds = 240, ...build
   const useEvery = 1 / u;
   const state = mercuryStart();
   let nextUse = useEvery, t = 0, before = { opens: 0, closes: 0, baptisms: 0 };
-  const sum = { time: 0, realm: 0, pts: 0, bonus: 0, moon: 0, moonFactor: 0, infiltrated: 0 };
+  const sum = { time: 0, realm: 0, pts: 0, bonus: 0, moon: 0, moonFactor: 0, infiltrated: 0, realmGain: 0, mysticGain: 0 };
   for (let step = 0; step < steps; step++) {
     t += dt;
-    const measuring = step >= warm;
+    const measuring = step >= warm, gainedBefore = state.gained, inRealm = state.realm;
     if (step === warm) before = { opens: state.opens, closes: state.closes, baptisms: state.baptisms };
     // Without the base trait's Mana lock, Mana regenerates as usual: read as full (provisional).
     if (!rules.manaLocked) state.mana = 100;
@@ -265,6 +267,7 @@ export function mercuryCycle({ usesPerSecond = 0, horizonSeconds = 240, ...build
       // `moonFactor` averages the stacks' product.
       if (moon) { const held = mercuryMoonStacks(state, rules, t); sum.moon += held * dt; sum.moonFactor += (1 + moon.perStack / 100) ** held * dt; }
       if (state.realm) { sum.realm += dt; sum.bonus += mercuryRealmBonus(state, rules) * dt; }
+      sum[inRealm ? "realmGain" : "mysticGain"] += state.gained - gainedBefore;
     }
   }
   const time = Math.max(EPS, sum.time);
@@ -272,8 +275,12 @@ export function mercuryCycle({ usesPerSecond = 0, horizonSeconds = 240, ...build
   const cycles = Math.max(state.opens - before.opens, state.closes - before.closes);
   const stalled = !state.realm && cycles === 0;
   return { realmShare: round(realmShare), averagePts: round(sum.pts / time), realmBonusPercent: round(sum.bonus / time), moonStacks: round(sum.moon / time), moonFactor: moon ? sum.moonFactor / time : 1, infiltrationShare: round(sum.infiltrated / time), stalled,
-    mysticSeconds: cycles > 0 ? round((sum.time - sum.realm) / cycles) : stalled ? Infinity : 0, realmSeconds: cycles > 0 ? round(sum.realm / cycles) : state.realm ? Infinity : 0, baptismsPerSecond: round((state.baptisms - before.baptisms) / time), openingSeconds: state.openedAt === null ? Infinity : round(state.openedAt) };
+    mysticSeconds: cycles > 0 ? round((sum.time - sum.realm) / cycles) : stalled ? Infinity : 0, realmSeconds: cycles > 0 ? round(sum.realm / cycles) : state.realm ? Infinity : 0, baptismsPerSecond: round((state.baptisms - before.baptisms) / time),
+    realmGainPerSecond: sum.realm > 0 ? round(sum.realmGain / sum.realm) : 0, mysticGainPerSecond: time - sum.realm > EPS ? round(sum.mysticGain / (time - sum.realm)) : 0, openingSeconds: state.openedAt === null ? Infinity : round(state.openedAt) };
 }
+
+/** The steady cycle of an unsullied() state with `uses` more uses a second, or `mana` more Mana a second consumed by other means (the trait hover's solve). */
+export const mercuryCycleWith = (mercury, { uses = 0, mana = 0 } = {}) => mercuryCycle({ ...mercury.build, usesPerSecond: mercury.usesPerSecond + uses, otherManaPerSecond: mercury.build.otherManaPerSecond + mana });
 
 /** Desperation is picked: both its lines (the channel and the No Guard recast) are among the active trait lines (chariotState's rule). */
 export function chariotDesperation(modifierTexts = []) {
@@ -401,7 +408,7 @@ function unsullied(lines, modifierTexts, requestedConditions, facts, inputs) {
     cleanseMainHand: one("cleanseMainHand") && mainHandShare > 0 ? [`+${round(Number(one("cleanseMainHand").match[1]) * mainHandShare)}% additional damage for Main-Hand Weapons`] : []
   };
   const infiltrationShare = cycle.infiltrationShare;
-  const state = { active: true, measured, usesPerSecond: round(usesPerSecond), grants, maxMana: round(maxMana), unsealedMana: round(unsealedMana), maxPts, maxPtsPercent, drain, baptism, restorePercent: round(restorePercent), devotion, otherManaPerSecond: round(otherManaPerSecond), moon, cycle, rules: mercuryRules(build), realmShare: U, retain, mysticFactor, mainHandShare,
+  const state = { active: true, measured, usesPerSecond: round(usesPerSecond), grants, maxMana: round(maxMana), unsealedMana: round(unsealedMana), maxPts, maxPtsPercent, drain, baptism, restorePercent: round(restorePercent), devotion, otherManaPerSecond: round(otherManaPerSecond), moon, cycle, build, rules: mercuryRules(build), realmShare: U, retain, mysticFactor, mainHandShare,
     bossCount, enemies, sanctuaryPercent, recordType, infiltration: baptism && has("infiltration") && recordType && infiltrationShare > 0 ? { type: recordType, uptime: infiltrationShare, takenPercent: infiltrationPercent } : null, bodies };
   const switches = [], assumptions = [];
   if (sanctuary) switches.push({ id: BOSS_COUNT_SWITCH, label: "The dummy (a Boss) counts as 5 enemies", enabled: bossCount, active: bossCount && U > 0, summary: "Boundless Sanctuary counts 5 enemies inside Realm of Mercury", reason: bossCount ? "game record: the row for a Boss adds 5 × the value (998107840 row 4), and the dummy counts as a Boss" : "switched off: one enemy" });

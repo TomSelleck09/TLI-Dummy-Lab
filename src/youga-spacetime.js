@@ -63,7 +63,7 @@ export function illusionRate({ intervalSeconds = 1.5, count = 1, castFrequencyPe
     return { usesPerSecond: actionRate, basis: "casting action", frequencyRate, actionRate, open: false };
   }
   const measured = Number.isFinite(playerCastsPerSecond) && playerCastsPerSecond > 0;
-  return { usesPerSecond: measured ? count * playerCastsPerSecond : frequencyRate, basis: measured ? "casting action" : "frequency (no cast rate measured yet)", frequencyRate, open: Boolean(makeItQuick) };
+  return { usesPerSecond: measured ? count * playerCastsPerSecond : frequencyRate, basis: measured ? "casting action" : "frequency (no cast rate measured yet)", frequencyRate, actionRate: measured ? count * playerCastsPerSecond : null, open: Boolean(makeItQuick) };
 }
 
 /** Eeeendless Mana (game affix 257393, node 114, linear): +X% additional Illusion Damage for every +4% Cast Frequency. */

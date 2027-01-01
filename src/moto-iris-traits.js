@@ -296,7 +296,8 @@ export function motoIrisState({ heroId = "", modifierTexts = [], requestedCondit
     const program = firstOf(lines, M.programGain);
     if (grant || program) {
       const held = Boolean(grant) && requestedConditions[OVERLOAD_CONDITION] !== false;
-      const clock = overloadClock({ ...clockInputs, baseSeconds: grant ? Number(grant.match[1]) : 4, baseCooldownSeconds: grant ? Number(grant.match[2]) : 12, durationAdditional: [...pools.durationAdditional, ...(program ? [OVERLOAD_PROGRAM_DURATION_ADDITIONAL] : [])] });
+      const clockOf = { ...clockInputs, baseSeconds: grant ? Number(grant.match[1]) : 4, baseCooldownSeconds: grant ? Number(grant.match[2]) : 12, durationAdditional: [...pools.durationAdditional, ...(program ? [OVERLOAD_PROGRAM_DURATION_ADDITIONAL] : [])] };
+      const clock = overloadClock(clockOf);
       const forward = firstOf(lines, M.chargeForward);
       const commandPoints = command?.points || 0;
       const forwardPercent = forward ? Math.min(Number(forward.match[3]), Number(forward.match[1]) * Math.floor(commandPoints / Number(forward.match[2]) + 1e-9)) : 0;
@@ -316,8 +317,10 @@ export function motoIrisState({ heroId = "", modifierTexts = [], requestedCondit
       const basePercent = damageMatch ? Number(damageMatch.match[1]) : 0;
       out.overload = {
         grant: Boolean(grant), held, ...((summonCasts || []).some((cast) => cast.castsPerSecond > 0) ? { castBy: summonCasts.find((cast) => cast.castsPerSecond > 0).text } : {}), programSeconds: program ? Number(program.match[1]) : null,
-        windowSeconds: grant ? Number(grant.match[1]) : null, cooldownSeconds: grant ? Number(grant.match[2]) : null, clock, uptime: held ? clock.uptime : 0,
-        basePercent, factor: round(factor), increasedPercent: round(increased), forward: forward ? { perStepPercent: Number(forward.match[1]), every: Number(forward.match[2]), capPercent: Number(forward.match[3]), commandPoints, percent: forwardPercent } : null,
+        windowSeconds: grant ? Number(grant.match[1]) : null, cooldownSeconds: grant ? Number(grant.match[2]) : null, clock, clockInputs: clockOf, uptime: held ? clock.uptime : 0,
+        // Every Minion out is a Synthetic Troop of Overload Program: each holds Overload for its whole life (programHolds below).
+        wholeLife: Boolean(program) && hasMinion && [...families].every((family) => TROOP_FAMILIES.includes(family)),
+        basePercent, bonusPercent: round(basePercent * factor), factor: round(factor), increasedPercent: round(increased), forward: forward ? { perStepPercent: Number(forward.match[1]), every: Number(forward.match[2]), capPercent: Number(forward.match[3]), commandPoints, percent: forwardPercent } : null,
         additional: effectAdditional, empower, joy,
         minionDamagePercent: sumOf(lines, M.overloadMinionDamage), selfReconstructPercent: sumOf(lines, M.selfReconstruct), speedPercent: sumOf(lines, M.veteranSpeed),
         durationLines: matchesOf(lines, M.overloadDuration).length

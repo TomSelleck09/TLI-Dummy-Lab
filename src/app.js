@@ -14,6 +14,7 @@ import { createPlannerWorkerClient } from "./planner-worker-client.js";
 import { createEditQueue, readerPlanner, stateEquipmentItems } from "./planner-readers.js";
 import { renderKeyedChildren } from "./keyed-children.js";
 import { pendingSubject, standInPlanner } from "./stand-in-planner.js";
+import { berserkTraitSectionHtml } from "./berserk-tooltip.js";
 import { burstTraitSectionHtml } from "./burst-tooltip.js";
 import { setHtml } from "./live-html.js";
 import { withCoreTalent, withHeroTrait, withoutHeroTrait, withoutTalentNode, withTalentPoint, slotForItem, withItem, withMemory, withoutSlate, withSkill, withSlate, withSlateOnItsOwn, withSupport } from "./damage-change.js";
@@ -47,7 +48,7 @@ import { selectStatTab } from "./stat-sheet-tabs.js";
 import { ALL_SKILLS, fitSidebarSpacing, sidebarDamageLimitHtml, sidebarKillTimeInputs, statsSidebarMarkup, statsSidebarModel } from "./stats-sidebar.js";
 import { readKillTimePrefs, writeKillTimePrefs } from "./kill-time.js";
 import { killTimeBossTooltipHtml, killTimeTooltipHtml, sidebarKillTime } from "./kill-time-tooltip.js";
-import { heroTraitUptime, skillUptimeHtml } from "./skill-uptime.js";
+import { skillUptimeHtml } from "./skill-uptime.js";
 import { minionSkillRatesHtml, summonMinionSkillRates } from "./minion-skill-rates.js";
 import { fireHitMitigation, mitigateScorchingBeamCycle } from "./target-hit-mitigation.js";
 import { canDropGearInSlot } from "./gear-drag.js";
@@ -204,6 +205,7 @@ import { PHONE_MENU, PHONE_QUERY, fitPhoneFigures, phoneMenuMarkup, readPhoneSta
 import { installPhoneDialogs } from "./phone-dialogs.js";
 import { installTooltipAnchorWatch } from "./tooltip-anchor-watch.js";
 import { installTooltipWheelScroll } from "./tooltip-wheel.js";
+import { traitStatBoxHtml } from "./trait-stat-boxes.js";
 import { affixSearchMatches, affixSearchTokens, chooseTierForValue, rangeContains } from "./affix-editor-input.js";
 // Game object text for display (src/i18n.js displayGameText): names whole, lines clause by clause. Display only: the English
 // stays in every value, data-* attribute, key and handler; only the shown text, titles and aria-labels take these.
@@ -6701,7 +6703,7 @@ function plannerTooltipContent(element) {
     // Selected from the build's picks (shared by every view: the Hero tab's buttons, the trait path, the Overview's read-only icons,
     // search proxies), not only from aria-pressed, which the Overview's spans do not carry (user report 2026-11-12: "Not selected").
     const selected=heroTraitIsPicked(hero,trait.name,levelKey)||element.getAttribute("aria-pressed")==="true";
-    return { traitHtml:`<div class="hero-trait-tooltip-head with-icon">${tooltipHeadIcon(trait.icon,"hero-trait")}<strong>${gameName("trait",trait.name)}</strong>${coverageBadge(heroTraitCoverage(hero.id,trait.name,visibleLines,selected),heroTraitCoverageReason(hero.id,trait.name,descriptionLines,selected))}<em>${escapeHtml(t("Level {level}",{level:traitLevel}))}</em></div><small class="hero-trait-unlock">${escapeHtml(t("Unlocks at hero level {level}",{level:trait.level}))}</small><div class="hero-trait-effects">${visibleLines.map((line)=>`<p>${emphasize(displayGameLine("trait",line))}</p>`).join("")}${String(levelKey).endsWith(":extra")?`<p>${escapeHtml(EXTRA_ROW_NOTE)}</p>`:""}${trait.name==="Sing with the Tide"?`<p>${t("Damage effects use the current base trait level. Bard state is assumed; bubbles, movement, Tide duration and state switching are excluded from this tag.")}</p>`:trait.name==="Murmurs of the Distant Tide"?`<p>${t("Additional Tide Effect scales the Tide damage bonuses in the stat sheet and damage path. Bard state is assumed; reduced Tide duration is ignored.")}</p>`:trait.name==="Idyll of the Tide"?`<p>${t("Stat sheet and damage path use the Idyll stack count set in Combat, defaulting to 15. Stack buildup and loss are not simulated.")}</p>`:trait.name==="Wave Aria"?`<p>${t("Damage component is included in calculations. Tide placement and duration are outside this badge’s scope.")}</p>`:""}</div>${burstTraitSectionHtml(currentPlanner(),hero.id,trait.description)}${selected?skillUptimeHtml(heroTraitUptime(currentPlanner(),trait.description),escapeHtml):""}${traitKeywordDetailsHtml(hero.id,visibleLines)}<small class="hero-trait-source">${t("CURRENT TRAIT LEVEL {level}",{level:traitLevel})}</small>` };
+    return { traitHtml:`<div class="hero-trait-tooltip-head with-icon">${tooltipHeadIcon(trait.icon,"hero-trait")}<strong>${gameName("trait",trait.name)}</strong>${coverageBadge(heroTraitCoverage(hero.id,trait.name,visibleLines,selected),heroTraitCoverageReason(hero.id,trait.name,descriptionLines,selected))}<em>${escapeHtml(t("Level {level}",{level:traitLevel}))}</em></div><small class="hero-trait-unlock">${escapeHtml(t("Unlocks at hero level {level}",{level:trait.level}))}</small><div class="hero-trait-effects">${visibleLines.map((line)=>`<p>${emphasize(displayGameLine("trait",line))}</p>`).join("")}${String(levelKey).endsWith(":extra")?`<p>${escapeHtml(EXTRA_ROW_NOTE)}</p>`:""}${trait.name==="Sing with the Tide"?`<p>${t("Damage effects use the current base trait level. Bard state is assumed; bubbles, movement, Tide duration and state switching are excluded from this tag.")}</p>`:trait.name==="Murmurs of the Distant Tide"?`<p>${t("Additional Tide Effect scales the Tide damage bonuses in the stat sheet and damage path. Bard state is assumed; reduced Tide duration is ignored.")}</p>`:trait.name==="Idyll of the Tide"?`<p>${t("Stat sheet and damage path use the Idyll stack count set in Combat, defaulting to 15. Stack buildup and loss are not simulated.")}</p>`:trait.name==="Wave Aria"?`<p>${t("Damage component is included in calculations. Tide placement and duration are outside this badge’s scope.")}</p>`:""}</div>${berserkTraitSectionHtml(currentPlanner(),hero.id,trait.description)}${burstTraitSectionHtml(currentPlanner(),hero.id,trait.description)}${traitStatBoxHtml(currentPlanner(),hero.id,trait.description)}${traitKeywordDetailsHtml(hero.id,visibleLines)}<small class="hero-trait-source">${t("CURRENT TRAIT LEVEL {level}",{level:traitLevel})}</small>` };
   }
   if(element.matches(".skill-primary-socket,.skill-support-socket,[data-skill-tooltip],[data-support-tooltip]"))return skillTooltipContent(element);
   if (element.matches(".talent-node")) {

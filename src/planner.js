@@ -5,6 +5,7 @@ import { maxSpellBurstTotal } from "./max-spell-burst.js";
 import { isBlurPenetrationLine } from "./penetration-quantity.js";
 import { SPELL_BURST_USE_GAIN, spellBurstUseGainLines } from "./spell-burst-refill.js";
 import { SPELL_OPENING_SHARE } from "./burst-blast-walk.js";
+import { useLandings } from "./use-landings.js";
 import { demolisherChargeGains, demolisherUseGainLines } from "./demolisher-charge-gains.js";
 import { prophecyOfRevelationInLines } from "./prophecy-of-revelation.js";
 import { calculateFiresAllure } from "./fires-allure.js";
@@ -7867,6 +7868,12 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     if (channeled) sum.channelSteps += use.usesPerSecond * (released ? hit.channel?.maxStacks || 1 : 1);
     return sum;
   }, { ownUses: 0, channelSteps: 0 });
+  // A use and the hits it lands are two things for Burst's row, which hears each hit on its own frame (src/use-landings.js): `stream` a skill's uses for the
+  // walks, with when its hits land where not all with the use. An area's go on while you press something else, so such a stream has no share of your time.
+  // `held`: what hits beside the uses on timers of its own.
+  const landingStream = ({ share, ...stream }, timing, hitShare = 1) => timing?.landings ? { ...stream, landings: timing.landings }
+    : { ...stream, ...(timing?.hitsPerSecond ? { crit: timing.crit, hitsPerSecond: timing.hitsPerSecond * hitShare } : {}), ...(share > 0 && share < 1 ? { share } : {}) };
+  const heldStreams = (timing, attack) => (timing?.held || []).map(({ perSecond, crit }) => ({ usesPerSecond: perSecond, crit, attack }));
   // Burst Blast that activates Spell Burst: the one charge, and the casts that can take it, hit beside it or gain it (src/burst-blast-walk.js). A skill's own
   // automatic casts are left to the walk. Null where Burst Blast activates none.
   const burstBlastInputs = (burstHit, pressSkills) => {
@@ -7878,15 +7885,16 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     let automaticUses = 0;
     for (const hit of skillHits.filter((item) => item.modeled && item.setupKey !== BURST_SETUP_KEY)) {
       const tags = setups.find((setup) => setup.setupKey === hit.setupKey)?.tags || hit.profile?.tags || [], by = hit.rate?.usesBySource || {}, own = hit.rate?.spellBurst || null;
-      const steps = hit.rate?.useModel === "combo cycle" ? Math.max(1, (hit.profile?.cycle?.steps?.length || 1) - 1 + (Number(hit.combo?.finishersPerCycle) || 1)) : 1, share = hit.rate?.rotation?.share;
+      const steps = hit.rate?.useModel === "combo cycle" ? Math.max(1, (hit.profile?.cycle?.steps?.length || 1) - 1 + (Number(hit.combo?.finishersPerCycle) || 1)) : 1, share = hit.rate?.rotation?.share, timing = useLandings(hit);
       const common = { setupKey: hit.setupKey, hit: true, attack: tags.includes("Attack"), crit: 1 - (1 - Math.max(0, Math.min(100, hit.crit?.chancePercent || 0)) / 100) ** Math.max(1, (hit.rate?.critChecksPerUse || 1) / steps) };
       const automatic = own?.automaticCastsPerActivation || 0, atFull = Boolean(own && (own.chargeTrigger || own.burstActivation)), pressed = ((Number(by.manual) || 0) + (Number(by.multistrikeRepeat) || 0)) * steps;
       if (own && !tags.includes("Focus")) automaticUses += Number(by.spellBurstAuto) || 0;
-      if (pressed > 1e-9) streams.push({ ...common, usesPerSecond: pressed, own: !tags.includes("Focus"), ...(automatic > 0 && !atFull ? { automatic, opening: SPELL_OPENING_SHARE } : {}), ...(share > 0 && share < 1 ? { share } : {}) });
-      if (atFull) streams.push({ ...common, atFull: true, automatic });
+      if (pressed > 1e-9) streams.push(landingStream({ ...common, usesPerSecond: pressed, own: !tags.includes("Focus"), ...(automatic > 0 && !atFull ? { automatic, opening: SPELL_OPENING_SHARE } : {}), share }, timing));
+      if (atFull) streams.push(landingStream({ ...common, atFull: true, automatic }, timing));
       // (Triggered casts activate none, but for a skill whose every cast is one and that can all the same: Barrier Burst.)
       const casts = automatic > 0 && !atFull && !(pressed > 1e-9);
-      if (by.triggered > 1e-9 && !own?.burstActivation) streams.push({ ...common, usesPerSecond: by.triggered * steps / (casts ? own.rateFactor : 1), own: false, ...(casts ? { automatic } : {}) });
+      if (by.triggered > 1e-9 && !own?.burstActivation) streams.push(landingStream({ ...common, usesPerSecond: by.triggered * steps / (casts ? own.rateFactor : 1), own: false, ...(casts ? { automatic } : {}) }, timing));
+      for (const stream of heldStreams(timing, common.attack)) streams.push({ ...stream, hit: true, own: false });
     }
     // Your uses with no hit roll the gains, and one starts a Berserk where nothing of yours hits.
     const listed = new Set(streams.map((stream) => stream.setupKey));
@@ -7919,7 +7927,9 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
       if (tags.has("Ranged")) rehan.rangedUses += uses;
       const triggeredUses = Math.min(uses, hit.rate?.usesBySource?.triggered || 0), pressShare = hit.rate?.rotation?.share;
       const crit = 1 - (1 - Math.max(0, Math.min(100, hit.crit?.chancePercent || 0)) / 100) ** Math.max(1, (hit.rate?.critChecksPerUse || 1) / steps), firstSeconds = hit.rate?.firstUseSeconds;
-      for (const [usesPerSecond, share] of [[uses - triggeredUses, pressShare], [triggeredUses, 1]]) if (usesPerSecond > 1e-9) attackStreams.push({ usesPerSecond: usesPerSecond * steps, crit, attack: tags.has("Attack"), ...(share > 0 && share < 1 ? { share } : {}), ...(Number.isFinite(firstSeconds) && firstSeconds >= 0 ? { firstSeconds } : {}) });
+      const timing = useLandings(hit), first = Number.isFinite(firstSeconds) && firstSeconds >= 0 ? { firstSeconds } : {};
+      for (const [usesPerSecond, share] of [[uses - triggeredUses, pressShare], [triggeredUses, 1]]) if (usesPerSecond > 1e-9) attackStreams.push({ ...landingStream({ usesPerSecond: usesPerSecond * steps, crit, attack: tags.has("Attack"), share }, timing, usesPerSecond / uses), ...first });
+      for (const stream of heldStreams(timing, tags.has("Attack"))) attackStreams.push({ ...stream, ...first });
       if (tags.has("Attack")) { rehan.attackUses += uses; rehan.attackCritUses += uses * Math.max(0, Math.min(100, hit.crit?.chancePercent || 0)) / 100; }
       if (hit.setupKey === resolvedMain?.setupKey) { rehan.mainUses += own; rehan.spiritMainUses += own * pressShareUndone(hit); }
     }

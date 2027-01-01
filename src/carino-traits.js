@@ -205,6 +205,9 @@ export function ammoLevel(socketedCopy) { return SPECIAL_AMMO_LEVEL + (Number(so
 // The ammo copy acts (and the socketed copy's tags are dropped for that cast) only when its level is higher; otherwise it is ignored.
 export function ammoOutlevels(socketedCopy) { return Boolean(socketedCopy) && ammoLevel(socketedCopy) > (Number(socketedCopy.effectiveLevel) || 0); }
 
+/** The reload time at `reloadSpeedPercent` increased Reload Speed. */
+const reloadSecondsAt = (baseSeconds, reloadSpeedPercent) => baseSeconds > 0 ? baseSeconds / Math.max(EPS, 1 + reloadSpeedPercent / 100) : 0;
+
 /** Ranger of Glory's Special Ammo slots: which selections count and why the others do not. */
 function specialAmmoSlots(hero, { expert, prepared, installedSupportNames = [], installedSupports = [] }) {
   const selections = Array.isArray(hero?.carinoSpecialAmmoSupports) ? hero.carinoSpecialAmmoSupports : [];
@@ -242,6 +245,9 @@ export function ammoRateFactor({ burst, reloadSeconds, castsPerSecond }) {
   const interval = 1 / castsPerSecond;
   return burst * interval / ((burst - 1) * interval + Math.max(interval, reloadSeconds));
 }
+
+/** That factor for a carinoState() `ammo` with `more` % added Reload Speed (the trait hover's solve). */
+export const ammoRateFactorWith = (ammo, castsPerSecond, more = 0) => ammoRateFactor({ burst: ammo.burst, reloadSeconds: reloadSecondsAt(ammo.baseReloadSeconds, ammo.reloadSpeedPercent + more), castsPerSecond });
 
 /**
  * The bullets one cast consumes: each is Special with chance p, of one of the loaded slots (`bits`: a bit per slot, 0 for a slot whose
@@ -324,7 +330,7 @@ export function carinoState({ heroId = "", hero = {}, modifierTexts = [], reques
   const perSpeedBonus = perSpeed ? Number(perSpeed.match[1]) * projectileSpeed : 0;
   const plainReload = plainSum(modifierTexts, RELOAD_SPEED);
   const reloadSpeedPercent = round(shareBonus + perSpeedBonus + plainReload);
-  const reloadSeconds = baseReload > 0 ? baseReload / Math.max(EPS, 1 + reloadSpeedPercent / 100) : 0;
+  const reloadSeconds = reloadSecondsAt(baseReload, reloadSpeedPercent);
   const perQuantityLine = first(lines, "reloadQuantityPer");
   const reloadQuantity = reloadQuantityLine ? Number(reloadQuantityLine.match[1]) + (perQuantityLine ? Number(perQuantityLine.match[1]) * Math.floor(projectileSpeed / Number(perQuantityLine.match[2]) + EPS) : 0) : null;
   // Auto reload (label 3030050) starts a reload as soon as a bullet is missing; a cast interrupts it with label 3030080, else the casts
@@ -423,7 +429,7 @@ export function carinoState({ heroId = "", hero = {}, modifierTexts = [], reques
       magic = { gainChance, baseSeconds, intervalSeconds: interval, durationPercent: round(durationPercent), baseDurationSeconds: round(d0), durationSeconds: Number.isFinite(duration) ? round(duration) : Infinity, permanent, extension,
         bulletsPerCast, landslide: landslideAll, consumedIn: consumedIn === null ? null : round(consumedIn), lambdaOut: lambdaOut === null ? null : round(lambdaOut), lambdaIn: lambdaIn === null ? null : round(lambdaIn), waitSeconds: waitSeconds === null ? null : Number.isFinite(waitSeconds) ? round(waitSeconds) : Infinity, uptime: round(uptime) };
     }
-    special = { slots, eligible, loaded, n, k, chance: round(chance), chancePercent: round(chancePercent), galeBonus: round(galeBonus), bonusLines, landslideBonus: landslideBonus ? { source: landslideBonus.line.source, value: Number(landslideBonus.match[1]) } : null, landslideAll, magic, galeOrder: Boolean(first(lines, "galeOrder")) };
+    special = { slots, open: (expert ? 2 : 0) + (prepared ? 1 : 0), eligible, loaded, n, k, chance: round(chance), chancePercent: round(chancePercent), galeBonus: round(galeBonus), bonusLines, landslideBonus: landslideBonus ? { source: landslideBonus.line.source, value: Number(landslideBonus.match[1]) } : null, landslideAll, magic, galeOrder: Boolean(first(lines, "galeOrder")) };
   }
   // Time-weighted rate factor: reload time 0 and a refill at every cast for Magic Shot's uptime (101080062).
   const magicUptime = special?.magic?.uptime || 0;

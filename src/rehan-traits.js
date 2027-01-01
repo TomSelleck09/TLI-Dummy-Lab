@@ -59,7 +59,7 @@
 // - Burst Blast that can activate Spell Burst shares one Spell Burst Charge with your own casts, and its automatic casts hit and trigger it too: that walk
 //   is src/burst-blast-walk.js (open question rehan-revived-burst). Righteous Fury's cost and Frenzy Furious's gain take every Burst cast, the automatic
 //   ones too (records 401165824 on 1000069 and 334177664 on 1000030, both on the Burst tag).
-// - Burst (Anger): triggered on the hits of the player's Attack Skills (a use's hits read as one frame's) while Berserk, its gate open: × the Berserk
+// - Burst (Anger): triggered on the hits of the player's Attack Skills (each frame a use's hits land on: src/use-landings.js) while Berserk, its gate open: × the Berserk
 //   uptime. The 5 s / 20 s windows use the cycle average. Rage full at engagement, so a permanent Berserk holds from t = 0.
 // - Seething Spirit: casts the Main Skill (Melee Attack, not Mobility or Channeled; Starfall: Ranged, not Channeled or Parabolic, node
 //   808) at the player's own use rate for it, × (1 - 30%) with Fury's Onslaught; Ritual of Offering: always while Berserk;
@@ -76,7 +76,7 @@ import { normalizePercentageText } from "./percentage-text.js";
 import { buildSkillHitProfile } from "./skill-hit-profiles.js";
 import { TICKS_PER_SECOND, wholeFramesAtOrAfter } from "./tick-frames.js";
 import { cooldownRecoveryFactor, gateFrames } from "./cooldown-gates.js";
-import { BURST_HIT_FRAMES, burstRowRates } from "./burst-walk.js";
+import { BURST_HIT_FRAMES, burstRowRates, landingFrames, landingsPerSecond, landsApart } from "./burst-walk.js";
 import { burstBlastWalk } from "./burst-blast-walk.js";
 
 export const ANGER = "rehan-anger";
@@ -566,7 +566,7 @@ const FRAMES = TICKS_PER_SECOND;
 
 // Your hitting uses in Berserk for the walk: the planner's streams, or one for the Attacks and one for the rest where a direct call gives only sums.
 function burstStreams(facts, inside, factor) {
-  if (facts?.attackStreams) return facts.attackStreams.map((stream) => ({ ...stream, usesPerSecond: stream.usesPerSecond * (stream.attack ? factor : 1) }));
+  if (facts?.attackStreams) return facts.attackStreams.map((stream) => ({ ...stream, usesPerSecond: stream.usesPerSecond * (stream.attack ? factor : 1), ...(stream.hitsPerSecond !== undefined ? { hitsPerSecond: stream.hitsPerSecond * (stream.attack ? factor : 1) } : {}) }));
   const rest = inside.hits - inside.attack;
   return [...(inside.attack > EPS ? [{ usesPerSecond: inside.attack, crit: inside.attackCrit / inside.attack, attack: true }] : []), ...(rest > EPS ? [{ usesPerSecond: rest, crit: 0, attack: false }] : [])];
 }
@@ -658,7 +658,8 @@ export function burstCadence(state, attackSpeed = null, measuredSpeed = null) {
   const cdrPercent = burst.moonPercent + increased;
   const recovery = cooldownRecoveryFactor(burst.recovery);
   const mine = (burst.streams || []).filter((stream) => burst.onHit || stream.attack !== false);
-  const events = mine.reduce((sum, stream) => sum + stream.usesPerSecond, 0), critEvents = (burst.streams || []).reduce((sum, stream) => sum + (stream.attack === false ? 0 : stream.usesPerSecond * (stream.crit || 0)), 0);
+  const events = mine.reduce((sum, stream) => sum + landingsPerSecond(stream), 0), apart = mine.some(landsApart);
+  const critEvents = (burst.streams || []).reduce((sum, stream) => sum + (stream.attack === false ? 0 : stream.landings ? stream.usesPerSecond * landingFrames(stream.landings).reduce((total, [, share, crit]) => total + share * crit, 0) : landingsPerSecond(stream) * (stream.crit || 0)), 0);
   const measured = burst.measured;
   const ratesFor = (percent, additional) => burstRates(burst, { percent, additional, recovery });
   const rates = ratesFor(cdrPercent, additionalFactor), { cooldown, roarCooldown, gate, roarGate, hitRate, roarRate, inBerserk, chain, spellBurst } = rates;
@@ -667,10 +668,10 @@ export function burstCadence(state, attackSpeed = null, measuredSpeed = null) {
   const binds = !measured || (burst.base && hitRate < events - 1e-6) || (Boolean(burst.roar) && roarRate < critEvents - 1e-6);
   const moonMatters = burst.moonPercent > 0 && ratesDiffer(ratesFor(increased, additionalFactor), rates);
   const rampagingMatters = share > 0 && ratesDiffer(ratesFor(burst.moonPercent, 1), rates);
-  const starts = mine.filter((stream) => stream.usesPerSecond > EPS).map((stream) => Number.isFinite(stream.firstSeconds) ? stream.firstSeconds : 1 / stream.usesPerSecond);
+  const starts = mine.filter((stream) => stream.usesPerSecond > EPS).map((stream) => (Number.isFinite(stream.firstSeconds) ? stream.firstSeconds : 1 / stream.usesPerSecond) + (stream.landings ? landingFrames(stream.landings)[0][0] / FRAMES : 0));
   const uptime = state.rage.uptime;
   return { cooldownSeconds: round(cooldown), baseCooldownSeconds: burst.cooldownSeconds, cdrPercent: round(cdrPercent), moonPercent: round(burst.moonPercent), rampagingIncreased: round(increased), rampagingAdditionalFactor: round(additionalFactor), recoveryFactor: round(recovery), speed: { percent: cdrPercent, additional: additionalFactor }, gateFrames: gate,
-    eventsPerSecond: round(events), eventKind: burst.onHit ? "uses of every hitting skill" : "Attack Skill uses", hitRate: round(hitRate), roarRate: round(roarRate), roarCooldownSeconds: roarCooldown === null ? null : round(roarCooldown), ...(roarGate ? { roarGateFrames: roarGate } : {}), critEventsPerSecond: round(critEvents),
+    eventsPerSecond: round(events), eventKind: apart ? burst.onHit ? "hits of every skill" : "Attack Skill hits" : burst.onHit ? "uses of every hitting skill" : "Attack Skill uses", hitRate: round(hitRate), roarRate: round(roarRate), roarCooldownSeconds: roarCooldown === null ? null : round(roarCooldown), ...(roarGate ? { roarGateFrames: roarGate } : {}), critEventsPerSecond: round(critEvents),
     firstSeconds: ((starts.length ? wholeFramesAtOrAfter(Math.min(...starts) - 1e-9) : 0) + BURST_HIT_FRAMES) / FRAMES,
     binds, moonMatters, rampagingMatters, ...(chain ? { selfTrigger: { frames: gate, perSecond: FRAMES / gate } } : needs !== null ? { selfTriggerNeeds: needs } : {}), inBerserk: round(inBerserk), usesPerSecond: round(inBerserk * uptime), uptime, measured, ...(spellBurst ? { spellBurst } : {}) };
 }
@@ -880,8 +881,10 @@ function lineRead(key, text, state) {
       return L("In calc", `${fmt(burstUses)} Bursts/s: ${fmt(cadence.inBerserk)} in Berserk × ${pct(rage.uptime)}% uptime${spellBurstText(cadence)}. ${burstText(cadence, rage)}${pending}`);
     case "onHit": {
       if (burstIdle) return L("Inactive", burstIdle);
-      const hits = Number(state.facts?.hitUses) || 0, attacks = Number(state.facts?.attackUses) || 0;
-      return measured && hits > attacks + EPS ? L("In calc", `Burst triggers on the hits of every skill (${fmt(hits)} uses/s; Attacks ${fmt(attacks)}/s)`) : L("Inactive", `every skill that hits here is an Attack, so the change adds no trigger${pending}`);
+      // (Where a skill's hits land apart from its uses, the hits count.)
+      const apart = burst.streams.some(landsApart), perSecond = (streams) => streams.reduce((sum, stream) => sum + landingsPerSecond(stream), 0);
+      const hits = apart ? perSecond(burst.streams) : Number(state.facts?.hitUses) || 0, attacks = apart ? perSecond(burst.streams.filter((stream) => stream.attack)) : Number(state.facts?.attackUses) || 0;
+      return measured && hits > attacks + EPS ? L("In calc", `Burst triggers on the hits of every skill (${fmt(hits)} ${apart ? "hits" : "uses"}/s; Attacks ${fmt(attacks)}/s)`) : L("Inactive", `every skill that hits here is an Attack, so the change adds no trigger${pending}`);
     }
     case "burstPerLevel": case "burstAdditional": case "roarPenalty": case "areaToBurst":
       if (burstIdle) return L("Inactive", burstIdle);

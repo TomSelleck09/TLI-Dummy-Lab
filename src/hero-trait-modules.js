@@ -306,12 +306,13 @@ function resolveFrostfire(traits, state) {
   const casting = Boolean(enter) && (tags.has("Fire") || tags.has("Cold")) && castsPerSecond !== 0;
   // Buff 81090 carries tags 5008003 (Rampage Duration) and 5100310 (Skill Effect Duration); the skill's cooldown reads attr 6007 with its own
   // tags, so the general lines count with the Frostfire-scoped ones on [6400000].
-  const cycle = frostfireCycle({ baseDurationSeconds: base ? num(base[1]) : 5, baseCooldownSeconds: base ? num(base[2]) : 10, durationPercent: sumOf(traits, PATTERNS.frostfireDuration) + (Number(state.skillEffectDurationPercent) || 0),
-    cooldownRecoveryPercent: sumOf(traits, PATTERNS.frostfireCdr) + (Number(state.cooldownRecoverySpeedPercent) || 0), cooldownRecoveryAdditional: [...traits.filter((item) => PATTERNS.frostfireCdrAdditional.test(item.clean)).map((item) => num(item.clean.match(PATTERNS.frostfireCdrAdditional)[1])), ...(state.additionalCooldownRecoverySpeedPercent ? [Number(state.additionalCooldownRecoverySpeedPercent)] : [])], castsNeeded, castsPerSecond });
+  const inputs = { baseDurationSeconds: base ? num(base[1]) : 5, baseCooldownSeconds: base ? num(base[2]) : 10, durationPercent: sumOf(traits, PATTERNS.frostfireDuration) + (Number(state.skillEffectDurationPercent) || 0),
+    cooldownRecoveryPercent: sumOf(traits, PATTERNS.frostfireCdr) + (Number(state.cooldownRecoverySpeedPercent) || 0), cooldownRecoveryAdditional: [...traits.filter((item) => PATTERNS.frostfireCdrAdditional.test(item.clean)).map((item) => num(item.clean.match(PATTERNS.frostfireCdrAdditional)[1])), ...(state.additionalCooldownRecoverySpeedPercent ? [Number(state.additionalCooldownRecoverySpeedPercent)] : [])], castsNeeded, castsPerSecond };
+  const cycle = frostfireCycle(inputs);
   // Fusion Energy comes from your Fire and Cold uses (a skill use each), so the first Rampage starts at the 5th cast (skill-built buffs start at 0,
   // user rule 2026-12-17; it read t = 0 with own buffs pre-built).
   const startSeconds = castsPerSecond > 0 ? (castsNeeded - 1) / castsPerSecond : 0;
-  return { cycle, casting: casting && cycle.uptime > 0, castsNeeded, castsPerSecond, startSeconds };
+  return { cycle, inputs, casting: casting && cycle.uptime > 0, castsNeeded, castsPerSecond, startSeconds };
 }
 // Gemma – Frostbitten Heart (B3): the Cold Pulse cadence (src/gemma-traits.js coldPulseState).
 function resolveColdPulse(traits, state) {
@@ -380,7 +381,7 @@ export function resolveIllusionState(traitLines = [], state = {}) {
     return { perStack, maxStacks, stacks: round(stacks), percent: round(perStack * stacks) };
   })() : null;
   return {
-    intervalSeconds, count, castFrequencyPercent, plainFrequencyPercent: plainFrequency, usesPerSecond: rate.usesPerSecond, rateBasis: rate.basis, frequencyRate: rate.frequencyRate, openRate: rate.open, mainBlock,
+    intervalSeconds, count, castFrequencyPercent, plainFrequencyPercent: plainFrequency, usesPerSecond: rate.usesPerSecond, rateBasis: rate.basis, frequencyRate: rate.frequencyRate, actionRate: rate.actionRate, openRate: rate.open, mainBlock,
     damageFactor, plainFactor, playerCasts, source: traits.find((item) => PATTERNS.illusionUse.test(item.clean))?.source || null,
     moon, meAndMyself, endlessMana: endless ? { sealPercent: num(endless[1]), damagePercent: endlessPercent } : null, makeItQuick: quick || quickMatch ? { noCastingAction: quick, sharePercent: quickMatch ? num(quickMatch[1]) : 0, capPercent: quickMatch ? num(quickMatch[2]) : 0, castSpeedIncreasedPercent: round(castSpeedIncreasedPercent), damagePercent: quickPercent } : null,
     outOfMana, telepathy: traits.some((item) => PATTERNS.telepathy.test(item.clean)), measured: Boolean(measured)

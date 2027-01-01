@@ -510,21 +510,33 @@ function revelationReplacedLines(modifierTexts = []) {
 // that Blessing (twice N on Agility where Tenacity's max change is also applied to it).
 const capBinds = (B, raise) => B.stacks > 0 && Number(B.peak) > Number(B.maxStacks) - raise + EPS;
 
+/**
+ * God's Boon's cooldown and cycle from `inputs` (wisdomState's `boonInputs`), with `cooldownRecovery` % more Cooldown Recovery Speed or `duration` % more Skill
+ * Effect Duration (the trait hover's solve).
+ */
+export function godsBoonAt({ baseCooldownSeconds, recovery, cooldownAdditional, baseBuffSeconds, skillEffectDurationPercent, ...cycle }, { cooldownRecovery = 0, duration = 0 } = {}) {
+  const cooldownSeconds = baseCooldownSeconds / cooldownSpeedOf({ ...recovery, cooldownRecoverySpeedPercent: recovery.cooldownRecoverySpeedPercent + cooldownRecovery }, cooldownAdditional);
+  return { cooldownSeconds, cycle: () => godsBoonCycle({ ...cycle, cooldownSeconds, buffSeconds: baseBuffSeconds * skillDurationOf({ skillEffectDurationPercent: skillEffectDurationPercent + duration }) }) };
+}
+
 function wisdomState(lines, state, facts) {
   const P = THEA_PATTERNS;
   const base = firstOf(lines, P.boonBase), auto = firstOf(lines, P.boonAuto), maxLine = firstOf(lines, P.boonMax);
   const cdr = matchesOf(lines, P.boonCdr).map(({ line, match }) => ({ source: line.source, value: Number(match[1]) * (line.multiplier ?? 1) }));
   const baseCooldown = base ? Number(base.match[1]) : 15;
   // Split 349699's 15 s ÷ attr 6007 read with the skill's tags: the plain Cooldown Recovery Speed lines with the God's Boon lines (mod 4).
-  const cooldownSeconds = baseCooldown / cooldownSpeedOf(facts, cdr.map((item) => item.value));
   const focus = state.blessings.Focus;
+  const boonInputs = { baseCooldownSeconds: baseCooldown, recovery: { cooldownRecoverySpeedPercent: Number(facts.cooldownRecoverySpeedPercent) || 0, additionalCooldownRecoverySpeedPercent: Number(facts.additionalCooldownRecoverySpeedPercent) || 0 }, cooldownAdditional: cdr.map((item) => item.value),
+    // Buffs 82113, 82114 and 82115 carry tag 5100310: Skill Effect Duration reaches their 10 s.
+    baseBuffSeconds: maxLine ? Number(maxLine.match[2]) : KEYWORDS.godsBoon.buffSeconds, skillEffectDurationPercent: Number(facts.skillEffectDurationPercent) || 0,
+    maxFocus: focus.maxStacks, instantRefill: focus.otherGain, otherGainPerSecond: focus.otherGainPerSecond, cycleGains: state.cycle, prebuilt: state.prebuilt, durationSeconds: focus.durationSeconds };
+  const boon = godsBoonAt(boonInputs), { cooldownSeconds } = boon;
   // God's Boon is cast at max Focus by its own auto-cast (or by the Trait Skill best case: pressed at max Focus).
   const cast = Boolean(base) && (Boolean(auto) || state.traitPressed) && focus.maxStacks > 0 && (state.cycle || focus.otherGain);
   // Every gain renews all of Focus's stacks, so the cycle alone builds it to its max, unless its 6 s between gains is as long as Focus's duration.
   const peak = cycleFocusPeak(focus.durationSeconds, focus.maxStacks);
   const unreachable = cast && !focus.otherGain && peak < focus.maxStacks ? `Focus Blessing never reaches its max (${focus.maxStacks}) from the Divine Blessing cycle: its ${round(focus.durationSeconds)} s run out before the next stack comes, 6 s later` : null;
-  // Buffs 82113, 82114 and 82115 carry tag 5100310: Skill Effect Duration reaches their 10 s.
-  const cycle = cast ? godsBoonCycle({ maxFocus: focus.maxStacks, cooldownSeconds, instantRefill: focus.otherGain, otherGainPerSecond: focus.otherGainPerSecond, cycleGains: state.cycle, prebuilt: state.prebuilt, buffSeconds: (maxLine ? Number(maxLine.match[2]) : KEYWORDS.godsBoon.buffSeconds) * skillDurationOf(facts), durationSeconds: focus.durationSeconds }) : null;
+  const cycle = cast ? boon.cycle() : null;
   const purity = firstOf(lines, P.purity);
   const consumed = cycle ? cycle.maxFocus : 0;
   // Each God's Boon adds min(Focus consumed, p2) layers to buff 82113 / 82114 (headers: subtype 2, cap 30, mode 1: each layer its own
@@ -577,7 +589,7 @@ function wisdomState(lines, state, facts) {
   const otherChance = (facts.modifierTexts || []).filter((line) => line && line.origin !== "derived" && !line.lineEffect).reduce((sum, line) => { const rule = classifyDoubleDamageLine(line.text); return sum + (rule && !rule.tags.length && !rule.perStat && !rule.slot ? rule.value * (line.multiplier ?? 1) : 0); }, 0);
   const doubleDamageChancePercent = round(otherChance + (farewell && cycle ? farewell.percent * cycle.uptime : 0));
   return {
-    base: Boolean(base), auto: Boolean(auto), cast, unreachable, focusPeak: peak, baseCooldown, cdr, cooldownSeconds: round(cooldownSeconds), cycle,
+    base: Boolean(base), auto: Boolean(auto), cast, unreachable, focusPeak: peak, baseCooldown, cdr, boonInputs, cooldownSeconds: round(cooldownSeconds), cycle,
     boonPercent: maxLine ? Number(maxLine.match[1]) : 0, consumedMax: Boolean(cycle), purity: Boolean(purity), overlaps, ...(boonLayers ? { boonLayers } : {}),
     cooldownBinds: Boolean(cycle) && cooldownSeconds > cycle.refillSeconds + EPS,
     reincarnation, farewell, area, oracle, revelation, punishment, quadruple: Boolean(quadruple), doubleDamageChancePercent,

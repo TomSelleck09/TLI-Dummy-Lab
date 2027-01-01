@@ -112,6 +112,14 @@ function spreadHits(hit, component) {
   const spec = typeof own.perUse === "number" ? { intervalSeconds: own.everySeconds, durationSeconds: own.perUse * own.everySeconds } : own.perUse;
   return spec?.intervalSeconds > 0 && spec.durationSeconds > spec.intervalSeconds ? [null, null, spec.intervalSeconds, spec.durationSeconds] : null;
 }
+/** A component's own ticks { every, life } in seconds (an area's or a Sentry's, or hits its text spreads over a duration), or null; whether it lands as the area
+ * ends; its profile's entry. For readers of the same timing off the loop (src/use-landings.js). */
+export function areaTicksOf(hit, component) {
+  const detail = String(component?.hitsDetail ?? "").match(TICK_DETAIL) || spreadHits(hit, component);
+  return detail ? { every: Number(detail[2]), life: Number(detail[3]) } : null;
+}
+export const endsTheArea = (component) => ENDS_THE_AREA.test(component?.note ?? "");
+export const profileComponentOf = (hit, component) => (hit.profile?.components || []).find((item) => item.key === baseKey(component.key)) || null;
 export const landsOverTime = (hit) => !hit.rate?.rateComponents?.length && !hit.rate?.bombs && (hit.components || []).some((component) => spreadHits(hit, component));
 
 // The parts that land on one schedule (the same tick interval and life, or one hit at the same moment) are one sub-path, so a tick is one hit

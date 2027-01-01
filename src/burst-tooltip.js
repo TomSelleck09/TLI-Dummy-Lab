@@ -4,6 +4,7 @@ import { BURST_HIT_FRAMES } from "./burst-walk.js";
 import { cooldownRecoveryFactor } from "./cooldown-gates.js";
 import { t } from "./i18n.js";
 import { TICKS_PER_SECOND } from "./tick-frames.js";
+import { boxBar, boxLine, boxRow, green as value, plain, traitBox } from "./trait-box.js";
 
 const EPS = 1e-9;
 /** The cooldown at which Burst's own hit finds its gate open. */
@@ -41,7 +42,6 @@ export function burstTooltipFacts(cadence, burst) {
   };
 }
 
-const plain = (value, digits) => String(Number(value.toFixed(digits)));
 const signed = (value, digits = 1) => `${value < 0 ? "" : "+"}${plain(value, digits)}%`;
 /** The % still missing, rounded up: one decimal up to 10, whole above. */
 export const missingPercentText = (value) => { const scale = value > 10 ? 1 : 10; return `+${Math.max(0, Math.ceil(value * scale - 1e-6) / scale)}%`; };
@@ -50,9 +50,9 @@ const speedText = ({ percent, factor }) => [...(isZero(percent) && factor !== 1 
 /** The section's markup; "" without a Burst. `pending`: the build changed and its numbers are not calculated yet, so they stay blank in their place. */
 export function burstTooltipHtml(facts, { pending = false } = {}) {
   if (!facts) return "";
-  const value = (text) => `<b class="burst-value">${text}</b>`, seconds = (amount) => t("{seconds} s", { seconds: plain(amount, 3) });
+  const seconds = (amount) => t("{seconds} s", { seconds: plain(amount, 3) });
   const { base, cooldown, frames, attackSpeed, ragePercent, general, perSecond, spellBurstPerSecond, self } = facts, now = seconds(cooldown), rows = [];
-  const row = (label, html) => rows.push(`<p class="burst-row"><span>${label}</span><span class="burst-amount">${html}</span></p>`);
+  const row = (label, html) => rows.push(boxRow(label, html));
   row(t("Cooldown"), `${seconds(base) === now ? "" : `<i class="burst-base">${seconds(base)}</i> → `}${value(now)} (${frames === 1 ? t("1 frame") : t("{count} frames", { count: frames })})`);
   if (attackSpeed) row(t("From Attack Speed"), value(speedText(attackSpeed)));
   if (!isZero(ragePercent)) row(t("From Rage"), value(signed(ragePercent)));
@@ -62,15 +62,15 @@ export function burstTooltipHtml(facts, { pending = false } = {}) {
   if (self) {
     const percent = Math.round(self.share * 100);
     row(t("Casting itself"), value(`${percent}%`));
-    rows.push(`<div class="burst-bar" aria-hidden="true"><i style="width:${percent}%"></i></div>`);
+    rows.push(boxBar(percent));
     const at = plain(SELF_CAST_SECONDS, 3);
     const line = self.reached ? t("Burst casts itself, {count} times a second, until Berserk ends.", { count: value(plain(self.perSecond, 1)) })
       : !self.needs ? ""
       : self.needs.attackSpeed !== null ? t("Burst casts itself at {seconds} s. {percent} Attack Speed or {recovery} Cooldown Recovery Speed to go.", { seconds: at, percent: value(missingPercentText(self.needs.attackSpeed)), recovery: value(missingPercentText(self.needs.cooldownRecovery)) })
       : t("Burst casts itself at {seconds} s. {percent} Cooldown Recovery Speed to go.", { seconds: at, percent: value(missingPercentText(self.needs.cooldownRecovery)) });
-    if (line) rows.push(`<p class="burst-line">${line}</p>`);
+    rows.push(boxLine(line));
   }
-  return `<div class="burst-section${pending ? " is-pending" : ""}"><h4>${t("Burst")}</h4>${rows.join("")}</div>`;
+  return traitBox(t("Burst"), rows, { pending });
 }
 
 /** The section for a trait of `heroId` with the (English) `description`, from the planner the hovers read. */

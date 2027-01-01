@@ -1,8 +1,8 @@
 // Cooldown gates of the game's records (2026-12-31, user decision; research/rehan-burst-chain-2026-12-31.md §5): which printed "Cooldown: N s" or
 // "Interval: N s" general Cooldown Recovery Speed shortens, decided by the line's own record, never by its wording.
 //
-// Whole frames are the client's reading, tested by no run in game (open question cooldown-gate-speed). Wind Rhythm (848719744) alone stays in continuous
-// time, outside `scaledCooldown`: src/trigger-interval.js says why.
+// Whole frames are the client's own check, seen in game on the Reap recovery that shares it (research/gate-rounding-2026-12-31.md), not yet on one of these
+// lines (open question cooldown-gate-speed). Wind Rhythm (848719744) takes the same frames in src/trigger-interval.js, with its share of the Cast Speed.
 //
 //   - Node 251, and node 6 with `calcIncress`: open again on the first server frame with N ÷ max(0.1, Cooldown Recovery Speed) ≤ the time since they
 //     last opened (SS14 client, static: 0x141b21f30 for 251, 0x141b21a00 per target for 6; both divide in 0x141f57840 by attribute 6007, increased and
@@ -15,14 +15,14 @@
 // Whose speed: attribute 6007 is read with the tags of the affix's own source skill, and with none where it has no skill. So a gear, talent, pact or
 // trait line takes the untagged lines (`cooldownRecoveryFactor`), and a support's or a skill's own line the speed of the skill it supports, the one that
 // skill's own cooldown takes (the caller passes it).
-import { MIN_SPEED_FACTOR, TICKS_PER_SECOND, wholeFramesAtOrAfter } from "./tick-frames.js";
+import { MIN_SPEED_FACTOR, TICKS_PER_SECOND, gateFrames } from "./tick-frames.js";
 import { affixCooldownGates, lineTriggerRows } from "./trigger-rows.js";
 
 /** General Cooldown Recovery Speed as one factor, at least 0.1; `additional`: more additional lines (a percent each) for one reader. */
 export const cooldownRecoveryFactor = (facts = {}, additional = []) => Math.max(MIN_SPEED_FACTOR, (1 + (Number(facts.cooldownRecoverySpeedPercent) || 0) / 100) * (1 + (Number(facts.additionalCooldownRecoverySpeedPercent) || 0) / 100) * additional.reduce((product, value) => product * Math.max(0, 1 + value / 100), 1));
 
-/** The server frames a gate of `seconds` stays shut: it opens on the first frame with cooldown ≤ elapsed (a tie counts as over), never on its own frame. */
-export const gateFrames = (seconds) => Math.max(1, wholeFramesAtOrAfter(seconds - 1e-9));
+/** The server frames a gate of `seconds` stays shut (src/tick-frames.js, the rule of every speed-scaled gate). */
+export { gateFrames };
 
 const round = (value) => Math.round(value * 10000) / 10000;
 const scaledRecords = new Map();

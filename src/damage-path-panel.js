@@ -8,8 +8,9 @@ import { recountSourceShares } from "./dummy-recount-panel.js";
 import { skillHitPathModel } from "./skill-hit-path.js";
 import { minionPathModel } from "./minion-path.js";
 import { openQuestionsPanelMarkup } from "./open-questions-panel.js";
-import { ailmentPathModel, combinedPathModel, compactNumber, damagePathOptions, emptyPathMarkup, hitLabel, illOmenCardMarkup, pathMarkup, perSourceRunning, reapingPathModel, resolveDamagePath, wholeFormat, wholeFrameReapNote } from "./damage-path-views.js";
+import { ailmentPathModel, combinedPathModel, compactNumber, damagePathOptions, emptyPathMarkup, hitLabel, illOmenCardMarkup, pathMarkup, perSourceRunning, reapingPathModel, resolveDamagePath, wholeFormat, WHOLE_FRAME_REAP_RULE } from "./damage-path-views.js";
 import { reapRecoveryLabel } from "./tick-frames.js";
+import { ignitedFireResistanceText } from "./ignited-fire-resistance.js";
 
 // Damage path page (Character → Damage path): the build's damage paths as tabs (grouped by skill when
 // more than one skill deals damage), each rendered by `pathMarkup` from src/damage-path-views.js.
@@ -201,7 +202,13 @@ export function damagePathModels(theoretical, planner, { format }) {
   const recount = recountByKey(planner);
   const mainName = planner.mainSkill?.name || "Scorching Beam";
   const dotSkillName = (key) => { const dot = planner.skillDots?.find((item) => item.key === key); return planner.damageSources?.find((source) => source.setupKey && source.setupKey === dot?.setupKey)?.name || dot?.name || mainName; };
-  return damagePathOptions(planner).map((option) => {
+  // Sun's Embrace's order on every Fire Resistance step (your hits, damage over time, Minions).
+  const ignitedResistance = ignitedFireResistanceText(planner.ignitedFireResistance, wholeFormat(format));
+  const withOrder = (entry) => {
+    for (const stage of ignitedResistance ? entry.model?.stages || [] : []) if (stage.key === "resistance" && stage.title === "Fire Resistance") stage.rule += `. ${escapeHtml(ignitedResistance)}`;
+    return entry;
+  };
+  return damagePathOptions(planner).map((option) => withOrder((() => {
     if (option.value === "hit") return { ...option, group: mainName, model: hitPathModel(planner, { format, recountDps: recount.byKey.get("beam")?.dps ?? null }) };
     if (option.value === "ignite") return { ...option, group: mainName, model: ignitePathModel(theoretical, planner, { format, recountDps: recount.byKey.get("ignite")?.dps ?? null }) };
     if (option.value === "reaping") return { ...option, group: "Build", model: planner.damagePaths ? reapingPathModel(planner.damagePaths.twentySeconds, { format, recountDps: recount.reapingDps }) : legacyReapingModel(theoretical, { format, recountDps: recount.reapingDps }) };
@@ -220,7 +227,7 @@ export function damagePathModels(theoretical, planner, { format }) {
     const ailment = planner.ailments?.[key];
     const skillDot = ailment?.skillDot;
     return { ...option, group: skillDot ? dotSkillName(key) : mainName, model: ailmentPathModel(ailment, { format, recountDps: recount.byKey.get(key)?.dps ?? recount.byKey.get(`skill:${key.replace(/^skill:/, "")}`)?.dps ?? null }) };
-  });
+  })()));
 }
 
 // Ignite-only builds without `planner.damagePaths` keep the theoretical Reaping ledger.
@@ -234,7 +241,7 @@ function legacyReapingModel(theoretical, { format: rawFormat, recountDps }) {
   const stages = [
     { key: "dots", kind: "base", action: "Start", title: "Active Ignite on target", chainLabel: "Active Ignite", rawValue: reaping.activeDotDps, chip: `${compactNumber(reaping.activeDotDps.min, format)}–${compactNumber(reaping.activeDotDps.max, format)} DPS`, value: `${range(reaping.activeDotDps.min, reaping.activeDotDps.max)} DPS`, rule: `Current target DoT · ${escapeHtml(reaping.activeDotSource)}`, running: `${range(reaping.activeDotDps.min, reaping.activeDotDps.max)} DPS` },
     { key: "duration", kind: "add", action: "Added", title: "Reaping duration", chainLabel: "Duration", value: `+${format(reaping.durationBonusPercent)}%`, rule: `Each source's base settled duration × (1 + summed duration bonuses)${reaping.additionalDurationFactor ? ` × ${format(reaping.additionalDurationFactor)} (${(reaping.additionalDurationSources || []).map((item) => `${item.source}: +${format(item.value)}% additional per Damaging Ailment type, ${item.types} type`).join("; ")})` : ""}`, running: perSource((source) => `${format(source.minimum.effectiveDurationSeconds)}s`), sources: reaping.durationSources, sourceValue: (item) => `+${format(item.value)}%` },
-    { key: "recovery", kind: "add", action: "Added", title: "Reaping recovery speed", chainLabel: "Recovery", value: `+${format(reaping.recoverySpeedPercent)}%`, rule: "Each source's base recovery ÷ (1 + summed recovery speed), continuous (at most one Reap a 1/30 s server frame)" + wholeFrameReapNote(reaping.sources), running: perSource((source) => calcText(reapRecoveryLabel(source.minimum.recoverySeconds, source.minimum.continuousRecoverySeconds))), sources: reaping.recoverySources, sourceValue: (item) => `+${format(item.value)}%` },
+    { key: "recovery", kind: "add", action: "Added", title: "Reaping recovery speed", chainLabel: "Recovery", value: `+${format(reaping.recoverySpeedPercent)}%`, rule: "Each source's base recovery ÷ (1 + summed recovery speed)" + WHOLE_FRAME_REAP_RULE, running: perSource((source) => calcText(reapRecoveryLabel(source.minimum.recoverySeconds, source.minimum.continuousRecoverySeconds))), sources: reaping.recoverySources, sourceValue: (item) => `+${format(item.value)}%` },
     { key: "per-reap", kind: "multiply", action: "Settled", title: "Damage per Reap", chainLabel: "Per Reap", chip: "Ignite × seconds", value: "Active Ignite DPS × settled seconds", rule: `Each trigger deals this amount as True Damage without removing Ignite${(reaping.trueDamageScale ?? 1) < 1 ? `. As True Damage, × ${Math.round(reaping.trueDamageScale * 10000) / 10000}: Ignite's "damage applied to Life" bonuses do not apply` : ""}`, running: perSource((source) => range(source.minimum.damagePerReap, source.maximum.damagePerReap)), sources: sourceAffixes, sourceValue: (item) => `${format(item.value.baseDurationSeconds)}s` },
     { key: "dps", kind: "stacks", action: "Divided, then added", title: "Reaping damage per second", chainLabel: "÷ interval", chip: `${compactNumber(reaping.minimum.reapingDps, format)}–${compactNumber(reaping.maximum.reapingDps, format)}`, value: `${range(reaping.minimum.reapingDps, reaping.maximum.reapingDps)} DPS`, rule: "Damage per Reap ÷ estimated trigger interval; sum independent sources", running: perSource((source) => `${range(source.minimum.reapingDps, source.maximum.reapingDps)} DPS (${Number.isFinite(source.minimum.triggerIntervalSeconds) ? `${format(source.minimum.triggerIntervalSeconds)}s interval` : "rate unknown"})`), sources: sourceAffixes, sourceValue: (item) => escapeHtml(item.value.trigger) }
   ];

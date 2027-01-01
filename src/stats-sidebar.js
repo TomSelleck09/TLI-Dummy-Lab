@@ -11,6 +11,7 @@ import { tForm, textForms } from "./i18n-forms.js";
 import { damageLimitAriaSummary, damageLimitRows, damageLimitTooltipHtml } from "./damage-limit-tooltip.js";
 import { recountWindowLimit } from "./damage-limit.js";
 import { killTimePickersMarkup } from "./kill-time-tooltip.js";
+import { monsterDamageShare } from "./monster-resistance.js";
 
 export { ALL_SKILLS };
 
@@ -180,12 +181,14 @@ export function sidebarSkillPickerMarkup(view, escapeHtml, icon = () => "", kill
 
 /**
  * The kill-time indicator's inputs for this view: the Sustained figure the sidebar shows and the skill whose one use the basic-monster
- * check reads (the picker's skill, the Main Skill under "All skills").
+ * check reads (the picker's skill, the Main Skill under "All skills"). `monsterShare`, on a Sun's Embrace build: what map monsters take of them.
  */
 export function sidebarKillTimeInputs(planner, view) {
   const picked = view.allSkills === false ? view.options.find((option) => option.selected && !option.all)?.value : null;
   // allSkills: Ill Omen's stacks come from the whole build's damage over time, so it is counted under "All skills" only.
-  return { sustainedDps: view.figures?.sustained, setupKey: picked || planner?.mainSkill?.setupKey || null, modeled: Boolean(view.modeled), allSkills: view.allSkills !== false };
+  const setupKey = picked || planner?.mainSkill?.setupKey || null, allSkills = view.allSkills !== false;
+  const monsterShare = monsterDamageShare(planner, setupKey, { skillOnly: !allSkills });
+  return { sustainedDps: view.figures?.sustained, setupKey, modeled: Boolean(view.modeled), allSkills, ...(monsterShare.sustained !== 1 || monsterShare.perUse !== 1 ? { monsterShare } : {}) };
 }
 
 // The damage rows' notes, shown in the current language (the view keeps the English: a skill's own note is made from the build's).

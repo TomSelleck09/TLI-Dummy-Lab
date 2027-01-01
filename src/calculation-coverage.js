@@ -789,11 +789,11 @@ export function gearLineCoverage(item, text, active, block, lowResources, blurEf
   // Mortal's Reverie's Transcendence lines, each read whole (src/focus-pool.js).
   const transcendence = active ? transcendenceLineReading(text, coverageContext()) : null;
   if (transcendence) return transcendence.status;
-  // Sun's Embrace "Additionally increases Ignited enemies' Fire Resistance by X%" (src/ignited-fire-resistance.js, afterReductions since 2026-12-18):
-  // In calc while the build keeps the dummy Ignited (Ignite or Scorch) and its Fire Resistance is not fixed.
+  // Sun's Embrace "Additionally increases Ignited enemies' Fire Resistance by X%" (src/ignited-fire-resistance.js):
+  // In calc while the build keeps the dummy Ignited (Ignite or Scorch) and lowers its Fire Resistance, the only part the line multiplies.
   if (active && IGNITED_FIRE_RESISTANCE_LINE.test(normalizePercentageText(String(text || "")).replace(/\s+/g, " ").trim()) && coverageContext()) {
     const reading = coverageContext().ignitedFireResistance;
-    return reading?.applies ? "In calc" : reading && !reading.ignited ? "Inactive" : "No DPS effect";
+    return reading?.changes ? "In calc" : reading && !reading.ignited ? "Inactive" : "No DPS effect";
   }
   // Isomorphic Arms' copy of the main-hand weapon on the Minions (isomorphicArmsCopy above).
   const copy = active ? isomorphicArmsCopy(item, text) : null;

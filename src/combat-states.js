@@ -1380,7 +1380,8 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     const active = Boolean(state.spellHitTypes?.has?.(type));
     const bodies = targets.map((target) => `+${value}% ${target} Penetration`);
     entry(line, active, active ? `a Spell hit deals ${type} Damage: -${value}% ${targets.join(", ")} Resistance held (uptime 1; applied as penetration, provisional)` : `no Spell hit deals ${type} Damage`, { provisional: true, bodies });
-    if (active) for (const body of bodies) derive(body, line.source, `Spell hit ${type} Damage (resistance shred, provisional)`, true);
+    // (Records 72878200, 252143920, 930539840 write the target's own typed Resistance: on Fire, Sun's Embrace multiplies it; src/planner.js reads the mark.)
+    if (active) bodies.forEach((body, index) => { derive(body, line.source, `Spell hit ${type} Damage (resistance shred, provisional)`, true); derived.at(-1).lineEffect.targetResistance = { type: targets[index], percent: value }; });
   }
   for (const line of find(PATTERNS.infiltrationOnHit)) {
     const match = line.clean.match(PATTERNS.infiltrationOnHit);

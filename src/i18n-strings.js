@@ -148,6 +148,7 @@ export const ZH_CN = Object.freeze({
   "one use {percent}%": "一次使用 {percent}%",
   "≤ {seconds} s": "≤ {seconds} 秒",
   "Sustained {dps} against monster Life.": "持续 {dps} 对比怪物生命。",
+  "Monsters take {percent}% of it: they resist your Fire damage more than the dummy does.": "怪物只承受其中的 {percent}%：怪物比木桩更能抵抗你的火焰伤害。",
   "No modeled damage: nothing to compare.": "没有已建模的伤害：无可比较。",
   "Map modifiers applied: monster Life ×{factor} (two +10% Max Life lines).": "已计地图词缀：怪物生命 ×{factor}（两条 +10% 最大生命）。",
   "Before map modifiers: base monster Life.": "未计地图词缀：怪物基础生命。",

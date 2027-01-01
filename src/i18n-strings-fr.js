@@ -132,6 +132,7 @@ export const FR = Object.freeze({
   "one use {percent}%": "une utilisation : {percent}%",
   "≤ {seconds} s": "≤ {seconds} s",
   "Sustained {dps} against monster Life.": "{dps} en continu contre la Vie du monstre.",
+  "Monsters take {percent}% of it: they resist your Fire damage more than the dummy does.": "Les monstres en subissent {percent}% : ils résistent plus à vos dégâts de feu que le mannequin.",
   "No modeled damage: nothing to compare.": "Aucun dégât modélisé : rien à comparer.",
   "Map modifiers applied: monster Life ×{factor} (two +10% Max Life lines).": "Modificateurs de carte appliqués : Vie des monstres ×{factor} (deux lignes de +10% de PV max).",
   "Before map modifiers: base monster Life.": "Avant modificateurs de carte : Vie de base des monstres.",

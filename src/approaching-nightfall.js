@@ -19,7 +19,7 @@
 // limit − alive; inferred: the check's place in the frame, open question nightfall-area-readd).
 
 import { nextAreaCheckFrame } from "./area-dot-layers.js";
-import { reapGateReady, reapGateRestart } from "./tick-frames.js";
+import { gateFrames, reapGateReady } from "./tick-frames.js";
 
 const FPS = 30;
 const EPS = 1e-9;
@@ -138,12 +138,9 @@ export function nightfallSteadyCycle({ dots = [], sources = [], percent = 0, aff
   };
   const reaps = sources.map((source) => ({
     source, last: null, fires: 0, damage: 0, uses: 0, ready: 1, nextUse: 1,
-    // A Reap's own recovery is continuous, ready on the first frame at or after it with the remainder carried (src/tick-frames.js reapGateReady /
-    // reapGateRestart, the tick engine's rule; user decision 2026-12-20); the source's recoverySeconds are whole frames for a full-Affliction Reap
-    // that removes Affliction (user decision 2026-12-31), so nothing is carried there; a Reap with no recovery of its own (a skill use, a cast on your Reaps)
-    // keeps its use interval on whole frames.
-    carry: source.trigger !== "skill use" && source.trigger !== "Reaping",
-    gate: source.trigger !== "skill use" && source.trigger !== "Reaping" ? Math.max(0, source.recoverySeconds ?? source.intervalSeconds ?? 0) * FPS : Math.max(1, Math.ceil(((source.recoverySeconds ?? source.intervalSeconds ?? 0) * FPS) - EPS)),
+    // Whole frames, counted from the frame it fired on (src/tick-frames.js, the tick engine's gate); a Reap with no recovery of its own (a skill use,
+    // a cast on your Reaps) keeps its use interval on whole frames too.
+    gate: gateFrames(source.recoverySeconds ?? source.intervalSeconds ?? 0),
     mine: !source.follower && source.holder !== "follower",
     kind: source.trigger === "full Affliction" ? "affliction" : source.trigger === "dealing damage over time" ? "dot" : /^inflicting /.test(source.trigger) ? "success" : source.trigger === "max channeled stacks" || source.trigger === "skill use" || source.trigger === "Reaping" ? "uses" : null
   })).filter((reap) => reap.kind && Number.isFinite(reap.source.intervalSeconds) && reap.source.intervalSeconds > 0);
@@ -151,9 +148,9 @@ export function nightfallSteadyCycle({ dots = [], sources = [], percent = 0, aff
   const perDot = (reap, key) => (reap.source.perDot || []).find((item) => item.key === key)?.damage || 0;
   const removal = (reap) => reap.kind === "affliction" ? Math.max(0, Math.min(100, reap.source.afflictionRemovedPercent ?? 0)) : 0;
   let rating = 100, settled = 0, removals = 0, ratingSum = 0;
-  const ready = (reap, frame) => reap.carry ? reapGateReady(reap.last, frame, reap.gate) : reap.last === null || frame - reap.last >= reap.gate;
+  const ready = (reap, frame) => reapGateReady(reap.last, frame, reap.gate);
   const fire = (reap, frame, mass, beforePass) => {
-    reap.last = reap.carry ? reapGateRestart(reap.last, frame, reap.gate) : frame;
+    reap.last = frame;
     if (!(mass > 0)) return;
     let damage = 0, left = 0;
     for (const item of state) {

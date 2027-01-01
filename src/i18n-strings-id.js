@@ -132,6 +132,7 @@ export const ID = Object.freeze({
   "one use {percent}%": "sekali pakai {percent}%",
   "≤ {seconds} s": "≤ {seconds} dtk",
   "Sustained {dps} against monster Life.": "Berkelanjutan {dps} terhadap HP monster.",
+  "Monsters take {percent}% of it: they resist your Fire damage more than the dummy does.": "Monster menerima {percent}% darinya: mereka lebih tahan terhadap damage Api kamu daripada dummy.",
   "No modeled damage: nothing to compare.": "Tidak ada kerusakan yang dimodelkan: tidak ada yang dibandingkan.",
   "Map modifiers applied: monster Life ×{factor} (two +10% Max Life lines).": "Modifikasi peta diterapkan: HP monster ×{factor} (dua baris +10% HP Maks).",
   "Before map modifiers: base monster Life.": "Sebelum modifikasi peta: HP dasar monster.",

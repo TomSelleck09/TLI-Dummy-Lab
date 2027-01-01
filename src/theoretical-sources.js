@@ -15,7 +15,7 @@ import { collectReapingSources, reapingRecoveryFixedShare } from "./reaping-sour
 import { averagedResistanceFactor, maxAfflictionUptime, windowMaxAfflictionFraction } from "./max-affliction-resistance.js";
 import { trueDamageSettleScale } from "./true-damage.js";
 import { mergeDamageToLifeLines } from "./damage-to-life.js";
-import { fullAfflictionReapRead, reapRecoveryInWholeFrames, reapRecoverySeconds } from "./tick-frames.js";
+import { fullAfflictionReapRead, reapRecoverySeconds } from "./tick-frames.js";
 
 const value = (ledger, stat, type) => ledger[`${stat}:${type}`] || 0;
 // The beam's held Ignite at one rank (user decision 2026-11-02; src/held-ailment-store.js): the expected held amount (lapses included) on
@@ -463,9 +463,9 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
   const maxAfflictionReductionSources = fireResistanceFixed ? [] : allMaxAfflictionReductionSources;
   const maxAfflictionReductionPercent = maxAfflictionReductionSources.reduce((sum, item) => sum + item.value, 0);
   const afflictionRemovers = reapingSources.filter((source) => source.trigger === "full Affliction" && source.afflictionRemovedPercent > 0)
-    // The Recovery Time in whole frames (user decision 2026-12-31; src/tick-frames.js reapRecoveryInWholeFrames), the same recovery the Reap fires at
+    // The Recovery Time in whole frames (src/tick-frames.js reapRecoveryFrames), the same recovery the Reap fires at
     // (src/theoretical-damage.js calculateReaping), so the rating's saw-tooth and the Reap rate agree; the refill-bound wait is whole frames (src/tick-frames.js afflictionRefillFrames), the rating's own fill stays continuous.
-    .map((source) => ({ source: source.source, afflictionRemovedPercent: source.afflictionRemovedPercent, recoverySeconds: reapRecoverySeconds(source.baseRecoverySeconds, Math.max(0.0001, (1 + reapingRecoverySpeedPercent / 100) * reapingAdditionalRecoverySpeedPercents.reduce((factor, value) => factor * (1 + value / 100), 1)), reapRecoveryInWholeFrames(source.trigger, source.afflictionRemovedPercent)) }));
+    .map((source) => ({ source: source.source, afflictionRemovedPercent: source.afflictionRemovedPercent, recoverySeconds: reapRecoverySeconds(source.baseRecoverySeconds, Math.max(0.0001, (1 + reapingRecoverySpeedPercent / 100) * reapingAdditionalRecoverySpeedPercents.reduce((factor, value) => factor * (1 + value / 100), 1))) }));
   // The reduction is a flat 5101 write, so Sun's Embrace's multiplier (combat.ignitedFireResistance, src/ignited-fire-resistance.js)
   // scales it with the rest of the flat sum: the applied change is the multiplied sum's change.
   const maxAffliction = maxAfflictionReductionPercent && active("affliction") ? {
@@ -609,7 +609,7 @@ export function compileScorchingBeamIgniteSources({ curses: resolvedCurses = nul
   const reapRecoveryFactor = Math.max(0.0001, (1 + reapingRecoverySpeedPercent / 100) * reapingAdditionalRecoverySpeedPercents.reduce((factor, value) => factor * (1 + value / 100), 1));
   const shortSettleOf = (source) => {
     if (source.trigger !== "full Affliction" || combat.conditionMode === "manual") return null;
-    const read = fullAfflictionReapRead(source.afflictionRemovedPercent, passiveAfflictionPerSecond, reapRecoverySeconds(source.baseRecoverySeconds, reapRecoveryFactor, reapRecoveryInWholeFrames(source.trigger, source.afflictionRemovedPercent)));
+    const read = fullAfflictionReapRead(source.afflictionRemovedPercent, passiveAfflictionPerSecond, reapRecoverySeconds(source.baseRecoverySeconds, reapRecoveryFactor));
     if (!(read.shortShare > 0)) return null;
     // Affliction damage taken is linear in the rating (1 + rating × perPoint), so the short read is the at-100 scale × (1 + r × p) ÷ (1 + 100 × p):
     // the same form the damage paths take (src/reaping-model.js fullAfflictionSettle), so both paths settle one Ignite alike.

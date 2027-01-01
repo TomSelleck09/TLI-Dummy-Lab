@@ -15,10 +15,8 @@
 //   not snapped; it ends on the first tick with cd ≤ elapsed, which acts as ceil(30 × cd): scaledSeconds, scaledTimerReady,
 //   scaledTimerFrames, scaledGateReady. The speed is read at each check. Elapsed is frames ÷ 30 exactly (the client accumulates
 //   soft doubles, so exact breakpoints can differ by float noise; §3.3).
-// - A Reap's recovery: the same cd, continuous (user decision 2026-12-20, observed in game over the client-code reading above): it fires on the
-//   first tick at or after its due time and keeps the remainder when it fires within a frame of it, so the rate is speed ÷ base, at most one a
-//   tick: reapRecoveryGateReady, reapGateFire (open question reap-recovery-continuous). A full-Affliction Reap that removes Affliction takes whole
-//   frames, rounded up, like the timers above (user decision 2026-12-31).
+// - A Reap's recovery (node 254): the same class, ceil(30 × cd) whole ticks counted from the tick it fired on, nothing carried (seen in game,
+//   research/gate-rounding-2026-12-31.md; user decision 2026-12-31): reapRecoveryGateReady.
 // - Buff duration: seconds against world time, so the first tick at or after the end: buffExpiryFrame (no snap found; inferred).
 // - DoT: settles every tick, scaled by dt (Buff_Damage); type-1 records resolve in a first pass before hits (§4.1). An ailment's last layer
 //   settles the remainder on its expiry tick, an independent stack expiring while others are held nothing (SS14 client, 2026-11-03:
@@ -57,8 +55,8 @@
 //   Triggers: dealing damage over time, a success (a ready share, as the mean-field share of src/dummy-recount.js), full Affliction, or use events.
 
 /** Ticks per second: the client's default frame time (proven default, §3.1). The frame rules live in src/tick-frames.js, shared with the closed
- * form's Reaps (the continuous Reap recovery, user decision 2026-12-20). */
-import { TICKS_PER_SECOND, MIN_SPEED_FACTOR, wholeFramesAtOrAfter, speedScaledSeconds, speedScaledTimerFrames, reapGateReady, reapGateRestart, reapRecoveryFrames, reapRecoveryInWholeFrames } from "./tick-frames.js";
+ * form's Reaps. */
+import { TICKS_PER_SECOND, MIN_SPEED_FACTOR, wholeFramesAtOrAfter, speedScaledSeconds, speedScaledTimerFrames, reapGateReady, reapRecoveryFrames } from "./tick-frames.js";
 import { nextAreaCheckFrame } from "./area-dot-layers.js";
 export { TICKS_PER_SECOND, MIN_SPEED_FACTOR };
 export const FRAME_SECONDS = 1 / TICKS_PER_SECOND;
@@ -167,18 +165,10 @@ export function scaledGateReady(gate, frame, baseSeconds, speedFactor) {
 }
 
 /**
- * A Reap's recovery gate, continuous (user decision 2026-12-20, "lets do continuous", observed in game: research/reap-frames-ab-test-2026-12-20.md;
- * it supersedes the whole-frame reading of this timer, open question reap-recovery-continuous): re-reads the speed on each check, ready on the
- * first frame at or after the due time, and a Reap that fires within one frame of it keeps the remainder (src/tick-frames.js reapGateReady /
- * reapGateRestart), so a recovery-bound Reap fires speed ÷ base times a second, at most once a frame. `reapGateFire` restarts the timer.
- * `wholeFrames`: the full-Affliction Reap that removes Affliction, its recovery rounded up and nothing carried (user decision 2026-12-31).
+ * A Reap's recovery gate: open from the first tick reapRecoveryFrames (src/tick-frames.js: whole ticks, rounded up) after the one it last fired on.
+ * The speed is read again on each check; the caller sets `gate.lastFrame` when the Reap fires.
  */
-export function reapRecoveryGateReady(gate, frame, baseSeconds, speedFactor, wholeFrames = false) {
-  return reapGateReady(gate.lastFrame, frame, reapRecoveryFrames(baseSeconds, speedFactor, wholeFrames));
-}
-export function reapGateFire(gate, frame, baseSeconds, speedFactor, wholeFrames = false) {
-  gate.lastFrame = reapGateRestart(gate.lastFrame, frame, reapRecoveryFrames(baseSeconds, speedFactor, wholeFrames));
-}
+export const reapRecoveryGateReady = (gate, frame, baseSeconds, speedFactor) => reapGateReady(gate.lastFrame, frame, reapRecoveryFrames(baseSeconds, speedFactor));
 
 /** A Collector window: entries are read for `frames` ticks after the tick that added them, then pruned at that tick's Collector stage. */
 export function createCollector(windowSeconds = RECENT_WINDOW_SECONDS) {
@@ -779,10 +769,10 @@ function expireStacks(world, key, record) {
 
 // A success of an ailment reaches the Reaps that wait for one: the ready share fires, at the base those successes hold.
 function reapRecovered(world, reap) {
-  const { recovering, spec } = reap, speed = reapSpeedOf(spec, world);
+  const { recovering, spec } = reap, frames = reapRecoveryFrames(spec.baseSeconds, reapSpeedOf(spec, world));
   while (reap.head < recovering.length) {
-    const entry = recovering[reap.head], elapsed = world.frame - entry.frame;
-    if (!(elapsed > 0) || !scaledTimerReady(spec.baseSeconds, speed, elapsed)) break;
+    const entry = recovering[reap.head];
+    if (world.frame - entry.frame < frames) break;
     reap.ready += entry.mass;
     reap.head += 1;
   }
@@ -1016,9 +1006,9 @@ function fireRemovers(world) {
   let { rating } = state;
   for (const remover of state.removers) {
     const { spec } = remover;
-    const removerSpeed = reapSpeedOf(spec, world), removerBase = spec.baseSeconds ?? spec.recoverySeconds, wholeFrames = reapRecoveryInWholeFrames("full Affliction", spec.removedPercent);
-    if (!atMaxAffliction(rating) || !reapRecoveryGateReady(remover.gate, world.frame, removerBase, removerSpeed, wholeFrames)) continue;
-    reapGateFire(remover.gate, world.frame, removerBase, removerSpeed, wholeFrames);
+    const removerSpeed = reapSpeedOf(spec, world), removerBase = spec.baseSeconds ?? spec.recoverySeconds;
+    if (!atMaxAffliction(rating) || !reapRecoveryGateReady(remover.gate, world.frame, removerBase, removerSpeed)) continue;
+    remover.gate.lastFrame = world.frame;
     remover.fires += 1;
     remover.firedFrame = world.frame;
     rating = Math.max(0, rating - spec.removedPercent);
@@ -1173,10 +1163,9 @@ function settleReap(world, reap, mass = 1, triggerBase = null, rating = undefine
   if (world.bus) world.bus.emitReap(world, spec, mass, (effects) => fireEffects(world, effects, spec.label || spec.key));
 }
 
-// The Reap flush, after the hits. A Reap's recovery, speed-scaled and continuous (user decision 2026-12-20), is ready on the first tick at or after
-// its due time, the remainder carried when it fires within a frame of it (reapRecoveryGateReady). Uses arm a Reap: it fires on the tick the count
-// is reached, or the first tick after that its recovery allows, and the count restarts. A full-Affliction Reap is timed in fireRemovers. A success Reap (reapRecovered) fires on a success, a
-// frame event, so its recovery's first frame at or after is the same under either reading.
+// The Reap flush, after the hits. A Reap's recovery is whole ticks (reapRecoveryGateReady). Uses arm a Reap: it fires on the tick the count is
+// reached, or the first tick after that its recovery allows, and the count restarts. A full-Affliction Reap is timed in fireRemovers, a success Reap
+// (reapRecovered) fires on a success.
 function flushReaps(world, dotDealt) {
   for (const reap of world.reaps) {
     const { spec } = reap;
@@ -1201,9 +1190,8 @@ function flushReaps(world, dotDealt) {
     }
     const uses = spec.trigger === "uses";
     if (!world.dots.size || (uses ? reap.uses < (spec.usesPerTrigger ?? 1) : !dotDealt)) continue;
-    const reapSpeed = reapSpeedOf(spec, world);
-    if (!reapRecoveryGateReady(reap.gate, world.frame, spec.baseSeconds ?? 0, reapSpeed)) continue;
-    reapGateFire(reap.gate, world.frame, spec.baseSeconds ?? 0, reapSpeed);
+    if (!reapRecoveryGateReady(reap.gate, world.frame, spec.baseSeconds ?? 0, reapSpeedOf(spec, world))) continue;
+    reap.gate.lastFrame = world.frame;
     reap.uses = 0;
     settleReap(world, reap);
   }

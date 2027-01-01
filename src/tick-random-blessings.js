@@ -10,6 +10,7 @@
 import { RANDOM_BLESSINGS, randomBlessingWalk } from "./random-blessings.js";
 import { parseBlessingRecovery } from "./blessing-gear-effects.js";
 import { miraculousBlessingWalk } from "./miraculous-gain.js";
+import { reapRecoveryFrames } from "./tick-frames.js";
 
 const TICKS = 30, EPS = 1e-9;
 // What the picks have built when the fight starts: nothing, or what they always hold where the casts go on out of combat (src/gain-start.js).
@@ -161,12 +162,16 @@ export function stackReaders(planner, entries, walk, { label, how, more = [], cy
     dotCorrection: (key) => { const reads = dotReads(key); return reads ? modifier(reads.factor, reads.lines, { attacker: true }) : null; },
     /** A Reap's recovery speed over the steady one on this frame, or null when no stack is in it. */
     reapSpeed: meanSpeed ? (world) => meanSpeed(world.frame) : null,
-    /** For a Reap of this damage over time that fires at its recovery: the mean of speed × value over the product of the means, or null. */
-    reapShare: (key) => {
+    /**
+     * For a Reap of this damage over time that fires at its recovery (`timing`: its base time and steady speed): the mean of rate × value over the
+     * value's mean × the rate at the mean speed, the one the loop's gate takes, or null. The rate is 30 ÷ whole frames (src/tick-frames.js).
+     */
+    reapShare: (key, { baseSeconds = 1, speedFactor = 1 } = {}) => {
       const reads = speedOf ? dotReads(key) : null;
       if (!reads) return null;
-      const value = walk.mean(reads.factor), both = walk.mean((combo) => reads.factor(combo) * speedOf(combo));
-      return (world) => both(world.frame) / (value(world.frame) * meanSpeed(world.frame));
+      const rate = (speed) => 1 / reapRecoveryFrames(baseSeconds, speedFactor * speed);
+      const value = walk.mean(reads.factor), both = walk.mean((combo) => reads.factor(combo) * rate(speedOf(combo)));
+      return (world) => both(world.frame) / (value(world.frame) * rate(meanSpeed(world.frame)));
     }
   };
 }

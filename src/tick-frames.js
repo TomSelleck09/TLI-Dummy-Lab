@@ -3,15 +3,12 @@
 //
 // A speed-scaled timer (nodes 251 / 6 / 252 / 254) runs base ÷ max(0.1, speed) seconds and ends on the first tick whose elapsed time is at least
 // that, compared as doubles (FUN_141dac340 floors the speed at 0.1; the elapsed check is cd ≤ elapsed): ceil(30 × cd) frames
-// (speedScaledTimerFrames, every timer but a Reap's recovery).
+// (speedScaledTimerFrames).
 //
-// A Reap's recovery is continuous (user decision 2026-12-20, "lets do continuous"; research/reap-frames-ab-test-2026-12-20.md, observed in game,
-// over the client-code reading above, which the 2026-12-19 decision had applied to Reaps): it fires on the first frame at or after its due time,
-// and a Reap that fires within one frame of it keeps the remainder (the next due time is the last due time + 30 × cd frames), so a recovery-bound
-// Reap fires speed ÷ base times a second, at most once a frame (reapGateReady / reapGateRestart). Open question reap-recovery-continuous.
-// One Reap keeps the whole frames (user decision 2026-12-31): the full-Affliction Reap that removes Affliction (Torturer's Touch;
-// reapRecoveryInWholeFrames). The client's timer rounds up, and a player's frame-by-frame video test and the players' own calculators use
-// whole-frame steps for it (research/torturers-touch-video-test-2026-12-31.md); the runs behind the continuous rule had Dark Gaze only.
+// A Reap's recovery (node 254) is the same timer: whole frames, rounded up, and the next one counts from the frame it fired on, nothing carried
+// (reapRecoveryFrames, reapGateReady). Seen in game on a Season 14 recording (a recovery of 4.07 frames fired every 5 frames, every time) and proven
+// in the client (research/gate-rounding-2026-12-31.md; user decision 2026-12-31). It supersedes the continuous reading of 2026-12-20, which came
+// from the totals of dummy runs (research/reap-frames-ab-test-2026-12-20.md). Open question reap-recovery-continuous.
 
 /** Server ticks per second (the client's default frame time). */
 export const TICKS_PER_SECOND = 30;
@@ -36,8 +33,29 @@ export function speedScaledTimerFrames(baseSeconds, speedFactor = 1) {
 }
 
 /**
- * The frames a full-Affliction remover's refill takes on the loop (2026-12-19; kept by the 2026-12-20 continuous decision: the refill is the rating's
- * own per-frame gain, client-proven, not a Reap timer): the tick engine removes
+ * The server frames a speed-scaled gate of `seconds` stays shut: it opens on the first frame with cooldown ≤ elapsed, never on its own frame. A
+ * billionth of a second of slack keeps a cooldown of exactly N frames at N, whatever the sum of the speeds rounds to.
+ */
+export const gateFrames = (seconds) => Math.max(1, wholeFramesAtOrAfter(seconds - 1e-9));
+
+/** A Reap's recovery in 1/30 s frames: base ÷ max(0.1, speed) on that gate, rounded up. */
+export const reapRecoveryFrames = (baseSeconds, speedFactor = 1) => gateFrames(speedScaledSeconds(baseSeconds, speedFactor));
+
+/** The same recovery in seconds. */
+export const reapRecoverySeconds = (baseSeconds, speedFactor = 1) => reapRecoveryFrames(baseSeconds, speedFactor) / TICKS_PER_SECOND;
+
+/**
+ * The mean wait for an event from the frame a gate opens on, in seconds: events come on frames, `perSecond` of them a second, and one on the very
+ * frame it opens counts (cooldown ≤ elapsed), so 1 ÷ rate less one frame, and none where every frame has an event.
+ */
+export const eventWaitSeconds = (perSecond) => Math.max(0, 1 / perSecond - 1 / TICKS_PER_SECOND);
+
+/** A Reap's gate: `last` the frame it last fired on (null before the first), `recoveryFrames` the whole frames above. The caller restarts it there. */
+export const reapGateReady = (last, frame, recoveryFrames) => last === null || last === undefined || frame - last >= recoveryFrames;
+
+/**
+ * The frames a full-Affliction remover's refill takes on the loop (2026-12-19; the rating's own per-frame gain, client-proven, not a Reap timer):
+ * the tick engine removes
  * the points in the Buff stage of a frame (rating 100 → max(0, 100 − removed)), the rating then gains perSecond ÷ 30 at the end of that frame and
  * each one after, clamped at 100, and the remover fires again on the first frame whose Buff stage reads it at 100 (≥ 100 − 1e-9) with its recovery
  * ready (src/tick-engine.js fireRemovers). So the refill is the smallest k with (100 − removed) + k × perSecond ÷ 30 ≥ 100 − 1e-9, the gains
@@ -62,22 +80,20 @@ export function afflictionRefillFrames(removedPercent, perSecond) {
  * 4000900 its gate needs is added in place when the rating's change reaches its max, at the end of a frame's Damage loop (SS14 listener 0x141d62160;
  * its link to the rating resource inferred). So a Reap that fires on the first frame the rating reads 100 settles the DoT pass of the frame before,
  * which read the refill's last step below 100 and no max-Affliction term; one that waits at least one more frame settles a pass that read 100.
- * With the refill k whole frames (afflictionRefillFrames) and a recovery of R frames: every fire is that short when R ≤ k (refill-bound), none when
- * R ≥ k + 1. This Reap's R is whole (reapRecoveryInWholeFrames), so it is one or the other; a continuous R between them would give the share
- * k + 1 − R (gaps of k and k + 1 frames, the 2026-12-20 reading). `rating` is that read: max(0, 100 − removed) plus k − 1 frame gains, accumulated as the engine adds them.
+ * With the refill k whole frames (afflictionRefillFrames) and a recovery of R whole frames (reapRecoveryFrames): every fire is that short when
+ * R ≤ k (refill-bound), none when R ≥ k + 1. `rating` is that read: max(0, 100 − removed) plus k − 1 frame gains, accumulated as the engine adds them.
  * A remover that removes nothing (Traceless Pain) and a rate of 0 or less settle at 100 (share 0). Clears, lumps and other removers are left out,
  * as the closed form's Reap interval leaves them out.
- * @returns {{ shortShare: number, rating: number, refillFrames: number, recoveryFrames: number }}
+ * @returns {{ shortShare: number, rating: number, refillFrames: number, recoveryFrames: number }} `shortShare` 0 or 1
  */
 export function fullAfflictionReapRead(removedPercent, perSecond, recoverySeconds) {
   const removed = Math.max(0, Math.min(100, Number(removedPercent) || 0));
-  const exactFrames = TICKS_PER_SECOND * Math.max(0, Number(recoverySeconds) || 0);
-  const recoveryFrames = Math.abs(exactFrames - Math.round(exactFrames)) < 1e-9 ? Math.round(exactFrames) : exactFrames;
+  const recoveryFrames = gateFrames(Math.max(0, Number(recoverySeconds) || 0));
   const none = { shortShare: 0, rating: 100, refillFrames: 0, recoveryFrames };
   if (!(removed > 0) || !(perSecond > 0)) return none;
   const refillFrames = afflictionRefillFrames(removed, perSecond);
   if (!Number.isFinite(refillFrames) || refillFrames < 1) return none;
-  const shortShare = Math.max(0, Math.min(1, refillFrames + 1 - recoveryFrames));
+  const shortShare = recoveryFrames <= refillFrames ? 1 : 0;
   const perTick = perSecond / TICKS_PER_SECOND;
   let rating = Math.max(0, 100 - removed);
   if (refillFrames > 100000) rating = Math.min(100, rating + (refillFrames - 1) * perTick);
@@ -86,42 +102,14 @@ export function fullAfflictionReapRead(removedPercent, perSecond, recoverySecond
 }
 
 /**
- * Whether a Reap's recovery takes whole frames, rounded up: only the full-Affliction Reap that removes Affliction (user decision 2026-12-31). Every
- * other Reap is continuous (2026-12-20), a full-Affliction one that removes nothing (Traceless Pain) included.
- */
-export const reapRecoveryInWholeFrames = (trigger, removedPercent) => trigger === "full Affliction" && Number(removedPercent) > 0;
-
-/**
- * A Reap's recovery in 1/30 s frames: 30 × base ÷ max(0.1, speed), rounded up where `wholeFrames` (reapRecoveryInWholeFrames). A whole count on the
- * gate below never leaves a remainder, so that Reap's timer restarts from the frame it fires on.
- */
-export const reapRecoveryFrames = (baseSeconds, speedFactor = 1, wholeFrames = false) => wholeFrames ? speedScaledTimerFrames(baseSeconds, speedFactor) : TICKS_PER_SECOND * speedScaledSeconds(baseSeconds, speedFactor);
-
-/** The same recovery in seconds. */
-export const reapRecoverySeconds = (baseSeconds, speedFactor = 1, wholeFrames = false) => wholeFrames ? speedScaledTimerFrames(baseSeconds, speedFactor) / TICKS_PER_SECOND : speedScaledSeconds(baseSeconds, speedFactor);
-
-/**
- * A Reap's recovery gate on 30 Hz frames: `last` is the frame the timer last started (fractional after a carry of a continuous recovery; null before
- * the first fire), `recoveryFrames` the function above. Ready on the first frame at or after last + recoveryFrames
- * (one fire a frame at most: a later frame than `last`).
- */
-export function reapGateReady(last, frame, recoveryFrames) {
-  return last === null || last === undefined || (frame > last + 1e-9 && frame >= last + Math.max(0, recoveryFrames) - 1e-9);
-}
-
-/** Where a Reap's timer restarts when it fires on `frame`: its due time when it fires within one frame of it (the carried remainder), else the frame. */
-export function reapGateRestart(last, frame, recoveryFrames) {
-  if (last === null || last === undefined) return frame;
-  const due = last + Math.max(0, recoveryFrames);
-  return frame >= due - 1e-9 && frame - due < 1 - 1e-9 ? due : frame;
-}
-
-/**
- * A Reap recovery's reason text: "0.1345 s, 7.44/s" (the continuous time and the Reaps a second it allows, at most 30). A recovery on whole frames
- * passes its unrounded time too (`unroundedSeconds`): "0.1802 s, 6 frames, 5.00/s".
+ * A Reap recovery's text: "0.1356 s → 5 frames, 6.00/s", the recovery before rounding (`unroundedSeconds`, base ÷ speed), the server frames it takes
+ * and the Reaps a second they allow. A Reap with no recovery of its own (a skill use: no unrounded time) reads its interval: "0.1049 s, 9.53/s".
  */
 export function reapRecoveryLabel(seconds, unroundedSeconds = null) {
-  if (Number.isFinite(unroundedSeconds) && Number.isFinite(seconds) && seconds > 0) return `${Math.round(unroundedSeconds * 10000) / 10000} s, ${Math.round(seconds * TICKS_PER_SECOND)} frames, ${Math.min(TICKS_PER_SECOND, 1 / seconds).toFixed(2)}/s`;
-  if (!Number.isFinite(seconds) || !(seconds > 0)) return Number.isFinite(seconds) ? `${Math.round(seconds * 10000) / 10000} s` : "";
-  return `${Math.round(seconds * 10000) / 10000} s, ${Math.min(TICKS_PER_SECOND, 1 / seconds).toFixed(2)}/s`;
+  const shown = (value) => `${Math.round(value * 10000) / 10000} s`;
+  if (!Number.isFinite(seconds)) return "";
+  if (!(seconds > 0)) return shown(seconds);
+  if (!Number.isFinite(unroundedSeconds)) return `${shown(seconds)}, ${Math.min(TICKS_PER_SECOND, 1 / seconds).toFixed(2)}/s`;
+  const frames = gateFrames(seconds);
+  return `${shown(unroundedSeconds)} → ${frames} ${frames === 1 ? "frame" : "frames"}, ${(TICKS_PER_SECOND / frames).toFixed(2)}/s`;
 }

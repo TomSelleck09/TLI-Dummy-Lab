@@ -132,6 +132,7 @@ export const VI = Object.freeze({
   "one use {percent}%": "một lần dùng {percent}%",
   "≤ {seconds} s": "≤ {seconds} giây",
   "Sustained {dps} against monster Life.": "Duy trì {dps} so với HP của quái.",
+  "Monsters take {percent}% of it: they resist your Fire damage more than the dummy does.": "Quái chỉ nhận {percent}% số đó: chúng kháng sát thương Lửa của bạn tốt hơn hình nộm.",
   "No modeled damage: nothing to compare.": "Không có sát thương được mô phỏng: không có gì để so sánh.",
   "Map modifiers applied: monster Life ×{factor} (two +10% Max Life lines).": "Đã tính phụ tố bản đồ: HP của quái ×{factor} (hai dòng +10% HP Max).",
   "Before map modifiers: base monster Life.": "Chưa tính phụ tố bản đồ: HP cơ bản của quái.",

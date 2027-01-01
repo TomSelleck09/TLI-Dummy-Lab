@@ -132,6 +132,7 @@ export const RU = Object.freeze({
   "one use {percent}%": "одно применение: {percent}%",
   "≤ {seconds} s": "≤ {seconds} с",
   "Sustained {dps} against monster Life.": "Постоянный DPS {dps} против жизни монстров.",
+  "Monsters take {percent}% of it: they resist your Fire damage more than the dummy does.": "Монстры получают {percent}% от него: они сильнее сопротивляются вашему урону от огня, чем манекен.",
   "No modeled damage: nothing to compare.": "Нет смоделированного урона: сравнивать нечего.",
   "Map modifiers applied: monster Life ×{factor} (two +10% Max Life lines).": "С модификаторами карты: жизнь монстров ×{factor} (две строки +10% к максимуму жизни).",
   "Before map modifiers: base monster Life.": "Без модификаторов карты: базовая жизнь монстров.",

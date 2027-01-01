@@ -132,6 +132,7 @@ export const JA = Object.freeze({
   "one use {percent}%": "一回の使用で{percent}%",
   "≤ {seconds} s": "≤ {seconds}秒",
   "Sustained {dps} against monster Life.": "継続火力{dps}とモンスターのHPの比較。",
+  "Monsters take {percent}% of it: they resist your Fire damage more than the dummy does.": "モンスターが受けるのはその{percent}%です。火炎ダメージへの耐性がダミーより高いためです。",
   "No modeled damage: nothing to compare.": "計算対応のダメージがなく、比較できません。",
   "Map modifiers applied: monster Life ×{factor} (two +10% Max Life lines).": "マップ修飾詞を適用済み：モンスターのHP ×{factor}（最大HP +10%が二つ）。",
   "Before map modifiers: base monster Life.": "マップ修飾詞の適用前：モンスターの基本HP。",

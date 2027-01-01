@@ -1215,16 +1215,16 @@ export const OPEN_QUESTIONS = Object.freeze([
   },
   {
     id: "wind-rhythm-terra",
-    title: "Wind Rhythm on a Terra: does Cast Speed speed it up?",
-    question: "Does Activation Medium: Wind Rhythm recast the Terra every cooldown ÷ (1 + Cooldown Recovery + share × Cast Speed), in continuous time?",
-    evidence: "provisional",
-    current: "Read as yes. The trigger's cooldown (848719744) is divided by the supported skill's Cooldown Recovery Speed, which holds the share of its Cast Speed (649220224); a build creator's sheet (DonTheCrown's, v0.3) has the same sum, in continuous time: every 0.1049 s on the Frost Terra v2 build. The game's code opens this gate on whole 1/30 s frames only, but that same reading did not hold in the user's dummy runs for Dark Gaze's Reaps, so it stays continuous until a test. This cadence feeds The Cycle I Resist and Terra Charge.",
+    title: "Wind Rhythm on a Terra: how often does it recast?",
+    question: "Does Activation Medium: Wind Rhythm recast the Terra every cooldown ÷ (1 + Cooldown Recovery + share × Cast Speed), rounded up to whole 1/30 s server frames?",
+    evidence: "game code (not tested)",
+    current: "Read as yes. The trigger's cooldown (848719744) is divided by the supported skill's Cooldown Recovery Speed, which holds the share of its Cast Speed (649220224); a build creator's sheet (DonTheCrown's, v0.3) has the same sum. It opens on whole server frames and keeps nothing of the rest (user decision 2026-12-31): the same check as the Reap recovery's, which a recording shows doing so; not seen on Wind Rhythm itself. 0.1049 s is 4 frames, 7.5 recasts a second on the Frost Terra v2 build. This cadence feeds The Cycle I Resist and Terra Charge. Its second check, that the supported skill's own cooldown is over, is still read in continuous time: on a skill whose own cooldown is the longer one, the cast would wait for the next frame.",
     alternatives: [
-      { reading: "Whole 1/30 s frames, rounded up, as the game's code checks it: 0.1049 s is 4 frames", effect: "7.5 recasts a second for 9.53 on the Frost Terra v2 build: ×0.806 on its sustained figure (15.86 T for 19.68 T), ×0.803 to ×0.805 in the windows" },
-      { reading: "Cast Speed does not shorten the trigger interval", effect: "far fewer recasts (about 9.5 → 2 per second on the Frost Terra v2 build)" }
+      { reading: "The rest of a frame carries over, as in the sheet", effect: "9.53 recasts a second for 7.5 on the Frost Terra v2 build: its sustained figure ×1.241" },
+      { reading: "Cast Speed does not shorten the trigger interval", effect: "far fewer recasts (7.5 → 2 a second on the Frost Terra v2 build)" }
     ],
     test: "A Frost Terra under Wind Rhythm (82% of Cast Speed, 0.5 s) at two Cast Speeds between two frame steps, for example +350% and +470%: count the Terra recasts over 30 s, or read the Terra's own damage a second. On whole frames both give 7.5 a second; in continuous time 7.7 and 9.7.",
-    source: "research/cooldown-charges-uptime-2026-12-03.md §6; research/donthecrown-selena-calc-v0.3.md; src/trigger-interval.js",
+    source: "research/gate-rounding-2026-12-31.md; research/cooldown-charges-uptime-2026-12-03.md §6; research/donthecrown-selena-calc-v0.3.md; src/trigger-interval.js",
     appliesWhen: (ctx) => Object.keys(ctx.planner.windRhythmTerra || {}).length > 0
   },
   {
@@ -5296,6 +5296,17 @@ export const OPEN_QUESTIONS = Object.freeze([
     appliesWhen: (ctx) => ctx.hasText(/Ignite inflicted is replaced with Scorch|Inflicts Scorch instead of Ignite/i)
   },
   {
+    id: "dummy-elemental-resistance",
+    title: "Sun's Embrace: does it multiply the dummy's own 30% resistance?",
+    question: "With Sun's Embrace on and the dummy Ignited, but no Scorch, Fire's Allure or other line lowering its Fire Resistance, does a Fire hit deal the same before and after the Ignite lands?",
+    evidence: "game code (not tested)",
+    current: "Read since 2026-12-31 (src/ignited-fire-resistance.js): \"Additionally increases Ignited enemies' Fire Resistance by X%\" (record 11868477) multiplies Fire Resistance, where the reductions sit (Scorch -20, Fire's Allure -10 a stack, max Affliction). The dummy's own 30% is Elemental Resistance (its level 85 buff 55303, record 560655), which the client adds afterwards (0x141fc1950, 0x141fc2bf0), then the cap, then penetration. So the line alone changes nothing on the dummy. Not read: that the dummy takes its scene's level row, which gives no resistance, beside that buff; the 30% measured in game says so. Map monsters hold their 30% on Fire Resistance, so the line multiplies it there; the kill times read that. Not traced either: whether the line multiplies the value a \"Fire Resistance is fixed at X%\" line sets (read: no, the total stays X).",
+    alternatives: [{ reading: "The dummy's 30% is Fire Resistance, multiplied with the reductions (the reading until 2026-12-31)", effect: "x0.838 on the 30 T Serpent Beam build, x0.810 on the 9 T one, x0.673 on the default build (sustained)" }],
+    test: "Lv. 85 dummy, Sun's Embrace, a Fire hit skill with some Ignite chance, nothing else that lowers Fire Resistance: compare the hit numbers before and after the first Ignite. Equal: this reading. About x0.57: the other one.",
+    source: "research/reap-size-2026-12-31.md; research/residual-batch-2026-10-12.md run 18 (the helmet swap); tests/dummy-elemental-resistance.test.js",
+    appliesWhen: (ctx) => ctx.hasText(/Ignited enemies' Fire Resistance/i)
+  },
+  {
     id: "legendary-levels-from-the-build",
     title: "Skill levels from resistance or sealed Life",
     question: "Does Fire Lord's Pyric Stride's and Phantom's level count whole steps only, and does either move with resistance changes inside the fight?",
@@ -5902,20 +5913,19 @@ export const OPEN_QUESTIONS = Object.freeze([
     source: "SS14 client 0x141d48bc0, 0x141f89510; game affixes 101010183, 14853477; research/remediation-held-buffs-2026-11-21.md R4; src/tick-ailments.js, src/tick-layers.js",
     appliesWhen: (ctx) => engineDrives(ctx) && (ctx.planner?.skillDots || []).some((dot) => [...(dot.ledger?.additional || []), ...(dot.ledger?.combatAdditional || [])].some((line) => /\b(?:against|to) (?:Frozen|Frostbitten|Cursed|Marked) enem/i.test(String(line.text || ""))))
   },
-  // A Reap's recovery, continuous (user decision 2026-12-20, "lets do continuous"; research/reap-frames-ab-test-2026-12-20.md): shown on every
-  // build with a Reap of its own on the recount. Since 2026-12-31 (user decision) the full-Affliction Reap that removes Affliction takes whole frames.
+  // A Reap's recovery in whole frames (user decision 2026-12-31; research/gate-rounding-2026-12-31.md): shown on every build with a Reap of its own.
   {
     id: "reap-recovery-continuous",
-    title: "Does a Reap's recovery run continuously, or in whole 1/30 s frames?",
-    question: "A Reap's recovery is its base time ÷ Reaping Recovery Speed. Does a Reap that is ready as soon as its recovery ends fire at that continuous rate (speed ÷ base a second), or only on whole 1/30 s server frames, ceil(30 × base ÷ speed) frames per Reap?",
-    evidence: "user-supplied",
-    current: "Two rules. A Reap that waits for full Affliction and removes it (Torturer's Touch) takes whole frames, rounded up, and its timer restarts from the frame it fires on (user decision 2026-12-31; src/tick-frames.js reapRecoveryInWholeFrames): the client's timer rounds up, a player's frame-by-frame video test and the players' own Torturer's Touch calculators use whole-frame steps (research/torturers-touch-video-test-2026-12-31.md; that test's own recovery was a whole 30 frames, so it does not settle a recovery between two frames), and the runs behind the continuous rule used Dark Gaze only. So it fires every max(recovery frames, refill frames), and settles at 100 Affliction every time when its recovery is at least a frame longer than the refill, never otherwise. Every other Reap is continuous (user decision 2026-12-20, from the user's in-game dummy runs; it overrides the client-code reading for this one timer, which the 2026-12-19 decision had applied). The closed form reads base ÷ speed; the tick engine fires a Reap on the first frame at or after its due time and keeps the remainder when it fires within one frame of it (src/tick-frames.js reapGateReady / reapGateRestart), so a recovery-bound Reap fires speed ÷ base times a second, at most 30. A full-Affliction refill stays whole frames (the rating's per-frame gain, client-proven). Evidence for the continuous rule, the user's Selena Trauma build (two Dark Gaze Scepters, 1 s ÷ 5.6625 = 0.1766 s, 5.30 frames): before, +353% Reaping Recovery Speed, 60 s runs 64.48 / 59.71 B and the 2026-12-02 22 s run 56.31 B; after, +393% (6.1625, 4.87 frames) with a ring and memory swap, 60 s runs 43.80 / 44.96 / 44.64 B. Planner 60 s averages before → after: continuous 63.55 → 44.59 B (×0.702), whole frames 57.95 → 43.83 B (×0.756); the game ×0.716. The 22 s run favours whole frames (54.79 against 60.43 B continuous for the game's 56.31 B).",
+    title: "Reap recovery in whole server frames: what happens at an exact frame count?",
+    question: "A Reap's recovery is its base time ÷ Reaping Recovery Speed, rounded up to whole 1/30 s server frames. When it comes out at exactly N frames (1 s at ×7.5 is 4), does the Reap fire after N frames, or often one later?",
+    evidence: "game code (not tested)",
+    current: "The rounding itself is settled: a Season 14 recording with a recovery of 4.07 frames shows a Dark Gaze Reap every 5 frames, 32 gaps read one by one and no other gap, and the game's code starts the timer again from the moment the Reap fired, keeping nothing of the rest of a frame (proven). Every Reap follows it (user decision 2026-12-31; src/tick-frames.js reapRecoveryFrames, one rule for the sustained figure and the 30 Hz loop). A Reap that waits for an event waits for it after that: an application, the channel's stacks, full Affliction. An exact N is read as N frames. Your Reaping Recovery Speed only matters where it takes a frame off.",
     alternatives: [
-      { reading: "Torturer's Touch continuous too (2026-12-20 to 2026-12-31)", effect: "sustained ×0.959 on the default state, ×1.106 on 8 T Thornfield, ×0.929 on the 15 T Scorching Beam Ignite build; a refill-bound one (selena-1, selena-dummy-54s) ×1" },
-      { reading: "Whole frames for every Reap: ceil(30 × base ÷ speed) frames, the client's speed-scaled timer (elapsed check cd ≤ elapsed, chunk 0 D1; the 2026-12-19 decision)", effect: "sustained ×0.911 on both Selena Trauma fixtures (5.66 → 5 Reaps a second per scepter), trauma-build ×0.841, mas0ny1 Serpent Beam ×0.862, 9 T Serpent Beam ×0.869, 12 T Thea ×0.893, 30 T Serpent Beam ×0.969, 20 T Mind Control ×0.965, wilting-beam-ss14 ×0.976 (measured 2026-12-20)" }
+      { reading: "At exactly N frames it often fires after N + 1 (the game's clock is a running sum of 1/30 s, so tiny rounding errors can put it a hair short; inferred, not seen)", effect: "only a build at an exact step: 7.5 Reaps a second would read between 6 and 7.5" },
+      { reading: "Rejected: the rest of a frame carries over, so a Reap fires speed ÷ base times a second (the planner from 2026-12-20 to 2026-12-31, from the totals of dummy runs)", effect: "sustained ×1.096 on the Selena Trauma builds at +353% and ×1.020 at +393%, ×1.166 and ×1.157 on the two Serpent Beam builds at just over 4 frames, ×1.120 on 12 T Thea; ×1 where the recovery was a whole frame already" }
     ],
-    test: "Same build, a Reaping Recovery Speed change inside one whole-frame step (research/reap-frames-ab-test-2026-12-20.md option A: Psychic (4,0) and (5,0) 3 → 1 points): whole frames predict ×0.997 on the 60 s average, continuous ×0.938; 4 to 6 runs an arm.",
-    source: "research/reap-frames-ab-test-2026-12-20.md; research/torturers-touch-video-test-2026-12-31.md; src/tick-frames.js; src/reaping-model.js; src/theoretical-damage.js calculateReaping; src/tick-engine.js reapRecoveryGateReady",
+    test: "Bring a 1 s Reap to exactly ×7.5 Reaping Recovery Speed (or ×6, ×5), record the first 5 s of a dummy recount at 60 fps and step through \"Highest DPS in 5s\": count the recorded frames between the big steps. 8 is N, 10 is N + 1.",
+    source: "research/gate-rounding-2026-12-31.md; research/torturers-touch-video-test-2026-12-31.md; research/reap-frames-ab-test-2026-12-20.md; SS14 client 0x141b26110 / 0x141b21e20 (static, private copy); src/tick-frames.js",
     appliesWhen: (ctx) => recountReaps(ctx).some((source) => source.holder !== "follower")
   },
   // Tick engine session 5 (2026-10-31; src/tick-engine.js, src/tick-ailments.js): shown when the engine drives the figure (chunk 15, 2026-11-01).
@@ -5929,7 +5939,7 @@ export const OPEN_QUESTIONS = Object.freeze([
       { reading: "The Reap reads 100 Affliction and the max-Affliction term in full (the closed form until 2026-12-20; the engine's reapSettle \"atHundred\")", effect: "sustained ×1 on the default (every fire at 100 since 2026-12-31), ×1.0851 on selena-1, ×1.0975 on selena-dummy-54s; on the engine the Reap ×1.085 on selena-dummy-54s and ×1.076 on selena-1 (session 5), one Reap more as the first hit lands first" },
       { reading: "The max-Affliction state shows on the dummy a frame after the rating reaches 100", effect: "every removing Reap waits a frame more: it settles at 100, and its refill is a frame longer on both sides (the default's Torturer's Touch every 6 frames, refill-bound selena-1 and -54s every 7)" }
     ],
-    test: "On a build whose Affliction fills in about 5 ticks and whose Reap recovers in between 5 and 6 ticks, read Torturer's Touch's numbers: one size every 6 ticks (the DoT at 100 with the max-Affliction resistance term) is a recovery in whole frames; a second, smaller size mixed in after 5 ticks is a continuous one.",
+    test: "On a build whose Affliction fills in about 5 ticks and whose Reap recovers in between 5 and 6 ticks, read Torturer's Touch's numbers: every 6 ticks, one size (the DoT at 100 with the max-Affliction resistance term).",
     source: "research/reap-settle-short-gap-2026-12-20.md; research/oq-r1-r2-rea-2026-11-04.md R1.5; research/reap-affliction-ordering-2026-10-07.md; research/tick-engine-prototype-2026-10-31.md (Session 5); src/tick-frames.js fullAfflictionReapRead; src/tick-engine.js settleReap",
     appliesWhen: (ctx) => engineDrives(ctx) && afflictionRemover(ctx)
   },
@@ -7515,13 +7525,13 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "A line's own \"Cooldown: N s\": which Cooldown Recovery Speed shortens it, and in whole frames?",
     question: "Some lines print their own cooldown (\"+X% chance to trigger … on hit. Cooldown: 4s\"). The game's code divides it by your Cooldown Recovery Speed where the line's record says so, whatever the words are. Does that show in game, and with which of your lines?",
     evidence: "game code (not tested)",
-    current: "Read as yes (SS14 client, static, 2026-12-31; src/cooldown-gates.js). Gates 251 and 6 with calcIncress divide by max(0.1, Cooldown Recovery Speed), increased and additional, and open on the first whole 1/30 s frame at or after that; gate 206 never does. The whole frames rest on this code reading alone: it is the same one that did not hold in game for Dark Gaze's Reap timer, and no run tests one of these gates (Wind Rhythm is read in continuous time, its own question). A gear, talent, pact or trait line has no skill of its own, so only the lines with no skill tag count; a support's line takes the speed of the skill it supports. Inferred: a line's own source is no skill; two additional lines are summed, as everywhere in the planner; a buff that gives Cooldown Recovery Speed only in a fight is not in it.",
+    current: "Read as yes (SS14 client, static, 2026-12-31; src/cooldown-gates.js). Gates 251 and 6 with calcIncress divide by max(0.1, Cooldown Recovery Speed), increased and additional, and open on the first whole 1/30 s frame at or after that; gate 206 never does. The Reap recovery's timer (gate 254) is the same check, and a recording shows it on whole frames, nothing carried; on one of these lines it is likely by the same code, not seen yet. A cooldown of exactly N frames is read as N, as for a Reap. A gear, talent, pact or trait line has no skill of its own, so only the lines with no skill tag count; a support's line takes the speed of the skill it supports. Inferred: a line's own source is no skill; two additional lines are summed, as everywhere in the planner; a buff that gives Cooldown Recovery Speed only in a fight is not in it.",
     alternatives: [
       { reading: "The printed time stands", effect: "+50% on a no-gear Hammer of Ash with the Frost Shield pair: ×0.876 on its sustained figure; no saved build moves" },
-      { reading: "The rest of a frame carries over (continuous time), as the user's dummy runs showed for Dark Gaze's Reaps (Torturer's Touch keeps whole frames)", effect: "under 1% for a cooldown of 4 s; large only for Burst. 2 T Whirlwind (0.0935 s): ×1 as saved; with +92.51% Attack Speed, just below the point where Burst triggers itself, 12.2 Bursts a second for 6, sustained ×1.95; just above it ×1; with +250% 19.5 for 15, ×1.29" }
+      { reading: "The rest of a frame carries over (continuous time); a Season 3 Burst video leans that way, in an older version of Burst", effect: "under 1% for a cooldown of 4 s; large only for Burst. 2 T Whirlwind (0.0935 s): ×1 as saved; with +92.51% Attack Speed, just below the point where Burst triggers itself, 12.2 Bursts a second for 6, sustained ×1.95; just above it ×1; with +250% 19.5 for 15, ×1.29" }
     ],
     test: "Wear a \"+X% chance to trigger Lv. N Frost Shield … on hit. Cooldown: 4s\" line and hit the dummy without a pause. Count the Frost Shields in 60 s, then again with a Cooldown Recovery Speed item: about 14 without, about 21 with +50%.",
-    source: "research/rehan-burst-chain-2026-12-31.md §5; research/cooldown-charges-uptime-2026-12-03.md §6; SS14 client 0x141b21f30 / 0x141b21a00 / 0x141f57840 (static, private copy)",
+    source: "research/gate-rounding-2026-12-31.md; research/rehan-burst-chain-2026-12-31.md §5; research/cooldown-charges-uptime-2026-12-03.md §6; SS14 client 0x141b21f30 / 0x141b21a00 / 0x141f57840 (static, private copy)",
     appliesWhen: (ctx) => cooldownRecoveryFactor(ctx.lineState) !== 1 && (ctx.planner.modifierTexts || []).some((line) => line.origin !== "derived" && !line.lineEffect && scaledGateRecord(line))
   },
   {

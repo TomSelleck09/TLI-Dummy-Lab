@@ -132,6 +132,7 @@ export const TH = Object.freeze({
   "one use {percent}%": "ใช้หนึ่งครั้ง {percent}%",
   "≤ {seconds} s": "≤ {seconds} วิ",
   "Sustained {dps} against monster Life.": "ดาเมจระยะยาว {dps} เทียบกับ HP มอนสเตอร์",
+  "Monsters take {percent}% of it: they resist your Fire damage more than the dummy does.": "มอนสเตอร์ได้รับเพียง {percent}% เพราะต้านดาเมจไฟของคุณได้มากกว่าหุ่น",
   "No modeled damage: nothing to compare.": "ไม่มีดาเมจที่จำลองไว้: ไม่มีอะไรให้เทียบ",
   "Map modifiers applied: monster Life ×{factor} (two +10% Max Life lines).": "คิดม็อดแผนที่แล้ว: HP มอนสเตอร์ ×{factor} (Max HP +10% สองบรรทัด)",
   "Before map modifiers: base monster Life.": "ก่อนคิดม็อดแผนที่: HP พื้นฐานของมอนสเตอร์",

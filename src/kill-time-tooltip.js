@@ -25,19 +25,24 @@ export function formatKillSeconds(seconds) {
 /**
  * The indicator's whole view for one render: the checks against the chosen tier, the chosen boss's kill time, and the inputs.
  * `sustainedDps` is the Sustained figure the sidebar shows (it follows the Main skill picker); `setupKey` the picker's skill, the
- * Main Skill under "All skills". Null `sustainedDps` (nothing modeled) gives no state.
+ * Main Skill under "All skills". Null `sustainedDps` (nothing modeled) gives no state. `monsterShare`: what monsters take of the dummy's figures
+ * (src/monster-resistance.js; 1 but on a Sun's Embrace build).
  */
-export function sidebarKillTime(planner, { sustainedDps, setupKey, prefs, modeled = true, allSkills = true }) {
-  const dps = modeled ? Math.max(0, Number(sustainedDps) || 0) : 0;
+export function sidebarKillTime(planner, { sustainedDps, setupKey, prefs, modeled = true, allSkills = true, monsterShare = { sustained: 1, perUse: 1 } }) {
+  const dummyDps = modeled ? Math.max(0, Number(sustainedDps) || 0) : 0, dps = dummyDps * monsterShare.sustained;
   const perUse = perUseDamage(planner, setupKey, dps);
+  if (perUse.source === "hit") perUse.damage *= monsterShare.perUse;
   // Life effects the build has (Elimination, Ill Omen, damage applied to Life; src/kill-time.js killTimeLifeEffects): the times
   // below include them. Never throws: a failure reads no effects.
   let effects = null;
   try { effects = planner ? killTimeLifeEffects(planner, { allSkills }) : null; } catch { effects = null; }
   // "None": no checks (no tier hover) / no boss (no boss hover).
   const checks = prefs.tier === KILL_TIME_NONE ? null : killTimeChecks({ sustainedDps: dps, perUse, tier: prefs.tier, mapModifiers: prefs.mapModifiers, effects });
-  return { prefs, dps, perUse, effects, checks, boss: prefs.boss === KILL_TIME_NONE ? null : bossKillTime(prefs.boss, dps, undefined, effects), state: checks ? checks.state : null };
+  return { prefs, dps, dummyDps, perUse, effects, checks, boss: prefs.boss === KILL_TIME_NONE ? null : bossKillTime(prefs.boss, dps, undefined, effects), state: checks ? checks.state : null };
 }
+
+// On a build whose Fire damage monsters resist more than the dummy does (src/monster-resistance.js); "" on every other.
+const monsterShareText = (view) => view.dps < view.dummyDps ? ` ${t("Monsters take {percent}% of it: they resist your Fire damage more than the dummy does.", { percent: Math.round(view.dps / view.dummyDps * 100) })}` : "";
 
 const pct = (value) => String(Math.round(value * 10) / 10);
 const sharePct = (share) => pct(share * 100);
@@ -167,7 +172,7 @@ export function killTimeTooltipHtml(view) {
   const { checks, perUse } = view;
   const head = `<div class="skill-tooltip-head damage-limit-head"><div><strong>${escapeHtml(t("Kill time · {tier} (Lv {level})", { tier: t(checks.tierLabel), level: checks.level }))}</strong></div></div>`;
   const map = checks.mapModifiers ? t("Map modifiers applied: monster Life ×{factor} (two +10% Max Life lines).", { factor: STANDARD_MAP_LIFE_FACTOR }) : t("Before map modifiers: base monster Life.");
-  const intro = view.state ? t("Sustained {dps} against monster Life.", { dps: formatShortNumber(view.dps) }) : t("No modeled damage: nothing to compare.");
+  const intro = view.state ? t("Sustained {dps} against monster Life.", { dps: formatShortNumber(view.dummyDps) }) + monsterShareText(view) : t("No modeled damage: nothing to compare.");
   const rows = checks.checks.map((check) => {
     const rule = KILL_TIME_RULES[check.key];
     const time = escapeHtml(formatKillSeconds(check.seconds)) + (check.capped ? "*" : "");
@@ -190,7 +195,7 @@ export function killTimeTooltipHtml(view) {
 export function killTimeBossTooltipHtml(view) {
   if (!view?.boss) return "";
   const head = `<div class="skill-tooltip-head damage-limit-head"><div><strong>${escapeHtml(t("Kill time · {boss}", { boss: t(view.boss.label) }))}</strong></div></div>`;
-  const intro = view.state ? t("Sustained {dps}; Life ÷ min(DPS, 15 T/s) per target.", { dps: formatShortNumber(view.dps) }) : t("No modeled damage: nothing to compare.");
+  const intro = view.state ? t("Sustained {dps}; Life ÷ min(DPS, 15 T/s) per target.", { dps: formatShortNumber(view.dummyDps) }) + monsterShareText(view) : t("No modeled damage: nothing to compare.");
   return `${head}<div class="skill-tooltip-facts damage-limit-intro killtime-intro"><p>${escapeHtml(intro)}</p></div><div class="skill-tooltip-effect-list killtime-boss">${bossHtml(view.boss, view.effects)}</div>`;
 }
 

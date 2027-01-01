@@ -13,7 +13,6 @@
 //   Without such a Reap the rating stays at max once reached (fraction 1).
 // - a window of W seconds is at max for max(0, W − t₀) / W of the time, times the cycle fraction.
 
-import { frameSnap as snapToFrames } from "./frame-snapping.js";
 import { TICKS_PER_SECOND, afflictionRefillFrames } from "./tick-frames.js";
 import { afflictionClearCycle, afflictionFrameWalk } from "./affliction-rating.js";
 
@@ -33,10 +32,9 @@ export function maxAfflictionUptime({ afflictionPerSecond = 0, continuousPerSeco
     const removed = Math.max(0, Math.min(100, remover.afflictionRemovedPercent ?? 100));
     if (!(removed > 0) || !(remover.recoverySeconds >= 0)) continue;
     const fillSeconds = removed / afflictionPerSecond;
-    // A frame-snapped remover (src/frame-snapping.js, internal frameSnap only: the Reap toggle is gone, the tick engine (src/tick-recount.js, chunk 15) runs the Reaps on whole 1/30 s frames on the recount and the windows; the Reap toggle of 2026-10-23 is gone) fires on a whole 1/30 s frame.
     // The refill in whole frames, as the engine fires it (src/tick-frames.js afflictionRefillFrames): refill-bound, no frame reads 100.
     const refillSeconds = afflictionRefillFrames(removed, afflictionPerSecond) / TICKS_PER_SECOND;
-    const intervalSeconds = snapToFrames(Math.max(remover.recoverySeconds, refillSeconds), remover.frameSnap === true);
+    const intervalSeconds = Math.max(remover.recoverySeconds, refillSeconds);
     const fraction = intervalSeconds > 0 && refillSeconds < remover.recoverySeconds - 1e-12 ? (intervalSeconds - fillSeconds) / intervalSeconds : 0;
     // The remover that leaves the dummy at max for the least time limits the uptime.
     if (fraction < steadyFraction) { steadyFraction = fraction; limitingRemover = { source: remover.source, fillSeconds, intervalSeconds }; }

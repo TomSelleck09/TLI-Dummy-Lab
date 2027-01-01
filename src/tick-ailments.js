@@ -15,10 +15,9 @@
 //   application compared with the last one that landed by its base roll × the "ailment damage" lines (Aim's state included).
 // - Scorching Beam: one action, a cycle whose last use carries the explosion, the Bard residual as a stream every tick, and Scorch's scale
 //   read from the chain's run (scorchFraction).
-// - A Reap: one per source, on its own timer, base time and Reaping Recovery Speed from the inputs; the recovery is continuous, fired on the first
-//   tick at or after its due time with the remainder carried (user decision 2026-12-20, src/tick-frames.js reapGateRestart), as the closed form reads it; a full-Affliction Reap
-//   that removes Affliction takes whole frames (user decision 2026-12-31). Each DoT it settles at the seconds and settle scale the recount reads. A source with a DoT that is not on
-//   the loop stays averaged, whole. Ill Omen is a series made from the DoT and Reap series when the run ends.
+// - A Reap: one per source, on its own timer, base time and Reaping Recovery Speed from the inputs, in whole ticks (src/tick-frames.js
+//   reapRecoveryFrames), as the closed form reads it. Each DoT it settles at the seconds and settle scale the recount reads. A source with a DoT that
+//   is not on the loop stays averaged, whole. Ill Omen is a series made from the DoT and Reap series when the run ends.
 import { pooledAilmentStacksPerSuccess, strongestStacksEvaluator } from "./ailment-model.js";
 import { heldAttempt, heldExpire, heldGroup, heldRemove, heldStoreLevels, newHeldState } from "./held-ailment-store.js";
 import { igniteStreamRule, pooledStreamStacks, streamBase } from "./beam-ignite-streams.js";
@@ -469,8 +468,8 @@ function successAilment(source, ailments) {
 
 const randomReapSpeed = (source, randomBlessings) => randomBlessings?.reapSpeed && source.holder !== "follower" && !source.reapCast && source.timing?.speedFactor !== 1 ? randomBlessings.reapSpeed : null;
 
-// One Reap source for the loop. Its recovery is the base time and speed, not the resolved seconds, so whole ticks come from the engine's elapsed
-// check (D1). A DoT's settle is what the recount multiplies on top of the DoT's rate: the True Damage scale, and for a full-Affliction source read
+// One Reap source for the loop. Its recovery is the base time and speed, not the resolved seconds, so whole ticks come from the engine's
+// own gate (D1). A DoT's settle is what the recount multiplies on top of the DoT's rate: the True Damage scale, and for a full-Affliction source read
 // at 100 (reapSettle "atHundred") what the path cannot reach by itself there. Read at the last DoT pass the path's own factors are the whole of it.
 function reapSpec(source, ailments, simulated, atHundred, bus = null, randomBlessings = null) {
   const timing = source.timing || {}, label = source.triggerLabel ?? source.trigger, full = source.trigger === "full Affliction";
@@ -485,7 +484,7 @@ function reapSpec(source, ailments, simulated, atHundred, bus = null, randomBles
     // A Reaping Duration stack the trigger bus holds on the loop (W10 step 3a: a "recent Reaping" counter, Scorching Pulse) reads this tick's.
     const held = bus?.reapSecondsScale ? bus.reapSecondsScale(source.key, ailment.key) : null;
     // Its recovery speed and this DoT's value read the same random Blessings: their mean together over the product of their means.
-    const together = speedScale && source.trigger === "dealing damage over time" && !(timing.usesPerSecond > 0) ? randomBlessings.reapShare(ailment.key) : null;
+    const together = speedScale && source.trigger === "dealing damage over time" && !(timing.usesPerSecond > 0) ? randomBlessings.reapShare(ailment.key, timing) : null;
     const durationScale = held && together ? (world) => held(world) * together(world) : held ?? together;
     dots[ailment.key] = { seconds, scale: (settle.trueDamage ?? 1) * (full && atHundred ? (live ? 1 : settle.affliction ?? 1) * (settle.resistance ?? pathRatio) / pathRatio : 1), ...(durationScale ? { durationScale } : {}) };
   }

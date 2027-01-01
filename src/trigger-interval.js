@@ -1,4 +1,5 @@
 import { frameSnap as snapToFrames } from "./frame-snapping.js";
+import { MIN_SPEED_FACTOR, TICKS_PER_SECOND, gateFrames } from "./tick-frames.js";
 
 /** Wind Rhythm's "Always attempts to trigger the supported skill … Cooldown: N s" (node 251, read with the supported skill's own tags). */
 export const WIND_RHYTHM_TRIGGER = 848719744;
@@ -10,13 +11,13 @@ export const WIND_RHYTHM_TRIGGER = 848719744;
 // "Selena DoT Stat Calc" v0.3, user-provided 2026-10-13) uses cooldown ÷ ((1 + CDR + castSpeed × share) × (1 + additional cast
 // speed)). Skill hits pass their whole cast-speed bonus as `castIncreasedPercent` (additional factor 1) beside the skill's Cooldown Recovery Speed.
 //
-// In continuous time (coordinator decision, 2026-12-31), unlike the other gates of src/cooldown-gates.js, though its record holds the
-// same node 251: the same whole-frame reading of the client did not hold in game for Dark Gaze's Reaps, the sheet uses the continuous value, and no
-// test in game covers this one. Open question wind-rhythm-terra has whole frames as the alternative. The record of the share (649220224) writes
+// Whole server frames, rounded up, nothing carried (user decision 2026-12-31): its gate is node 251, the check of src/cooldown-gates.js, which a Reap's
+// recovery shares and was seen to keep in game (research/gate-rounding-2026-12-31.md); not seen on Wind Rhythm itself, open question wind-rhythm-terra.
+// Its second check, the supported skill's own cooldown (node 253), stays in continuous time beside it. The record of the share (649220224) writes
 // additional Cast Speed at X% too; it counts in full here, as in the sheet (no saved build has any on such a skill).
 export function castSpeedScaledTriggerInterval(intervalSeconds, { share = 0, castIncreasedPercent = 0, castAdditionalFactor = 1, cooldownRecoveryPercent = 0, cooldownAdditionalFactor = 1 } = {}) {
   const divisor = (1 + cooldownRecoveryPercent / 100 + share * castIncreasedPercent / 100) * castAdditionalFactor * cooldownAdditionalFactor;
-  return intervalSeconds / Math.max(0.0001, divisor);
+  return gateFrames(intervalSeconds / Math.max(MIN_SPEED_FACTOR, divisor)) / TICKS_PER_SECOND;
 }
 
 // Activation Medium triggers on a skill-DoT skill (generalized 2026-10-13 from Wind Rhythm on a recast Terra): any enabled

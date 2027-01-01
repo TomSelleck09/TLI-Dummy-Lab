@@ -132,6 +132,7 @@ export const KO = Object.freeze({
   "one use {percent}%": "한 번 사용 {percent}%",
   "≤ {seconds} s": "≤ {seconds}초",
   "Sustained {dps} against monster Life.": "몬스터 HP 대비 지속 DPS {dps}.",
+  "Monsters take {percent}% of it: they resist your Fire damage more than the dummy does.": "몬스터는 그중 {percent}%만 받습니다. 화염 피해에 허수아비보다 더 잘 버팁니다.",
   "No modeled damage: nothing to compare.": "구현된 대미지가 없어 비교할 수 없습니다.",
   "Map modifiers applied: monster Life ×{factor} (two +10% Max Life lines).": "맵 옵션 적용: 몬스터 HP ×{factor} (최대 HP +10% 두 줄).",
   "Before map modifiers: base monster Life.": "맵 옵션 적용 전: 몬스터 기본 HP.",

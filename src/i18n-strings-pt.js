@@ -132,6 +132,7 @@ export const PT = Object.freeze({
   "one use {percent}%": "um uso {percent}%",
   "≤ {seconds} s": "≤ {seconds} s",
   "Sustained {dps} against monster Life.": "Sustentado {dps} contra a Vida do monstro.",
+  "Monsters take {percent}% of it: they resist your Fire damage more than the dummy does.": "Os monstros recebem {percent}% disso: eles resistem mais ao seu Dano de Fogo do que o boneco.",
   "No modeled damage: nothing to compare.": "Nenhum dano calculado: nada para comparar.",
   "Map modifiers applied: monster Life ×{factor} (two +10% Max Life lines).": "Com modificadores de mapa: Vida do monstro ×{factor} (duas linhas de +10% de Vida Máxima).",
   "Before map modifiers: base monster Life.": "Sem modificadores de mapa: Vida básica do monstro.",

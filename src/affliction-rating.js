@@ -14,8 +14,7 @@
 // With several removers the one that leaves the lowest average limits the rating.
 // Damage over time scales linearly with the rating, so the time average is the right input.
 
-import { frameSnap as snapToFrames } from "./frame-snapping.js";
-import { afflictionRefillFrames, reapGateReady, reapGateRestart, wholeFramesAtOrAfter } from "./tick-frames.js";
+import { afflictionRefillFrames, gateFrames, reapGateReady, wholeFramesAtOrAfter } from "./tick-frames.js";
 
 const round = (value, digits) => Math.round(value * 10 ** digits) / 10 ** digits;
 
@@ -59,7 +58,7 @@ export function afflictionClearCycle({ afflictionPerSecond = 0, clears = [] } = 
 // behind its 1 s gate, which Cooldown Recovery Speed shortens) are lumps on the rating, not part of the sum. Where the continuous sum is at
 // least 0 the rating sits at the cap whatever the lumps do, so the closed form below (lumps folded into the rate) stays; where it is below 0
 // this walks whole 1/30 s frames in the tick engine's order: a full-Affliction remover in the Buff stage (rating at 100, its
-// recovery, in whole frames, over: src/tick-frames.js reapRecoveryInWholeFrames, user decision 2026-12-31), the rating read, another unit's clears, then each lump on its gate and the frame's gain, each clamped to [0, 100]. Your DoT
+// recovery, in whole frames, over: src/tick-frames.js reapRecoveryFrames), the rating read, another unit's clears, then each lump on its gate and the frame's gain, each clamped to [0, 100]. Your DoT
 // is held throughout (the steady assumption), so Magmaskull's first-infliction set (once per DoT episode) leaves the steady value unchanged and
 // the walk starts from 0; a 4 s gap with no DoT record (buff 400, the set re-fires) is the tick engine's. Returns the average read rating and
 // the shares of frames read at 100 and above 0 (the dummy has Affliction: Magmaskull's hit line) over 60 s after a 20 s warm-up.
@@ -68,7 +67,7 @@ export function afflictionFrameWalk({ continuousPerSecond = 0, lumps = [], remov
   const perTick = (Number(continuousPerSecond) || 0) / CLEAR_FRAMES_PER_SECOND;
   const clamp = (value) => Math.max(0, Math.min(100, value));
   const lumpStates = (lumps || []).filter((lump) => lump?.amount > 0).map((lump) => ({ amount: lump.amount, frames: Math.max(1, lump.frames ?? wholeFramesAtOrAfter(lump.intervalSeconds ?? 1)), last: null }));
-  const removerStates = (removers || []).map((remover) => ({ removed: Math.max(0, Math.min(100, remover.afflictionRemovedPercent ?? 100)), frames: Math.max(0, remover.recoverySeconds || 0) * CLEAR_FRAMES_PER_SECOND, last: null, source: remover.source })).filter((item) => item.removed > 0);
+  const removerStates = (removers || []).map((remover) => ({ removed: Math.max(0, Math.min(100, remover.afflictionRemovedPercent ?? 100)), frames: gateFrames(Math.max(0, remover.recoverySeconds || 0)), last: null, source: remover.source })).filter((item) => item.removed > 0);
   const clearStates = (clears || []).filter((item) => item?.amount > 0 && item.eventSeconds > 0 && Number.isFinite(item.eventSeconds)).map((item) => ({ item, next: item.firstSeconds || 0, gateUntil: -Infinity }));
   const warm = WALK_WARM_SECONDS * CLEAR_FRAMES_PER_SECOND, measure = WALK_MEASURE_SECONDS * CLEAR_FRAMES_PER_SECOND;
   let rating = 0, sum = 0, atMax = 0, positive = 0, removals = 0, lumped = 0;
@@ -76,7 +75,7 @@ export function afflictionFrameWalk({ continuousPerSecond = 0, lumps = [], remov
     const time = frame / CLEAR_FRAMES_PER_SECOND, measuring = frame >= warm;
     for (const remover of removerStates) {
       if (rating < 100 - 1e-9 || !reapGateReady(remover.last, frame, remover.frames)) continue;
-      remover.last = reapGateRestart(remover.last, frame, remover.frames);
+      remover.last = frame;
       rating = clamp(rating - remover.removed);
       if (measuring) removals += 1;
     }
@@ -133,12 +132,11 @@ function deriveUncapped(rate, removers, clears) {
     const removed = Math.max(0, Math.min(100, remover.afflictionRemovedPercent ?? 100));
     if (!(removed > 0)) continue;
     const fillSeconds = removed / rate;
-    // A frame-snapped remover (src/frame-snapping.js, internal frameSnap only: the Reap toggle is gone, the tick engine (src/tick-recount.js, chunk 15) runs the Reaps on whole 1/30 s frames on the recount and the windows; the Reap toggle of 2026-10-23 is gone) fires on a whole 1/30 s frame.
-    // The wait is max(recovery, refill), the recovery in whole frames (the caller's, src/tick-frames.js reapRecoveryInWholeFrames), the refill too
+    // The wait is max(recovery, refill), the recovery in whole frames (the caller's, src/tick-frames.js reapRecoverySeconds), the refill too
     // (src/tick-frames.js afflictionRefillFrames: the rating's per-frame gain). A refill-bound remover fires on the first frame the rating reads 100,
     // so no read sits at 100: the rating rises over the whole interval.
     const refillSeconds = afflictionRefillFrames(removed, rate) / CLEAR_FRAMES_PER_SECOND, recoverySeconds = Math.max(0, remover.recoverySeconds || 0);
-    const intervalSeconds = snapToFrames(Math.max(recoverySeconds, refillSeconds), remover.frameSnap === true);
+    const intervalSeconds = Math.max(recoverySeconds, refillSeconds);
     const atMaxSeconds = refillSeconds >= recoverySeconds - 1e-12 ? 0 : intervalSeconds - fillSeconds;
     const average = ((100 - removed / 2) * (intervalSeconds - atMaxSeconds) + 100 * atMaxSeconds) / intervalSeconds;
     if (!best || average < best.average) best = { source: remover.source, removedPercent: removed, fillSeconds, intervalSeconds, recoverySeconds: remover.recoverySeconds || 0, atMaxSeconds, average };

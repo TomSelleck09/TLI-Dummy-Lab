@@ -4,7 +4,7 @@ import { formatLocalShort, usesLocalUnits } from "./number-units.js";
 import { labelColon, t } from "./i18n.js";
 import { calcLines, calcText } from "./calc-text.js";
 import { BASE_CRITICAL_DAMAGE_PERCENT } from "./game-attribute-defaults.js";
-import { reapRecoveryInWholeFrames, reapRecoveryLabel } from "./tick-frames.js";
+import { reapRecoveryLabel } from "./tick-frames.js";
 
 // Build-driven Damage path views. The options follow what the build actually
 // deals: beam hits, Ignite when it has a base, one view per modeled ailment
@@ -242,11 +242,8 @@ export function stageArithmetic(stage, { names = {}, format = (n) => String(n) }
  */
 export const perSourceRunning = (sources, render) => ({ value: sources.map((source) => render(source)).join(" · "), detail: sources.map((source) => `${escapeHtml(calcText(source.source))}: ${render(source)}`).join(" · ") });
 
-// The recovery stage's rule on a build with a Reap whose recovery takes whole frames (src/tick-frames.js reapRecoveryInWholeFrames).
-export const wholeFrameReapNote = (sources = []) => {
-  const names = [...new Set(sources.filter((source) => reapRecoveryInWholeFrames(source.trigger, source.afflictionRemovedPercent)).map((source) => escapeHtml(source.source)))];
-  return names.length ? `; ${names.join(", ")} waits for full Affliction and removes it, so its recovery is rounded up to whole frames` : "";
-};
+// The recovery stage's rule on both Reaping paths (src/tick-frames.js reapRecoveryFrames).
+export const WHOLE_FRAME_REAP_RULE = ", rounded up to whole 1/30 s server frames";
 
 // A stage's value (HTML from the models): one without markup or entities is a label and translates; any other shows as it is.
 const valueHtml = (value) => (/[<&]/.test(String(value ?? "")) ? value : escapeHtml(calcText(value)));
@@ -465,7 +462,7 @@ export function reapingPathModel(window, { format: rawFormat, label = "20-second
   ];
   if (reaping.additionalDurationFactor !== 1) stages.push({ key: "ailment-types", kind: "multiply", action: "Multiplied", title: "Per damaging ailment type", chainLabel: "Ailment types", value: `×${format(reaping.additionalDurationFactor)}`, rule: "Additional Reaping Duration for each damaging ailment type on the enemy", sources: reaping.modifiers.ailmentType, sourceValue: percent, running: "Included in the seconds above" });
   stages.push(
-    { key: "recovery", kind: "add", action: "Added", title: "Reaping recovery speed", chainLabel: "Recovery", value: `+${format(reaping.recoveryPercent)}%${reaping.additionalRecoveryFactor !== 1 ? ` · ×${format(reaping.additionalRecoveryFactor)}` : ""}`, rule: "Each source's base recovery ÷ ((1 + summed recovery speed) × additional recovery), continuous (at most one Reap a 1/30 s server frame)" + wholeFrameReapNote(reaping.sources), sources: [...reaping.modifiers.recovery, ...reaping.modifiers.additionalRecovery.map((line) => ({ ...line, category: "additional" }))], sourceValue: percent, running: perSource((source) => calcText(reapRecoveryLabel(source.recoverySeconds, source.continuousRecoverySeconds))) },
+    { key: "recovery", kind: "add", action: "Added", title: "Reaping recovery speed", chainLabel: "Recovery", value: `+${format(reaping.recoveryPercent)}%${reaping.additionalRecoveryFactor !== 1 ? ` · ×${format(reaping.additionalRecoveryFactor)}` : ""}`, rule: "Each source's base recovery ÷ ((1 + summed recovery speed) × additional recovery)" + WHOLE_FRAME_REAP_RULE, sources: [...reaping.modifiers.recovery, ...reaping.modifiers.additionalRecovery.map((line) => ({ ...line, category: "additional" }))], sourceValue: percent, running: perSource((source) => calcText(reapRecoveryLabel(source.recoverySeconds, source.continuousRecoverySeconds))) },
     { key: "per-reap", kind: "multiply", action: "Settled", title: "Damage per Reap", chainLabel: "Per Reap", chip: "DoT × seconds", value: "Σ (DoT DPS × settled seconds)", rule: `Each trigger deals this amount at once; the damage over time continues afterward${trueDamageNote(window.dots)}`, sources: sourceAffixes, sourceValue: (item) => `${format(item.value.baseDurationSeconds)}s`, running: perSource((source) => format(source.damagePerReap)) },
     { key: "dps", kind: "stacks", action: "Divided, then added", title: "Reaping damage per second", chainLabel: "÷ interval", chip: `${compactNumber(reaping.reapingDps, format)} DPS`, value: `${format(reaping.reapingDps)} DPS`, rule: "Damage per Reap ÷ trigger interval; independent sources add together", sources: sourceAffixes, sourceValue: (item) => escapeHtml(item.value.trigger), running: perSource((source) => `${format(source.reapingDps)} DPS (${Number.isFinite(source.intervalSeconds) ? `every ${format(source.intervalSeconds)}s` : "not triggered"})`) }
   );

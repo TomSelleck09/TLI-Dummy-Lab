@@ -308,7 +308,7 @@ export function activationMediumTerraInterval(charges) {
 // skill on the closest enemy within 25m. Cooldown: 0.5 s" at T0, "X% of the bonuses and additional bonuses for Cast Speed is also
 // applied to the Cooldown Recovery Speed of this Support Skill and the supported skill"). The Terra is recast at each trigger
 // (no use time: a triggered skill acts without the casting action), every
-//   cooldown ÷ ((1 + Σ Cooldown Recovery Speed + share × Σ Cast Speed) × Π(1 + additional Cast Speed) × Π(additional CDR))
+//   cooldown ÷ ((1 + Σ Cooldown Recovery Speed + share × Σ Cast Speed) × Π(1 + additional Cast Speed) × Π(additional CDR)), on whole server frames
 // (src/trigger-interval.js castSpeedScaledTriggerInterval; the build creator's calculator, DonTheCrown's "Selena DoT Stat Calc"
 // v0.3, user-provided 2026-10-13, models it so). The Cast Speed is the planner's own for the skill (src/scorching-beam-cast-rate.js
 // with the skill's setup). Provisional: the share reading and the recast at every trigger (a cast that finds no Terra Charge still
@@ -327,7 +327,7 @@ export function windRhythmTerraTrigger({ setup = null, castRate = null, modifier
   const wind = activationMediumDotTrigger({ setup, castRate, cooldownLines: buildCooldownRecoveryLines(modifierTexts), cooldownSeconds: 0, frameSnap });
   if (!wind?.castSpeedScaled) return null;
   const { intervalSeconds, share, castIncreasedPercent, castAdditionalFactor, cooldownRecoveryPercent, cooldownAdditionalFactor } = wind;
-  const text = `${setup.name}: triggered by Activation Medium: Wind Rhythm every ${round(intervalSeconds)} s = ${wind.cooldownSeconds} s ÷ ((1 + ${round(cooldownRecoveryPercent)}% Cooldown Recovery Speed + ${round(share * 100)}% × ${round(castIncreasedPercent)}% Cast Speed) × ${round(castAdditionalFactor)} additional Cast Speed${cooldownAdditionalFactor !== 1 ? ` × ${round(cooldownAdditionalFactor)} additional Cooldown Recovery Speed` : ""})${frameSnap ? `, rounded up to ${Math.round(intervalSeconds * 30)} whole 1/30 s frames (frameSnapCooldowns, internal)` : ""} (no use time; the creator's calc v0.3, user-provided 2026-10-13; provisional); ${round(1 / intervalSeconds)} casts/s. Triggered only, so the manual-use penalty does not apply.`;
+  const text = `${setup.name}: triggered by Activation Medium: Wind Rhythm every ${round(intervalSeconds)} s = ${wind.cooldownSeconds} s ÷ ((1 + ${round(cooldownRecoveryPercent)}% Cooldown Recovery Speed + ${round(share * 100)}% × ${round(castIncreasedPercent)}% Cast Speed) × ${round(castAdditionalFactor)} additional Cast Speed${cooldownAdditionalFactor !== 1 ? ` × ${round(cooldownAdditionalFactor)} additional Cooldown Recovery Speed` : ""}), rounded up to ${Math.round(intervalSeconds * 30)} whole server frames (no use time; the sum is a build creator's sheet's; provisional); ${round(1 / intervalSeconds)} casts/s. Triggered only, so the manual-use penalty does not apply.`;
   // Wind Rhythm "Always attempts to trigger": the medium starts ready, so the first recast lands at engagement (user decision
   // 2026-10-22; src/support-effects.js startsReady).
   return { intervalSeconds, castsPerSecond: 1 / intervalSeconds, cooldownSeconds: wind.cooldownSeconds, share, castIncreasedPercent, castAdditionalFactor, cooldownRecoveryPercent, cooldownAdditionalFactor, cooldownSources: wind.cooldownSources, source: wind.source, text, startsReady: true };

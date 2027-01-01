@@ -12,14 +12,9 @@
 // Theuberelite + miakitten (quoted in Tyrayla/TLIBuilder docs/verification/torturers-touch-reaping.md, marked unverified). The
 // community guide Reaping article (updated 2026-06-03) says "~30 Hz" but names 700–800%+ Reaping Recovery Speed as the cap
 // region, which for a 1 s Reap is a floor near 0.11–0.125 s, not 1/30 s: the sources disagree.
-// Nothing here is confirmed in game. The Config toggle "Snap Reap recovery to 1/30 s frames" (2026-10-23) was removed in chunk 15
-// (2026-11-01): the tick engine (src/tick-recount.js, chunk 15) runs the Reaps on whole 1/30 s frames on the recount and the windows; the Reap toggle of 2026-10-23 is gone. The optional frameSnap
-// parameters of the Reap models stay for the internal condition frameSnapCooldowns (no control, off) and for research.
-// From 2026-12-19 (user decision, "Yes to the reap frames") to 2026-12-20 every Reap's recovery was whole frames in the sustained figure too.
-// Since 2026-12-20 (user decision, "lets do continuous", observed in game: research/reap-frames-ab-test-2026-12-20.md) a Reap's recovery is
-// continuous in the closed form and on the loop (the engine carries the remainder: src/tick-frames.js reapGateReady / reapGateRestart);
-// frameSnap on a Reap model rounds the recovery up again (research only). Since 2026-12-31 (user decision) the full-Affliction Reap that removes
-// Affliction (Torturer's Touch) takes whole frames for good: src/tick-frames.js reapRecoveryInWholeFrames.
+// The Config toggle "Snap Reap recovery to 1/30 s frames" (2026-10-23) was removed in chunk 15 (2026-11-01). A Reap's recovery and every gate a speed
+// shortens are whole frames for good since 2026-12-31 (seen in game, research/gate-rounding-2026-12-31.md): src/tick-frames.js. What is left here is
+// the internal condition frameSnapCooldowns (no control, off, research): a skill's own cooldown and an Activation Medium's printed interval.
 
 /** One server frame (the ~30 Hz tick; equals REAP_TICK_SECONDS in src/reaping-model.js). */
 export const SERVER_FRAME_SECONDS = 1 / 30;

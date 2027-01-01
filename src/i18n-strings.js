@@ -3512,5 +3512,16 @@ export const ZH_CN = Object.freeze({
   "Set tiers to put every equipped crafted item at T0, T1 or T2.": "“设置阶级”，将所有已装备的打造物品设为 T0、T1 或 T2。",
   "This Focus Skill is already on the board; one copy is counted": "该贯注技能已在技能栏中；只计算一个",
   "Focus Skills only work in an Active slot with the core talent Knowledgeable": "只有拥有核心天赋“博闻强识”时，贯注技能才能在主动技能槽位生效",
-  "This Spirit Magus is already on the board; one copy is counted": "该魔灵已在技能栏中；只计算一个"
+  "This Spirit Magus is already on the board; one copy is counted": "该魔灵已在技能栏中；只计算一个",
+  "Burst": "爆裂",
+  "From Attack Speed": "来自攻击速度",
+  "From Rage": "来自怒气",
+  "From Cooldown Recovery Speed": "来自冷却回复速度",
+  "Bursts per second (in Berserk)": "每秒爆裂次数（暴气中）",
+  "Casting itself": "自我触发",
+  "Burst casts itself at {seconds} s. {percent} Attack Speed to go.": "冷却降至 {seconds} 秒时，爆裂会自行触发。还差 {percent} 攻击速度。",
+  "Burst casts itself at {seconds} s. {percent} Cooldown Recovery Speed to go.": "冷却降至 {seconds} 秒时，爆裂会自行触发。还差 {percent} 冷却回复速度。",
+  "Burst casts itself, {count} times a second, until Berserk ends.": "爆裂自行触发，每秒 {count} 次，直到暴气结束。",
+  "1 frame": "1 帧",
+  "{count} frames": "{count} 帧"
 });

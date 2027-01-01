@@ -44,6 +44,21 @@ export function affixTriggerRows(id) {
   return (recipe.r || []).map((row, index) => row.tr && Number(row.tr.id) >= 1000000 ? { row: row.no ?? index + 1, index, trigger: Number(row.tr.id), mine: ids(row.tr.tags?.mine), others: ids(row.tr.tags?.others), notMine: ids(row.tr.tags?.notMine), once: Boolean(row.tr.once), nodes: (row.e || []).map((node) => node?.n), ...alternatives(row.tr) } : null).filter(Boolean);
 }
 
+/**
+ * The cooldown gates of an affix recipe by game id, on its rows, its effects and their targets: [{ node, cooldown, scaled }]: `cooldown` as written (a
+ * number or a parameter name), `scaled` where Cooldown Recovery Speed shortens it (node 251, node 6 with calcIncress; src/cooldown-gates.js).
+ */
+export function affixCooldownGates(id) {
+  const out = [], read = (node) => {
+    if (Array.isArray(node)) return node.forEach(read);
+    if (!node || typeof node !== "object") return;
+    if ([206, 251, 252, 254, 6].includes(node.n) && node.p && "cooldown" in node.p) out.push({ node: node.n, cooldown: node.p.cooldown, scaled: node.n === 251 || (node.n === 6 && Boolean(node.p.calcIncress)) });
+    Object.values(node).forEach(read);
+  };
+  read(RECIPES?.[id]?.r || []);
+  return out;
+}
+
 /** The trigger of one recipe row by its place in the recipe (`r[index]`, as src/crowd-control-recipes.js numbers rows), or null. */
 export function affixTriggerRowAt(id, index) {
   const row = RECIPES?.[id]?.r?.[index];

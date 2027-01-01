@@ -60,17 +60,18 @@ export function followerSpellBurst(entries, timeline, { from = 100, to = 700 } =
   return { max, eligible: names, activations, perSecond, reason: null };
 }
 
-// E[min(cap, N)] of independent rolls (each stack's chance), N their count.
-function cappedMean(chances, cap) {
+// How many of independent rolls (each stack's chance) landed: [share, count].
+function countSpread(chances) {
   const sure = chances.filter((chance) => chance >= 1 - EPS).length, open = chances.filter((chance) => chance > EPS && chance < 1 - EPS);
   let spread = [1];
   for (const chance of open) { const next = new Array(spread.length + 1).fill(0); spread.forEach((share, count) => { next[count] += share * (1 - chance); next[count + 1] += share * chance; }); spread = next; }
-  return spread.reduce((sum, share, count) => sum + share * Math.min(cap, sure + count), 0);
+  return spread.map((share, count) => [share, sure + count]);
 }
+const cappedMean = (spread, cap) => spread.reduce((sum, [share, count]) => sum + share * Math.min(cap, count), 0);
 
 /**
  * Mystic Spread on you over the fight: the stacks held and those that count (inside the area), from engagement.
- * { stacks, counted, areaShare, points: [[t, counted stacks]] up to `horizon`, castsPerSecond, activationsPerSecond, chance, expansionChance }
+ * { stacks, atCap (the share of the time at the cap), counted, areaShare, points: [[t, counted stacks]] up to `horizon`, castsPerSecond, activationsPerSecond, chance, expansionChance }
  * @param {object} p
  * @param {object[]} p.entries, p.timeline, p.burst (followerSpellBurst), p.index (Arcane Circle's place in the ring)
  * @param {number} p.chancePercent the roll per Spell Burst stack consumed ("There is a 50% chance …")
@@ -87,16 +88,16 @@ export function mysticSpreadTimeline({ entries, timeline, burst, index, chancePe
   const gains = [...casts.map((at) => [at, [1]]), ...gained.map((item) => [item.at, [chance, expansionChance]])].sort((a, b) => a[0] - b[0]);
   const edges = [...new Set([0, from, to, ...gains.flatMap(([at]) => [at, at + seconds]), ...areas.flat()].map((at) => Math.round(at * 1e9) / 1e9))].filter((at) => at <= to).sort((a, b) => a - b);
   const areaAt = inside(areas), points = [];
-  let first = 0, held = 0, counted = 0, area = 0;
+  let first = 0, held = 0, counted = 0, area = 0, full = 0;
   for (let i = 0; i + 1 < edges.length; i += 1) {
     const [start, end] = [edges[i], edges[i + 1]], middle = (start + end) / 2;
     while (first < gains.length && gains[first][0] + seconds <= middle) first += 1;
     const chances = [];
     for (let k = first; k < gains.length && gains[k][0] <= middle; k += 1) chances.push(...gains[k][1]);
-    const stacks = cappedMean(chances, cap), here = areaAt(middle) ? stacks : 0;
+    const spread = countSpread(chances), stacks = cappedMean(spread, cap), here = areaAt(middle) ? stacks : 0;
     if (start < horizon && (points.length ? points.at(-1)[1] : 0) !== here) points.push([start, here]);
-    if (start >= from - EPS) { held += (end - start) * stacks; counted += (end - start) * here; area += areaAt(middle) ? end - start : 0; }
+    if (start >= from - EPS) { held += (end - start) * stacks; full += (end - start) * spread.reduce((sum, [share, count]) => sum + (count >= cap ? share : 0), 0); counted += (end - start) * here; area += areaAt(middle) ? end - start : 0; }
   }
   const span = to - from, rate = (list) => list.filter((at) => at >= from && at < to).length / span;
-  return { stacks: held / span, counted: counted / span, areaShare: area / span, points, castsPerSecond: rate(casts), activationsPerSecond: rate(gained.map((item) => item.at)), chance, expansionChance };
+  return { stacks: held / span, atCap: full / span, counted: counted / span, areaShare: area / span, points, castsPerSecond: rate(casts), activationsPerSecond: rate(gained.map((item) => item.at)), chance, expansionChance };
 }

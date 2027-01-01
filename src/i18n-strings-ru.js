@@ -3371,5 +3371,16 @@ export const RU = Object.freeze({
   "Set tiers to put every equipped crafted item at T0, T1 or T2.": "«Задать Т-ур.»: все надетые созданные предметы получат T0, T1 или T2.",
   "This Focus Skill is already on the board; one copy is counted": "Этот навык средоточения уже установлен; учитывается один",
   "Focus Skills only work in an Active slot with the core talent Knowledgeable": "Навыки средоточения работают в слоте активного навыка только с основным талантом «Знающий»",
-  "This Spirit Magus is already on the board; one copy is counted": "Этот маг духов уже установлен; учитывается один"
+  "This Spirit Magus is already on the board; one copy is counted": "Этот маг духов уже установлен; учитывается один",
+  "Burst": "Разрыв",
+  "From Attack Speed": "От скорости атаки",
+  "From Rage": "От ярости",
+  "From Cooldown Recovery Speed": "От скорости перезарядки",
+  "Bursts per second (in Berserk)": "Разрывов в секунду (Берсерк)",
+  "Casting itself": "Срабатывает сам",
+  "Burst casts itself at {seconds} s. {percent} Attack Speed to go.": "Разрыв срабатывает сам при {seconds} с. Не хватает {percent} к скорости атаки.",
+  "Burst casts itself at {seconds} s. {percent} Cooldown Recovery Speed to go.": "Разрыв срабатывает сам при {seconds} с. Не хватает {percent} к скорости перезарядки.",
+  "Burst casts itself, {count} times a second, until Berserk ends.": "Разрыв срабатывает сам, {count} раз в секунду, пока действует Берсерк.",
+  "1 frame": "1 кадр",
+  "{count} frames": "{count} кадр."
 });

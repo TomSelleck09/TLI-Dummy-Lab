@@ -3371,5 +3371,16 @@ export const ES = Object.freeze({
   "Set tiers to put every equipped crafted item at T0, T1 or T2.": "en «Fijar niveles T» para poner todos los objetos creados equipados en T0, T1 o T2.",
   "This Focus Skill is already on the board; one copy is counted": "Esta habilidad de Concentración ya está equipada; solo cuenta una",
   "Focus Skills only work in an Active slot with the core talent Knowledgeable": "Las habilidades de Concentración solo funcionan en una ranura de habilidad activa con el talento núcleo Entendido",
-  "This Spirit Magus is already on the board; one copy is counted": "Este Hexpíritu ya está equipado; solo cuenta uno"
+  "This Spirit Magus is already on the board; one copy is counted": "Este Hexpíritu ya está equipado; solo cuenta uno",
+  "Burst": "Estallido",
+  "From Attack Speed": "Por velocidad de ataque",
+  "From Rage": "Por furia",
+  "From Cooldown Recovery Speed": "Por recuperación de enfriamiento",
+  "Bursts per second (in Berserk)": "Estallidos por segundo (en berserk)",
+  "Casting itself": "Se activa solo",
+  "Burst casts itself at {seconds} s. {percent} Attack Speed to go.": "Estallido se activa solo a {seconds} s. Falta {percent} de velocidad de ataque.",
+  "Burst casts itself at {seconds} s. {percent} Cooldown Recovery Speed to go.": "Estallido se activa solo a {seconds} s. Falta {percent} de velocidad de recuperación de enfriamiento.",
+  "Burst casts itself, {count} times a second, until Berserk ends.": "Estallido se activa solo, {count} veces por segundo, hasta que termina berserk.",
+  "1 frame": "1 fotograma",
+  "{count} frames": "{count} fotogramas"
 });

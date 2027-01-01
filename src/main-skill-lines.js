@@ -17,6 +17,9 @@ export const isMainSkillOnlyLine = (line) => KEYS.has(line?.lineEffect?.key);
 export const withoutMainSkillLines = (lines = []) => (lines.some(isMainSkillOnlyLine) ? lines.filter((line) => !isMainSkillOnlyLine(line)) : lines);
 
 /** The lines a setup's own damage reads: all of them for the Main Skill's setup, else the list without its cast lines. */
+// A line on every cast of yours but one kind of skill's (`exceptTag`: the follower's Bond of Archery, record 150487, trigger 1000069 with the Sentry tag in
+// `notMine`): left out for a setup with that tag.
+export const withoutExceptedLines = (lines, tags = []) => (lines.some((line) => line.exceptTag && tags.includes(line.exceptTag)) ? lines.filter((line) => !(line.exceptTag && tags.includes(line.exceptTag))) : lines);
 export const linesForSetup = (lines, setupKey, mainSetupKey) => (setupKey && setupKey === mainSetupKey ? lines : withoutMainSkillLines(lines));
 
 /**

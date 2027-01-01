@@ -15,6 +15,7 @@ import { minionLineReading, minionPathMode, minionRecipeSummary, recipeLineValue
 import { hitLineFromFacts, hitRecipeReader } from "./recipe-hit-layers.js";
 import { KEYWORDS, RECENTLY_SECONDS as RECENT_SECONDS, TROOP_FAMILIES, vigilantBreezeMax, vigilantBreezeAt } from "./moto-iris-traits.js";
 import { fixedIntervalSeconds } from "./frame-snapping.js";
+import { scaledCooldown } from "./cooldown-gates.js";
 import { poissonLayerMean } from "./blessing-layers.js";
 import { minionMaxLife, minionLifeAsShieldLines } from "./minion-life.js";
 import { isVerdantOriginLine } from "./origin-of-spirit-magus.js";
@@ -32,6 +33,8 @@ import { moduleElementalProtocol, moduleFrostbiteShare, moduleMinionEntries } fr
 import { summonSupportReading } from "./summon-support-minion.js";
 import { minionFrostbiteHold, minionFrostbiteRating, minionSkillFrostbiteChance, summonFrostbiteShare, MINION_FROSTBITE } from "./minion-frostbite.js";
 const TROOP_FAMILY = new Set(TROOP_FAMILIES);
+// "This skill will automatically summon Minion(s) every N s": a node 206 row, or under label 3100231 (Flicker) a node 251 one.
+const GRIM_PHANTOM_SUMMON = 529221;
 
 
 // Minion damage path (2026-10-11; research/base-damage-skills-2026-10-11.md). Minions are independent of the player:
@@ -957,7 +960,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   // rates (per-skill hits, speeds, Empower blocks and durations, conversions, the module lines), as edited copies of the profile entries.
   const batch6CooldownLines = lines.cooldownRecovery.filter((line) => !line.skillRole);
   const batch6Skills = applyBatch6SkillMechanics({ plan: batch6Plan, profile: resolved, entries: resolved.skills, context: batch6, modifierTexts, stage, skillArea: lines.skillArea,
-    frostbiteRating: minionFrostbiteRating({ ownerField: frostbite?.ownerField, share: summonFrostbiteShare(resolved.summon) }),
+    frostbiteRating: minionFrostbiteRating({ ownerField: frostbite?.ownerField, share: summonFrostbiteShare(resolved.summon), extra: frostbite?.extra }),
     enhancedShare: magus ? Math.max(0, Math.min(1, (magus.enhancedChancePercent ?? 0) / 100)) : 0, critChance: critChance(null, new Set(batch6Basic?.tags || [])), ...(lines.projectileSpeed ? { projectileSpeedPercent: sum(lines.projectileSpeed) } : {}), attackSpeedFactor, castSpeedFactor,
     attackSpeedIncreasedPercent: sum(lines.speed.filter((line) => line.attack && !line.additional)),
     cooldownFactor: Math.max(0.01, 1 + sum(batch6CooldownLines.filter((line) => !line.additional)) / 100) * product(batch6CooldownLines.filter((line) => line.additional)) });
@@ -1243,12 +1246,17 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   // is out): each use takes the stacks held when it lands (damage) or starts (speed, and its Full Bloom share), against the full stacks the
   // layers above carry; the sustained figure reads the full-stack run (bondFull, calculateMinion above). The Bond crit-rating line stays at its
   // full-stack value (provisional; no fixture carries one).
+  // Summon Grim Phantom's own summon: every 1 s, and with Flicker (label 3100231) through its record's node 251 row, so your Cooldown Recovery Speed
+  // shortens it (src/cooldown-gates.js; src/minion-sentry-batch6.js).
+  const summonerRecovery = batch6Plan.autoSummonCdr ? batch6?.summoner?.cooldownRecovery : null;
+  const flicker = summonerRecovery ? scaledCooldown(resolved.autoSummonSeconds, (1 + summonerRecovery.increasedPercent / 100) * summonerRecovery.additionalFactor, { record: GRIM_PHANTOM_SUMMON }) : null;
+  const autoSummonSeconds = flicker?.seconds ?? resolved.autoSummonSeconds;
   // The troop's lives (src/minion-lives.js): Overload Program defeats it N s after its birth, and the next summon cast that finds the place free
   // brings a fresh one. A sustained sample of whole lives.
   const lifeSeconds = !sdPlan && troopCount && heroTraits?.programSeconds > 0 ? heroTraits.programSeconds : null;
   const lifePlan = lifeSeconds ? (() => {
     const refills = ownCasts.filter((cast) => cast.periodSeconds > 0);
-    const auto = resolved.autoSummonSeconds ? [{ firstSeconds: summonCast, periodSeconds: resolved.autoSummonSeconds }] : [];
+    const auto = autoSummonSeconds ? [{ firstSeconds: summonCast, periodSeconds: autoSummonSeconds }] : [];
     const casts = [...refills, ...auto];
     const hand = casts.length ? null : { castSeconds: handCast, cooldownSeconds: summonCooldownSeconds(resolved, { modifierTexts, clauses: setups.flatMap((setup) => setup.supportEffects?.clauses || []) }) };
     const run = (horizonSeconds) => minionLives({ lifeSeconds, count, perCast: troopCount.perCast, firstSeconds: summonCast, allAtFirst: warm || allOut, casts, hand, horizonSeconds });
@@ -1477,8 +1485,10 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   const frostbiteShare = frostbiteChances.size ? summonFrostbiteShare(resolved.summon) ?? moduleFrostbiteShare(setups) : null; // (a module's: Source Code: Condensation)
   const frostbitePerStack = frostbiteChances.size && party?.frost && resolved.key === "frost-magus" ? Number(party.frost.maxFrostbitePerStack) || 0 : 0;
   const frostbiteOwnerField = Number(frostbite?.ownerField ?? MINION_FROSTBITE.baseRating);
+  // (An ally buff of the follower's writes it on each Minion: Piercing Cold.)
+  const frostbiteAllyExtra = Number(frostbite?.extra) || 0;
   const frostbiteInflictions = [];
-  const frostbiteRatings = (dist) => dist ? dist.map((p, n) => [minionFrostbiteRating({ ownerField: frostbiteOwnerField, share: frostbiteShare, extra: frostbitePerStack * n }), p]).filter(([, p]) => p > 0) : [[minionFrostbiteRating({ ownerField: frostbiteOwnerField, share: frostbiteShare }), 1]];
+  const frostbiteRatings = (dist) => dist ? dist.map((p, n) => [minionFrostbiteRating({ ownerField: frostbiteOwnerField, share: frostbiteShare, extra: frostbitePerStack * n + frostbiteAllyExtra }), p]).filter(([, p]) => p > 0) : [[minionFrostbiteRating({ ownerField: frostbiteOwnerField, share: frostbiteShare, extra: frostbiteAllyExtra }), 1]];
   const nourishedDamage = (skill, combined, extraAdditionalPercent, nourishment) => {
     let total = 0;
     nourishment.dist.forEach((p, n) => {
@@ -1769,12 +1779,10 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
   // Synthetic Troop ramp (own buffs not pre-built): one summon (+ Rally) per max(summon cast, its cooldown) from the first one (a
   // module: 4 s cooldown; Machine Guard / Spider Tank: none (Split cooldown 0); Grim Phantom: one every 1 s by itself), so the
   // 5 s / 20 s windows see fewer Minions; the steady window (from 20 s) is at the max.
-  // Census batch 6: Activation Medium: Minion replenishes the Minions to their max when the fight starts (no ramp); Summon Grim Phantom:
-  // Flicker divides the automatic summon interval by the summoner's Cooldown Recovery Speed (src/minion-sentry-batch6.js).
-  const flickerFactor = batch6Plan.autoSummonCdr && batch6?.summoner?.cooldownRecovery ? Math.max(0.01, 1 + batch6.summoner.cooldownRecovery.increasedPercent / 100) * batch6.summoner.cooldownRecovery.additionalFactor : 1;
+  // Census batch 6: Activation Medium: Minion replenishes the Minions to their max when the fight starts (no ramp).
   if (troopCount && !warm && !lifePlan && !sdPlan?.chosen && count > troopCount.perCast && !allOut) {
     coldOpening = true;
-    const interval = resolved.autoSummonSeconds ? resolved.autoSummonSeconds / flickerFactor : Math.max(summonCast, resolved.family === "module" ? resolved.summonCooldownSeconds || 0 : skillTimingSs13[resolved.summon]?.cooldown || 0);
+    const interval = autoSummonSeconds ? autoSummonSeconds : Math.max(summonCast, resolved.family === "module" ? resolved.summonCooldownSeconds || 0 : skillTimingSs13[resolved.summon]?.cooldown || 0);
     const outAt = (at) => Math.min(count, troopCount.perCast * (1 + Math.floor(Math.max(0, at - summonCast - spawnSeconds) / interval + 1e-9)));
     for (const event of events) { event.minionsOut = outAt(event.time); event.damage *= event.minionsOut / count; }
     troopCount.rampIntervalSeconds = interval;
@@ -1792,7 +1800,7 @@ function calculateMinionOnce({ profile, level = 20, modifierTexts = [], traitLin
     const skillNames = [...frostbiteChances.keys()];
     frostbiteSummary = {
       skills: skillNames, chancePercent: Math.max(...frostbiteChances.values()), ...(supportInflictions?.chances.Frostbite ? { chanceSource: `${supportInflictions.sources.join(", ")}: every Cold hit of this summon's Minions` } : protocolFrostbite.size ? { chanceSource: `${elementalProtocol.source} (game affix ${elementalProtocol.affix}: +${elementalProtocol.chances.Frostbite}% Frostbite chance for this module's Minions; a hit carries Cold a third of the time, attr 5126's random element)` } : {}), ownerField: round(frostbiteOwnerField), share: frostbiteShare, perStack: frostbitePerStack, averageStacks, ...hold,
-      ratingRule: `${frostbiteShare ? `your Frostbite Rating ${round(frostbiteOwnerField)} (10 + your Max Frostbite Rating lines) shared by ${resolved.summon} (game affix 11905909)` : `${MINION_FROSTBITE.baseRating} (field 2007015)`}${frostbitePerStack ? ` + ${frostbitePerStack} per Nourishment stack held at the hit (Nature's Party, game row 1953125; ${averageStacks} on average)` : ""}, max ${MINION_FROSTBITE.ratingCap}`,
+      ratingRule: `${frostbiteShare ? `your Frostbite Rating ${round(frostbiteOwnerField)} (10 + your Max Frostbite Rating lines) shared by ${resolved.summon} (game affix 11905909)` : `${MINION_FROSTBITE.baseRating} (field 2007015)`}${frostbitePerStack ? ` + ${frostbitePerStack} per Nourishment stack held at the hit (Nature's Party, game row 1953125; ${averageStacks} on average)` : ""}${frostbiteAllyExtra ? ` + ${frostbiteAllyExtra} from the follower's ally buff` : ""}, max ${MINION_FROSTBITE.ratingCap}`,
       reason: hold.inflictionsPerSecond > 0 ? null : `${skillNames.join(" and ")} never land${enhanced && skillNames.includes(enhanced.name) && enhancedShare === 0 ? ` (${enhanced.name} is the Enhanced Skill, at a ${round(magus?.enhancedChancePercent ?? 0)}% Enhanced-skill chance)` : ""}`
     };
   }

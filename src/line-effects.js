@@ -260,7 +260,9 @@ export function resolveLineEffects(modifierTexts = [], state = null, { statPool 
   // is not among the types.
   const heldTypes = (combat.debuffs?.infiltration || []).filter((type) => !(type === "Fire" && state?.beamActive)), followerOnly = new Set(combat.debuffs?.followerInfiltration || []);
   const infiltrationHeldPercent = heldTypes.length ? Object.fromEntries(heldTypes.map((type) => [type, BUFF_VALUES.infiltration * (1 + (followerOnly.has(type) ? 0 : infiltrationEffectPercent(modifierTexts, type, { heroId: state?.heroId ?? null })) / 100)])) : null;
-  const follower = resolveFollowerEffects(state?.follower || null, state || {}, { infiltrationHeldPercent });
+  // (The held Frail's own value the same way: Weakness Insight lifts it.)
+  const frailHeldPercent = Number(derived.find((line) => /^Frail \(keyword 10000102\)/.test(String(line.source)))?.text?.match(/^\+([\d.]+)% additional Spell Damage taken$/)?.[1]) || null;
+  const follower = resolveFollowerEffects(state?.follower || null, state || {}, { infiltrationHeldPercent, frailHeldPercent });
   combat.timedEffects.push(...follower.timedEffects);
   // The follower's debuffs on the dummy join its unit buff set (W8 step 2; entries only, their readers read the derived lines).
   if (state?.enemyBuffs instanceof UnitBuffSet) putFollowerDebuffs(state.enemyBuffs, follower.timedEffects);

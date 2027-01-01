@@ -15,7 +15,7 @@
 //
 // Readings (provisional: src/open-questions.js heart-of-the-storm-gate-251, heart-of-the-storm-follow, heart-of-the-storm-effect-stacks):
 // - Uptime u = D ÷ max(D, C) on whole frames: D = P2 × (1 + Skill Effect Duration), C = the frame ceiling of P1 ÷ max(0.1, Cooldown
-//   Recovery Speed factor) (gate 251's division by Cooldown Recovery Speed is the SS13 trace; SS14 not re-traced). At D ≥ C, u = 1.
+//   Recovery Speed factor) (gate 251 on SS14: src/cooldown-gates.js). At D ≥ C, u = 1.
 // - The windfield follows you, so you never leave it (its move component's follow entity read as the caster).
 // - Storm Effect layers = min(P2, your Attack Horizontal Projectile uses per second × 4 s) from the hit pass; before it, the max while such a
 //   skill is on the board (own buffs pre-built).
@@ -27,6 +27,7 @@
 //   0.2 s gaps are not placed on the loop.
 import { normalizePercentageText } from "./percentage-text.js";
 import { buffRecordRows } from "./unit-buff-writes.js";
+import { cooldownRecoveryFactor, gateFrames } from "./cooldown-gates.js";
 import { AFFIX_RECIPES } from "./data/game/affix-recipes.generated.js";
 
 export const STORM_BUFF = 35095;
@@ -68,10 +69,10 @@ export function resolveHeartOfTheStorm({ modifierTexts = [], cooldownRecoveryPer
   const [, durationText, cooldownText] = clean(windLine.text).match(STORM_PATTERNS.windfield);
   const record = recordParameters();
   // Uptime on whole frames (gate 251 ends on the first tick with cd ≤ elapsed).
-  const recovery = Math.max(0.1, Math.max(0, 1 + (Number(cooldownRecoveryPercent) || 0) / 100) * (1 + (Number(additionalCooldownRecoveryPercent) || 0) / 100));
+  const recovery = cooldownRecoveryFactor({ cooldownRecoverySpeedPercent: cooldownRecoveryPercent, additionalCooldownRecoverySpeedPercent: additionalCooldownRecoveryPercent });
   const durationSeconds = Number(durationText) * Math.max(0, 1 + (Number(skillEffectDurationPercent) || 0) / 100);
   const durationFrames = Math.round(durationSeconds * FRAMES_PER_SECOND);
-  const cooldownFrames = Math.ceil(Number(cooldownText) / recovery * FRAMES_PER_SECOND - 1e-9);
+  const cooldownFrames = gateFrames(Number(cooldownText) / recovery);
   const uptime = durationFrames > 0 ? durationFrames / Math.max(durationFrames, cooldownFrames) : 0;
   // Storm Effect layers (657368704): each Attack Horizontal Projectile use of yours for the layer's 4 s, up to its cap.
   const effectLines = lines.filter((line) => STORM_PATTERNS.effect.test(clean(line.text)));
@@ -91,6 +92,6 @@ export function resolveHeartOfTheStorm({ modifierTexts = [], cooldownRecoveryPer
     if (distanceDamagePercent > 0) derived.push({ text: `+${round(distanceDamagePercent * uptime)}% additional damage for Attack Horizontal Projectiles`, source, origin: "derived", multiplier: 1, stormBuff: STORM_BUFF, recordAffix: DISTANCE_AFFIX, combatOnly: true });
   }
   const reason = !gainLine ? "the windfield line without 'You gain Storm while inside the windfield'" : !record.recorded ? "buff 35095's records are not in the generated tables"
-    : `the windfield (${round(durationSeconds)} s, every ${round(cooldownFrames / FRAMES_PER_SECOND)} s: ${Number(cooldownText)} s ÷ ${round(recovery)} Cooldown Recovery Speed, gate 251 read as the SS13 trace) holds Storm ${round(uptime * 100)}% of the time; Storm Effect ×${round(effect)} (${effectParts.length ? `${round(layers[0] ?? 0)} layers of ${effectParts[0].percent}% from ${measured ? `${round(usesPerSecond)} Attack Horizontal Projectile uses/s × ${record.layerSeconds} s` : boardHasStormSkill ? "own buffs pre-built (before the hit pass)" : "no Attack Horizontal Projectile skill"}` : "no Storm Effect line"}); +${round(speedPercent)}% Projectile Speed and +${round(distanceDamagePercent)}% additional damage at ${round(meters)} m (min(${round(meters)} ÷ ${record.fullMeters} m, 1) × ${record.distancePercent}%) on Attack Horizontal Projectile hits, both × the uptime`;
+    : `the windfield (${round(durationSeconds)} s, every ${round(cooldownFrames / FRAMES_PER_SECOND)} s: ${Number(cooldownText)} s ÷ ${round(recovery)} Cooldown Recovery Speed, record 420087264's gate, node 251) holds Storm ${round(uptime * 100)}% of the time; Storm Effect ×${round(effect)} (${effectParts.length ? `${round(layers[0] ?? 0)} layers of ${effectParts[0].percent}% from ${measured ? `${round(usesPerSecond)} Attack Horizontal Projectile uses/s × ${record.layerSeconds} s` : boardHasStormSkill ? "own buffs pre-built (before the hit pass)" : "no Attack Horizontal Projectile skill"}` : "no Storm Effect line"}); +${round(speedPercent)}% Projectile Speed and +${round(distanceDamagePercent)}% additional damage at ${round(meters)} m (min(${round(meters)} ÷ ${record.fullMeters} m, 1) × ${record.distancePercent}%) on Attack Horizontal Projectile hits, both × the uptime`;
   return { active, uptime, durationSeconds, cooldownSeconds: cooldownFrames / FRAMES_PER_SECOND, recovery, effect, layers: layers[0] ?? 0, measured, standingMeters: meters, distanceShare, speedPercent, distanceDamagePercent, boardHasStormSkill, reason, lines: derived, source: windLine.source, readsDistance: active && boardHasStormSkill && record.distancePercent > 0 };
 }

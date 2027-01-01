@@ -3371,5 +3371,16 @@ export const FR = Object.freeze({
   "Set tiers to put every equipped crafted item at T0, T1 or T2.": "sur « Définir les rangs » pour passer tous les objets fabriqués équipés en T0, T1 ou T2.",
   "This Focus Skill is already on the board; one copy is counted": "Cette compétence d'afflux est déjà équipée ; une seule compte",
   "Focus Skills only work in an Active slot with the core talent Knowledgeable": "Les compétences d'afflux ne fonctionnent dans un emplacement de compétence active qu'avec le talent noyau Bien informé",
-  "This Spirit Magus is already on the board; one copy is counted": "Cet Esprit Magus est déjà équipé ; un seul compte"
+  "This Spirit Magus is already on the board; one copy is counted": "Cet Esprit Magus est déjà équipé ; un seul compte",
+  "Burst": "Éclatement",
+  "From Attack Speed": "Grâce à la vitesse d'attaque",
+  "From Rage": "Grâce à la Rage",
+  "From Cooldown Recovery Speed": "Grâce à la récupération du rechargement",
+  "Bursts per second (in Berserk)": "Éclatements par seconde (en Berserk)",
+  "Casting itself": "Se déclenche seul",
+  "Burst casts itself at {seconds} s. {percent} Attack Speed to go.": "Éclatement se déclenche seul à {seconds} s. Il manque {percent} de vitesse d'attaque.",
+  "Burst casts itself at {seconds} s. {percent} Cooldown Recovery Speed to go.": "Éclatement se déclenche seul à {seconds} s. Il manque {percent} de vitesse de récupération du rechargement.",
+  "Burst casts itself, {count} times a second, until Berserk ends.": "Éclatement se déclenche seul, {count} fois par seconde, jusqu'à la fin de Berserk.",
+  "1 frame": "1 image",
+  "{count} frames": "{count} images"
 });

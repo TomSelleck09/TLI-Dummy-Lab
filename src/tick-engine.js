@@ -1351,7 +1351,7 @@ function fireEffects(world, effects = [], origin) {
         if (limit > 1) world.streamsMade.set(effect.stream, made + 1);
         const old = world.streams.get(key);
         if (old) streamLeftover(world, old);
-        world.streams.set(key, { start: world.frame, ticks: streamTicks(world.frame, effect.everySeconds, effect.count), next: 0, effect: effect.effect, origin });
+        world.streams.set(key, { start: world.frame, ticks: streamTicks(world.frame, effect.everySeconds, effect.count, effect.firstSeconds), next: 0, ...(effect.firstSeconds > 0 ? { everySeconds: effect.everySeconds } : {}), effect: effect.effect, origin });
         break;
       }
       case "delay": {
@@ -1367,8 +1367,10 @@ function fireEffects(world, effects = [], origin) {
   }
 }
 
-// A held area's tick frames: k × every s from the creation frame, k = 1 … ⌊count⌋, then a fractional tick at count × every.
-function streamTicks(startFrame, everySeconds, count) {
+// A held area's tick frames: k × every s from the creation frame, k = 1 … ⌊count⌋, then a fractional tick at count × every. With `firstSeconds` the
+// first tick lands there and the others an interval apart after it.
+function streamTicks(startFrame, everySeconds, count, firstSeconds = 0) {
+  if (firstSeconds > 0) return Array.from({ length: Math.floor(count + 1e-9) }, (_, k) => ({ frame: startFrame + Math.max(1, framesAtOrAfter(firstSeconds + k * everySeconds)), seconds: firstSeconds + k * everySeconds, share: 1 }));
   const ticks = [], whole = Math.floor(count + 1e-9), rest = count - whole;
   const at = (seconds, share) => ticks.push({ frame: startFrame + Math.max(1, framesAtOrAfter(seconds)), seconds, share });
   for (let k = 1; k <= whole; k += 1) at(k * everySeconds, 1);
@@ -1389,6 +1391,8 @@ function streamLeftover(world, stream) {
   if (!tick) return;
   const before = stream.next > 0 ? stream.ticks[stream.next - 1].seconds : 0;
   const elapsed = (world.frame - stream.start) / TICKS_PER_SECOND;
+  // (A stream with its own first tick: what its interval would have dealt by now, less the ticks that landed, so a replaced area still deals its own rate.)
+  if (stream.everySeconds) { const fired = scaledStreamEffect(stream.effect, Math.min(1, Math.max(0, elapsed / stream.everySeconds - stream.next)), false); if (fired) fireEffects(world, [fired], stream.origin); return; }
   const run = Math.min(1, Math.max(0, (elapsed - before) / (tick.seconds - before)));
   const fired = scaledStreamEffect(stream.effect, run * tick.share, false);
   if (fired) fireEffects(world, [fired], stream.origin);
@@ -1810,7 +1814,7 @@ export const firstHitTimeline = (run) => ({ ...run, firstDamageSeconds: Number.i
  * { kind: "sequence", sequence, effects: [{ kind: "sequenceStep", effects }] } (a triggered cast of a Combo skill: the shared counter's next step) | { kind: "reapUse", reap } | { kind: "area", area, checks: [frame offsets], lifeFrames, layerFrames, effects, readd, removalTicks } (a buff area replacing the previous
  *   one of its key: `effects` at its creation, `readd` at each later check once its last layer has ended, the replaced area's live layer removed
  *   `removalTicks` ticks after the recast frame (Infinity or absent: it ticks to its end); src/area-dot-layers.js).
- * { kind: "areaStream", stream, everySeconds, count, effect, limit? } (a held area's ticks: `effect`, a hit or an event, every `everySeconds` from one
+ * { kind: "areaStream", stream, everySeconds, count, effect, firstSeconds?, limit? } (a held area's ticks: `effect`, a hit or an event, every `everySeconds` from one
  *   interval in, `count` ticks, a fractional last one scaled; a new stream of the same key replaces it and the run part of its next tick lands
  *   as damage only; with `limit`, only once that many stand).
  * Modifiers (on a path or a speed): { buff | collector | count: [{ buff } | { held: true } | { level: world => share }] (with linear, capCount: a

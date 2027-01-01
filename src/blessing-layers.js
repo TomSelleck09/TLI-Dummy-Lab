@@ -22,6 +22,14 @@
 const EPS = 1e-9;
 const FRAMES_PER_SECOND = 30;
 export const BASE_BLESSING_SECONDS = 10;
+/** What one stack of each Blessing gives its holder, before any Effect. */
+export const blessingBaseEffects = Object.freeze({
+  Tenacity: Object.freeze({ additionalDamagePerStack: 0, attackAndCastSpeedPerStack: 0 }),
+  Focus: Object.freeze({ additionalDamagePerStack: 5, attackAndCastSpeedPerStack: 0 }),
+  Agility: Object.freeze({ additionalDamagePerStack: 2, attackAndCastSpeedPerStack: 4 })
+});
+/** Commander's Gambit: your Minions gain every Blessing you gain (game affix 9552293). */
+export const GAMBIT_SHARE = /^When gaining any Blessing, Minions within (\d+) ?m also gain it$/i;
 
 /** A Blessing's duration: 10 s × (1 + Σ "+X% Blessing Duration" + Σ "+X% <name> Blessing Duration"), from modifier lines { text, multiplier }. */
 export function blessingDurationSeconds(lines = [], name) {

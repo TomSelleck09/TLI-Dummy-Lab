@@ -34,6 +34,7 @@
 // Void Sea's record 738426 has no tag filter (selectSkillType 2, position 1): it casts whatever sits there.
 import { normalizePercentageText } from "./percentage-text.js";
 import { fixedIntervalSeconds } from "./frame-snapping.js";
+import { scaledCooldown } from "./cooldown-gates.js";
 
 export const TRUE_FLAME_IMMOLATION = "True Flame Immolation";
 export const BARRIER_BURST = "Barrier Burst";
@@ -125,7 +126,7 @@ export const isMainRetriggerLine = (text) => MAIN_RETRIGGER_LINES.some((rule) =>
 
 /**
  * The extra uses per second of the Main Skill from these lines: { usesPerSecond, sources: [{ source, text, usesPerSecond, active, reason }] }.
- * `state`: { moving, maxBlessingStacks, castSpeedFactor, channeled, cooldownSeconds, manualUsesPerSecond, mainSkillName,
+ * `state`: { moving, gateRecovery (general Cooldown Recovery Speed, src/cooldown-gates.js), maxBlessingStacks, castSpeedFactor, channeled, cooldownSeconds, manualUsesPerSecond, mainSkillName,
  *   passive (a Focus Skill in slot 1), attackProjectileUses: { usesPerSecond, firstUseSeconds, skills } (the player's uses of Attack Horizontal Projectile skills; null
  *   before the hit pass measured them) }. A source with its own first trigger carries `firstUseSeconds`.
  */
@@ -137,16 +138,18 @@ export function mainSkillRetriggers(modifierTexts = [], state = {}) {
     for (const rule of MAIN_RETRIGGER_LINES) {
       const match = text.match(rule.pattern);
       if (!match) continue;
-      let interval = Number(match[1]), active = true, reason = `one use every ${interval} s`, firstUseSeconds;
+      let interval = Number(match[1]), active = true, reason = `one use every ${interval} s`, firstUseSeconds, gate = null;
       if (rule.kind === "blessings") {
         const need = Number(match[2]), held = Math.max(0, Number(state.maxBlessingStacks) || 0);
         interval = interval / Math.max(1e-9, Number(state.castSpeedFactor) || 1);
         active = held >= need;
         reason = active ? `${held} Max Blessing Stacks ≥ ${need}: one use every ${Math.round(interval * 10000) / 10000} s (${match[1]} s ÷ the Main Skill's Cast Speed ×${Math.round((state.castSpeedFactor || 1) * 10000) / 10000})` : `${held} Max Blessing Stacks < ${need}`;
       } else if (rule.kind === "moving") {
-        interval = Number(match[2]);
+        gate = scaledCooldown(match[2], state.gateRecovery, { line });
+        interval = gate?.seconds ?? Number(match[2]);
         active = state.moving !== false;
-        reason = active ? `moving (movement group): ${match[1]} m covered well within the ${interval} s interval, one use every ${interval} s` : "standing still (movement group)";
+        const shown = Math.round(interval * 10000) / 10000;
+        reason = active ? `moving (movement group): ${match[1]} m covered well within the ${shown} s interval${gate ? ` (${gate.text})` : ""}, one use every ${shown} s` : "standing still (movement group)";
       } else if (rule.kind === "afterAttackProjectile") {
         const delay = Number(match[1]), cap = Number(match[2]), uses = state.attackProjectileUses;
         const rate = Math.max(0, Number(uses?.usesPerSecond) || 0);
@@ -165,10 +168,10 @@ export function mainSkillRetriggers(modifierTexts = [], state = {}) {
           : active ? `${(uses.skills || []).join(", ")}: ${Math.round(rate * 10000) / 10000} Attack Mobility casts/s × ${count} = ${Math.round(10000 * count * rate) / 10000} triggered uses/s of the Main Skill, the first at the first Attack Mobility cast and the second ${BANISHMENT_SHADOW_STRIKE_WAIT_SECONDS} s later (game affix ${BANISHMENT_SHADOW_STRIKE_RECIPE}; provisional)`
             : uses ? "no Attack Mobility skill is cast on the dummy (trigger 1000069 on [Mobility, Attack])" : "the Attack Mobility cast rate is not measured yet";
       }
-      // Every interval line here is a node 206 gate: the client fires on whole frames, the nearest to interval × 30 (D2,
+      // Every other interval line here is a node 206 gate (738426 above is node 251: src/cooldown-gates.js): the client fires on whole frames, the nearest to interval × 30 (D2,
       // src/frame-snapping.js fixedIntervalSeconds; Immolating World's is re-evaluated with the current Cast Speed). The Hunter's Hand
       // rate above is a use-bound rate, not the gate's own interval, so it stays continuous.
-      if (rule.kind !== "afterAttackProjectile" && rule.kind !== "attackMobility" && interval > 0) {
+      if (rule.kind !== "afterAttackProjectile" && rule.kind !== "attackMobility" && !gate && interval > 0) {
         const frames = fixedIntervalSeconds(interval);
         if (Math.abs(frames - interval) > 1e-9 && active) reason += ` (${Math.round(frames * 30)} frames, the nearest whole frames, ${Math.round(10000 / frames) / 10000} uses/s)`;
         interval = frames;
@@ -178,7 +181,7 @@ export function mainSkillRetriggers(modifierTexts = [], state = {}) {
       // Immolating World's trigger fires only True Flame Immolation (tag 6100202); the other triggers skip Barrier Burst (tag 6000415).
       if (rule.kind === "blessings" && state.mainSkillName !== TRUE_FLAME_IMMOLATION) { active = false; reason = `fires only True Flame Immolation (game affix 100880504 casts a slot-1 skill with tag 6100202)${state.mainSkillName ? `; the Main Skill is ${state.mainSkillName}` : ""}`; }
       if (state.mainSkillName === BARRIER_BURST && rule.barrierBurst) { active = false; reason = rule.barrierBurst === "excluded" ? "does not fire Barrier Burst (its game recipe excludes tag 6000415)" : "whether it fires Barrier Burst is open (God of Machines's Dirge has no tag exclusion; open question barrier-burst-god-of-machines): no uses"; }
-      sources.push({ source: line.source, text, usesPerSecond: active && interval > 0 ? 1 / interval : 0, active, reason, ...(active && Number.isFinite(firstUseSeconds) ? { firstUseSeconds } : {}) });
+      sources.push({ source: line.source, text, usesPerSecond: active && interval > 0 ? 1 / interval : 0, active, reason, ...(gate ? { gate } : {}), ...(active && Number.isFinite(firstUseSeconds) ? { firstUseSeconds } : {}) });
     }
   }
   const uncapped = sources.reduce((sum, item) => sum + item.usesPerSecond, 0);

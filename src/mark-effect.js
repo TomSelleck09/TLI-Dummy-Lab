@@ -58,6 +58,8 @@ export function resolveMark({ modifierTexts = [], enabled = true, nearTarget = t
     else if ((match = text.match(MARK_EFFECT_LINE))) effects.push({ source: line.source, text: line.text, origin: line.origin, value: Number(match[1]) * (line.multiplier ?? 1), active: true });
     else if ((match = text.match(MARK_EFFECT_ELITE_LINE))) effects.push({ source: line.source, text: line.text, origin: line.origin, value: Number(match[1]) * (line.multiplier ?? 1), active: nearTarget, condition: nearTarget ? `the dummy is a Boss (so an Elite) and the player stands close, inside Proximity (${KEYWORD_RADII_METERS.proximity} m)` : `the Distant alternative stands ${KEYWORD_RADII_METERS.distant} m away, outside Proximity (${KEYWORD_RADII_METERS.proximity} m)` });
   }
+  // A Mark only the follower inflicts takes its caster's Effect, not yours (the caster rule, 2026-12-31; src/combat-states.js); its own is 0.
+  if (sources.length && sources.every((line) => line.origin === "follower")) for (const line of effects) if (line.origin !== "follower") Object.assign(line, { active: false, condition: "the Mark on the dummy is the follower's: your Mark Effect does not scale it" });
   const effectPercent = effects.filter((line) => line.active).reduce((total, line) => total + line.value, 0);
   const critDamageTakenPercent = MARK_KEYWORD.critDamageTakenAdditionalPercent * Math.max(0, 1 + effectPercent / 100);
   const apply = enabled && sources.length > 0;

@@ -3371,5 +3371,16 @@ export const VI = Object.freeze({
   "Set tiers to put every equipped crafted item at T0, T1 or T2.": "vào “Đặt cấp T” để đặt mọi vật phẩm rèn đang trang bị thành T0, T1 hoặc T2.",
   "This Focus Skill is already on the board; one copy is counted": "Kỹ năng Tập Trung này đã được trang bị; chỉ tính một",
   "Focus Skills only work in an Active slot with the core talent Knowledgeable": "Kỹ năng Tập Trung chỉ hoạt động ở vị trí kỹ năng chủ động khi có thiên phú cốt lõi Thông Minh Uyên Bác",
-  "This Spirit Magus is already on the board; one copy is counted": "Hồn Ma này đã được trang bị; chỉ tính một"
+  "This Spirit Magus is already on the board; one copy is counted": "Hồn Ma này đã được trang bị; chỉ tính một",
+  "Burst": "Bùng Nổ",
+  "From Attack Speed": "Từ Tốc Đánh",
+  "From Rage": "Từ Nộ Khí",
+  "From Cooldown Recovery Speed": "Từ Tốc độ hồi CD",
+  "Bursts per second (in Berserk)": "Số Bùng Nổ mỗi giây (khi Thịnh Nộ)",
+  "Casting itself": "Tự kích hoạt",
+  "Burst casts itself at {seconds} s. {percent} Attack Speed to go.": "Bùng Nổ tự kích hoạt khi hồi chiêu còn {seconds} giây. Còn thiếu {percent} Tốc Đánh.",
+  "Burst casts itself at {seconds} s. {percent} Cooldown Recovery Speed to go.": "Bùng Nổ tự kích hoạt khi hồi chiêu còn {seconds} giây. Còn thiếu {percent} Tốc độ hồi CD.",
+  "Burst casts itself, {count} times a second, until Berserk ends.": "Bùng Nổ tự kích hoạt {count} lần mỗi giây cho đến khi Thịnh Nộ kết thúc.",
+  "1 frame": "1 khung hình",
+  "{count} frames": "{count} khung hình"
 });

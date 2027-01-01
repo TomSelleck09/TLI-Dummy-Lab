@@ -3371,5 +3371,16 @@ export const JA = Object.freeze({
   "Set tiers to put every equipped crafted item at T0, T1 or T2.": "「Tレベル設定」：装備中の製作アイテムをすべてT0、T1、T2のいずれかにする。",
   "This Focus Skill is already on the board; one copy is counted": "この注入スキルはすでに装備されています。1つだけ計算します",
   "Focus Skills only work in an Active slot with the core talent Knowledgeable": "注入スキルは、アビリティコア「博識」がある場合のみアクティブスキルスロットで機能します",
-  "This Spirit Magus is already on the board; one copy is counted": "この魔霊はすでに装備されています。1つだけ計算します"
+  "This Spirit Magus is already on the board; one copy is counted": "この魔霊はすでに装備されています。1つだけ計算します",
+  "Burst": "バースト",
+  "From Attack Speed": "攻撃速度から",
+  "From Rage": "アンガーから",
+  "From Cooldown Recovery Speed": "CD回復速度から",
+  "Bursts per second (in Berserk)": "毎秒のバースト回数（レイジ中）",
+  "Casting itself": "自己発動",
+  "Burst casts itself at {seconds} s. {percent} Attack Speed to go.": "CDが {seconds} 秒になるとバーストは自ら発動する。攻撃速度があと {percent} 必要。",
+  "Burst casts itself at {seconds} s. {percent} Cooldown Recovery Speed to go.": "CDが {seconds} 秒になるとバーストは自ら発動する。CD回復速度があと {percent} 必要。",
+  "Burst casts itself, {count} times a second, until Berserk ends.": "バーストはレイジが終わるまで、毎秒 {count} 回自ら発動する。",
+  "1 frame": "1フレーム",
+  "{count} frames": "{count}フレーム"
 });

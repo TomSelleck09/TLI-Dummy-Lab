@@ -52,6 +52,7 @@ export const GENERAL_LAYERS = Object.freeze([
   { key: "blessings", label: "Blessing stacks" },
   { key: "followerCasts", label: "Follower casts" },
   { key: "followerActor", label: "Follower as one actor" },
+  { key: "followerBuffs", label: "The follower's timed buffs on you (from its first cast)" },
   { key: "tidewell", label: "Tidewell: Spell Double Damage" },
   { key: "paralysis", label: "Coercion's Paralysis" },
   { key: "frail", label: "Frail" },
@@ -975,22 +976,100 @@ export function consumedRecentlyLayer(ctx) {
       }
       if (any) read.add(`${entry.source} on ${target.hit.name}`);
     }
-    // The extras part moves with the components it is the remainder of: Σ components' value with this layer's increased and flat shares now
-    // ÷ the same at steady (their other layers at the planner's steady values; an approximation where another live layer moves too).
-    if (extras.length && (increasedOn.length || flatOn.length)) {
-      // A snapshot of the components here: later layers take their own lines out of the parts' static product.
-      const snapshot = components.map((part) => ({ key: part.key, base: part.base, increasedPercent: part.increasedPercent ?? 0, additionalFactor: part.additionalFactor ?? 1 }));
-      const valueAt = (world) => snapshot.reduce((sum, part) => {
-        const inc = increasedOn.reduce((total, item) => total + (item.parts.has(part.key) ? item.value * (world ? item.k(world) : 1) : 0), part.increasedPercent);
-        const flat = flatOn.reduce((product, item) => product * (item.part === part.key ? 1 - item.share * (1 - (world ? item.k(world) : 1)) : 1), 1);
-        return sum + part.base * (1 + inc / 100) * part.additionalFactor * flat;
-      }, 0);
-      const steady = valueAt(null);
-      if (steady > 0) target.modifiers.push({ source: "Consumed recently", text: `the per-use part outside the components (${extras.map((part) => part.key).join(", ")}) at the components' share`, layer: "additional", liveKey: "consumedRecently", parts: extras.map((part) => part.key), steadyAmount: 0, amount: (world) => (valueAt(world) / steady - 1) * 100 });
-    }
+    extrasFollow(target, { components, extras, increasedOn, flatOn }, "consumedRecently", "Consumed recently");
   }
   if (read.size) ctx.reported("consumedRecently").events = `${[...read].join("; ")}: the amount consumed in the last 4 s as min(t − ${Math.round(start * 1000) / 1000} s, 4 s) × the steady rate`;
   if (held.size) ctx.assumptions.push(`Consumed recently: ${[...held].join(", ")} kept at the planner's steady value (no live reader)`);
+}
+
+// The extras part moves with the components it is the remainder of: Σ components' value with a layer's increased and flat shares now
+// ÷ the same at steady (their other layers at the planner's steady values; an approximation where another live layer moves too).
+function extrasFollow(target, { components, extras, increasedOn, flatOn = [] }, liveKey, label) {
+  if (!extras.length || !(increasedOn.length || flatOn.length)) return;
+  // A snapshot of the components here: later layers take their own lines out of the parts' static product.
+  const snapshot = components.map((part) => ({ key: part.key, base: part.base, increasedPercent: part.increasedPercent ?? 0, additionalFactor: part.additionalFactor ?? 1 }));
+  const valueAt = (world) => snapshot.reduce((sum, part) => {
+    const inc = increasedOn.reduce((total, item) => total + (item.parts.has(part.key) ? item.value * (world ? item.k(world) : 1) : 0), part.increasedPercent);
+    const flat = flatOn.reduce((product, item) => product * (item.part === part.key ? 1 - item.share * (1 - (world ? item.k(world) : 1)) : 1), 1);
+    return sum + part.base * (1 + inc / 100) * part.additionalFactor * flat;
+  }, 0);
+  const steady = valueAt(null);
+  if (steady > 0) target.modifiers.push({ source: label, text: `the per-use part outside the components (${extras.map((part) => part.key).join(", ")}) at the components' share`, layer: "additional", liveKey, parts: extras.map((part) => part.key), steadyAmount: 0, amount: (world) => (valueAt(world) / steady - 1) * 100 });
+}
+
+// The follower's timed buffs on you that are no additional damage (2026-12-31: Charging, Fearless and Shockwave Warcry, Repeated Roars, Tactical
+// Synergy, Periodic Burst, Synchronized Haste): Attack / Cast Speed, Critical Strike Rating, Double Damage chance and increased damage. The planner
+// holds each at its average; on the loop each is on for its seconds of every cast from the follower's first cast on the ring (follower.scheduled,
+// src/follower-model.js), at its full value: k = on ÷ its share, times the held value, so the long-run average is the planner's. What has no live
+// reader (a static stream's speed, a crit chance that does not rebuild, a damage over time's increased pool) stays held, and the report says so.
+export function followerBuffLayer(ctx) {
+  const scheduled = ctx.planner.lineEffects?.follower?.scheduled || [];
+  if (!ctx.isLive("followerBuffs") || !scheduled.length || !ctx.targets.length) return;
+  const horizon = 120;
+  const readers = scheduled.map((buff) => {
+    const points = buff.schedule.points, level = (seconds) => { let value = 0; for (const [at, now] of points) { if (at > seconds + 1e-9) break; value = now; } return value; };
+    return { ...buff, k: (world) => { const seconds = world.frame * FRAME_SECONDS; return seconds < horizon ? level(seconds) / buff.share : 1; } };
+  });
+  const read = new Set(), held = new Set();
+  const castSources = ctx.planner.lineEffects?.castSpeed?.sources || [];
+  for (const target of ctx.targets) {
+    const components = target.parts.filter((part) => target.componentOf(part)), extras = target.parts.filter((part) => !target.componentOf(part));
+    const increasedOn = [], crit = [];
+    for (const buff of readers) for (const text of buff.texts) {
+      const mine = (item) => item.source === buff.source && item.text === text;
+      const note = () => read.add(`${buff.label} on ${target.hit.name}`);
+      for (const line of target.claim("followerBuffs", (item) => mine(item) && item.layer === "increased")) {
+        increasedOn.push({ parts: new Set(components.filter((part) => inList(target.componentOf(part).increased, line)).map((part) => part.key)), value: line.value, k: buff.k });
+        target.addModifier(line, { layer: "increased", steadyAmount: line.value, amount: (world) => line.value * buff.k(world) });
+        note();
+      }
+      const chance = Number((text.match(/^\+(\d+(?:\.\d+)?)% chance for .*to deal Double Damage$/i) || [])[1]);
+      if (chance > 0) for (const line of target.doubleDamage ? [] : target.claim("followerBuffs", (item) => item.layer === "additional" && /^Double Damage \(/.test(String(item.source)) && String(item.source).includes(buff.source) && /^\d+(?:\.\d+)?% Double Damage chance/.test(String(item.text)))) {
+        withExtras(target, line);
+        target.addModifier(line, { layer: "additional", steadyAmount: line.value, amount: (world) => Math.max(0, Math.min(100, line.value + chance * (buff.k(world) - 1))) });
+        note();
+      }
+      const speeds = target.speedKind === "attack" ? (target.attackSources || []).filter((item) => mine(item) && Number(item.value)) : target.speedKind === "cast" ? castSources.filter((item) => mine(item) && Number(item.value)) : [];
+      for (const speed of speeds) { target.addSpeed("followerBuffs", { source: speed.source, text: speed.text }, { layer: speed.additional ? "additional" : "increased", steadyAmount: Number(speed.value), amount: (world) => Number(speed.value) * buff.k(world) }); note(); }
+      if (!target.speedKind && /(?:Attack|Cast) Speed/i.test(text)) held.add(`${buff.label} (${target.hit.name} runs on no live speed)`);
+      const rating = Number((text.match(/^\+(\d+(?:\.\d+)?)% (?:Attack )?Critical Strike Rating$/i) || [])[1]);
+      if (rating > 0 && (target.hit.crit?.attackCrit || !/Attack/i.test(text))) crit.push({ buff, rating });
+    }
+    if (crit.length && target.crit) {
+      const chance = timedCritChance(target.hit, crit.map(({ buff, rating }) => ({ source: buff.source, percent: rating, k: buff.k })));
+      if (chance) { target.modifiers.push({ source: crit.map((item) => item.buff.label).join(", "), text: "Critical Strike Rating from its first cast", layer: "critChance", liveKey: "followerBuffs", steadyAmount: 0, amount: chance }); for (const item of crit) read.add(`${item.buff.label} on ${target.hit.name}`); }
+      else for (const item of crit) held.add(`${item.buff.label} (${target.hit.name}'s crit chance)`);
+    }
+    extrasFollow(target, { components, extras, increasedOn }, "followerBuffs", "Follower buffs");
+  }
+  if (read.size) ctx.reported("followerBuffs").events = `${[...read].join("; ")}: on for its seconds of every cast from the follower's first cast on the ring`;
+  if (held.size) ctx.assumptions.push(`The follower's buffs: ${[...held].join(", ")} kept at the planner's average (no live reader)`);
+}
+
+// The crit chance now less the held one, in points, with each term's Critical Strike Rating on only while its buff is: a term the planner reads as
+// part of the time is on or off in its crit states (src/crit-time-states.js), so the states that fit are kept; one it holds in full comes off the
+// rating before its first cast. Null where the hit's chance does not rebuild from its states (fervorCritChance's check).
+function timedCritChance(hit, terms) {
+  const base = fervorCritChance(hit, 1);
+  if (!base) return null;
+  const crit = hit.crit, attack = crit.attackCrit, rolls = crit.luckyCritCombat ? 2 : 1;
+  const partTime = new Set((attack?.states || []).flatMap((state) => state.on || []));
+  const split = terms.filter((term) => partTime.has(term.source)), whole = terms.filter((term) => !partTime.has(term.source)).map((term) => ({ ...term, chance: fervorCritChance(hit, term.percent) }));
+  if (!split.length && !whole.length) return null;
+  const extra = crit.supportRating?.rating > 0 ? crit.supportRating.rating - attack?.rating : 0;
+  const chanceOf = (state) => { const plain = Math.max(0, Math.min(100, (state.rating + extra) / 100)); return rolls > 1 ? luckyCritChance(plain, rolls) : plain; };
+  const held = split.length ? attack.states.reduce((sum, state) => sum + state.weight * chanceOf(state), 0) : 0;
+  const memo = new Map();
+  const splitNow = (world) => {
+    if (!split.length || world.frame * FRAME_SECONDS >= 120) return 0;
+    const on = split.map((term) => term.k(world) > 0), key = on.map(Number).join("");
+    if (!memo.has(key)) {
+      const fit = attack.states.filter((state) => split.every((term, index) => (state.on || []).includes(term.source) === on[index])), weight = fit.reduce((sum, state) => sum + state.weight, 0);
+      memo.set(key, weight > 0 ? fit.reduce((sum, state) => sum + state.weight * chanceOf(state), 0) / weight - held : 0);
+    }
+    return memo.get(key);
+  };
+  return (world) => splitNow(world) + whole.reduce((sum, term) => sum + (term.chance ? term.chance(Math.min(1, term.k(world))) : 0), 0);
 }
 
 export function tidewellLayer(ctx) {
@@ -1052,7 +1131,9 @@ function addAilmentEvent(ctx, type, effect, dealt = null, ownEffect = effect) {
   const skill = String((buffs ? buffs.primary(type, { stage: "model" })?.source : ctx.planner.lineEffects?.state?.enemyAilmentSources?.[type]) || "").match(/^Follower: (.+?) [IVX]+\b/)?.[1];
   if (skill) {
     if (!ctx.followerEvents.has(skill)) ctx.followerEvents.set(skill, []);
-    ctx.followerEvents.get(skill).push(effect);
+    // (One its hits inflict by chance: Flame Core's random crowd control, src/follower-model.js.)
+    const chance = (ctx.planner.modifierTexts || []).find((line) => line.ailmentChance < 1 && line.text === `The Follower inflicts ${type} on the dummy` && String(line.source).includes(skill))?.ailmentChance;
+    ctx.followerEvents.get(skill).push(chance ? { kind: "chance", key: `follower:${skill}:${type}`, probability: chance, effects: [effect] } : effect);
     return;
   }
   const dealing = dealt ? ctx.targets.filter((target) => dealsType(target, dealt)) : [];
@@ -1372,7 +1453,7 @@ export function ailmentTypeLayer(ctx) {
     const followers = (ctx.planner.modifierTexts || []).filter((line) => String(line?.text ?? "").trim() === `The Follower inflicts ${type} on the dummy`);
     if (!yours && (!followers.length || buffs?.holds(type, { by: ["you"], stage: "model" }))) return null;
     const skills = [...new Set(followers.map((line) => String(line.source || "").match(FOLLOWER_SKILL)?.[1]).filter(Boolean))], placed = skills.filter((skill) => followerSkills.has(skill)), always = followers.length > 0 && placed.length < Math.max(1, skills.length);
-    if (placed.length) followerHolds.set(type, { skills: placed, seconds });
+    if (placed.length) followerHolds.set(type, { skills: placed, seconds: followers.find((line) => line.ailmentSeconds)?.ailmentSeconds ?? seconds });
     const own = (world) => {
       const run = world.ailmentRuns?.get(key);
       if (!yours || !run) return 0;
@@ -1586,7 +1667,7 @@ export function repentanceLayer(ctx) {
 // its Split's use time, ready again after its cooldown from the press, the first ready skill after the last one used going next, slot 1 first. An area
 // is not a gate: a recast replaces it, once as many stand as its Split allows (follower-area-recast: one, Lightning Storm 40). An area skill (src/follower-model.js followerDamageSources' `area`: Nether Grasp,
 // Frost Terra, Lightning Storm, Tidewell; 2026-11-19) holds one area per cast on the engine (effect areaStream): its strikes every N s from one
-// interval in, or from the cast itself where the Split's timer has no delay (Lightning Storm) (open question tick-area-ticks; Tidewell's Torrents on Split 204541's 0.8 s timer, at most 7) and its damage per second frame by
+// interval in, or from the area's own first one (`firstSeconds`: Lightning Storm's with the cast, Nether Grasp's after 0.4 s, Tidewell's after 0.6 s) (open question tick-area-ticks; Tidewell's Torrents on Split 204541's 0.8 s timer, at most 7) and its damage per second frame by
 // frame over the area's life; a recast replaces the area and the run part of its next tick lands then. A ring pressing it sooner than the
 // area ends deals the area's own tick rate: one held area's rate where the strikes fill the area (Nether Grasp 12 × 0.5 s = 6 s), one
 // strike per interval where they do not (Tidewell 7 × 0.8 s = 5.6 s of a 6 s area), as the closed form (src/follower-model.js areaDamageUses).
@@ -1600,7 +1681,7 @@ export function followerProgram(ctx) {
   const inRing = ctx.options.followerOrder === undefined || ctx.options.followerOrder === "ring";
   // The cadence holds 4 decimals (2 frames as 0.0667 s), which would read as a frame more than it is: a time that is a whole number of frames goes in as one.
   const frameTime = (seconds) => { const frames = seconds * 30, whole = Math.round(frames); return Math.abs(frames - whole) < 0.002 ? whole / 30 : seconds; };
-  const queued = (entry) => ({ queue: "follower", useSeconds: frameTime(entry.castSeconds), ...(inRing ? { ring: ringSkills.indexOf(entry), ringSize: ringSkills.length } : {}), ...(entry.cooldownSeconds > entry.castSeconds ? { cooldown: { baseSeconds: frameTime(entry.cooldownSeconds) } } : {}) });
+  const queued = (entry) => ({ queue: "follower", useSeconds: frameTime(entry.castSeconds), ...(inRing ? { ring: ringSkills.indexOf(entry), ringSize: ringSkills.length } : {}), ...(entry.cooldownSeconds > entry.castSeconds ? { cooldown: { baseSeconds: frameTime(entry.cooldownSeconds), ...(entry.charges > 1 ? { maxCharges: entry.charges } : {}) } } : {}) });
   const order = oneActor ? ringSkills : follower.damageSources.map((source) => ({ skill: source.skill }));
   const followerModifiers = (source) => { const modifier = ctx.followerModifiers?.get(source.key); return modifier ? [modifier] : []; };
   for (const entry of order) {
@@ -1623,7 +1704,7 @@ export function followerProgram(ctx) {
         // An area that strikes as it lands (`firstSeconds` 0: Lightning Storm) has its first strike with the cast, the rest one interval apart after it.
         const strike = live ? { kind: "hit", path: strikeKey, onHit: onStrike } : { kind: "event", effects: onStrike }, atOnce = area.strikes.firstSeconds === 0 ? 1 : 0;
         if (atOnce) effects.push(strike);
-        effects.push({ kind: "areaStream", stream: `${streamKey}:strike`, everySeconds: area.strikes.everySeconds, count: area.strikes.count - atOnce, ...(area.limit ? { limit: area.limit } : {}), effect: strike });
+        effects.push({ kind: "areaStream", stream: `${streamKey}:strike`, everySeconds: area.strikes.everySeconds, count: area.strikes.count - atOnce, ...(area.strikes.firstSeconds > 0 ? { firstSeconds: area.strikes.firstSeconds } : {}), ...(area.limit ? { limit: area.limit } : {}), effect: strike });
       }
       // A DoT-only area keeps its one event per cast (no hits to carry them).
       else if (onStrike.length) effects.push({ kind: "event", effects: onStrike });
@@ -1975,7 +2056,7 @@ export function ignitedInfiltrationLayer(ctx) {
 }
 
 /** The general builders in their order; the Youga program interleaves its own among them (src/tick-youga-layers.js). */
-export const GENERAL_ORDER = Object.freeze([repentanceLayer, aimLayer, swiftBoltLayer, spellAggressionLayer, periodicBurstLayer, blessingLayer, theaGodsBoonLayer, triggerBusLayer, skillAreaScheduleLayer, trueFlameLayer, tidewellLayer, consumedRecentlyLayer, mercuryLayer, paralysisLayer, frailLayer, frostbiteLayer, numbedLayer, curseLayer, ailmentTypeLayer, markLayer, penetrationLayer, incisiveLayer, othersIgniteLayer, afflictionFireLayer, maxAfflictionResistanceHitLayer, ignitedPenetrationLayer, ignitedInfiltrationLayer, timedLayer, followerProgram]);
+export const GENERAL_ORDER = Object.freeze([repentanceLayer, aimLayer, swiftBoltLayer, spellAggressionLayer, periodicBurstLayer, blessingLayer, theaGodsBoonLayer, triggerBusLayer, skillAreaScheduleLayer, trueFlameLayer, tidewellLayer, consumedRecentlyLayer, followerBuffLayer, mercuryLayer, paralysisLayer, frailLayer, frostbiteLayer, numbedLayer, curseLayer, ailmentTypeLayer, markLayer, penetrationLayer, incisiveLayer, othersIgniteLayer, afflictionFireLayer, maxAfflictionResistanceHitLayer, ignitedPenetrationLayer, ignitedInfiltrationLayer, timedLayer, followerProgram]);
 
 /** What stays held on purpose on any build, with why. */
 export function generalHeldLayers(ctx) {

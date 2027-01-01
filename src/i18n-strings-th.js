@@ -3371,5 +3371,16 @@ export const TH = Object.freeze({
   "Set tiers to put every equipped crafted item at T0, T1 or T2.": "“ตั้งระดับ T” เพื่อตั้งไอเทมที่สร้างซึ่งสวมอยู่ทั้งหมดเป็น T0, T1 หรือ T2",
   "This Focus Skill is already on the board; one copy is counted": "สกิลโฟกัสนี้ติดตั้งอยู่แล้ว นับเพียงหนึ่งเดียว",
   "Focus Skills only work in an Active slot with the core talent Knowledgeable": "สกิลโฟกัสใช้งานในช่องสกิลแอคทีฟได้เมื่อมีพรสวรรค์หลัก ผู้รอบรู้ เท่านั้น",
-  "This Spirit Magus is already on the board; one copy is counted": "Spirit Magus นี้ติดตั้งอยู่แล้ว นับเพียงหนึ่งเดียว"
+  "This Spirit Magus is already on the board; one copy is counted": "Spirit Magus นี้ติดตั้งอยู่แล้ว นับเพียงหนึ่งเดียว",
+  "Burst": "ระเบิด",
+  "From Attack Speed": "จาก ATK SPD",
+  "From Rage": "จากโกรธ",
+  "From Cooldown Recovery Speed": "จากความเร็วฟื้นฟูคูลดาวน์",
+  "Bursts per second (in Berserk)": "ระเบิดต่อวินาที (ขณะระเบิดอารมณ์)",
+  "Casting itself": "ทริกเกอร์ตัวเอง",
+  "Burst casts itself at {seconds} s. {percent} Attack Speed to go.": "ระเบิดทริกเกอร์ตัวเองเมื่อคูลดาวน์ถึง {seconds} วินาที ยังขาด ATK SPD {percent}",
+  "Burst casts itself at {seconds} s. {percent} Cooldown Recovery Speed to go.": "ระเบิดทริกเกอร์ตัวเองเมื่อคูลดาวน์ถึง {seconds} วินาที ยังขาดความเร็วฟื้นฟูคูลดาวน์ {percent}",
+  "Burst casts itself, {count} times a second, until Berserk ends.": "ระเบิดทริกเกอร์ตัวเองวินาทีละ {count} ครั้ง จนกว่าระเบิดอารมณ์จะสิ้นสุด",
+  "1 frame": "1 เฟรม",
+  "{count} frames": "{count} เฟรม"
 });

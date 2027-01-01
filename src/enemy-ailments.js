@@ -3,7 +3,7 @@ import { areaNumbed, shadowNumbedChance } from "./numbed-stacks.js";
 import { normalizePercentageText } from "./percentage-text.js";
 import { summonInflictions, supportText } from "./support-text.js";
 import { collectAilmentTypedSources, collectDamagingAilmentChance } from "./ailment-model.js";
-import { BUFF_VALUES, damageTypeGroups, deemedFrostbiteRating, inflictedFrostbiteRating } from "./combat-states.js";
+import { BUFF_VALUES, damageTypeGroups, deemedFrostbiteRating, followerFrostbiteRating, inflictedFrostbiteRating } from "./combat-states.js";
 import { allSkillEffectsSs13 } from "./data/skills/all-skill-effects-ss13.generated.js";
 import { physicalConversionBlocked } from "./passive-support-lines.js";
 import { affixRecipesLoaded, interpretLine, loadAffixRecipes } from "./recipe-interpreter.js";
@@ -308,7 +308,8 @@ export function collectEnemyAilments({ cursedAilments = [], setups = [], activeN
     // per type of ailment and skill-bar curse on the dummy. The crowd control types First Flake also counts are the combat pass's own, and are left out:
     // a dummy they alone would freeze is Frozen for that pass's readers only.
     const onDummy = new Set([...types.keys(), ...(minionTypes || []).filter((item) => item?.uptime > 0).map((item) => item.name)].filter((name) => !buildWideAilmentBlock(modifierTexts, name)));
-    const rating = inflictedFrostbiteRating(modifierTexts, { typeGroups: damageTypeGroups(dealtDamageTypes) }) + deemedFrostbiteRating(modifierTexts, onDummy.size + new Set(curses).size);
+    // (One only the follower inflicts is at the follower's own rating: src/combat-states.js, the caster rule.)
+    const rating = (set.holds("Frostbite", { by: ["follower"] }) && !set.holds("Frostbite", { by: ["you"] }) ? followerFrostbiteRating(modifierTexts) : inflictedFrostbiteRating(modifierTexts, { typeGroups: damageTypeGroups(dealtDamageTypes) })) + deemedFrostbiteRating(modifierTexts, onDummy.size + new Set(curses).size);
     const frostbite = types.get("Frostbite");
     // (A Freeze ends with its Frostbite, so the follower's lasts as long: one share.)
     if (rating >= BUFF_VALUES.frostbiteFreezeAt) add("Frozen", false, frostbite.source, `Frostbite Rating ${rating} ≥ ${BUFF_VALUES.frostbiteFreezeAt}`, frostbite.byFollower ? { byFollower: true, ...(frostbite.uptime < 1 ? { share: frostbite.uptime, within: "Frostbite" } : {}) } : null);

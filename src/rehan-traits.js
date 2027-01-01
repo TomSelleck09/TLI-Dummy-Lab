@@ -51,16 +51,13 @@
 //
 // Provisional readings (src/open-questions.js, shown only for Rehan):
 // - Burst's level starts at 1 and takes the build's level lines that match its tags.
-// - Burst triggers itself once its cooldown is over when its own hit lands (SS14 client, static; research/rehan-burst-chain-2026-12-31.md; open
-//   question rehan-burst-self-trigger): its hit events carry the Attack tag, the row has no notMine and the dispatch no guard on a triggered
-//   skill, and a Burst cast on frame F hits on frame F + 2. The gate counts whole 1/30 s frames, so a cooldown of at most 2/30 s gives a Burst
-//   every 2 frames, 15 a second, whatever your attacks do (one between them finds the gate shut); at most 1/30 s, a hit on the other frames
-//   starts a second run beside it, 30 a second, one a frame. It runs until Berserk ends. Above 2 frames nothing changes.
-// - Burst (Anger): triggered on the hits of the player's Attack Skills (once per attack: the trigger is once per source) while
-//   Berserk, at most once per cooldown: rate in Berserk = 1 ÷ max(1 ÷ attack uses per second, 0.3 s ÷ (1 + Burst Cooldown Recovery
-//   Speed) ÷ Cooldown Recovery Speed) (the Activation Medium rule, user-confirmed 2026-10-12), × the Berserk uptime. The 5 s / 20 s windows
-//   use the cycle average.
-//   Own buffs pre-built (default): Rage full at engagement, so a permanent Berserk holds from t = 0.
+// - Burst's rate in Berserk is walked on the server's 1/30 s frames (src/burst-walk.js; SS14 client, static; research/rehan-burst-chain-2026-12-31.md;
+//   open question rehan-burst-self-trigger): each of your Attacks' hits triggers it where its gate is open, a hit that finds it shut triggers nothing.
+//   Its own hit, 2 frames after the cast, passes the rows too: Burst's own row, so at a cooldown of at most 2 frames (0.0667 s) it goes on by itself,
+//   15 a second (30 at 1 frame) until Berserk ends, and, as an Attack's Critical Strike, Furious Roar's at any cooldown, whose Bursts hit in turn. One
+//   rate for the damage, the Rage cycle and the loop (which spaces it evenly).
+// - Burst (Anger): triggered on the hits of the player's Attack Skills (a use's hits read as one frame's) while Berserk, its gate open: × the Berserk
+//   uptime. The 5 s / 20 s windows use the cycle average. Rage full at engagement, so a permanent Berserk holds from t = 0.
 // - Seething Spirit: casts the Main Skill (Melee Attack, not Mobility or Channeled; Starfall: Ranged, not Channeled or Parabolic, node
 //   808) at the player's own use rate for it, × (1 - 30%) with Fury's Onslaught; Ritual of Offering: always while Berserk;
 //   Fury's Onslaught: while the Main Skill is used within every 2 s in Berserk. Each Spirit cast is a full use of the Main Skill with
@@ -74,7 +71,9 @@
 
 import { normalizePercentageText } from "./percentage-text.js";
 import { buildSkillHitProfile } from "./skill-hit-profiles.js";
-import { MIN_SPEED_FACTOR, TICKS_PER_SECOND, wholeFramesAtOrAfter } from "./tick-frames.js";
+import { TICKS_PER_SECOND, wholeFramesAtOrAfter } from "./tick-frames.js";
+import { cooldownRecoveryFactor, gateFrames } from "./cooldown-gates.js";
+import { BURST_HIT_FRAMES, burstRowRates } from "./burst-walk.js";
 
 export const ANGER = "rehan-anger";
 export const SEETHING = "rehan-seething-silhouette";
@@ -248,7 +247,8 @@ const spiritEligible = (main, starfall) => {
  * @param {object} p.requestedConditions the combat conditions (the best-case switches)
  * @param {object|null} p.facts the hit pass's measured rates (null before it): { meleeCasts, channelStacks, skillUses, rangedUses,
  *   attackUses, attackCritUses, hitUses, mainUses, spiritMainUses (your own Main Skill uses without the press share: the Seething Spirit's
- *   cadence), burstCritChance, attackIncreasedPercent, rageAttackSpeedPercent }
+ *   cadence), burstCritChance, attackIncreasedPercent, rageAttackSpeedPercent; Anger: attackStreams (each hitting skill's uses, src/burst-walk.js) and
+ *   burst { perSecond, speed }, Burst's rate in Berserk on them and the Burst Cooldown Recovery Speed of the final weapon model (measuredBurst) }
  * @param {object} p.inputs { main: { setupKey, name, tags }, characterLevel: { level, stored }, maxLife, maxEnergyShield,
  *   skillAreaPercent, attackSpeed (the weapon model's attackSpeed: Rampaging), cooldownRecoverySpeedPercent and
  *   additionalCooldownRecoverySpeedPercent (general Cooldown Recovery Speed: Burst's and Furious Roar's gates) }
@@ -331,12 +331,12 @@ export function rehanState({ heroId = "", modifierTexts = [], requestedCondition
     additional: [...all(lines, "burstAdditional"), ...all(lines, "roarPenalty")].map((item) => ({ source: item.line.source, text: item.line.clean, value: Number(item.match[1]) })),
     // Node 114: continuous, no whole steps.
     area: areaLine ? { per: Number(areaLine.match[1]), gain: Number(areaLine.match[2]), cap: Number(areaLine.match[3]), skillArea: round(skillArea), value: round(Math.min(Number(areaLine.match[3]), skillArea / Number(areaLine.match[1]) * Number(areaLine.match[2]))) } : null,
-    events: { attack: inside.attack, attackCrit: inside.attackCrit, hits: inside.hits }, critChance: round(Math.max(0, Math.min(1, fact("burstCritChance")))), measured
+    events: { attack: inside.attack, attackCrit: inside.attackCrit, hits: inside.hits }, streams: burstStreams(facts, inside, asFactor(berserkLevel)), critChance: round(Math.max(0, Math.min(1, fact("burstCritChance")))), measured
   } : null;
-  // The weapon model here has no derived lines; whether Burst triggers itself is decided once, on the final one (src/planner.js measureRehanUses), and
-  // the Rage cycle takes that rate. Without a measurement of it (a direct call), this cadence decides.
-  const chainFact = facts?.burstChain ?? null;
-  const burstRateIn = !burst ? 0 : chainFact?.on ? Math.max(0, Number(chainFact.rate) || 0) : burstCadence({ burst, rage: { uptime: 1 } }, inputs.attackSpeed || null, { selfTrigger: !chainFact }).inBerserk;
+  // One rate for the damage and the Rage cycle: the planner's measurement on the final weapon model (measuredBurst; the weapon here has no derived
+  // lines). Without one (a direct call) this weapon's own.
+  const burstSpeed = facts?.burst?.speed ?? null;
+  const burstRateIn = !burst ? 0 : facts?.burst ? Math.max(0, Number(facts.burst.perSecond) || 0) : burstCadence({ burst, rage: { uptime: 1 } }, inputs.attackSpeed || null).inBerserk;
   if (burst) burst.burstRateIn = round(burstRateIn);
   const burstCrit = burst ? burst.critChance : 0;
 
@@ -505,7 +505,7 @@ export function rehanState({ heroId = "", modifierTexts = [], requestedCondition
     needsRates: Boolean(enters || trigger || roar || spiritSource) };
   state.bodiesSource = phaseSources(lines, state);
   state.averageBodies = rehanPhaseBodies(state, "average");
-  state.cadence = burstCadence(state, inputs.attackSpeed || null);
+  state.cadence = burstCadence(state, inputs.attackSpeed || null, burstSpeed);
   return withAssumptions(state);
 }
 
@@ -552,62 +552,34 @@ export function rehanPhaseLines(state, weighting = "average") {
   return rehanPhaseBodies(state, weighting).map((item) => ({ text: item.text, source: item.source, origin: "trait", multiplier: 1, derivedFrom: item.source, rehanPhase: weighting, lineEffect: { conditional: true, key: "heroModule", conditionText: `Rehan: Rage bonuses (${weighting === "berserk" ? "while Berserk is active" : weighting === "player" ? "the player's attacking time" : "time-averaged"})`, provisional: true } }));
 }
 
-/** The general Cooldown Recovery Speed factor on the gates (attr 6007, at least 0.1; the client's division at each check). */
-const recoveryFactorOf = ({ cooldownRecoverySpeedPercent = 0, additionalCooldownRecoverySpeedPercent = 0 } = {}) => Math.max(MIN_SPEED_FACTOR, (1 + cooldownRecoverySpeedPercent / 100) * (1 + additionalCooldownRecoverySpeedPercent / 100));
-
-// Burst's own hit: the frames from its cast to its hit (cast in the Damage stage of F, fired in the Skill stage of F + 1, tested in the Attack stage of F + 2).
 const FRAMES = TICKS_PER_SECOND;
-export const BURST_HIT_FRAMES = 2;
-/** The frames a gate stays shut: it opens on the first frame with cooldown ≤ elapsed, never on its own frame. */
-const gateFrames = (seconds) => Math.max(1, wholeFramesAtOrAfter(seconds - 1e-9)); // (a tie at a whole frame counts as over)
 
-/**
- * Furious Roar's Bursts a second while Burst triggers itself: its row has its own gate and takes attack Critical Strikes, and Burst's hits are Attack
- * hits, so their crits pass it too (not Burst Blast's: a Spell). Walked on whole frames, exact in expectation over the crits: `attacks` a second, each a
- * crit at `attackCrit`; each Burst (either row's) a hit 2 frames later, a crit at `burstCrit`; the main row fires every `period` frames.
- */
-const roarChainMemo = new Map();
-function roarRateInChain({ attacks, attackCrit, burstCrit, period, gate }) {
-  const key = [attacks, attackCrit, burstCrit, period, gate].join("/");
-  if (roarChainMemo.has(key)) return roarChainMemo.get(key);
-  const warm = 60, span = 600;
-  // A state: the frames since Furious Roar last fired (at most its gate), and whether its Burst lands now and on the next frame.
-  let states = new Map([[`${gate}/0/0`, 1]]), fired = 0;
-  for (let frame = 0; frame < warm + span; frame += 1) {
-    const hits = Math.floor((frame + 1) * attacks / FRAMES + 1e-9) - Math.floor(frame * attacks / FRAMES + 1e-9);
-    const next = new Map(), add = (state, share) => { if (share > 0) next.set(state, (next.get(state) || 0) + share); };
-    for (const [state, share] of states) {
-      const [age, now, then] = state.split("/").map(Number);
-      const crit = age >= gate ? 1 - (1 - attackCrit) ** hits * (1 - burstCrit) ** (now + (frame % period === 0 ? 1 : 0)) : 0;
-      if (frame >= warm) fired += share * crit;
-      add(`1/${then}/1`, share * crit); add(`${Math.min(gate, age + 1)}/${then}/0`, share * (1 - crit));
-    }
-    states = next;
-  }
-  const rate = fired * FRAMES / span;
-  if (roarChainMemo.size > 200) roarChainMemo.clear();
-  roarChainMemo.set(key, rate);
-  return rate;
+// Your hitting uses in Berserk for the walk: the planner's streams, or one for the Attacks and one for the rest where a direct call gives only sums.
+function burstStreams(facts, inside, factor) {
+  if (facts?.attackStreams) return facts.attackStreams.map((stream) => ({ ...stream, usesPerSecond: stream.usesPerSecond * (stream.attack ? factor : 1) }));
+  const rest = inside.hits - inside.attack;
+  return [...(inside.attack > EPS ? [{ usesPerSecond: inside.attack, crit: inside.attackCrit / inside.attack, attack: true }] : []), ...(rest > EPS ? [{ usesPerSecond: rest, crit: 0, attack: false }] : [])];
 }
 
 /**
  * Burst's trigger rates in Berserk at a Cooldown Recovery Speed (the build's, or one part left out: the badges' leave-one-out reading).
- * `percent` and `additional`: Burst Cooldown Recovery Speed (attr 7010); `recovery`: the general factor (attr 6007, at least 0.1). `selfTrigger`: read
- * Burst triggering itself (off: the rates your hits alone give). `chain`: { frames } the frames between two Bursts of the main row while it does.
+ * `percent` and `additional`: Burst Cooldown Recovery Speed (attr 7010); `recovery`: the general factor (attr 6007, at least 0.1). Before the hit pass
+ * measures your attacks, each row fires whenever its gate opens.
  */
-function burstRates(burst, { percent = 0, additional = 1, recovery = 1, selfTrigger = true } = {}) {
-  const fromEvents = (rate, cd) => !burst.measured ? 1 / cd : rate > EPS ? 1 / Math.max(1 / rate, cd) : 0;
+function burstRates(burst, { percent = 0, additional = 1, recovery = 1 } = {}) {
   const factor = Math.max(EPS, 1 + percent / 100) * additional * recovery;
   const cooldown = burst.cooldownSeconds / factor, roarCooldown = burst.roar ? burst.roar.cooldownSeconds / factor : null;
-  const events = burst.onHit ? burst.events.hits : burst.events.attack;
-  const gate = gateFrames(cooldown);
-  if (selfTrigger && burst.base && gate <= BURST_HIT_FRAMES && (!burst.measured || events > EPS)) {
-    const roarGate = burst.roar ? gateFrames(roarCooldown) : null, { attack, attackCrit } = burst.events;
-    const roarRate = !burst.roar ? 0 : !burst.measured ? FRAMES / roarGate : roarRateInChain({ attacks: round(attack), attackCrit: attack > EPS ? round(attackCrit / attack) : 0, burstCrit: burst.blast ? 0 : burst.critChance, period: gate, gate: roarGate });
-    return { cooldown, roarCooldown, hitRate: FRAMES / gate, roarRate, inBerserk: FRAMES / gate + roarRate, chain: { frames: gate } };
-  }
-  const hitRate = burst.base ? fromEvents(events, cooldown) : 0, roarRate = burst.roar ? fromEvents(burst.events.attackCrit, roarCooldown) : 0;
-  return { cooldown, roarCooldown, hitRate, roarRate, inBerserk: hitRate + roarRate, chain: null };
+  const gate = gateFrames(cooldown), roarGate = burst.roar ? gateFrames(roarCooldown) : null;
+  const rates = burst.measured ? burstRowRates({ gate, roarGate, base: burst.base, streams: burst.streams, onHit: burst.onHit, burstCrit: burst.blast ? 0 : burst.critChance })
+    : { main: burst.base ? FRAMES / gate : 0, roar: roarGate ? FRAMES / roarGate : 0 };
+  return { cooldown, roarCooldown, gate, roarGate, hitRate: rates.main, roarRate: rates.roar, inBerserk: rates.main + rates.roar, chain: burst.base && gate <= BURST_HIT_FRAMES && rates.main > EPS };
+}
+
+/** The planner's measurement for the next pass: Burst's rate in Berserk on this pass's own attacks, crits and final weapon model (facts.burst). */
+export function measuredBurst(state, { attackStreams = [], burstCritChance = 0 } = {}, attackSpeed = null) {
+  if (!state?.burst) return null;
+  const cadence = burstCadence({ burst: { ...state.burst, measured: true, streams: attackStreams, critChance: round(burstCritChance) }, rage: { uptime: 1 } }, attackSpeed);
+  return { perSecond: cadence.inBerserk, speed: cadence.speed };
 }
 
 /** Whether a "±X% (additional) Cooldown Recovery Speed" line changes Burst's rate: taken out when the build carries it, put in for a preview. */
@@ -616,39 +588,41 @@ export function burstRecoveryLineMoves(state, value, { additional = false, carri
   if (!burst || !cadence || !(cadence.usesPerSecond > 0) || !(Math.abs(Number(value)) > 0)) return false;
   const key = additional ? "additionalCooldownRecoverySpeedPercent" : "cooldownRecoverySpeedPercent";
   const speed = { percent: cadence.speed.percent, additional: cadence.speed.additional };
-  const at = (recovery) => burstRates(burst, { ...speed, recovery: recoveryFactorOf(recovery) }).inBerserk;
+  const at = (recovery) => burstRates(burst, { ...speed, recovery: cooldownRecoveryFactor(recovery) }).inBerserk;
   const recovery = burst.recovery || {};
   return Math.abs(at({ ...recovery, [key]: (recovery[key] || 0) + (carried ? -1 : 1) * Number(value) }) - at(recovery)) > EPS;
 }
 
 /**
- * Burst's cooldown and trigger rate (Rampaging reads the weapon model's Attack Speed bonuses). `selfTrigger`: `frames` between two Bursts of the
- * main row while Burst triggers itself, `perSecond`, and `firstSeconds`, its first Burst that no attack triggered; `selfTriggerNeeds` where it does
- * not: the Burst Cooldown Recovery Speed (increased) that is missing. `final`: read on the final weapon model, the only one the texts say it for.
+ * Burst's cooldown and trigger rate (Rampaging reads the weapon model's Attack Speed bonuses; `measuredSpeed`: the final model's Burst Cooldown Recovery
+ * Speed where the caller's has no derived lines). `gateFrames` / `roarGateFrames`: the server frames each gate stays shut. `selfTrigger`: `frames` between
+ * two Bursts of the main row while Burst triggers itself, and `perSecond`; `selfTriggerNeeds` where it does not: the Burst Cooldown Recovery Speed
+ * (increased) that is missing. `firstSeconds`: the first Burst's hit, 2 frames after your first attack's.
  */
-export function burstCadence(state, attackSpeed = null, { selfTrigger = true, final = false } = {}) {
+export function burstCadence(state, attackSpeed = null, measuredSpeed = null) {
   const burst = state?.burst;
   if (!burst) return null;
   const share = burst.rampagingShare || 0;
-  const increased = share * Math.max(0, Number(attackSpeed?.increasedPercent) || 0);
-  const additionalFactor = share ? (attackSpeed?.sources || []).filter((line) => line.additional && Number(line.value)).reduce((product, line) => product * Math.max(0, 1 + share * Number(line.value) / 100), 1) : 1;
+  const increased = measuredSpeed ? measuredSpeed.percent - burst.moonPercent : share * Math.max(0, Number(attackSpeed?.increasedPercent) || 0);
+  const additionalFactor = measuredSpeed ? measuredSpeed.additional : share ? (attackSpeed?.sources || []).filter((line) => line.additional && Number(line.value)).reduce((product, line) => product * Math.max(0, 1 + share * Number(line.value) / 100), 1) : 1;
   const cdrPercent = burst.moonPercent + increased;
-  const recovery = recoveryFactorOf(burst.recovery);
-  const events = burst.onHit ? burst.events.hits : burst.events.attack;
-  const critEvents = burst.events.attackCrit;
+  const recovery = cooldownRecoveryFactor(burst.recovery);
+  const mine = (burst.streams || []).filter((stream) => burst.onHit || stream.attack !== false);
+  const events = mine.reduce((sum, stream) => sum + stream.usesPerSecond, 0), critEvents = (burst.streams || []).reduce((sum, stream) => sum + (stream.attack === false ? 0 : stream.usesPerSecond * (stream.crit || 0)), 0);
   const measured = burst.measured;
-  const ratesFor = (percent, additional) => burstRates(burst, { percent, additional, recovery, selfTrigger });
-  const { cooldown, roarCooldown, hitRate, roarRate, inBerserk, chain } = ratesFor(cdrPercent, additionalFactor);
-  // The first attack's hit, then Burst's own, on whole frames.
-  const chaining = chain ? { frames: chain.frames, perSecond: hitRate, firstSeconds: ((events > EPS ? wholeFramesAtOrAfter(1 / events) : 0) + BURST_HIT_FRAMES) / FRAMES } : null;
+  const ratesFor = (percent, additional) => burstRates(burst, { percent, additional, recovery });
+  const { cooldown, roarCooldown, gate, roarGate, hitRate, roarRate, inBerserk, chain } = ratesFor(cdrPercent, additionalFactor);
   const needs = !chain && burst.base ? Math.max(0, Math.ceil(((burst.cooldownSeconds * FRAMES / BURST_HIT_FRAMES / Math.max(EPS, additionalFactor * recovery) - 1) * 100 - cdrPercent) * 100 - 1e-6) / 100) : null;
-  const binds = !measured || (events > EPS && 1 / events < cooldown - EPS) || (Boolean(burst.roar) && critEvents > EPS && 1 / critEvents < roarCooldown - EPS);
+  // Some of your attacks find a gate shut.
+  const binds = !measured || (burst.base && hitRate < events - 1e-6) || (Boolean(burst.roar) && roarRate < critEvents - 1e-6);
   const moonMatters = burst.moonPercent > 0 && Math.abs(ratesFor(increased, additionalFactor).inBerserk - inBerserk) > EPS;
   const rampagingMatters = share > 0 && Math.abs(ratesFor(burst.moonPercent, 1).inBerserk - inBerserk) > EPS;
+  const starts = mine.filter((stream) => stream.usesPerSecond > EPS).map((stream) => Number.isFinite(stream.firstSeconds) ? stream.firstSeconds : 1 / stream.usesPerSecond);
   const uptime = state.rage.uptime;
-  return { cooldownSeconds: round(cooldown), baseCooldownSeconds: burst.cooldownSeconds, cdrPercent: round(cdrPercent), moonPercent: round(burst.moonPercent), rampagingIncreased: round(increased), rampagingAdditionalFactor: round(additionalFactor), recoveryFactor: round(recovery), speed: { percent: cdrPercent, additional: additionalFactor },
-    eventsPerSecond: round(events), eventKind: burst.onHit ? "uses of every hitting skill" : "Attack Skill uses", hitRate: round(hitRate), roarRate: round(roarRate), roarCooldownSeconds: roarCooldown === null ? null : round(roarCooldown), critEventsPerSecond: round(critEvents),
-    binds, moonMatters, rampagingMatters, ...(chaining ? { selfTrigger: chaining } : needs !== null ? { selfTriggerNeeds: needs } : {}), inBerserk: round(inBerserk), usesPerSecond: round(inBerserk * uptime), uptime, measured, ...(final ? { final } : {}) };
+  return { cooldownSeconds: round(cooldown), baseCooldownSeconds: burst.cooldownSeconds, cdrPercent: round(cdrPercent), moonPercent: round(burst.moonPercent), rampagingIncreased: round(increased), rampagingAdditionalFactor: round(additionalFactor), recoveryFactor: round(recovery), speed: { percent: cdrPercent, additional: additionalFactor }, gateFrames: gate,
+    eventsPerSecond: round(events), eventKind: burst.onHit ? "uses of every hitting skill" : "Attack Skill uses", hitRate: round(hitRate), roarRate: round(roarRate), roarCooldownSeconds: roarCooldown === null ? null : round(roarCooldown), ...(roarGate ? { roarGateFrames: roarGate } : {}), critEventsPerSecond: round(critEvents),
+    firstSeconds: ((starts.length ? wholeFramesAtOrAfter(Math.min(...starts) - 1e-9) : 0) + BURST_HIT_FRAMES) / FRAMES,
+    binds, moonMatters, rampagingMatters, ...(chain ? { selfTrigger: { frames: gate, perSecond: hitRate } } : needs !== null ? { selfTriggerNeeds: needs } : {}), inBerserk: round(inBerserk), usesPerSecond: round(inBerserk * uptime), uptime, measured };
 }
 
 /** The Burst source's additional damage lines (src/planner.js heroEffects.additional) with its level bonus. */
@@ -687,7 +661,7 @@ export function burstAilmentScale(state, { levels = 0 } = {}) {
 export function withRehanHits(state, { attackSpeed = null, burstHit = null, spiritHit = null, spiritReturning = null } = {}) {
   if (!state) return state;
   const spirit = state.spirit && spiritReturning && state.spirit.returning ? { ...state.spirit, returning: { ...state.spirit.returning, ...spiritReturning } } : state.spirit;
-  return withAssumptions({ ...state, spirit, cadence: attackSpeed ? burstCadence(state, attackSpeed, { final: true }) : state.cadence, burstHit: burstHit || state.burstHit, spiritHit: spiritHit || state.spiritHit });
+  return withAssumptions({ ...state, spirit, cadence: attackSpeed ? burstCadence(state, attackSpeed) : state.cadence, burstHit: burstHit || state.burstHit, spiritHit: spiritHit || state.spiritHit });
 }
 
 function withAssumptions(state) {
@@ -697,19 +671,24 @@ function withAssumptions(state) {
   if (spirit?.returning) switches.push({ id: SPIRIT_RETURN_SWITCH, label: "Starfall Wasteland: the Spirit's returning projectiles hit the dummy", enabled: spirit.returning.on, active: spirit.returning.on && spirit.returning.active, summary: `${spirit.returning.percent}% of the Spirit's penetrating projectiles return through the dummy`, reason: spirit.returning.on ? "best-case assumption (the dummy on the return path)" : "switched off" });
   const assumptions = [];
   if (rage.enters) assumptions.push({ id: "rehan:rage", value: rage.uptime, text: `Rehan – Rage / Berserk: Max Rage ${rage.maxRage} (game field 2300000); ${!rage.measured ? "Berserk held before the hit pass measures the rates" : `outside Berserk ${fmt(rage.outGain)} Rage/s${rage.gainedPercent ? ` (×${rage.G} Rage gained)` : ""} → fills in ${fmt(rage.fillSeconds)} s; in Berserk ${fmt(rage.disarmShare === 1 ? rage.netA : rage.netB)} Rage/s net${rage.spiritCostRate > 0 ? `, the Spirit's casts paying ${fmt(rage.spiritCostRate)} Rage/s` : ""} → lasts ${fmt(rage.berserkSeconds)} s; uptime ${pct(rage.uptime)}%`}; the per-Rage bonuses read ${rage.berserkLevel} Rage in Berserk${rage.doubled ? " (Max Rage × 2, game client and config_c 1640)" : ""} and ${rage.outLevel} outside (a linear fill); the 5 s / 20 s windows use the cycle average.` });
-  if (burst && cadence) assumptions.push({ id: "rehan:burst", value: cadence.usesPerSecond, text: `Rehan – Burst (Q-H1, provisional): ${burst.blast ? "Burst Blast (game row 90003, 1166–1944 Spell Physical at 288%)" : "340% Weapon Damage (game row 90000, keyword)"}; ${cadence.usesPerSecond > 0 ? `${fmt(cadence.inBerserk)} per second in Berserk${cadence.selfTrigger ? "" : ` = ${cadence.measured ? `1 ÷ max(1 ÷ ${fmt(cadence.eventsPerSecond)} ${cadence.eventKind}/s, cooldown ${fmt(cadence.cooldownSeconds)} s)` : `1 ÷ cooldown ${fmt(cadence.cooldownSeconds)} s (before the hit pass measures the attack rate)`}`}${burst.roar ? ` + Furious Roar's ${fmt(cadence.roarRate)} on attack crits` : ""}, × ${pct(rage.uptime)}% uptime = ${fmt(cadence.usesPerSecond)}/s` : "no trigger on the dummy"}; "per 1 levels" reads the character level (${burst.perLevel?.level ?? "—"}).${cadence.usesPerSecond > 0 && selfTriggerText(cadence, rage) ? ` ${selfTriggerText(cadence, rage)}.` : ""}` });
+  if (burst && cadence) assumptions.push({ id: "rehan:burst", value: cadence.usesPerSecond, text: `Rehan – Burst (Q-H1, provisional): ${burst.blast ? "Burst Blast (game row 90003, 1166–1944 Spell Physical at 288%)" : "340% Weapon Damage (game row 90000, keyword)"}; ${cadence.usesPerSecond > 0 ? `${fmt(cadence.inBerserk)} per second in Berserk${burst.roar ? ` (Furious Roar's ${fmt(cadence.roarRate)} on Critical Strikes included)` : ""} × ${pct(rage.uptime)}% uptime = ${fmt(cadence.usesPerSecond)}/s` : "no trigger on the dummy"}; "per 1 levels" reads the character level (${burst.perLevel?.level ?? "—"}).${cadence.usesPerSecond > 0 ? ` ${burstText(cadence, rage)}.` : ""}` });
   if (tunnel) assumptions.push({ id: "rehan:tunnelVision", value: tunnel.on, text: `Rehan – Tunnel Vision: ${tunnel.on ? `-${tunnel.percent}% additional damage on every cast but Burst (game record 277809984; hits, damage over time and their ailments, the ailments inferred); Burst's own ailments do not take it` : "switched off: the non-Burst skills keep their damage"}.` });
   if (spirit) assumptions.push({ id: "rehan:spirit", value: spirit.active ? spirit.usesInBerserk : 0, text: `Rehan – Seething Spirit (provisional): ${!spirit.eligible ? spirit.reason : `casts ${spirit.mainName} at your use rate without the press share${spirit.speedFactor !== 1 ? ` × ${spirit.speedFactor}` : ""}${spirit.source === "ritual" ? " for the whole Berserk" : ` while you use it within every ${spirit.onslaughtSeconds} s in Berserk (${pct(spirit.presence)}%)`}, each a full use with the Berserk lines${spirit.additional.length ? ` and ${spirit.additional.map((line) => `${line.value >= 0 ? "+" : ""}${line.value}%`).join(", ")} additional` : ""}`}.` });
   if (rage.disarmShare > 0) assumptions.push({ id: "rehan:disarm", value: rage.disarmShare, text: `Rehan – Disarmed (Ritual of Offering): the player's Attack Skills pause for ${pct(rage.disarmShare)}% of each Berserk${rage.disarmSeconds !== Infinity ? ` (Rage Infusion: the first ${rage.disarmSeconds} s)` : ""}; their per-Rage bonuses read the attacking time only.` });
   return { ...state, switches, assumptions };
 }
 
-// Whether Burst triggers itself, in words: the cooldown, what it does, and what is missing where it does not.
-function selfTriggerText(cadence, rage) {
-  if (!cadence?.final) return "";
-  const chain = cadence.selfTrigger, delay = `${BURST_HIT_FRAMES} server frames (${fmt(BURST_HIT_FRAMES / FRAMES)} s) after it is cast`;
-  if (chain) return `Burst triggers itself: its own hit lands ${delay} and its ${fmt(cadence.cooldownSeconds)} s cooldown is over by then, so once an attack starts it, it goes on without attacks, ${fmt(chain.perSecond)} a second, until Berserk ends, ${rage.berserkSeconds === Infinity ? "which it does not here" : `after ${fmt(rage.berserkSeconds)} s`} (from the game's code, not tested in game)`;
-  return cadence.selfTriggerNeeds > 0 ? `Burst does not trigger itself: its own hit lands ${delay}, before its ${fmt(cadence.cooldownSeconds)} s cooldown is over; +${fmt(cadence.selfTriggerNeeds)}% more Burst Cooldown Recovery Speed would do it (from the game's code, not tested in game)` : "";
+// How Burst's rate comes about, in words: your attacks against its cooldown, whether it triggers itself, and what is missing where it does not.
+const framesText = (frames) => `${frames} server frame${frames === 1 ? "" : "s"}`;
+function burstText(cadence, rage) {
+  const chain = cadence.selfTrigger, delay = `${framesText(BURST_HIT_FRAMES)} (${fmt(BURST_HIT_FRAMES / FRAMES)} s) after it is cast`, source = "(from the game's code, not tested in game)";
+  const shut = `its ${fmt(cadence.cooldownSeconds)} s cooldown shuts it for ${framesText(cadence.gateFrames)}`, uses = `your ${fmt(cadence.eventsPerSecond)} ${cadence.eventKind}/s`;
+  if (chain) return `Burst triggers itself: its own hit lands ${delay} and its ${fmt(cadence.cooldownSeconds)} s cooldown is over by then, so once an attack starts it, it goes on without attacks, ${fmt(chain.perSecond)} a second, until Berserk ends, ${rage.berserkSeconds === Infinity ? "which it does not here" : `after ${fmt(rage.berserkSeconds)} s`} ${source}`;
+  const own = !cadence.measured ? `Burst is read each time its cooldown is over (${shut}), before the hit pass measures your attacks`
+    : cadence.hitRate < cadence.eventsPerSecond - 1e-4 ? `${uses} trigger Burst ${fmt(cadence.hitRate)} times a second: ${shut}, and a hit in that time triggers nothing`
+      : cadence.hitRate > cadence.eventsPerSecond + 1e-4 ? `${uses} and Furious Roar's Bursts trigger Burst ${fmt(cadence.hitRate)} times a second: ${shut}` : `each of ${uses} triggers Burst: ${shut}`;
+  const self = cadence.selfTriggerNeeds > 0 ? `. Burst does not trigger itself: its own hit lands ${delay}, before that; +${fmt(cadence.selfTriggerNeeds)}% more Burst Cooldown Recovery Speed would do it` : "";
+  return `${own[0].toUpperCase()}${own.slice(1)}${self} ${source}`;
 }
 
 const L = (status, reason, extra = {}) => ({ status, reason, ...extra });
@@ -843,10 +822,9 @@ function lineRead(key, text, state) {
     // ---- Burst ----
     case "burstTrigger": case "roarTrigger": case "blast":
       if (burstIdle) return L("Inactive", burstIdle);
-      if (key === "roarTrigger") return cadence.roarRate > 0 ? L("In calc", `+${fmt(cadence.roarRate)} Bursts/s in Berserk on attack Critical Strikes (${fmt(cadence.critEventsPerSecond)}/s${cadence.selfTrigger && !burst.blast ? ", and Burst's own while it triggers itself" : ""}), its own ${fmt(cadence.roarCooldownSeconds)} s cooldown (provisional)`) : L("Inactive", "no attack Critical Strike");
+      if (key === "roarTrigger") return cadence.roarRate > 0 ? L("In calc", `+${fmt(cadence.roarRate)} Bursts/s in Berserk on attack Critical Strikes (yours, ${fmt(cadence.critEventsPerSecond)}/s${burst.blast ? "" : ", and Burst's own"}): its own ${fmt(cadence.roarCooldownSeconds)} s cooldown shuts it for ${framesText(cadence.roarGateFrames)} (provisional)`) : L("Inactive", "no attack Critical Strike");
       if (key === "blast") return L("In calc", `Burst Blast (${KEYWORDS.burstBlast.min}–${KEYWORDS.burstBlast.max} Spell Physical at ${KEYWORDS.burstBlast.effectiveness}%, game row ${KEYWORDS.burstBlast.gameRow}) replaces Burst and can activate Spell Burst (provisional)`);
-      if (cadence.selfTrigger) return L("In calc", `${fmt(burstUses)} Bursts/s: ${fmt(cadence.inBerserk)} in Berserk × ${pct(rage.uptime)}% uptime${selfTriggerText(cadence, rage) ? `. ${selfTriggerText(cadence, rage)}` : ""}${pending}`);
-      return L("In calc", `${fmt(burstUses)} Bursts/s: 1 ÷ max(1 ÷ ${fmt(cadence.eventsPerSecond)} ${cadence.eventKind}/s, cooldown ${fmt(cadence.cooldownSeconds)} s) in Berserk × ${pct(rage.uptime)}% uptime (provisional)${pending}${selfTriggerText(cadence, rage) ? `. ${selfTriggerText(cadence, rage)}` : ""}`);
+      return L("In calc", `${fmt(burstUses)} Bursts/s: ${fmt(cadence.inBerserk)} in Berserk × ${pct(rage.uptime)}% uptime. ${burstText(cadence, rage)}${pending}`);
     case "onHit": {
       if (burstIdle) return L("Inactive", burstIdle);
       const hits = Number(state.facts?.hitUses) || 0, attacks = Number(state.facts?.attackUses) || 0;
@@ -860,7 +838,7 @@ function lineRead(key, text, state) {
     case "moonCdr": case "rampaging":
       if (burstIdle) return L("Inactive", burstIdle);
       if (key === "rampaging" && !(cadence.rampagingIncreased > 0 || cadence.rampagingAdditionalFactor > 1)) return L("Inactive", "no Attack Speed bonus");
-      if (measured && !(key === "moonCdr" ? cadence.moonMatters : cadence.rampagingMatters)) return L("Inactive", `the attacks trigger Burst every ${fmt(1 / Math.max(EPS, cadence.eventsPerSecond))} s, slower than its cooldown even without this line (${fmt(cadence.cooldownSeconds)} s with it), so it changes nothing`);
+      if (measured && !(key === "moonCdr" ? cadence.moonMatters : cadence.rampagingMatters)) return L("Inactive", cadence.binds ? `the same attacks trigger Burst without this line: the cooldown is ${fmt(cadence.cooldownSeconds)} s with it, ${framesText(cadence.gateFrames)}` : `the attacks trigger Burst every ${fmt(1 / Math.max(EPS, cadence.eventsPerSecond))} s, slower than its cooldown even without this line (${fmt(cadence.cooldownSeconds)} s with it), so it changes nothing`);
       return L("In calc", `Burst cooldown ${fmt(cadence.baseCooldownSeconds)} s ÷ (1 + ${fmt(cadence.cdrPercent)}%)${cadence.rampagingAdditionalFactor > 1 ? ` ÷ ${fmt(cadence.rampagingAdditionalFactor)}` : ""}${cadence.recoveryFactor !== 1 ? ` ÷ ${fmt(cadence.recoveryFactor)} Cooldown Recovery Speed` : ""} = ${fmt(cadence.cooldownSeconds)} s (${cadence.selfTrigger ? "Burst triggers itself at this cooldown" : cadence.binds ? "the cooldown binds" : "Burst now follows every attack: without the line the cooldown binds"}; Artificial Moon at ${rage.berserkLevel} Rage${cadence.rampagingIncreased ? `, Rampaging +${fmt(cadence.rampagingIncreased)}%` : ""}; provisional)${pending}`);
     case "furyCost":
       if (burstIdle) return L("Inactive", burstIdle);

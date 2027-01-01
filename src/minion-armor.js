@@ -17,6 +17,13 @@ export const MINION_ARMOR_BY_LEVEL = Object.freeze([
 ]);
 const round = (value) => Math.round(value * 100) / 100;
 
+/** What your Minions' Armor takes as your allies: the Auras' (`aura`, { flat, additionalFactor }) and the follower's Fortify Line (record 2786517: attr
+ * 40011 on its allies for 3 s a use), at the share of the time each is up (`buffs`, followerArmorBuffs). Null without either. */
+export function minionAllyArmor(aura = null, buffs = []) {
+  const flat = buffs.reduce((sum, buff) => sum + buff.armor * buff.uptime, 0);
+  return !flat ? aura : { ...(aura || {}), flat: (Number(aura?.flat) || 0) + flat, additionalFactor: Number(aura?.additionalFactor) || 1, sources: [...(aura?.sources || []), ...buffs.map((buff) => buff.source)] };
+}
+
 /** A Minion's Armor from its summon's level. */
 export const minionBaseArmor = (level) => MINION_ARMOR_BY_LEVEL[Math.min(MINION_ARMOR_BY_LEVEL.length, Math.max(1, Math.floor(level || 20))) - 1];
 

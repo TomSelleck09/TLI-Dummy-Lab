@@ -30,6 +30,7 @@ import { IGNORED_ARMOR } from "./ignore-armor.js";
 import { classifyHitLine, splitHitLineText, scopeApplies, scopeLabel, ELEMENTAL_TYPES } from "./skill-hit-lines.js";
 import { skillHitBaseAtLevel, skillHitTiming } from "./skill-hit-profiles.js";
 import { castSpeedScaledTriggerInterval } from "./trigger-interval.js";
+import { scaledCooldown } from "./cooldown-gates.js";
 import { demolisherChargeStates, demolisherReadyFrames } from "./demolisher-charge-walk.js";
 import { demolisherShareOf, walkDemolisherCharges } from "./demolisher-events.js";
 import { SOLID_RIVER_DAMAGE_LINE } from "./activation-medium-events.js";
@@ -1261,6 +1262,7 @@ export function calculateSkillHit({ focusEconomy = null, skillEffectDurationPerc
   // Wind Rhythm (record 649220224: node 114 from Cast Speed 60021 into Cooldown Recovery Speed 60071 on [this skill], mod 3 → mod 3 and mod 4 →
   // mod 4): its share of the skill's Cast Speed is Cooldown Recovery Speed of the supported skill too, so it shortens the skill's own cooldown,
   // not only the trigger interval (cooldown note G3, user decision 2026-12-03). The skill's cast-rate ledger, as the trigger interval reads it.
+  const beforeWindShare = supports.cooldown.length;
   if (supports.castSpeedShare > 0 && speedType !== "attack-speed" && timing?.cooldownSeconds > 0) {
     const share = supports.castSpeedShare;
     const increased = share * (Number.isFinite(castSpeed?.increasedPercent) ? castSpeed.increasedPercent : ((castSpeed?.factor || 1) - 1) * 100);
@@ -1269,6 +1271,7 @@ export function calculateSkillHit({ focusEconomy = null, skillEffectDurationPerc
     if (increased) supports.cooldown.push({ source, text: `+${round(increased)}% Cooldown Recovery Speed for the supported skill: ${round(share * 100)}% of its +${round(increased / share)}% Cast Speed (game record 649220224)`, value: round(increased), additional: false });
     if (additional) supports.cooldown.push({ source, text: `+${round(additional)}% additional Cooldown Recovery Speed for the supported skill: ${round(share * 100)}% of its additional Cast Speed (game record 649220224)`, value: round(additional), additional: true });
   }
+  const windShareLines = new Set(supports.cooldown.slice(beforeWindShare));
   if (hitPool) hitPool.addSupportCooldown(supports.cooldown);
   const cooldownRecovery = hitPool ? hitPool.cooldown().entries : [...cooldownLines, ...supports.cooldown];
   const cooldownFactor = Math.max(0.0001, 1 + sum(cooldownRecovery.filter((line) => !line.additional)) / 100) * product(cooldownRecovery.filter((line) => line.additional));
@@ -1386,7 +1389,11 @@ export function calculateSkillHit({ focusEconomy = null, skillEffectDurationPerc
   const amEventInterval_ = triggerLine?.kind !== "amEvent" ? undefined
     : burstActivation ? (spellBurstStacks >= 1 && Number.isFinite(spellBurstCharge.seconds) && spellBurstCharge.seconds > 0 ? spellBurstCharge.seconds : null)
       : triggerLine.eventIntervalSeconds > 0 ? triggerLine.eventIntervalSeconds : null;
-  const triggerInterval = amEventInterval_ !== undefined ? amEventInterval_ : maxMultistrikeInterval !== undefined ? maxMultistrikeInterval : triggerLine?.interval > 0 ? timerInterval(triggerLine.castSpeedScaled ? castSpeedScaledTriggerInterval(triggerLine.interval, { share: supports.castSpeedShare ?? 0, castIncreasedPercent: castBonus * 100 }) : triggerLine.interval) : null;
+  // Wind Rhythm's own cooldown (record 848719744, node 251) takes the supported skill's Cooldown Recovery Speed; the share of its Cast Speed, a line of
+  // that speed since G3, is counted here by the formula itself.
+  const ownRecovery = cooldownRecovery.filter((line) => !windShareLines.has(line));
+  const windSeconds = triggerLine?.castSpeedScaled && triggerLine.interval > 0 ? castSpeedScaledTriggerInterval(triggerLine.interval, { share: supports.castSpeedShare ?? 0, castIncreasedPercent: castBonus * 100, cooldownRecoveryPercent: sum(ownRecovery.filter((line) => !line.additional)), cooldownAdditionalFactor: product(ownRecovery.filter((line) => line.additional)) }) : null;
+  const triggerInterval = amEventInterval_ !== undefined ? amEventInterval_ : maxMultistrikeInterval !== undefined ? maxMultistrikeInterval : triggerLine?.interval > 0 ? timerInterval(windSeconds ?? triggerLine.interval) : null;
   const triggered = triggerInterval > 0;
   // A triggered Combo skill: one cycle step per trigger (above); `triggerStepSeconds` is one trigger's interval (cooldown-capped).
   const cycleTriggerSteps = triggered && cycleStepList?.length ? cycleStepList.length : 0;
@@ -1982,13 +1989,15 @@ export function calculateSkillHit({ focusEconomy = null, skillEffectDurationPerc
   // two Sentries double the damage on one target: user-supplied 2026-10-19, Google AI Mode answer, not tested in game). A support that limits the skill ("The supported skill can only deploy N Sentry(ies)") caps the count.
   const sentryQuantityLines = sentry ? modifierTexts.flatMap((line) => String(line.text ?? "").split(/\r?\n/).flatMap((part) => {
     // Blade-Dancer's Edges corroded (legendary audit batch 8): "+1 Sentries that can be deployed at a time" is the same quantity.
-    const match = normalizePercentageText(part).replace(/\s+/g, " ").trim().match(/^(?:Max Sentry Quantity \+?(\d+)|\+?(\d+) (?:to )?Max Sentry Quantity|\+?(\d+) Sentries that can be deployed at a time)$/i);
-    return match ? [{ source: line.source, text: part.trim(), value: Number(match[1] ?? match[2] ?? match[3]) * (line.multiplier ?? 1) }] : [];
+    const match = normalizePercentageText(part).replace(/\s+/g, " ").trim().match(/^(?:Max Sentry Quantity \+?(\d+)|\+?(\d+(?:\.\d+)?) (?:to )?Max Sentry Quantity|\+?(\d+) Sentries that can be deployed at a time)$/i);
+    return match ? [{ source: line.source, text: part.trim(), value: Number(match[1] ?? match[2] ?? match[3]) * (line.multiplier ?? 1), ...(line.lineEffect?.timeShare < 1 ? { partTime: true } : {}) }] : [];
   })) : [];
   const sentryDeployCap = sentry ? Math.min(Infinity, ...(setup?.supports || []).filter((support) => support && support.enabled !== false).flatMap((support) => support.effects || []).map((text) => Number(String(text).match(/The supported skill can only deploy (\d+) Sentr/i)?.[1])).filter((value) => value > 0)) : Infinity;
   // Multifaceted Guard's "+1 Max Sentries that can be deployed at the same time by the supported skill" (record 501846: attr 6322 on this skill).
   if (sentry) sentryQuantityLines.push(...supportMaxSentryQuantity(supportEffectsFor(setup, { profile, engine: "skill-hit" })));
-  const sentryQuantity = sentry ? Math.max(1, Math.min(sentryDeployCap, (sentry.baseQuantity ?? 1) + Math.floor(sum(sentryQuantityLines)))) : 1;
+  // (One held for part of the time, the follower's Bond of Archery: that share of a Sentry more, `lineEffect.timeShare`.)
+  const partTimeSentries = sum(sentryQuantityLines.filter((line) => line.partTime));
+  const sentryQuantity = sentry ? Math.max(1, Math.min(sentryDeployCap, (sentry.baseQuantity ?? 1) + Math.floor(sum(sentryQuantityLines) - partTimeSentries + 1e-9) + partTimeSentries)) : 1;
   if (sentry && sentryQuantity > 1) notes.push(`${profile.name}: ${sentryQuantity} Sentries held deployed (max base Sentry quantity ${sentry.baseQuantity ?? 1} + ${sentryQuantityLines.map((line) => `${line.text} (${line.source})`).join(", ")}): each hits the dummy (best case; provisional).`);
   // Blade-Dancer's Edges (legendary audit batch 8): "+10% additional Sentry Damage for every nearby Sentry within 10m": the Sentries
   // held deployed stand together at the dummy, so each counts (summed into one additional term; provisional).
@@ -2215,9 +2224,10 @@ export function calculateSkillHit({ focusEconomy = null, skillEffectDurationPerc
   const finisherHitsPerCast = Math.max(1, base.components.filter((component) => String(component.componentKey ?? component.key ?? "").split(/[+>:]/)[0] === "finisher" && !component.addedOnly).reduce((total, component) => total + (component.comboPerPoint === "hits" ? (singleHitFinisher ? 1 : 1 + comboCountFromPoints(baseConsumedPoints)) : typeof component.perUse === "number" ? component.perUse : 1), 0));
   const finisherCritCastChance = comboCritChance > 0 ? 1 - Math.pow(1 - comboCritChance, finisherHitsPerCast) : 0;
   // Gale Slash: Brutality (chunk 8; recipe 321298880): points on Starter 1 behind a cooldown, min(1, cycle ÷ cooldown) of the cycles, up to the Max Combo Points.
+  // Its gate is node 251 on this skill's own support, so the skill's Cooldown Recovery Speed shortens it (src/cooldown-gates.js).
   const cycleSeconds = usesPerSecond > 0 ? 1 / usesPerSecond : 0;
   // The cap holds on each cycle that gains them, so a mean over the cycles reads the capped gain.
-  const consumedAfterStarterPoints = comboSupportLines("starterPoints").reduce((points, line) => points + Math.min(1, cycleSeconds / Math.max(1e-9, line.cooldown)) * Math.max(0, Math.min(MAX_COMBO_POINTS_DEFAULT, baseConsumedPoints + line.value) - baseConsumedPoints), baseConsumedPoints);
+  const consumedAfterStarterPoints = comboSupportLines("starterPoints").reduce((points, line) => points + Math.min(1, cycleSeconds / Math.max(1e-9, scaledCooldown(line.cooldown, cooldownFactor, { record: 321298880 })?.seconds ?? line.cooldown)) * Math.max(0, Math.min(MAX_COMBO_POINTS_DEFAULT, baseConsumedPoints + line.value) - baseConsumedPoints), baseConsumedPoints);
   // Gale Slash: Dominance (src/support-chunk8.js; game recipe 955168320): each Combo Starter cast that crits gains N points once (label 3100533
   // on the cast's instance), before the next Finisher's instance is created, so the first Finisher of the sequence consumes them: per Starter
   // step N × P(the cast crits), P = 1 − (1 − c)^checks, checks = 1 per hit group with the crit cache on (src/crit-cache.js), else its hits.

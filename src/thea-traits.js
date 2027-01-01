@@ -75,6 +75,7 @@
 
 import { normalizePercentageText } from "./percentage-text.js";
 import { classifyDoubleDamageLine } from "./double-damage.js";
+import { cooldownRecoveryFactor, scaledCooldown } from "./cooldown-gates.js";
 import { BASE_BLESSING_SECONDS, periodicGainStream, refreshConsume, refreshGain, refreshHeld, refreshLayerPattern, refreshLayerStats, refreshRenews } from "./blessing-layers.js";
 import { prophecyReplacementsFor } from "./prophecy-of-revelation.js";
 
@@ -94,7 +95,7 @@ export const KEYWORDS = Object.freeze({
 // The Split headers' cooldowns where the catalog text prints another number (Divine Realm 8 s, Desecration 5 s).
 export const HEADER_COOLDOWNS = Object.freeze({ divineRealm: 4, desecration: 2 });
 /** The client's cooldown speed: attr 6007 read with the skill's tags, at least 0.1. */
-export const cooldownSpeedOf = (facts = {}, additional = []) => Math.max(0.1, (1 + (Number(facts.cooldownRecoverySpeedPercent) || 0) / 100) * (1 + (Number(facts.additionalCooldownRecoverySpeedPercent) || 0) / 100) * additional.reduce((product, value) => product * Math.max(0, 1 + value / 100), 1));
+export const cooldownSpeedOf = cooldownRecoveryFactor;
 /** Skill Effect Duration on a buff or area with tag 5100310. */
 export const skillDurationOf = (facts = {}) => Math.max(0, 1 + (Number(facts.skillEffectDurationPercent) || 0) / 100);
 const HORIZON_SECONDS = 120;
@@ -590,8 +591,8 @@ function incarnationState(lines, state, requestedConditions, facts) {
   const B = state.blessings;
   const total = B.Focus.stacks + B.Agility.stacks + B.Tenacity.stacks;
   const deemLine = firstOf(lines, P.deem);
-  // Recipe 243324064: node 6 with calcIncress: 10 s ÷ Cooldown Recovery Speed. Buff 82139 has no duration tag.
-  const deemCooldown = deemLine ? Number(deemLine.match[2]) / cooldownSpeedOf(facts) : 0;
+  // Recipe 243324064: node 6 with calcIncress: 10 s ÷ Cooldown Recovery Speed, on whole frames (src/cooldown-gates.js). Buff 82139 has no duration tag.
+  const deemCooldown = deemLine ? scaledCooldown(deemLine.match[2], cooldownSpeedOf(facts), { record: 243324064 })?.seconds ?? Number(deemLine.match[2]) : 0;
   const deem = deemLine && state.anyDamage ? { seconds: Number(deemLine.match[1]), cooldownSeconds: round(deemCooldown), share: round(Math.min(1, Number(deemLine.match[1]) / deemCooldown)), source: deemLine.line.source } : null;
   const tenaciousLine = firstOf(lines, P.tenacious), agileLine = firstOf(lines, P.agile);
   const tenacious = tenaciousLine ? (() => {

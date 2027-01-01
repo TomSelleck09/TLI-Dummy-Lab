@@ -5205,6 +5205,20 @@ body.layout-tabs .planner-tooltip.skill-tooltip .skill-tooltip-uptime p.skill-to
 .planner-tooltip.hero-trait-tooltip .skill-tooltip-uptime h4{margin:0 0 5px;color:#aab5c4;font-family:"Segoe UI",Arial,sans-serif;font-size:.64rem;font-weight:700;letter-spacing:.09em;text-transform:uppercase}
 .planner-tooltip.hero-trait-tooltip .skill-tooltip-uptime p{margin:0 0 5px;color:#e6eaf0;font-size:.72rem;line-height:1.42;overflow-wrap:anywhere}
 .planner-tooltip.hero-trait-tooltip .skill-tooltip-uptime p.skill-tooltip-uptime-reason{margin-top:-3px;color:#aab5c4}
+/* Rehan – Anger's Burst section (src/burst-tooltip.js, user request 2026-12-31): label left, value right, the numbers that follow the build green; blank in
+   their place while the build is being calculated. */
+.planner-tooltip.hero-trait-tooltip .burst-section{margin:10px 0 0;padding:9px 0 0;border-top:1px solid #35404d}
+.planner-tooltip.hero-trait-tooltip .burst-section h4{margin:0 0 5px;color:#aab5c4;font-family:"Segoe UI",Arial,sans-serif;font-size:.64rem;font-weight:700;letter-spacing:.09em;text-transform:uppercase}
+.planner-tooltip.hero-trait-tooltip .burst-section p{margin:0 0 4px;color:#e6eaf0;font-size:.72rem;line-height:1.42;overflow-wrap:anywhere}
+.planner-tooltip.hero-trait-tooltip .burst-section .burst-row{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.planner-tooltip.hero-trait-tooltip .burst-row span{margin:0;color:inherit;font:inherit;line-height:inherit}
+.planner-tooltip.hero-trait-tooltip .burst-row .burst-amount{flex:none;color:#aab5c4;font-variant-numeric:tabular-nums}
+.planner-tooltip.hero-trait-tooltip .burst-base{font-style:normal}
+.planner-tooltip.hero-trait-tooltip .burst-value{color:#9fec65;font-weight:800}
+.planner-tooltip.hero-trait-tooltip .burst-bar{height:6px;margin:1px 0 7px;border-radius:3px;background:#0b0f14;box-shadow:inset 0 0 0 1px #35404d;overflow:hidden}
+.planner-tooltip.hero-trait-tooltip .burst-bar i{display:block;height:100%;border-radius:3px;background:#9fec65}
+.planner-tooltip.hero-trait-tooltip .burst-section .burst-line{margin:0}
+.burst-section.is-pending :is(.burst-amount,.burst-bar i,.burst-line){visibility:hidden}
 /* Minion skills section (user request 2026-11-19): casts per second in the level-scaling green; "not cast" and the Minion name muted. */
 body.layout-tabs .planner-tooltip.skill-tooltip .skill-tooltip-minion-rates :is(.skill-tooltip-minion-muted,p.skill-tooltip-minion-name){color:#aab5c4!important}
 /* Overview Talent block: a small read-only copy of the Divinity Slate board beside the tree rows (user 2026-10-30), the Slates

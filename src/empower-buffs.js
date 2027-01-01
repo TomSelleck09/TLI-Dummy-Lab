@@ -41,6 +41,7 @@ import { scheduleEdges, scheduleLevelAt, sustainedLevel } from "./timed-effects.
 import { castsOnGains, castsSchedule, castsUptime, createEventCaster, walkDemolisherCharges } from "./demolisher-events.js";
 import { BOSS_ENEMY_COUNT, affectedEnemies, enemyCountText } from "./boss-enemy-count.js";
 import { MIRACULOUS_GAIN_SHARE, miraculousUptime } from "./miraculous-gain.js";
+import { withScaledCooldown } from "./cooldown-gates.js";
 
 const N = "([+-]?\\d+(?:\\.\\d+)?)";
 const round = (value) => Math.round(value * 10000) / 10000;
@@ -154,7 +155,7 @@ export function buffTiming({ name, clauses = [], modifierTexts = [], durationSec
     // the cooldown triggers it, every cooldown + 1 ÷ (hits/s × chance) on average (before the hit pass: the cooldown).
     const h = Number(item.hitsPerSecond), p = item.chancePercent / 100;
     triggerInterval = (item.cooldownSeconds || 0) + (h > 0 && p > 0 ? 1 / (h * p) : 0);
-    cadence = `triggered by ${item.source}: ${item.chancePercent}% chance on hit, cooldown ${item.cooldownSeconds} s${h > 0 ? `, ${round(h)} hits/s: every ${item.cooldownSeconds} + 1 ÷ (${round(h)} × ${round(p)}) = ${round(triggerInterval)} s` : " (hit rate not measured yet: every cooldown)"} (game recipe 607440; provisional)`;
+    cadence = `triggered by ${item.source}: ${item.chancePercent}% chance on hit, ${item.gate?.text ?? `cooldown ${item.cooldownSeconds} s`}${h > 0 ? `, ${round(h)} hits/s: every ${round(item.cooldownSeconds)} + 1 ÷ (${round(h)} × ${round(p)}) = ${round(triggerInterval)} s` : " (hit rate not measured yet: every cooldown)"} (game recipe 607440; provisional)`;
     firstUseSeconds = triggerInterval;
   } else if (item?.random) {
     // One of several outcomes at random on each Elixir cast (record 910275584; its cast has checkCD false, so no cooldown is waited for): the chance that
@@ -294,6 +295,8 @@ export function parseChanceTriggerPair(text) {
   const match = clean(text).match(ITEM_PAIR);
   return match ? { chancePercent: Number(match[1]), level: Number(match[2]), names: [match[3].trim(), match[4].trim()], cooldownSeconds: Number(match[5]) } : null;
 }
+/** The pair of a line, its cooldown at the build's general Cooldown Recovery Speed (its record's gate is node 251: src/cooldown-gates.js). */
+export const chanceTriggerPairOf = (line, recovery = 1) => withScaledCooldown(parseChanceTriggerPair(line?.text), "cooldownSeconds", line, recovery);
 
 const MODELED_KINDS = new Set(["damage", "speed", "tagSpeed", "minion", "mark", "numbed", "lucky", "growth", "command", "movement"]);
 // A buff with no timer (Mana Boil) is held from its first cast: a duration past any cadence, so its uptime is 1.

@@ -80,7 +80,7 @@ import { TROOP_FAMILIES } from "./moto-iris-traits.js";
 import { MAGMASKULL_AFFLICTION_FIRE_LINE, MAX_AFFLICTION_FIRE_LINE, TRUE_FLAME_CORE_LINE } from "./affliction-fire-hits.js";
 import { isFocusRateProfile } from "./focus-speed.js";
 import { transcendenceLineReading } from "./focus-pool.js";
-import { burstRecoveryLineMoves } from "./rehan-traits.js";
+import { cooldownRecoveryLineMoves } from "./cooldown-gate-badges.js";
 import { nightfallLineStatus } from "./approaching-nightfall.js";
 import { mobilityPressInterval } from "./press-schedule.js";
 import { BASE_BLESSING_SECONDS } from "./blessing-layers.js";
@@ -1351,10 +1351,9 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
   // Thea – Wisdom of The Gods (src/thea-traits.js wisdomState): God's Boon's buffs read Skill Effect Duration (tag 5100310) while they are up part of
   // the time or their stacks sit below the cap they read, and its cadence Cooldown Recovery Speed where the cooldown, not the Focus refill, binds.
   const boon = planner?.lineEffects?.state?.thea?.wisdom;
-  // Rehan – Anger: Burst's and Furious Roar's gates divide their cooldown by general Cooldown Recovery Speed (src/rehan-traits.js): In calc where the
-  // line changes Burst's rate.
-  const burstRecovery = normalizePercentageText(text).match(/^([+-][\d.]+)% (additional )?Cooldown Recovery Speed$/i);
-  if (burstRecovery && planner?.lineEffects?.state?.rehan?.burst && burstRecoveryLineMoves(planner.lineEffects.state.rehan, Number(burstRecovery[1]), { additional: Boolean(burstRecovery[2]), carried: (planner.modifierTexts || []).some((line) => normalizePercentageText(String(line.text ?? "")).trim() === normalizePercentageText(text)) })) return "In calc";
+  // The cooldowns general Cooldown Recovery Speed shortens by their own records (src/cooldown-gates.js; Burst's among them): In calc where the line
+  // changes how often one that sets a figure opens.
+  if (cooldownRecoveryLineMoves(text, planner, { afflictionPinned: afflictionRatePinned(planner) })) return "In calc";
   if (aimTiming && boon?.cycle && (/Duration/i.test(aimTiming[2]) ? boon.cycle.uptime < 1 || (boon.boonLayers && boon.boonLayers.layers < boon.boonLayers.max) || [boon.reincarnation, boon.farewell].some((buff) => buff && buff.stacks < buff.capWithPurity) : boon.cooldownBinds)) return "In calc";
   // Transcendence (src/focus-pool.js): its 4 s read Skill Effect Duration (tag 5100310), which moves a build where it lapses.
   if (aimTiming && /Duration/i.test(aimTiming[2]) && (planner?.skillHits || []).some((hit) => hit.rate?.focusPlan?.up < 1 - 1e-9)) return "In calc";

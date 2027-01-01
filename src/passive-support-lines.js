@@ -43,6 +43,7 @@ const RULES = [
 // with this skill's tag (101010438 …), so every Physical conversion of your own hits is off: the skill's, a support's, a passive line's.
 // A set with no tag overriding a tagged write is inferred ("fixed at" lines, no client trace): open question talent-physical-no-conversion.
 // "Adds X% of Physical as Y" (attrs 5130–5132, 5410) stays, and the record has no Minion routing, so Minions keep theirs.
+export const PHYSICAL_LOCK_TEXT = "Physical Damage can't be converted to other types of damage";
 export const PHYSICAL_NO_CONVERSION_LINE = /^Physical Damage can't be converted to other types of damage$/i;
 export const physicalConversionBlocked = (modifierTexts = []) => modifierTexts.some((line) => line?.origin !== "derived" && PHYSICAL_NO_CONVERSION_LINE.test(normalizePercentageText(String(line?.text ?? "")).replace(/\s+/g, " ").trim()));
 

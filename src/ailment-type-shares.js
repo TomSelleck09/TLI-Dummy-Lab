@@ -38,7 +38,9 @@ export function followerAilmentShare(source, seconds, chance = 1) {
 const markerOf = (line) => normalizePercentageText(String(line?.text ?? "")).trim().match(FOLLOWER_LINE)?.[1] ?? null;
 const markerShare = (line, name, followerSources) => {
   const skill = String(line.source || "").match(FOLLOWER_SKILL)?.[1], source = followerSources.find((item) => item.skill === skill);
-  return source ? followerAilmentShare(source, FOLLOWER_AILMENT_SECONDS[name], CAST_CHANCE[skill]) : 1;
+  // (`ailmentShare`: the marker's own reading, Flame Core's random crowd control; `ailmentSeconds`: a follower's own, shorter ailment.)
+  if (Number.isFinite(line.ailmentShare)) return line.ailmentShare;
+  return source ? followerAilmentShare(source, line.ailmentSeconds ?? FOLLOWER_AILMENT_SECONDS[name], CAST_CHANCE[skill]) : 1;
 };
 export const followerMarkerKey = (line, name) => `${line?.source ?? ""}|${name}`;
 /** Whether the follower puts Ignite, Trauma, Wilt or Frostbite on the dummy. */

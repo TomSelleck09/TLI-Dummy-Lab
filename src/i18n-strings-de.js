@@ -3371,5 +3371,16 @@ export const DE = Object.freeze({
   "Set tiers to put every equipped crafted item at T0, T1 or T2.": "auf „T-Level setzen“, um alle angelegten hergestellten Teile auf T0, T1 oder T2 zu setzen.",
   "This Focus Skill is already on the board; one copy is counted": "Dieser Kanalisierungsskill ist bereits ausgerüstet; nur einer zählt",
   "Focus Skills only work in an Active slot with the core talent Knowledgeable": "Kanalisierungsskills wirken in einem aktiven Skill-Slot nur mit dem Haupt-Talent Kenntnisreich",
-  "This Spirit Magus is already on the board; one copy is counted": "Dieser Geistermagus ist bereits ausgerüstet; nur einer zählt"
+  "This Spirit Magus is already on the board; one copy is counted": "Dieser Geistermagus ist bereits ausgerüstet; nur einer zählt",
+  "Burst": "Explosion",
+  "From Attack Speed": "Durch Angriffsgeschwindigkeit",
+  "From Rage": "Durch Wut",
+  "From Cooldown Recovery Speed": "Durch Abklingzeit-Regeneration",
+  "Bursts per second (in Berserk)": "Explosionen pro Sekunde (im Wüten)",
+  "Casting itself": "Löst sich selbst aus",
+  "Burst casts itself at {seconds} s. {percent} Attack Speed to go.": "Explosion löst sich bei {seconds} s selbst aus. Es fehlen {percent} Angriffsgeschwindigkeit.",
+  "Burst casts itself at {seconds} s. {percent} Cooldown Recovery Speed to go.": "Explosion löst sich bei {seconds} s selbst aus. Es fehlen {percent} Abklingzeit-Regeneration.",
+  "Burst casts itself, {count} times a second, until Berserk ends.": "Explosion löst sich selbst aus, {count}-mal pro Sekunde, bis Wüten endet.",
+  "1 frame": "1 Frame",
+  "{count} frames": "{count} Frames"
 });

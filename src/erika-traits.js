@@ -53,6 +53,8 @@
 // - Vengeful Night Wraith (6200909): one Phantom per 3 Vendetta casts, each a triggered use at +30% additional (Phantom) damage,
 //   taking no player time; the Phantom's cast grants no Incisive (provisional).
 
+import { scaledCooldown } from "./cooldown-gates.js";
+
 export const LIGHTNING_SHADOW = "erika-lightning-shadow";
 export const VENDETTAS_STING = "erika-vendettas-sting";
 export const NUMBED = Object.freeze({ perStackPercent: 5, maxStacks: 10, durationSeconds: 2, source: "Keyword Numbed (hyperlink hover 342d9c4d)" });
@@ -62,6 +64,8 @@ export const MORTAL_GAMBIT_ATTACK_PERCENT = 10;
 export const INCISIVE_CLOSE_CONDITION = "erikaIncisiveClose";
 // Best-case switch: your Lightning hits keep Feline Figure's opening Numbed up through the per-attacker store (felineFigureState storeKept).
 export const NUMBED_STORE_CONDITION = "erikaNumbedStore";
+// Charging Equation: node 6 with calcIncress, 1 s per enemy.
+const CHARGING_EQUATION = 978270;
 const HORIZON_SECONDS = 120;
 const EPS = 1e-9;
 const round = (value) => Math.round(value * 10000) / 10000;
@@ -157,9 +161,10 @@ export function felineNumbedSchedule({ intervalSeconds, durationSeconds, perTrig
  * @param {object} p.requestedConditions the best-case switches (NUMBED_STORE_CONDITION)
  * @param {number} p.mainUsesPerSecond the Main Skill's uses per second (other Numbed sources inflict 1 stack per use)
  * @param {number|null} p.critChancePercent the Main Skill's crit chance the hit pass measured (Charging Tail), null before
+ * @param {number} p.gateRecovery general Cooldown Recovery Speed (Charging Equation's cooldown per enemy: src/cooldown-gates.js)
  * @returns {object|null} null unless Lightning Shadow is the selected loadout and its Feline Figure line is present
  */
-export function felineFigureState({ heroId = "", modifierTexts = [], movementSpeedPercent = 0, otherNumbed = false, otherNumbedOwn = otherNumbed, otherStacks = NUMBED.maxStacks, storeKeeps = false, storeStacks = NUMBED.maxStacks, requestedConditions = {}, mainUsesPerSecond = 0, critChancePercent = null } = {}) {
+export function felineFigureState({ heroId = "", modifierTexts = [], movementSpeedPercent = 0, otherNumbed = false, otherNumbedOwn = otherNumbed, otherStacks = NUMBED.maxStacks, storeKeeps = false, storeStacks = NUMBED.maxStacks, requestedConditions = {}, mainUsesPerSecond = 0, critChancePercent = null, gateRecovery = 1 } = {}) {
   if (heroId !== LIGHTNING_SHADOW) return null;
   const lines = traitLinesOf(modifierTexts, heroId);
   const electrify = first(lines, LIGHTNING_PATTERNS.electrify);
@@ -189,7 +194,8 @@ export function felineFigureState({ heroId = "", modifierTexts = [], movementSpe
   // Game affixes 264779 and 978270: once on the dummy, unless Charging Equation has another Numbed of hers to fire on (trigger 1000160 on
   // the applier, notMine [6100072]: the store's stacks come from her hits, not Feline Figure's, which deals no damage).
   const retriggers = Boolean(charging && heldOwn);
-  const intervalSeconds = retriggers ? Number(charging.match[1]) : Infinity;
+  const chargingGate = retriggers ? scaledCooldown(charging.match[1], gateRecovery, { record: CHARGING_EQUATION }) : null;
+  const intervalSeconds = retriggers ? chargingGate?.seconds ?? Number(charging.match[1]) : Infinity;
   const doubled = Boolean(first(lines, P.doubled));
   const durationPercent = sumOf(lines, P.numbedDuration);
   const durationSeconds = NUMBED.durationSeconds * Math.max(0, 1 + durationPercent / 100) * (doubled ? 2 : 1);

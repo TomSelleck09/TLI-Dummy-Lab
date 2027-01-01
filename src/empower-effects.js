@@ -3,9 +3,9 @@ import { skillProgressionSs13 } from "./data/skills/skill-progression-ss13.gener
 import { skillTimingSs13 } from "./data/skills/skill-timing-ss13.generated.js";
 import { normalizePercentageText } from "./percentage-text.js";
 import { empowerAdditionalLines } from "./storm-command.js";
-import { EMPOWER_BUFF_SPECS, EMPOWER_BUFF_NAMES, WARCRY_BUFF_NAMES, buffTiming, empowerBuffEntry, warcryBuffEntry, warcryCastsRecently, warcryEffectFactor, parseChanceTriggerPair, skillBuffValue, joinBuffEntries, castBeside } from "./empower-buffs.js";
+import { EMPOWER_BUFF_SPECS, EMPOWER_BUFF_NAMES, WARCRY_BUFF_NAMES, buffTiming, empowerBuffEntry, warcryBuffEntry, warcryCastsRecently, warcryEffectFactor, chanceTriggerPairOf, skillBuffValue, joinBuffEntries, castBeside } from "./empower-buffs.js";
 import { MIRACULOUS_SKILLS, MIRACULOUS_SKILL_LEVEL } from "./miraculous-gain.js";
-import { itemTriggerEvent, parseItemTrigger } from "./item-triggered-skills.js";
+import { itemTriggerEvent, itemTriggerOf } from "./item-triggered-skills.js";
 import { maxChargeCount, setupTagsWithSupportChanges } from "./max-charges.js";
 import { castOutOfCombat, itemCastOutOfCombat } from "./gain-start.js";
 
@@ -310,20 +310,20 @@ export function resolveEmpowerEffects({ setups = [], activeNames = new Set(), da
   const noEmpowerTriggers = modifierTexts.some((line) => /^Unable to trigger Empower Skills$/i.test(String(line.text ?? "").trim()));
   for (const line of modifierTexts) {
     if (line.origin === "derived" || line.lineEffect) continue;
-    const pair = noEmpowerTriggers ? null : parseChanceTriggerPair(line.text);
+    const pair = noEmpowerTriggers ? null : chanceTriggerPairOf(line, buffContext.gateRecovery);
     if (pair) {
       for (const name of pair.names.filter((item) => EMPOWER_BUFF_SPECS[item])) {
         const levels = itemLevels(name, pair.level, line);
-        const entry = empowerBuffEntry({ name, level: levels.effectiveLevel, levels, effect: itemEffectFor(name), empowerScaled: true, modifierTexts, ctx: buffContext, item: { chancePercent: pair.chancePercent, cooldownSeconds: pair.cooldownSeconds, hitsPerSecond: buffContext.hitsPerSecond, source: line.source, text: line.text }, setupKey: `item-empower:${line.source}:${name}` });
+        const entry = empowerBuffEntry({ name, level: levels.effectiveLevel, levels, effect: itemEffectFor(name), empowerScaled: true, modifierTexts, ctx: buffContext, item: { chancePercent: pair.chancePercent, cooldownSeconds: pair.cooldownSeconds, ...(pair.gate ? { gate: pair.gate } : {}), hitsPerSecond: buffContext.hitsPerSecond, source: line.source, text: line.text }, setupKey: `item-empower:${line.source}:${name}` });
         if (entry) buffCandidates.push(entry);
       }
       continue;
     }
-    const trigger = parseItemTrigger(line.text), flash = line.flash ? { flash: true } : {};
+    const trigger = itemTriggerOf(line, buffContext.gateRecovery), flash = line.flash ? { flash: true } : {};
     if (trigger?.name && WARCRY_BUFF_NAMES.includes(trigger.name) && trigger.intervalSeconds > 0 && !trigger.unmodeled && !trigger.notOnDummy) {
       const hits = trigger.event !== "hit" || buffContext.anyHit;
       const levels = itemLevels(trigger.name, trigger.level, line);
-      if (hits && warcriesOnCooldown !== false) buffCandidates.push(warcryBuffEntry({ name: trigger.name, level: levels.effectiveLevel, levels, modifierTexts, effect: warcryEffect, item: { intervalSeconds: trigger.intervalSeconds, source: line.source, text: line.text }, setupKey: `item-warcry:${line.source}:${trigger.name}`, hastyHowl: buffContext.followerHastyHowl || null }));
+      if (hits && warcriesOnCooldown !== false) buffCandidates.push(warcryBuffEntry({ name: trigger.name, level: levels.effectiveLevel, levels, modifierTexts, effect: warcryEffect, item: { intervalSeconds: trigger.intervalSeconds, ...(trigger.gate ? { gate: trigger.gate } : {}), source: line.source, text: line.text }, setupKey: `item-warcry:${line.source}:${trigger.name}`, hastyHowl: buffContext.followerHastyHowl || null }));
     }
     // An Empower on a stated interval: Arcane Shield's Secret Origin Unleash (670766272: a 6 s gate, then a cast), Mind Infusion's Dark Gate and Dazzling Bloom (723410752,
     // 11486053: moving, then a cooldown gate). The same buff at the triggered skill's level, as the chance pairs above (chunk 12).
@@ -332,7 +332,7 @@ export function resolveEmpowerEffects({ setups = [], activeNames = new Set(), da
     if (definition && trigger.intervalSeconds > 0 && !noEmpowerTriggers) {
       const event = itemTriggerEvent(trigger, { moving: buffContext.moving, mobilityUsesPerSecond: buffContext.mobilityUsesPerSecond, mobilityUsesNote: buffContext.mobilityUsesNote, anyHit: buffContext.anyHit });
       const levels = itemLevels(trigger.name, trigger.level, line);
-      const entry = event.active ? empowerBuffEntry({ name: trigger.name, level: levels.effectiveLevel, levels, effect: itemEffectFor(trigger.name), empowerScaled: true, modifierTexts, ctx: buffContext, definition, item: { ...flash, intervalSeconds: event.intervalSeconds ?? trigger.intervalSeconds, when: event.reason, outOfCombat: itemCastOutOfCombat(trigger.event), source: line.source, text: line.text }, setupKey: `item-empower:${line.source}:${trigger.name}` }) : null;
+      const entry = event.active ? empowerBuffEntry({ name: trigger.name, level: levels.effectiveLevel, levels, effect: itemEffectFor(trigger.name), empowerScaled: true, modifierTexts, ctx: buffContext, definition, item: { ...flash, intervalSeconds: event.intervalSeconds ?? trigger.intervalSeconds, ...(trigger.gate ? { gate: trigger.gate } : {}), when: event.reason, outOfCombat: itemCastOutOfCombat(trigger.event), source: line.source, text: line.text }, setupKey: `item-empower:${line.source}:${trigger.name}` }) : null;
       if (entry) buffCandidates.push(entry);
     }
   }

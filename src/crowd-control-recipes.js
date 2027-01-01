@@ -54,6 +54,20 @@ export function refusedRenewalShare(eventsPerSecond, durationSeconds) {
   if (!(rate > 0) || !(duration > 0)) return 0;
   return rate * duration <= 0.5 ? rate * duration : duration / (duration + 1 / (2 * rate));
 }
+/**
+ * A crowd control type the follower puts on the dummy (src/follower-model.js): its schedule and its share of the time. Weaken 270, Slow 260, Taunt 280,
+ * Blind 20060 and Paralysis 230 all last their record's 4 s from each application, `perSecond` of them at `chance` each, from `firstSeconds` on.
+ */
+export function followerCcSchedule(type, { perSecond = 0, chance = 1, firstSeconds = 0 } = {}) {
+  const seconds = 4, period = 1 / perSecond;
+  if (chance < 1) {
+    // Random applications: a Taunt waits for the next one after its 4 s, the others are renewed by each.
+    if (type === "Taunt") { const share = seconds / (seconds + 1 / (chance * perSecond)); return { share, schedule: { kind: "steps", points: [[firstSeconds, share]], sustained: share } }; }
+    return { share: 1 - (1 - chance) ** (perSecond * seconds), schedule: { kind: "chance", chancePercent: chance * 100, hitsPerSecond: perSecond, durationSeconds: seconds, firstHitSeconds: firstSeconds } };
+  }
+  const cycle = type === "Taunt" ? Math.max(1, Math.ceil(seconds / period - 1e-9)) * period : period, share = Math.min(1, seconds / cycle);
+  return { share, schedule: share >= 1 - 1e-9 ? { kind: "full" } : { kind: "periodic", durationSeconds: seconds, periodSeconds: cycle, startSeconds: firstSeconds } };
+}
 const BUFF_NODES = new Set([301, 374, 342]);
 // Trigger → the event whose rate the hold reads (names: src/recipe-interpreter.js TRIGGERS).
 export const CROWD_CONTROL_EVENTS = Object.freeze({ 1000033: "hit", 1000030: "damage", 1000047: "minionDamage", 1000060: "triggered", 1001200: "regain", 1001210: "regain", 1000069: "cast" });

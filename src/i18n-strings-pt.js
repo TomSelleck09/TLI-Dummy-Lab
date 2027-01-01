@@ -3371,5 +3371,16 @@ export const PT = Object.freeze({
   "Set tiers to put every equipped crafted item at T0, T1 or T2.": "em “Definir tiers” para pôr todos os itens fabricados equipados em T0, T1 ou T2.",
   "This Focus Skill is already on the board; one copy is counted": "Esta habilidade de Foco já está equipada; só uma conta",
   "Focus Skills only work in an Active slot with the core talent Knowledgeable": "Habilidades de Foco só funcionam em um slot de Habilidade Ativa com o talento principal Conhecedor",
-  "This Spirit Magus is already on the board; one copy is counted": "Este Mago Espiritual já está equipado; só um conta"
+  "This Spirit Magus is already on the board; one copy is counted": "Este Mago Espiritual já está equipado; só um conta",
+  "Burst": "Explosão",
+  "From Attack Speed": "Da Velocidade de Ataque",
+  "From Rage": "Da Raiva",
+  "From Cooldown Recovery Speed": "Da Velocidade de Recarga",
+  "Bursts per second (in Berserk)": "Explosões por segundo (em Furioso)",
+  "Casting itself": "Ativa-se sozinha",
+  "Burst casts itself at {seconds} s. {percent} Attack Speed to go.": "A Explosão se ativa sozinha com {seconds} s. Faltam {percent} de Velocidade de Ataque.",
+  "Burst casts itself at {seconds} s. {percent} Cooldown Recovery Speed to go.": "A Explosão se ativa sozinha com {seconds} s. Faltam {percent} de Velocidade de Recarga.",
+  "Burst casts itself, {count} times a second, until Berserk ends.": "A Explosão se ativa sozinha, {count} vezes por segundo, até Furioso acabar.",
+  "1 frame": "1 quadro",
+  "{count} frames": "{count} quadros"
 });

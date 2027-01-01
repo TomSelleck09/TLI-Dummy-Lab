@@ -504,7 +504,7 @@ export function putOwnCombatHolds(set, combat) {
   hold("Attack Aggression", buffs.hasAttackAggression, { effect: 1 + (Number(buffs.attackAggressionEffectPercent) || 0) / 100 });
   hold("Spell Aggression", buffs.hasSpellAggression, { effect: 1 + (Number(buffs.spellAggressionEffectPercent) || 0) / 100 });
   hold("Hasten", buffs.hasHasten);
-  hold("Profane", buffs.hasProfane);
+  hold("Profane", buffs.hasProfane, buffs.profaneByFollower ? { byFollower: true } : {});
   hold("Fortitude", Number(buffs.fortitudeStacks) > 0, { stacks: Number(buffs.fortitudeStacks) || 0 });
   hold("Fervor", Number(buffs.fervorRating) > 0, { value: Number(buffs.fervorRating) || 0, effectPercent: Number(buffs.fervorEffectPercent) || 0 });
   set.setLevel("Fervor", Number(buffs.fervorRating) || 0);
@@ -520,7 +520,7 @@ export function ownCombatHeld(holder) {
   const own = playerBuffSet(holder);
   if (!own?.staged("combat")) return null;
   const fervor = own.entryOf("Fervor", { stage: "combat" });
-  return { fervorRating: own.level("Fervor") || 0, fervorEffectPercent: Number(fervor?.effectPercent) || 0, hasAttackAggression: own.holds("Attack Aggression"), hasSpellAggression: own.holds("Spell Aggression"), hasHasten: own.holds("Hasten"), hasProfane: own.holds("Profane"), fortitudeStacks: own.stacks("Fortitude", { stage: "combat" }) };
+  return { fervorRating: own.level("Fervor") || 0, fervorEffectPercent: Number(fervor?.effectPercent) || 0, hasAttackAggression: own.holds("Attack Aggression"), hasSpellAggression: own.holds("Spell Aggression"), hasHasten: own.holds("Hasten"), hasProfane: own.holds("Profane"), ...(own.entryOf("Profane", { stage: "combat" })?.byFollower ? { profaneByFollower: true } : {}), fortitudeStacks: own.stacks("Fortitude", { stage: "combat" }) };
 }
 
 /** The active Auras of the aura ledger (src/engine.js calculateAuraLedger entries named in `activeNames`), stage "aura": one entry per
@@ -686,6 +686,15 @@ export function putBlur(set, blur) {
   const rating = Math.max(0, Number(blur?.rating) || 0);
   set.add({ name: "Blur", stage: "blur", kind: "keyword", share: blur && (blur.active ?? rating > 0) ? 1 : 0, value: rating, effectPercent: Number(blur?.effectPercent) || 0, heldShare: blur?.heldShare ?? null, source: "Blur (src/blur-effects.js)" });
   return set.markStaged("blur");
+}
+
+/** The follower's buffs on you whose record carries the Empower tag 5100311 or the Defensive tag 5100304 (src/follower-model.js followerCountedBuffs),
+ * stage "followerSkill", for what counts such buffs (empowerTagShares): GetBuffCfgIdCountByTag asks for no caster. */
+export function putFollowerCountedBuffs(set, buffs = []) {
+  if (!(set instanceof UnitBuffSet) || (!buffs.length && !set.staged("followerSkill"))) return set;
+  set.removeWhere((entry) => entry.stage === "followerSkill");
+  for (const buff of buffs) set.add({ name: buff.name, stage: "followerSkill", kind: buff.kind, share: buff.share, uptime: buff.share, inflictedBy: "follower", source: buff.source });
+  return set.markStaged("followerSkill");
 }
 
 /** The follower's buffs on you (src/follower-model.js `buffs`) and its Blessing gain lines, stage "follower", by the follower. */

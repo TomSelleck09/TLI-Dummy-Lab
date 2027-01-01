@@ -16,7 +16,8 @@
 //   - Duration: field 2006804 (Frostbite base duration) default 4 s × the attacker's attr 3601 × the target's 3602 (chunk 0 §13.1); a
 //     Minion's own ailment duration lines are not read (none in the catalogs). A new infliction sets the rating and restarts the 4 s.
 //   - Cold Damage taken: buff 112's affix 13508677, attr 5121 mod 4 = GetFightResource(4) × GetEffectScale, the buff's effect from its caster:
-//     the Magus's own Frostbite Effect, which no line of yours reaches (read as 0, inferred).
+//     the Magus's own Frostbite Effect, which no line of yours reaches (inferred). The follower's ally buffs write on each Minion: Icy Blade's Frostbite
+//     Effect (1033360330) and, beside your share, Piercing Cold's rating (1033360265) (2026-12-31; src/combat-states.js, `extra` below).
 //   - One Frostbite per enemy (patch notes 2026-10-15: between units "priority is determined first by maximum Frostbite Rating, then by
 //     Frostbite effect"). With a Frostbite of yours on the dummy the Magus's would replace it only while its rating is higher: not modeled,
 //     the dummy keeps yours (open question minion-frostbite).

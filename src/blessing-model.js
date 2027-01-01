@@ -10,7 +10,7 @@ import { applyTheaCapRules } from "./thea-traits.js";
 import { slateTalentLines } from "./nether-king-authority.js";
 import { trueFlameBlessingCycle, TFI_REFILL_TEXT } from "./true-flame-blessing-cycle.js";
 import { barrierGatedStacks } from "./barrier-sources.js";
-import { BASE_BLESSING_SECONDS, periodicGainStream, refreshLayerStats } from "./blessing-layers.js";
+import { BASE_BLESSING_SECONDS, blessingBaseEffects, periodicGainStream, refreshLayerStats } from "./blessing-layers.js";
 import { BANQUET_LINE } from "./consumption-procs.js";
 import { memoText } from "./text-memo.js";
 
@@ -26,11 +26,7 @@ export const blessingNames = ["Tenacity", "Focus", "Agility"];
 //   101010497 (-4% damage taken). Belt-blend text: "Changes the base effect of all Blessings to:
 //   +4% additional damage and -4% additional damage taken / Max stacks of each Blessing: 4".
 // Every base value is multiplied by GetEffectScale, i.e. by "<Blessing> Effect" modifiers.
-export const blessingBaseEffects = Object.freeze({
-  Tenacity: Object.freeze({ additionalDamagePerStack: 0, attackAndCastSpeedPerStack: 0 }),
-  Focus: Object.freeze({ additionalDamagePerStack: 5, attackAndCastSpeedPerStack: 0 }),
-  Agility: Object.freeze({ additionalDamagePerStack: 2, attackAndCastSpeedPerStack: 4 })
-});
+export { blessingBaseEffects };
 
 const NAMES = "(?:Tenacity|Focus|Agility) Blessing";
 const NAME_LIST = `((?:${NAMES}(?:,? and |, )?)+)`;

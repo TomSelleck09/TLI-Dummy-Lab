@@ -12,8 +12,8 @@ export const RATE_SETTLE_TOLERANCE = 1e-3;
 export const RATE_SETTLE_MAX_PASSES = 8;
 
 // What a measurement holds beside rates: figures and texts no reader takes a rate from, and the values the next pass pairs with the rates (fed back, not
-// compared): the Rage cycle's crit share and the Attack Speed it was measured at, Keep It Up's sources (its stacks are compared).
-const NOT_A_RATE = /\.press\.(?:dps|model)$|^\.facts\.keepItUp\.sources|^\.facts\.rehan\.(?:attackCritUses|burstCritChance|attackIncreasedPercent|rageAttackSpeedPercent|selfDamageTaken\.parts)|^\.facts\.numbedEffect(?:Percent|Buffs)$|^\.facts\.standStill\.handShare$/;
+// compared): the Rage cycle's crit share (Burst's rate, which reads it, is compared) and the Attack Speed it was measured at, Keep It Up's sources (its stacks are compared).
+const NOT_A_RATE = /\.press\.(?:dps|model)$|^\.facts\.keepItUp\.sources|^\.facts\.rehan\.(?:attackCritUses|burstCritChance|attackIncreasedPercent|rageAttackSpeedPercent|selfDamageTaken\.parts|attackStreams\[\d+\]\.(?:crit|firstSeconds))|^\.facts\.numbedEffect(?:Percent|Buffs)$|^\.facts\.standStill\.handShare$/;
 // The Numbed store takes a stack per 1% or more of the dummy's Max Life (src/numbed-stacks.js), so its Lightning damage a second counts from there.
 const FLOORS = [[/^\.facts\.numbedLightning/, 2e12]];
 // The Elemental damage Mercury Baptism records: only which types there are and their order are read.

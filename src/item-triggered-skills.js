@@ -3,6 +3,7 @@ import { normalizePercentageText } from "./percentage-text.js";
 import { curseTakenEffect, DEDICATED_CURSE_MODELS, NO_DUMMY_EFFECT_CURSES } from "./curse-effects.js";
 import { isTowerSequenceLine } from "./gear-unique-modules.js";
 import { loadAffixRecipes, interpretLine, lineGameIds } from "./recipe-interpreter.js";
+import { withScaledCooldown } from "./cooldown-gates.js";
 
 let RECIPES = null;
 try { RECIPES = (await loadAffixRecipes())?.AFFIX_RECIPES || null; } catch { RECIPES = null; }
@@ -112,8 +113,18 @@ export function parseItemTrigger(text) {
   return null;
 }
 
+/**
+ * The trigger a line describes, its interval at the build's general Cooldown Recovery Speed where the line's own record is shortened by it
+ * (src/cooldown-gates.js; `gate` then says how). `recovery`: cooldownRecoveryFactor.
+ */
+export const itemTriggerOf = (line, recovery = 1) => withScaledCooldown(parseItemTrigger(line?.text), "intervalSeconds", line, recovery);
+
 /** Whether the event holds in this build's state: { active, reason }. */
 export function itemTriggerEvent(trigger, state = {}) {
+  const event = eventState(trigger, state);
+  return trigger.gate && event.active ? { ...event, reason: `${event.reason}; ${trigger.gate.text}` } : event;
+}
+function eventState(trigger, state) {
   switch (trigger.event) {
     case "always": return { active: true, reason: `every ${trigger.intervalSeconds} s` };
     case "moving": return state.moving !== false ? { active: true, reason: "moving (movement group: compared with standing still)" } : { active: false, reason: "standing still" };

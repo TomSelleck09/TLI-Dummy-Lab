@@ -1,10 +1,11 @@
-import { chanceRefreshStats, mergedRefreshStats, randomRefreshStats, refreshLayerStats, refreshRenews } from "./blessing-layers.js";
+import { GAMBIT_SHARE, chanceRefreshStats, mergedRefreshStats, randomRefreshStats, refreshLayerStats, refreshRenews } from "./blessing-layers.js";
 import { castCountSteps, castFramesOf } from "./random-blessings.js";
 import { maxSpellBurstTotal } from "./max-spell-burst.js";
 import { EFFECT_PATTERNS, effectLineReadings } from "./effect-lines.js";
 import { wholePercentRoll } from "./whole-percent-roll.js";
 import { normalizePercentageText } from "./percentage-text.js";
-import { recipeCrowdControl, crowdControlEventRate, crowdControlLocalChance, refusesEqualReapplication, refusedRenewalShare } from "./crowd-control-recipes.js";
+import { PHYSICAL_LOCK_TEXT } from "./passive-support-lines.js";
+import { recipeCrowdControl, crowdControlEventRate, crowdControlLocalChance, refusesEqualReapplication, refusedRenewalShare, followerCcSchedule } from "./crowd-control-recipes.js";
 import { explicitRadiusHolds, KEYWORD_RADII_METERS, DISTANT_STANDING_METERS, distantMetersOf } from "./dummy-target.js";
 import { sustainedLevel } from "./timed-effects.js";
 import { iceCageSchedule, iceCageValueSchedule, ICE_CAGE_PULSES, ICE_CAGE_STACK_INTERVAL_SECONDS, ICE_CAGE_COOLDOWN_SECONDS } from "./ice-cage-ramp.js";
@@ -30,6 +31,7 @@ import { DEVOUR, DEVOUR_DEFENCE_LINE, DEVOUR_LINE, BROKEN_DREAM_LINE, DYING_DRAG
 import { memoText } from "./text-memo.js";
 import { recipeDataVersion } from "./recipe-interpreter.js";
 import { sourceKindOfOrigin } from "./config-chips.js";
+import { cooldownRecoveryFactor, scaledCooldown } from "./cooldown-gates.js";
 
 // Your Blessings from your unit buff set (W9 step 2: the early Blessing pass, src/planner.js), else the state's fields (TLI_BUFF_SET=off).
 const ownBlessingStacks = (state) => { const own = playerBuffSet(state); return own?.staged("blessing") ? own.blessingStacks() : state.blessingStacks; };
@@ -217,6 +219,22 @@ const PATTERNS = {
   hasFervor: /^(?:Have|Has|Gains) Fervor(?: when there are enemies Nearby)?$/i,
   // Negative values too (2026-10-17: the follower's Focused Slash "-5% Fervor Effect … for each Sweep Slash", src/follower-model.js).
   fervorEffect: EFFECT_PATTERNS.fervorEffect,
+  // The follower's two lines, each its own factor beside your Fervor Effect sum (F11, 2026-12-31): Alpha Effect (record 1033360280: attr 3401 mod 4 on the
+  // Fervor tag) and Focused Slash's Sweep penalty (1033360329 row 3: attr 3410, the Effect the holder receives).
+  // The follower's own values, for what only it casts (the caster rule, 2026-12-31: a buff's strength is the Effect of the unit that cast it times the
+  // Effect the holder receives, so your "+X% … Effect" and rating lines never raise a debuff or buff the follower alone put there). Its affixes whose
+  // records write on it as well as on you come as "The Follower's …" lines (src/follower-model.js): Piercing Cold's rating (1033360265), Shaking
+  // Conduct's Numbed Effect (1033360263), Total Suppression's and Synchronized Trample's Crowd Control Effect (916010020, 11373997), and Chant of
+  // Conquest's Spell Aggression Effect. Deep Suppression (1033360262: attr 3410 on the dummy) scales every crowd control there, whoever's.
+  followerMaxFrostbite: /^The Follower's \+(\d+(?:\.\d+)?) Max Frostbite Rating$/i,
+  followerEffect: /^The Follower's \+(\d+(?:\.\d+)?)% (Numbed|Crowd Control|Spell Aggression|Attack Aggression) Effects?$/i,
+  // What the follower's ally buffs write on each of your Minions, for the Frostbite and Numbed only your Minions put there (the same rule): Piercing
+  // Cold's rating, Icy Blade's Frostbite Effect (1033360330) and Shaking Conduct's Numbed Effect, receivers "allies" (2026-12-31).
+  minionMaxFrostbite: /^Your Minions' \+(\d+(?:\.\d+)?) Max Frostbite Rating$/i,
+  minionEffect: /^Your Minions' ([+-]\d+(?:\.\d+)?)% (Numbed|Frostbite) Effect$/i,
+  crowdControlTaken: /^\+(\d+(?:\.\d+)?)% Crowd Control Effects taken by the dummy$/i,
+  fervorEffectAdditional: /^\+(\d+(?:\.\d+)?)% additional Fervor Effect$/i,
+  fervorEffectReceived: /^([+-]\d+(?:\.\d+)?)% Fervor Effect received$/i,
   // Rating gains (also Chaotic Ending's "Gains 3 Fervor Rating on a Critical Strike" / "… for Non-Critical Strikes"): the Rating
   // is already held at its max (or fixed) while Fervor is held, so the gains change nothing.
   fervorRatingOnHit: /^(?:\+\d+% chance to gain \d+ Fervor rating on hit|Gains \d+ (?:points of )?Fervor Rating (?:on a Critical Strike|for Non-Critical Strikes))$/i,
@@ -507,6 +525,8 @@ const PATTERNS = {
 
 // Crowd control the scripted readers below hold by wording (their conditions are their own: on Block, at max Tenacity, every N s in
 // turn, Nearby …); every other line whose record applies a crowd control buff is held from its recipe (src/crowd-control-recipes.js).
+// Witch Antelope's "Inflicts Paralysis or Weaken … in turn. Cooldown: N s" (its gate is node 251).
+const WITCH_ANTELOPE = 608081;
 const SCRIPTED_CROWD_CONTROL = ["paralysisAttacks", "paralysisOnHit", "paralysisCursed", "paralysisTenacity", "paralysisDealDamage", "paralysisNearby", "paralysisBlocking", "paralysisRegain", "paralysisBombs", "holyMaiden", "witchAntelope", "discordCrowdControl", "channelWeaken", "attackProjectileBlind", "followerCrowdControl", "followerParalysis", "iceSoul"];
 function scriptedCrowdControl(text) { return SCRIPTED_CROWD_CONTROL.some((key) => PATTERNS[key].test(text)); }
 
@@ -553,6 +573,11 @@ export function deemedFrostbiteRating(modifierTexts = [], count = 0) {
   }
   return 0;
 }
+/** The Frostbite Rating the follower inflicts: its own field 2007015, 10 + its own Max Frostbite Rating (that its infliction reads its own field, as a
+ * Minion's does, is inferred: open question follower-own-effect-values). */
+export const followerFrostbiteRating = (modifierTexts = []) => Math.min(BUFF_VALUES.frostbiteMaxRating, BUFF_VALUES.frostbiteBaseRating + sum(modifierTexts.map((line) => { const match = line.origin === "follower" && String(line.text).trim().match(PATTERNS.followerMaxFrostbite); return match ? num(match[1]) : 0; })));
+/** The Max Frostbite Rating the follower's ally buffs write on each of your Minions (src/minion-frostbite.js minionFrostbiteRating `extra`). */
+export const minionFrostbiteExtra = (modifierTexts = []) => sum(modifierTexts.map((line) => { const match = line.origin === "follower" && String(line.text).trim().match(PATTERNS.minionMaxFrostbite); return match ? num(match[1]) : 0; }));
 const perTypeFrostbiteRating = (modifierTexts, typeGroups) => typeGroups > 0 ? sum(modifierTexts.map((line) => { const match = normalizePercentageText(String(line.text)).trim().match(MAX_FROSTBITE_PER_TYPE); return match && line.origin !== "derived" && !line.lineEffect ? num(match[1]) * (line.multiplier ?? 1) * typeGroups : 0; })) : 0;
 const uncappedFrostbiteRating = (modifierTexts, typeGroups = 0) => BUFF_VALUES.frostbiteBaseRating + perTypeFrostbiteRating(modifierTexts, typeGroups) + sum(modifierTexts.map((line) => { const match = normalizePercentageText(String(line.text)).trim().match(PATTERNS.maxFrostbite); return match && !/Minion/i.test(line.text) ? num(match[1]) * (line.multiplier ?? 1) : 0; }));
 /** Your Frostbite Rating field 2007015 (10 + the Max Frostbite Rating lines, before the cap): what Summon Frost Magus's affix 11905909 shares with
@@ -650,6 +675,10 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     });
   };
   const pickSum = (picks) => sum(picks.map(({ entry }) => entry.value));
+  // The follower's own Effect of one kind, and the Effect the dummy receives on every crowd control (above, the caster rule).
+  const followerEffect = (kind) => sum(find(PATTERNS.followerEffect).map((line) => { const match = line.clean.match(PATTERNS.followerEffect); return match[2].toLowerCase() === kind ? num(match[1]) : 0; }));
+  const minionEffect = (kind) => sum(find(PATTERNS.minionEffect).map((line) => { const match = line.clean.match(PATTERNS.minionEffect); return match[2].toLowerCase() === kind ? num(match[1]) : 0; }));
+  const crowdControlTakenFactor = 1 + sum(values(PATTERNS.crowdControlTaken)) / 100;
   // Lines that read the dummy's damaging ailments (batch 7 badge fixes, 2026-10-28): "any" counts ailment types or any ailment, the
   // named keys an Ignited / Traumatized / Wilted dummy. The follower's ailment markers (its 1-base Ignite / Wilt / Trauma only marks the
   // dummy) read In calc only with one (src/follower-model.js), as its crowd control does with crowdControlReaders.
@@ -684,8 +713,10 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   const devourFervorState = state.devour && (fervorSources.length || fixedFervor.length) ? { ...devourFervor({ gains: fervorSources.map(fervorBack).filter((gain) => gain && gain.perSecond > 0), hitsPerSecond: state.devour.hitsPerSecond, max: BUFF_VALUES.fervorMax, fixed: fixedFervor.length ? Math.max(...fixedFervor) : null }), hitsPerSecond: state.devour.hitsPerSecond ?? null, max: BUFF_VALUES.fervorMax, builds: !fixedFervor.length } : null;
   const hasFervor = devourFervorState ? devourFervorState.rating > 0 : fervorSources.length > 0 || fixedFervor.length > 0;
   // Slice 2.16d: Fervor, Frail, Intimidating and Numbed Effect from the stat pool's family readers (effectAt).
-  const fervorEffect = effectAt("fervorEffect", () => sum(values(PATTERNS.fervorEffect)), ["effect:fervor"], ([fervor]) => pickSum(fervor));
-  observeEffect("fervorEffect", fervorEffect, [5100201, 5100211]);
+  const ownFervorEffect = effectAt("fervorEffect", () => sum(values(PATTERNS.fervorEffect)), ["effect:fervor"], ([fervor]) => pickSum(fervor));
+  observeEffect("fervorEffect", ownFervorEffect, [5100201, 5100211]);
+  const fervorFactors = [...values(PATTERNS.fervorEffectAdditional), sum(values(PATTERNS.fervorEffectReceived))].filter(Boolean);
+  const fervorEffect = fervorFactors.length ? round((fervorFactors.reduce((product, value) => product * Math.max(0, 1 + value / 100), 1 + ownFervorEffect / 100) - 1) * 100) : ownFervorEffect;
   const heldFervorRating = !hasFervor ? 0 : devourFervorState ? round(devourFervorState.rating) : fixedFervor.length ? Math.max(...fixedFervor) : BUFF_VALUES.fervorMax;
   // Centralize part 2 ("Consumes half of current Fervor Rating when hit. -0.8% additional damage per 1 point consumed"). Game recipe
   // 570574 (user decision 2026-10-25, "follow the game recipes"; research/recipe-interpreter-step1-2026-10-25.md §17):
@@ -801,7 +832,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // User-confirmed 2026-10-14: Fervor from a static source ("Have Fervor", the necklace) is not lost at Low Life, though sealed
   // Life keeps the build at Low Life; only Fervor gained in combat would be.
   for (const line of find(PATTERNS.losesFervorLowLife)) entry(line, false, fervorSources.length || fixedFervor.length ? "Fervor here is static (\"Have Fervor\" or a fixed Rating), so Low Life does not remove it (user-confirmed 2026-10-14)" : "no Fervor source", { status: "No DPS effect" });
-  for (const line of find(PATTERNS.fervorEffect)) entry(line, hasFervor, hasFervor ? `scales the Fervor Critical Strike Rating${fervorAttackAilment.length ? " and Ghost Slaughter's additional Attack and Ailment Damage" : ""}` : "no Fervor source");
+  for (const line of [...find(PATTERNS.fervorEffect), ...find(PATTERNS.fervorEffectAdditional), ...find(PATTERNS.fervorEffectReceived)]) entry(line, hasFervor, hasFervor ? `scales the Fervor Critical Strike Rating${fervorAttackAilment.length ? " and Ghost Slaughter's additional Attack and Ailment Damage" : ""}` : "no Fervor source");
   for (const line of find(PATTERNS.critDamagePerFervor)) {
     const value = round(num(line.clean.match(PATTERNS.critDamagePerFervor)[1]) * (line.multiplier ?? 1) * fervorRating);
     entry(line, hasFervor, hasFervor ? `${fervorRating} Fervor Rating (provisional)` : "no Fervor source", { provisional: true, bodies: [`+${value}% Critical Strike Damage`] });
@@ -838,7 +869,9 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   const fervorAggressionLines = find(PATTERNS.fervorAggression);
   const fervorAggressionEffect = hasFervor ? sum(fervorAggressionLines.map((line) => num(line.clean.match(PATTERNS.fervorAggression)[1]) * (line.multiplier ?? 1))) : 0;
   for (const line of fervorAggressionLines) entry(line, hasFervor, hasFervor ? `Fervor held (${fervorRating} Rating): Attack and Spell Aggression held, +${fervorAggressionEffect}% Aggression Effect (provisional)` : "no Fervor source", { provisional: true });
-  const aggressionEffect = (kind) => fervorAggressionEffect + sum(find(PATTERNS.aggressionEffect).filter((line) => line.clean.match(PATTERNS.aggressionEffect)[2].toLowerCase() === kind).map((line) => num(line.clean.match(PATTERNS.aggressionEffect)[1]) * (line.multiplier ?? 1)));
+  // One only the follower granted (Chant of Conquest) takes its own Effect; one you hold yourself, yours.
+  const aggressionByFollower = (kind) => { const held = kind === "attack" ? attackAggressionLines : spellAggressionLines; return held.length > 0 && held.every((line) => line.origin === "follower") && !(kind === "attack" && felineHold); };
+  const aggressionEffect = (kind) => aggressionByFollower(kind) ? followerEffect(`${kind} aggression`) : fervorAggressionEffect + sum(find(PATTERNS.aggressionEffect).filter((line) => line.clean.match(PATTERNS.aggressionEffect)[2].toLowerCase() === kind).map((line) => num(line.clean.match(PATTERNS.aggressionEffect)[1]) * (line.multiplier ?? 1)));
   const attackAggressionLines = [...find(PATTERNS.attackAggressionGain).filter((line) => !/when casting an Attack Skill/i.test(line.clean) || state.castsAttack), ...(hasFervor ? fervorAggressionLines : [])];
   // Kitty Express (pact scripted-effects batch): "Has Attack Aggression when reaching Max Feline Stimulant stacks" (game affix
   // 86855680) holds with the Feline Stimulant stacks at their cap (own buff, best case; resolved with the timed effects below).
@@ -891,6 +924,13 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     }
   }
   const hasSpellAggression = spellAggressionLines.length > 0;
+  // Chant of Conquest (record 545933696: node 325 on the follower and, apart, on its allies) grants it to your Minions too, at the follower's Effect
+  // (that its target class holds them is inferred: open question follower-ally-buff-minions); so do a Hasten and a Profane it keeps up all the time.
+  if (state.minionsCrit && spellAggressionLines.some((line) => line.origin === "follower")) {
+    const value = round(BUFF_VALUES.spellAggression.percent * (1 + followerEffect("spell aggression") / 100));
+    derive(`+${value}% additional Spell Damage for Minions`, BUFF_VALUES.spellAggression.source, "the follower grants your Minions Spell Aggression", true);
+    derive(`+${value}% additional Minion Cast Speed`, BUFF_VALUES.spellAggression.source, "the follower grants your Minions Spell Aggression", true);
+  }
   // Held with no skill use (a static "Has Spell Aggression", Fervor's): the loop has it at engagement; "when casting a Spell Skill" only from the
   // first Spell cast (skill-built buffs start at 0, user rule 2026-12-17; src/tick-layers.js spellAggressionLayer).
   const spellAggressionStatic = find(PATTERNS.spellAggressionGain).length > 0 || (hasFervor && fervorAggressionLines.length > 0);
@@ -903,7 +943,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // Main Skill rate (the cast-speed factor). Before any rate is known, the cap.
   const mainCastRate = () => Number.isFinite(state.mainCastsPerSecond) ? state.mainCastsPerSecond : Number(state.mainUsesPerSecond);
   const perCastStacks = (cap) => { const rate = mainCastRate(); return rate > 0 ? Math.min(cap, rate * 4) : cap; };
-  const perCastEffect = hasSpellAggression && state.mainIsSpell ? sum(perCast.map((line) => { const match = line.clean.match(PATTERNS.spellAggressionPerCast); return num(match[1]) * perCastStacks(num(match[2])) * (line.multiplier ?? 1); })) : 0;
+  const perCastEffect = hasSpellAggression && !aggressionByFollower("spell") && state.mainIsSpell ? sum(perCast.map((line) => { const match = line.clean.match(PATTERNS.spellAggressionPerCast); return num(match[1]) * perCastStacks(num(match[2])) * (line.multiplier ?? 1); })) : 0;
   for (const line of perCast) { const cap = num(line.clean.match(PATTERNS.spellAggressionPerCast)[2]); entry(line, perCastEffect > 0, perCastEffect > 0 ? `${round(mainCastRate() || 0)} Main Spell casts/s × 4 s: ${round(perCastStacks(cap))} of ${cap} stacks (each its own 4 s, provisional)` : "no Spell Aggression or no Main Spell Skill", { provisional: true }); }
   if (hasSpellAggression) {
     const value = round(BUFF_VALUES.spellAggression.percent * (1 + (aggressionEffect("spell") + perCastEffect) / 100));
@@ -911,7 +951,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     derive(`+${value}% additional Cast Speed`, BUFF_VALUES.spellAggression.source, "Spell Aggression held");
     derive(`+${value}% Cooldown Recovery Speed for Mobility Skills`, BUFF_VALUES.spellAggression.source, "Spell Aggression held (buff 3421, affix 101010055; src/mobility-cooldown.js)");
   }
-  for (const line of find(PATTERNS.aggressionEffect)) entry(line, line.clean.includes("Attack") ? hasAttackAggression : hasSpellAggression, "scales the Aggression buff");
+  for (const line of find(PATTERNS.aggressionEffect)) { const kind = line.clean.includes("Attack") ? "attack" : "spell", held = kind === "attack" ? hasAttackAggression : hasSpellAggression, foreign = held && aggressionByFollower(kind); entry(line, held && !foreign, foreign ? "the Aggression you hold is the follower's: its own Effect scales it, not yours" : "scales the Aggression buff"); }
   const hastenSources = [
     ...find(PATTERNS.hastenAlways).map((line) => [line, true, "Hasten held"]),
     ...find(PATTERNS.hastenAgility).map((line) => [line, (ownBlessingStacks(state)?.Agility || 0) > 0, (ownBlessingStacks(state)?.Agility || 0) > 0 ? "Agility Blessing at max stacks (Blessing model)" : "no Agility Blessing stacks"]),
@@ -919,8 +959,9 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   ];
   const hasHasten = hastenSources.some(([, active]) => active);
   for (const [line, active, text] of hastenSources) entry(line, active, text, { provisional: /provisional/.test(text) });
-  const hastenEffect = sum(values(PATTERNS.hastenEffect));
-  for (const line of find(PATTERNS.hastenEffect)) entry(line, hasHasten, hasHasten ? "scales Hasten" : "no Hasten source");
+  const hastenByFollower = hasHasten && hastenSources.every(([line, active]) => !active || line.origin === "follower");
+  const hastenEffect = hastenByFollower ? 0 : sum(values(PATTERNS.hastenEffect));
+  for (const line of find(PATTERNS.hastenEffect)) entry(line, hasHasten && !hastenByFollower, hastenByFollower ? "the Hasten you hold is the follower's: your Hasten Effect does not scale it" : hasHasten ? "scales Hasten" : "no Hasten source");
   if (hasHasten) {
     const value = round(BUFF_VALUES.hasten.percent * (1 + hastenEffect / 100));
     derive(`+${value}% additional Attack Speed`, BUFF_VALUES.hasten.source, "Hasten held");
@@ -934,7 +975,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // "Minions have Hasten": the buff's own value on the Minions (the player's "Hasten Effect" lines scale the player's Hasten only;
   // provisional), read by src/minion-damage-model.js as Minion Attack and Cast Speed. "Gains Hasten when Minions land a Critical Strike" is the same buff on
   // the Minion (affix 986022528: row 2, handed to the Minions, adds buff 3471 to its own holder; chunk 11, 2026-11-01).
-  const minionHastenLines = [...find(PATTERNS.minionHasten), ...find(PATTERNS.hastenMinionCrit)];
+  const minionHastenLines = [...find(PATTERNS.minionHasten), ...find(PATTERNS.hastenMinionCrit), ...(state.minionsCrit ? find(PATTERNS.hastenAlways).filter((line) => line.origin === "follower") : [])];
   for (const line of minionHastenLines) entry(line, Boolean(state.minionsCrit), state.minionsCrit ? "the modeled Minions hold Hasten" : "no modeled Minion", { provisional: true });
   if (minionHastenLines.length && state.minionsCrit) derive(`+${BUFF_VALUES.hasten.percent}% additional Minion Attack and Cast Speed`, BUFF_VALUES.hasten.source, "Minions have Hasten", true);
   // ---- Profane (gear affix batch A; game buff 3492) ----
@@ -951,21 +992,26 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   const wiltOnDummy = inflictedAilments.includes("Wilt") || inflictsDeterioration;
   for (const line of profaneOnWilt) entry(line, wiltOnDummy, wiltOnDummy ? `the build inflicts ${inflictedAilments.includes("Wilt") ? "Wilt" : "Deterioration (an Erosion hit with a Deterioration chance)"}: Profane refreshed (uptime 1; provisional)` : "the build inflicts no Wilt or Deterioration", { provisional: true });
   const hasProfane = profaneLines.length > 0 || (profaneOnWilt.length > 0 && wiltOnDummy);
-  const minionsProfane = profaneLines.some((line) => line.clean.match(PATTERNS.profane)[1]) && Boolean(state.minionsCrit);
+  const profaneByFollower = hasProfane && !(profaneOnWilt.length > 0 && wiltOnDummy) && profaneLines.every((line) => line.origin === "follower");
+  const minionsProfane = profaneLines.some((line) => line.clean.match(PATTERNS.profane)[1] || line.origin === "follower") && Boolean(state.minionsCrit);
   for (const line of profaneLines) entry(line, true, `Profane held${line.clean.match(PATTERNS.profane)[1] ? (state.minionsCrit ? "; the modeled Minions hold it too" : "; no modeled Minion") : ""}`);
   if (hasProfane) {
     derive(`+${BUFF_VALUES.profane.percent}% additional Erosion Damage`, BUFF_VALUES.profane.source, "Profane held");
     derive(`+${BUFF_VALUES.profane.percent}% additional Wilt Duration`, BUFF_VALUES.profane.source, "Profane held");
   }
+  // What your Minions hold already, for the same buff granted by the follower part of the time (src/follower-model.js grantReading).
+  if (state.follower && state.minionsCrit) state.minionHeldBuffs = [find(GAMBIT_SHARE).length && "Blessings", minionHastenLines.length && "Hasten", (find(PATTERNS.attackAggressionMinionCrit).length || attackAggressionLines.some((line) => line.origin === "follower")) && "Attack Aggression",
+    ((find(PATTERNS.spellAggressionMinionSpellCrit).length && state.minionSpellsCrit) || spellAggressionLines.some((line) => line.origin === "follower")) && "Spell Aggression", minionsProfane && "Profane"].filter(Boolean);
   // ---- Ferocity and God of War's Blessing (gear affix batch D) ----
   // "Gains Ferocity when dealing Physical Damage" (game affix 16567469: on dealing Physical damage, buff 3493 for 4 s): held while
-  // the build deals Physical Damage on the dummy (uptime 1; provisional). Its -3% damage taken is defence; "Physical Damage cannot be
-  // converted" would undo a partial conversion and is not modeled (a fully converting build deals no Physical, so never gains it).
+  // the build deals Physical Damage on the dummy (uptime 1; provisional). Its -3% damage taken is defence. (A fully converting build deals no
+  // Physical, so never gains it.)
   const ferocityLines = find(PATTERNS.ferocityOnPhysical);
+  // Buff 3493 also holds record 681539 (your Physical Damage can't be converted, as the talent's line): the lock comes with it (2026-12-31).
   const hasFerocity = ferocityLines.length > 0 && Boolean(state.dealsPhysicalDamage);
   const ferocityBody = `+${BUFF_VALUES.ferocity.percent}% additional Physical Damage`;
-  for (const line of ferocityLines) entry(line, hasFerocity, hasFerocity ? "the build deals Physical Damage on the dummy: Ferocity (4 s) refreshed (uptime 1; provisional); its -3% damage taken is defence and \"Physical Damage cannot be converted\" is not modeled" : "the build deals no Physical Damage", { provisional: true, bodies: [ferocityBody] });
-  if (hasFerocity) derive(ferocityBody, BUFF_VALUES.ferocity.source, "Ferocity held", true);
+  for (const line of ferocityLines) entry(line, hasFerocity, hasFerocity ? "the build deals Physical Damage on the dummy: Ferocity (4 s) refreshed (uptime 1; provisional); its -3% damage taken is defence, and your Physical Damage is not converted while you hold it" : "the build deals no Physical Damage", { provisional: true, bodies: [ferocityBody] });
+  if (hasFerocity) { derive(ferocityBody, BUFF_VALUES.ferocity.source, "Ferocity held", true); derive(PHYSICAL_LOCK_TEXT, BUFF_VALUES.ferocity.source, "Ferocity held", true); }
   // "Gains N stack(s) of God of War's Blessing" (game affix 11688589: buff 3, permanent stacks): +0.5 Projectile Quantity per stack on
   // Projectile Skills, read as whole projectiles (rounded down; provisional); +10% Movement Speed and +10% Skill Area a stack (record 200000139: node 101
   // attrs 4 and 6201 mod 3, untagged, no effect scale; census item 14, 2026-12-13) join the combat Movement Speed and the combat Skill Area pool; the
@@ -1361,15 +1407,17 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // rating is the Minion's own (the Frost Magus's field 2007015: your Frostbite Rating through Summon Frost Magus's 11905909, + Nature's
   // Party's 5 per Nourishment stack), held at its share; its Cold Damage taken and schedules come with it.
   const minionFrostbite = frostbitten && state.minionFrostbite?.applied && (buffs ? buffs.heldOnlyBy("Frostbite", "minion") : Object.prototype.hasOwnProperty.call(state.enemyAilmentUptime || {}, "Frostbite")) ? state.minionFrostbite : null;
+  // One only the follower keeps is at its own rating and Effect (the caster rule).
+  const followerFrostbite = frostbitten && !minionFrostbite && (buffs ? buffs.holds("Frostbite", { by: ["follower"], stage: "model" }) && !buffs.holds("Frostbite", { by: BY_YOU }) : Array.isArray(state.ownAilments) && !state.ownAilments.includes("Frostbite") && find(/^The Follower inflicts Frostbite on the dummy$/i).length > 0);
   // One only the follower keeps, at the time its casts keep it there (src/ailment-type-shares.js followerMarkerShares, 2026-12-28): its Cold Damage taken,
   // its Freeze and both crowd control types take that share. (The loop reads the casts themselves: src/tick-layers.js frostbiteLayer.)
   const frostbiteShare = frostbitten && !minionFrostbite && state.followerAilmentUptime?.Frostbite < 1 ? state.followerAilmentUptime.Frostbite : 1;
   const followerFreeze = frostbiteShare < 1 ? { inflictedBy: "follower", share: frostbiteShare, within: "Frostbite" } : null;
-  debuffs.frostbiteRating = minionFrostbite ? minionFrostbite.rating : frostbitten ? inflictedFrostbiteRating(modifierTexts, { typeGroups: frostbiteTypeGroups }) : 0;
+  debuffs.frostbiteRating = minionFrostbite ? minionFrostbite.rating : followerFrostbite ? followerFrostbiteRating(modifierTexts) : frostbitten ? inflictedFrostbiteRating(modifierTexts, { typeGroups: frostbiteTypeGroups }) : 0;
   // Frostbite only from Discord of the Second Will: buff 112 on its turn in the rotation, so Cold Damage taken and the crowd control
   // count take that uptime (chunk 2, 2026-11-01). Readers of the Frostbitten state itself keep it held.
   const discordFrostbiteLine = frostbitten ? find(PATTERNS.discordCrowdControl).find((line) => (state.enemyAilmentSources || {}).Frostbite === line.source) ?? null : null;
-  for (const line of find(MAX_FROSTBITE_PER_TYPE)) { const value = num(line.clean.match(MAX_FROSTBITE_PER_TYPE)[1]) * (line.multiplier ?? 1); const active = frostbitten && frostbiteTypeGroups > 0; entry(line, active, !frostbitten ? "the build inflicts no Frostbite" : `${frostbiteTypeGroups} damage type group${frostbiteTypeGroups === 1 ? "" : "s"} dealt (Physical / Elemental / Erosion): +${round(value * frostbiteTypeGroups)} Max Frostbite Rating → Frostbite Rating ${debuffs.frostbiteRating} (max 120; provisional)`, { provisional: true }); }
+  for (const line of find(MAX_FROSTBITE_PER_TYPE)) { const value = num(line.clean.match(MAX_FROSTBITE_PER_TYPE)[1]) * (line.multiplier ?? 1); const active = frostbitten && !followerFrostbite && frostbiteTypeGroups > 0; entry(line, active, !frostbitten || followerFrostbite ? "the build inflicts no Frostbite" : `${frostbiteTypeGroups} damage type group${frostbiteTypeGroups === 1 ? "" : "s"} dealt (Physical / Elemental / Erosion): +${round(value * frostbiteTypeGroups)} Max Frostbite Rating → Frostbite Rating ${debuffs.frostbiteRating} (max 120; provisional)`, { provisional: true }); }
   // user-confirmed 2026-10-18: Frozen at 100 or higher (reference data says "more than 100"). A Minion's Frostbite: Frozen while its held rating is
   // 100 or more (its share, src/minion-frostbite.js), held like a Minion-inflicted ailment where a reader takes no share.
   debuffs.frozen = minionFrostbite ? minionFrostbite.frozenShare > 0 : frostbitten && debuffs.frostbiteRating >= BUFF_VALUES.frostbiteFreezeAt;
@@ -1414,8 +1462,8 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     for (const line of deemedLines) entry(line, Boolean(deemedFrostbite), deemedFrostbite ? `${deemedFrostbite.types.length} type${deemedFrostbite.types.length === 1 ? "" : "s"} on the dummy (${deemedFrostbite.types.join(", ")}): +${deemedFrostbite.bonus} deemed Frostbite Rating (${deemedFrostbite.per} each, up to ${deemedFrostbite.cap}), ${debuffs.frostbiteRating} in all${debuffs.frozen ? ", Frozen" : ""} (provisional: on top of the inflicted rating, counts for Freeze)` : "the dummy is not Frostbitten", { provisional: true });
   }
   for (const line of find(PATTERNS.frostbiteCapRaise)) {
-    const raw = uncappedFrostbiteRating(modifierTexts, frostbiteTypeGroups), moves = frostbitten && raw > BUFF_VALUES.frostbiteMaxRating;
-    entry(line, moves, !frostbitten ? "the build inflicts no Frostbite" : moves ? `Frostbite Rating ${Math.min(raw, frostbiteRatingCap(modifierTexts))} past the 120 cap (up to ${frostbiteRatingCap(modifierTexts)})` : `the inflicted Frostbite Rating (${raw}) stays under the 120 cap, so the raised cap changes nothing`);
+    const raw = uncappedFrostbiteRating(modifierTexts, frostbiteTypeGroups), moves = frostbitten && !followerFrostbite && raw > BUFF_VALUES.frostbiteMaxRating;
+    entry(line, moves, !frostbitten || followerFrostbite ? "the build inflicts no Frostbite" : moves ? `Frostbite Rating ${Math.min(raw, frostbiteRatingCap(modifierTexts))} past the 120 cap (up to ${frostbiteRatingCap(modifierTexts)})` : `the inflicted Frostbite Rating (${raw}) stays under the 120 cap, so the raised cap changes nothing`);
   }
   for (const line of find(PATTERNS.coldInfiltrationFrozen)) { if (debuffs.frozen) debuffs.infiltration.add("Cold"); entry(line, debuffs.frozen, debuffs.frozen ? "the dummy is Frozen" : "the dummy is not Frozen (Frostbite Rating < 100)"); }
   // ---- Legendary audit batch 2 (keyword values from the reference data hover cards, research/refdata-ss14-2026-10-22/legendary-keyword-hovers/) ----
@@ -1817,17 +1865,18 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     return { ...item, chancePercent, hitsPerSecond, rateKnown, active, schedule, uptime: round(uptime), reason };
   });
   // The follower's Paralysis (Coercion on cast, Chance Paralysis on hit; src/follower-model.js, 2026-10-27; provisional, open
-  // question follower-crowd-control): 4 s (manual rule 1002020420) from each cast, every P s from the first cast at t = 0, so
-  // min(1, 4 s ÷ P) uptime. The dummy is within the line's radius of the follower, which stays by you (explicit radius at the
+  // question follower-crowd-control): 4 s (manual rule 1002020420) from each cast, every P s from the skill's first cast (or first landing hit) on the ring, so
+  // min(1, 4 s ÷ P) uptime from then on. The dummy is within the line's radius of the follower, which stays by you (explicit radius at the
   // chosen distance). It joins the other Paralysis sources (one stack whoever inflicts it); your inflicted Paralysis Effect does
   // not scale it.
   for (const line of find(PATTERNS.followerParalysis)) {
     const match = line.clean.match(PATTERNS.followerParalysis), period = num(match[1]), meters = match[2] !== undefined ? num(match[2]) : null;
     const inside = meters === null || explicitRadiusHolds(meters, state.nearTarget, state.distantMeters), active = inside && period > 0;
-    const schedule = active ? { kind: "periodic", durationSeconds: BUFF_VALUES.paralysisDurationSeconds, periodSeconds: period, startSeconds: 0 } : null;
+    // (Flame Core's random crowd control brings its own chance: src/follower-model.js.)
+    const schedule = active && line.crowdControl ? followerCcSchedule("Paralysis", line.crowdControl).schedule : active ? { kind: "periodic", durationSeconds: BUFF_VALUES.paralysisDurationSeconds, periodSeconds: period, startSeconds: Math.max(0, Number(line.firstSeconds) || 0) } : null;
     const uptime = schedule ? sustainedLevel(schedule) : 0;
     const reason = !inside ? `the Distant alternative stands ${DISTANT_STANDING_METERS} m away: outside ${meters} m` : `the follower inflicts Paralysis every ${round(period)} s${meters !== null ? ` (the dummy within ${meters} m of the follower, which stays by you: best case)` : ""}: ${BUFF_VALUES.paralysisDurationSeconds} s each = ${round(uptime * 100)}% uptime (provisional)`;
-    chanceParalysisSources.push({ skill: line.source, support: "Paralysis", text: line.clean, follower: true, chancePercent: 100, hitsPerSecond: period > 0 ? 1 / period : 0, rateKnown: true, active, schedule, uptime: round(uptime), reason });
+    chanceParalysisSources.push({ skill: line.source, support: "Paralysis", text: line.clean, follower: true, chancePercent: line.crowdControl ? line.crowdControl.chance * 100 : 100, hitsPerSecond: period > 0 ? 1 / period : 0, rateKnown: true, active, schedule, uptime: round(uptime), reason });
     entry(line, active, reason, { provisional: true, enemyDebuff: true });
   }
   // Discord of the Second Will's Paralysis: its turn in the rotation (chunk 2, 2026-11-01; discordSchedule above). It joins the other
@@ -1867,7 +1916,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     if (demolisherReadsEffect && !ownParalysis) { entry(line, held, !held ? `not holding a ${hand}-Handed Weapon` : "scales Banishment: Demolisher's bonus against Paralyzed enemies (affix 739519360: (1 + Paralysis Effect) × P1)"); continue; }
     entry(line, ownParalysis && held, !held ? `not holding a ${hand}-Handed Weapon` : ownParalysis ? `scales Paralysis (provisional: the effect scales its damage taken)${demolisherReadsEffect ? " and Banishment: Demolisher's bonus against Paralyzed enemies (affix 739519360)" : ""}` : "no Paralysis source", { provisional: true });
   }
-  if (paralysisHeld) derive(`+${round(BUFF_VALUES.paralysis * (1 + paralysisEffect / 100))}% damage taken`, "Paralysis (keyword 704)", "Paralysis on the dummy", true);
+  if (paralysisHeld) derive(`+${round(BUFF_VALUES.paralysis * (1 + paralysisEffect / 100) * crowdControlTakenFactor)}% damage taken`, "Paralysis (keyword 704)", "Paralysis on the dummy", true);
   const scriptedWeaken = [PATTERNS.witchAntelope, PATTERNS.holyMaiden, PATTERNS.channelWeaken, PATTERNS.paralysisDealDamage];
   for (const line of find(PATTERNS.weaken).filter((line) => !scriptedWeaken.some((pattern) => pattern.test(line.clean)) && !ccRecipeLines.has(line))) entry(line, false, "Weaken lowers the enemy's damage (the dummy does not attack)", { status: "No DPS effect" });
 
@@ -1885,31 +1934,35 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   debuffs.frostbiteEffectPercent = frostbiteEffect;
   debuffs.frostbiteEffectFactor = frostbiteEffectAdditional;
   // The Frostbite Effect of a Minion's Frostbite is its own (buff 112's GetEffectScale, its caster's): your lines do not scale it (inferred).
-  const minionEffectReason = minionFrostbite ? `the dummy's Frostbite is the ${minionFrostbite.minion}'s: its Cold Damage taken scales with the caster's own Frostbite Effect (buff 112, GetEffectScale), not yours (inferred; open question minion-frostbite)` : null;
-  for (const line of find(PATTERNS.frostbiteEffectAdditional)) entry(line, frostbitten && !minionFrostbite, minionEffectReason ?? (frostbitten ? "multiplies Frostbite's Cold Damage taken: rating × (1 + Frostbite Effect) × (1 + this) (provisional)" : "the build inflicts no Frostbite"), { provisional: true });
+  const minionEffectReason = followerFrostbite ? "the dummy's Frostbite is the follower's: its Cold Damage taken scales with the follower's own rating and Effect, not yours" : minionFrostbite ? `the dummy's Frostbite is the ${minionFrostbite.minion}'s: its Cold Damage taken scales with the caster's own Frostbite Effect (buff 112, GetEffectScale), not yours (inferred; open question minion-frostbite)` : null;
+  const yourFrostbite = frostbitten && !minionFrostbite && !followerFrostbite;
+  for (const line of find(PATTERNS.frostbiteEffectAdditional)) entry(line, yourFrostbite, minionEffectReason ?? (frostbitten ? "multiplies Frostbite's Cold Damage taken: rating × (1 + Frostbite Effect) × (1 + this) (provisional)" : "the build inflicts no Frostbite"), { provisional: true });
   // The Minions' Frostbite (G5, src/minion-frostbite.js): +rating % additional Cold Damage taken while it is held, its average in the sustained
   // figure and its level over time in the windows and the recount (the dummy starts clean; from the Minion's first landing).
   if (minionFrostbite) {
-    const taken = minionFrostbite.takenPercent;
+    // (× the Magus's own Frostbite Effect: what a follower's ally buff gives it; your lines do not reach it.)
+    const own = Math.max(0, 1 + minionEffect("frostbite") / 100), taken = round(minionFrostbite.takenPercent * own);
     const source = `${minionFrostbite.minion}'s Frostbite (keyword 735: +1% additional Cold Damage taken per Frostbite Rating)`;
     derive(`+${taken}% additional Cold Damage taken`, source, minionFrostbite.reason, true);
     timedEffects.push({ id: "minionFrostbite", label: `Frostbite inflicted by the ${minionFrostbite.minion}`, source, text: `+${taken}% additional Cold Damage taken`, target: "enemy", toggle: false, provisional: true, enabled: true, active: true,
       reason: minionFrostbite.reason, summary: `Frostbite Rating ${minionFrostbite.rating} held ${round(minionFrostbite.uptime * 100)}% of the time: +${taken}% Cold Damage taken on average`,
-      parts: [{ type: "Cold", reach: "all", percent: 1, schedule: minionFrostbite.schedules.taken }], bodies: [`+${taken}% additional Cold Damage taken`] });
+      parts: [{ type: "Cold", reach: "all", percent: own, schedule: minionFrostbite.schedules.taken }], bodies: [`+${taken}% additional Cold Damage taken`] });
   }
   // Cold Damage taken = rating × (1 + Frostbite Effect) % (user-confirmed 2026-10-13; the creator's calc v0.3 multiplies the two instead).
   if (frostbitten && !minionFrostbite) {
     const frostbiteUptime = discordFrostbiteLine ? sustainedLevel(discordSchedule(discordInterval(discordFrostbiteLine), 1)) : frostbiteShare;
-    const taken = round(debuffs.frostbiteRating * BUFF_VALUES.frostbiteTakenPerRating * (1 + frostbiteEffect / 100) * frostbiteEffectAdditional * frostbiteUptime);
-    derive(`+${taken}% additional Cold Damage taken`, "Frostbite (keyword 735: +1% additional Cold Damage taken per Frostbite Rating)", `Frostbite Rating ${debuffs.frostbiteRating} on the dummy${frostbiteEffect ? `, ${crowdControlEffect && frostbiteEffect < 0 ? "" : "+"}${crowdControlEffect ? round(frostbiteEffect) : frostbiteEffect}% Frostbite Effect applied to it (user-confirmed 2026-10-13${crowdControlEffect ? `; ${crowdControlEffect > 0 ? "+" : ""}${round(crowdControlEffect)}% of it Crowd Control Effect` : ""})` : ""}${frostbiteUptime < 1 ? `, at ${round(frostbiteUptime * 100)}% uptime (${discordFrostbiteLine ? "Discord of the Second Will's turn" : "your follower's casts"})` : ""}`, frostbiteEffect > 0 || frostbiteUptime < 1);
+    const effect = followerFrostbite ? followerEffect("crowd control") : frostbiteEffect;
+    const taken = round(debuffs.frostbiteRating * BUFF_VALUES.frostbiteTakenPerRating * (1 + effect / 100) * (followerFrostbite ? 1 : frostbiteEffectAdditional) * crowdControlTakenFactor * frostbiteUptime);
+    if (followerFrostbite) derive(`+${taken}% additional Cold Damage taken`, "Frostbite (keyword 735: +1% additional Cold Damage taken per Frostbite Rating)", `the follower's Frostbite: Rating ${debuffs.frostbiteRating}${effect ? `, +${round(effect)}% from its own Crowd Control Effect` : ""}${frostbiteUptime < 1 ? `, at ${round(frostbiteUptime * 100)}% uptime (your follower's casts)` : ""}; your Max Frostbite Rating and Frostbite Effect lines do not reach it`, true);
+    else        derive(`+${taken}% additional Cold Damage taken`, "Frostbite (keyword 735: +1% additional Cold Damage taken per Frostbite Rating)", `Frostbite Rating ${debuffs.frostbiteRating} on the dummy${frostbiteEffect ? `, ${crowdControlEffect && frostbiteEffect < 0 ? "" : "+"}${crowdControlEffect ? round(frostbiteEffect) : frostbiteEffect}% Frostbite Effect applied to it (user-confirmed 2026-10-13${crowdControlEffect ? `; ${crowdControlEffect > 0 ? "+" : ""}${round(crowdControlEffect)}% of it Crowd Control Effect` : ""})` : ""}${frostbiteUptime < 1 ? `, at ${round(frostbiteUptime * 100)}% uptime (${discordFrostbiteLine ? "Discord of the Second Will's turn" : "your follower's casts"})` : ""}`, frostbiteEffect > 0 || frostbiteUptime < 1);
   }
-  for (const line of find(PATTERNS.maxFrostbite)) entry(line, frostbitten, minionFrostbite ? `your Max Frostbite Rating reaches the ${minionFrostbite.minion}'s Frostbite (Summon Frost Magus, game affix 11905909: +1 per +1): Frostbite Rating ${debuffs.frostbiteRating} held on the dummy (${minionFrostbite.ratingRule}; provisional)` : frostbitten ? `Frostbite Rating ${debuffs.frostbiteRating} (10 base + Max Frostbite Rating, max 120; provisional reading of the inflicted amount)` : "the build inflicts no Frostbite", { provisional: true });
-  for (const line of find(PATTERNS.frostbiteEffect)) entry(line, frostbitten && !minionFrostbite, minionEffectReason ?? (frostbitten ? "scales Frostbite's Cold Damage taken: rating × (1 + Frostbite Effect) (user-confirmed 2026-10-13)" : "the build inflicts no Frostbite"));
+  for (const line of find(PATTERNS.maxFrostbite)) entry(line, frostbitten && !followerFrostbite, followerFrostbite ? minionEffectReason : minionFrostbite ? `your Max Frostbite Rating reaches the ${minionFrostbite.minion}'s Frostbite (Summon Frost Magus, game affix 11905909: +1 per +1): Frostbite Rating ${debuffs.frostbiteRating} held on the dummy (${minionFrostbite.ratingRule}; provisional)` : frostbitten ? `Frostbite Rating ${debuffs.frostbiteRating} (10 base + Max Frostbite Rating, max 120; provisional reading of the inflicted amount)` : "the build inflicts no Frostbite", { provisional: true });
+  for (const line of find(PATTERNS.frostbiteEffect)) entry(line, yourFrostbite, minionEffectReason ?? (frostbitten ? "scales Frostbite's Cold Damage taken: rating × (1 + Frostbite Effect) (user-confirmed 2026-10-13)" : "the build inflicts no Frostbite"));
   // Crowd Control Effect: In calc where it scales a held Paralysis or Frostbite of yours (src/line-coverage.js reads this entry), else No DPS
   // effect (Weaken / Slow only change the enemy; Taunt / Blind / Freeze carry no scaled value; the follower's and a Minion's crowd control
   // take their caster's own Effect).
   {
-    const scales = [ownParalysis && "your Paralysis's damage taken (buff 230, tag 5100101)", frostbitten && !minionFrostbite && "your Frostbite's Cold Damage taken (buff 112, tag 5100101)", demolisherReadsEffect && "Banishment: Demolisher's bonus against Paralyzed enemies (affix 739519360)"].filter(Boolean);
+    const scales = [ownParalysis && "your Paralysis's damage taken (buff 230, tag 5100101)", yourFrostbite && "your Frostbite's Cold Damage taken (buff 112, tag 5100101)", demolisherReadsEffect && "Banishment: Demolisher's bonus against Paralyzed enemies (affix 739519360)"].filter(Boolean);
     for (const line of find(PATTERNS.crowdControlEffect)) entry(line, scales.length > 0, scales.length ? `scales ${scales.join(" and ")}: GetEffectScale sums it with the inflicted Paralysis / Frostbite Effect (game affix 14388, attr 3401 on tag 5100101)` : "no Paralysis or Frostbite of yours on the dummy: the other crowd control types carry no scaled damage value", { status: scales.length ? "In calc" : "No DPS effect" });
   }
   // Condensed Frost (Gemma – Glacial Night; chunk 1, 2026-10-31; buff 81233 on every enemy, affix 3166437 [7/20, -10, 28, 120], tag 5008005):
@@ -2041,8 +2094,9 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   const ownAilmentList = buffs ? buffs.types("Ailment", { by: BY_YOU, stage: "model" }) : Array.isArray(state.ownAilments) ? state.ownAilments : null;
   for (const line of find(PATTERNS.witchAntelope)) {
     const match = line.clean.match(PATTERNS.witchAntelope);
-    const radius = num(match[1]), cooldown = num(match[2]);
-    const paralysisValue = round(BUFF_VALUES.paralysis * (1 + paralysisEffect / 100));
+    const gate = scaledCooldown(num(match[2]), cooldownRecoveryFactor(state), { record: WITCH_ANTELOPE });
+    const radius = num(match[1]), cooldown = gate ? round(gate.seconds) : num(match[2]);
+    const paralysisValue = round(BUFF_VALUES.paralysis * (1 + paralysisEffect / 100) * crowdControlTakenFactor);
     const ownParalysisSchedule = cast(Math.min(BUFF_VALUES.paralysisDurationSeconds, 2 * cooldown), 2 * cooldown);
     const allowed = conditionOn("witchAntelope"), inside = explicitRadiusHolds(radius, state.nearTarget, state.distantMeters);
     const active = allowed && inside, held = paralysisHeld;
@@ -2057,8 +2111,8 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     const ccLines = crowdControlReaders > 0;
     const reason = !allowed ? offReason("witchAntelope") : !inside ? `outside ${radius} m` : held
       ? `Paralysis is already held by an on-hit source (1 stack), so the Paralysis turns add nothing; Weaken lowers only the enemy's damage${ccLines ? " and counts as a crowd control type (Weaken lasts its cooldown: best case, provisional)" : ""}`
-      : `best case: Paralysis (+${paralysisValue}% damage taken, 4 s base duration: manual rule 1002020420) and Weaken in turn, a cast every ${cooldown} s from t = 0: Paralysis on 0–4 s of every ${2 * cooldown} s, ${round(sustainedLevel(ownParalysisSchedule) * 100)}% uptime${merged ? `, combined with ${chanceParalysisActive.map((item) => `${item.skill}'s ${item.support}`).join(", ")} (1 − Π(1 − uptime), 1 stack) to ${round(uptime * 100)}%` : ""} (+${sustained}% sustained); Weaken lasts its cooldown (not sourced: best case, provisional)`;
-    addTimed({ id: "witchAntelope", label: "Witch Antelope (Paralysis / Weaken)", target: "enemy", enabled: allowed, active, reason, summary: `Paralysis +${paralysisValue}% damage taken for 4 s every ${2 * cooldown} s and Weaken in turn, cast at t = 0`,
+      : `best case: Paralysis (+${paralysisValue}% damage taken, 4 s base duration: manual rule 1002020420) and Weaken in turn, a cast every ${cooldown} s${gate ? ` (${gate.text})` : ""} from t = 0: Paralysis on 0–${Math.min(4, 2 * cooldown)} s of every ${round(2 * cooldown)} s, ${round(sustainedLevel(ownParalysisSchedule) * 100)}% uptime${merged ? `, combined with ${chanceParalysisActive.map((item) => `${item.skill}'s ${item.support}`).join(", ")} (1 − Π(1 − uptime), 1 stack) to ${round(uptime * 100)}%` : ""} (+${sustained}% sustained); Weaken lasts its cooldown (not sourced: best case, provisional)`;
+    addTimed({ id: "witchAntelope", label: "Witch Antelope (Paralysis / Weaken)", target: "enemy", enabled: allowed, active, reason, summary: `Paralysis +${paralysisValue}% damage taken for 4 s every ${round(2 * cooldown)} s and Weaken in turn, cast at t = 0`, ...(gate ? { gate } : {}),
       ...(active && held && !ccLines ? { status: "No DPS effect" } : {}),
       parts: active && !held ? [{ type: null, reach: "all", percent: paralysisValue, schedule: paralysisSchedule }] : [],
       bodies: held ? [] : [`+${sustained}% damage taken`], derived: active && !held ? [[`+${sustained}% damage taken`, `Witch Antelope's Paralysis at ${round(uptime * 100)}% uptime (best case, provisional)`]] : [] }, line);
@@ -2069,7 +2123,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   for (const line of find(PATTERNS.iceSoul)) entry(line, frostbitten, frostbitten ? `the dummy is Frostbitten (Nearby enemies, within 6 m: game affix 494613472; holds close and at the Distant 6 m alternative): Frostbite Rating ${debuffs.frostbiteRating}, a crowd control type and an Ailment on the dummy` : "a build-wide Cannot inflict Frostbite line blocks it", { enemyDebuff: true, bodies: frostbitten ? [`+${round(debuffs.frostbiteRating * (1 + frostbiteEffect / 100) * frostbiteEffectAdditional)}% additional Cold Damage taken`] : [] });
 
   // Grudge's Paralysis on its own clock (not held by an on-hit source, not merged into Witch Antelope's part above).
-  const chanceParalysis = { sources: chanceParalysisSources, value: round(BUFF_VALUES.paralysis * (1 + (ownParalysis ? paralysisEffect : 0) / 100)), uptime: 0, factor: 1, held: paralysisHeld, mergedInto: paralysisMergedInto };
+  const chanceParalysis = { sources: chanceParalysisSources, value: round(BUFF_VALUES.paralysis * (1 + (ownParalysis ? paralysisEffect : chanceParalysisActive.some((item) => item.follower) ? followerEffect("crowd control") : 0) / 100) * crowdControlTakenFactor), uptime: 0, factor: 1, held: paralysisHeld, mergedInto: paralysisMergedInto };
   // The one Paralysis debuff's timed part as the trigger bus needs it (W10 step 2, src/trigger-bus.js; read only, no figure reads it): the timed
   // effect that carries it (this one, or Witch Antelope's when merged), its percent and schedule, and each active source with what fires it: a
   // support clause on its setup's damage (Grudge: game record 369609664, trigger 1000030 on "this skill"), a recipe row (its holder), or another
@@ -2126,9 +2180,8 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   }
   if (yourDamage) for (const line of find(PATTERNS.discordCrowdControl)) for (const type of ["Weaken", "Slow", "Taunt", "Blinding"]) holdCc(type, discordSchedule(discordInterval(line), DISCORD_CROWD_CONTROL.indexOf(type)));
   if (find(PATTERNS.paralysisDealDamage).length && dealsDamage) holdCc("Weaken", { kind: "full" });
-  // The follower's Weaken, Slow, Taunt and Blind (src/follower-model.js, 2026-10-27): held while it casts (durations not
-  // published: best case, provisional, open question follower-crowd-control).
-  for (const line of find(PATTERNS.followerCrowdControl)) { const type = line.clean.match(PATTERNS.followerCrowdControl)[1]; holdCc(type, { kind: "full" }, { foreign: true, by: "follower" }); entry(line, true, `the follower keeps ${type} on the dummy while it casts the skill: a crowd control type (held, best case, provisional)`, { provisional: true, enemyDebuff: true, status: crowdControlReaders > 0 ? "In calc" : "No DPS effect" }); }
+  // The follower's Weaken, Slow, Taunt and Blind (src/follower-model.js followerCcSchedule): the buffs' own 4 s from each application.
+  for (const line of find(PATTERNS.followerCrowdControl)) { const type = line.clean.match(PATTERNS.followerCrowdControl)[1]; const { share, schedule } = followerCcSchedule(type, line.crowdControl), current = ccSchedules.get(type); holdCc(type, schedule, { foreign: true, by: "follower" }); if (current && current.kind !== "full" && schedule.kind !== "full") ccSchedules.set(type, { kind: "union", schedules: [current, schedule] }); entry(line, true, `the follower puts ${type} on the dummy for 4 s at a time: a crowd control type there ${round(share * 100)}% of the time`, { provisional: true, enemyDebuff: true, status: crowdControlReaders > 0 ? "In calc" : "No DPS effect" }); }
   // Sacrificial Pawn (Thea – Blasphemer's Disgraced Minister on the Desecrated dummy, alone; reference data keyword: "considered a Crowd
   // Control Effect"; hero trait audit B7, src/thea-traits.js).
   if (state.thea?.blasphemer?.pawn) holdCc("Sacrificial Pawn", { kind: "full" });
@@ -2580,6 +2633,11 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   const numbedEffect = effectAt("numbedEffect", () => sum(values(PATTERNS.numbedEffect)) + (state.numbedEffectBuffs || []).reduce((total, buff) => total + (Number(buff.value) || 0), 0), ["effect:numbed"],
     ([numbed]) => pickSum(numbed) + statReader.read("effect", { layers: ["numbedBuffs"], key: "numbedEffect" }).items.reduce((total, buff) => total + (Number(buff.value) || 0), 0));
   observeEffect("numbedEffect", numbedEffect, [5100009]);
+  // The follower's stacks take its own Numbed Effect, your Minions' theirs, yours your Effect: the mean over the stacks held (each a layer of its caster's).
+  const heldNumbedParts = (state.numbedHeld?.parts || []).filter((part) => part.stacks > 0);
+  const followerNumbedShare = heldNumbedParts.length ? sum(heldNumbedParts.filter((part) => part.holder === "follower").map((part) => part.stacks)) / sum(heldNumbedParts.map((part) => part.stacks)) : !ownNumbed && find(FOLLOWER_NUMBED_LINE).length > 0 && state.lightningHitsPerSecond === 0 ? 1 : 0;
+  const minionNumbedPart = heldNumbedParts.length ? sum(heldNumbedParts.filter((part) => part.holder === "minion").map((part) => part.stacks)) / sum(heldNumbedParts.map((part) => part.stacks)) : 0;
+  const othersNumbedShare = followerNumbedShare + minionNumbedPart;
   // The revived Numbed family as the dummy's only Numbed source (game affix 16227245, buff 170; chunk 2, 2026-11-01): every Nth Lightning
   // damage event, gated by the Interval, adds M stacks of 2 s × (1 + Numbed Duration), each on its own timer, so
   // min(10, M × min(events/s ÷ N, 1 ÷ Interval) × duration). Lightning hits are the events modeled (a Lightning DoT tick would count too,
@@ -2613,9 +2671,9 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   const numbedChanged = ownNumbed && find(PATTERNS.numbedBase).length > 0;
   // Audit of held debuffs (2026-10-13): the dummy starts clean, so the windows build Numbed at one stack per main-skill use (a
   // Numbing hit inflicts 1 stack; provisional: the "+N additional stacks" and the per-damage thresholds are not counted).
-  const numbedPerStackRaw = numbedBase * (1 + numbedEffect / 100) * numbedAdditional, numbedPerStack = round(numbedPerStackRaw);
+  const numbedPerStackRaw = numbedBase * ((1 - othersNumbedShare) * (1 + numbedEffect / 100) * numbedAdditional + (followerNumbedShare > 0 ? followerNumbedShare * (1 + followerEffect("numbed") / 100) : 0) + (minionNumbedPart > 0 ? minionNumbedPart * (1 + minionEffect("numbed") / 100) : 0)), numbedPerStack = round(numbedPerStackRaw);
   // The Numbed Effect this pass read (src/planner.js: the store's input per stack, re-read with the next pass's measured crit buffs).
-  if (numbed) debuffs.numbedEffectPercent = numbedEffect;
+  if (numbed) debuffs.numbedEffectPercent = othersNumbedShare > 0 ? round((numbedPerStackRaw / numbedBase / numbedAdditional - 1) * 100) : numbedEffect;
   if (otherNumbed && Number(state.mainUsesPerSecond) > 0) timedEffects.push({ id: "numbed", label: "Numbed", source: "Numbed (keyword 762)", target: "enemy", toggle: false, enabled: true, active: true, parts: [{ type: "Lightning", reach: "all", percent: numbedPerStack, schedule: { kind: "ramp", maxStacks: debuffs.numbedStacks, intervalSeconds: revivedNumbed ? 1 / (revivedNumbed.perTrigger * revivedNumbed.triggersPerSecond) : 1 / Number(state.mainUsesPerSecond), startStacks: Math.min(1, debuffs.numbedStacks) } }] });
   // Feline Figure's opening kept by your Lightning hits' store (src/erika-traits.js storeKept): its stacks at t = 0, then the windows' one
   // stack per Main Skill use, as for another source, up to the 10 held.
@@ -2630,7 +2688,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
     if (Array.isArray(state.enemyAilments) && !state.enemyAilments.includes("Numbed")) { state.enemyAilments.push("Numbed"); state.felineNumbedOnly = true; }
   }
   if (numbed && debuffs.numbedStacks > 0) derive(`+${round(numbedPerStackRaw * debuffs.numbedStacks)}% additional Lightning Damage taken`, `Numbed (keyword 762: +${numbedBase}% additional Lightning Damage taken per stack${numbedChanged ? ", changed base effect" : ""}, max 10${numbedAdditional !== 1 ? `; ×${numbedAdditional} additional Numbed Effect` : ""})`, otherNumbed ? (numbedHeld && !felineFigure ? `${numbedHeld.reason} (provisional: open questions numbed-chance-on-numbed, numbed-extra-stacks-on-numbed)` : `${debuffs.numbedStacks} Numbed stacks on the dummy (best case, as the support resolver reads it: provisional)`) : felineFigure?.storeKept ? `${debuffs.numbedStacks} Numbed stacks: Feline Figure's opening Numbed, kept by your Lightning hits through the per-attacker store (client 0x141ef1180; best case, as for every Numbed source: provisional)` : `${debuffs.numbedStacks} average Numbed stacks from Feline Figure (Q-H10: provisional)`, true);
-  for (const line of find(PATTERNS.numbedEffect)) entry(line, numbed, numbed ? "scales Numbed's Lightning Damage taken" : "the build inflicts no Numbed");
+  for (const line of find(PATTERNS.numbedEffect)) entry(line, numbed && othersNumbedShare < 1 - 1e-9, numbed && othersNumbedShare >= 1 - 1e-9 ? `the Numbed on the dummy is ${minionNumbedPart > 0 ? "your Minions'" : "the follower's"}: its caster's own Effect scales it, not yours` : numbed ? "scales Numbed's Lightning Damage taken" : "the build inflicts no Numbed");
   // The revived Numbed family's source line (src/enemy-ailments.js): In calc when it is what keeps the dummy Numbed; with another
   // source already holding the 10-stack cap it adds nothing (provisional best-case stack count, as for every Numbed source).
   for (const line of find(PATTERNS.numbedOnLightning)) {
@@ -2818,7 +2876,7 @@ function resolveCombatStatesOnce(modifierTexts = [], state = {}, { statPool = nu
   // The Infiltrations' inflicters, settled from the pass's entries (a follower affix's is the follower's).
   const ownInfiltration = new Set(ownInfiltrationTypes(entries));
   for (const hold of passSet.list) if (/ Infiltration$/.test(hold.name)) hold.inflictedBy = ownInfiltration.has(hold.label) ? "you" : "follower";
-  return withDummyHolds({ supportCrowdControl: supportCrowdControlStatus, crowdControl: [...ccSchedules.keys()], ownCrowdControl: [...ccSchedules.keys()].filter((type) => ownCcTypes.has(type)), crowdControlShares: Object.fromEntries([...ccSchedules].map(([type, schedule]) => [type, round(Math.min(1, sustainedLevel(schedule)))])), crowdControlReaders, ailmentReaders, centralize, regain, warcry: stormCommand, elixir: elixirs, ...(miraculousGain ? { miraculousGain } : {}), numbedRevived: revivedNumbed, entries,derived, buffs: { fervorRating, fervorLive, ...(devourFervorState ? { devourFervor: devourFervorState } : {}), fervorEffectPercent: fervorEffect, fervorAttackAilment, fervorSkillArea, ...(godOfWarSkillArea.length ? { godOfWarSkillArea } : {}), triggeredSkillAdditional, hasAttackAggression, hasSpellAggression, ...(spellAggressionStatic ? { spellAggressionStatic: true } : {}), attackAggressionEffectPercent: hasAttackAggression ? aggressionEffect("attack") : 0, spellAggressionEffectPercent: hasSpellAggression ? aggressionEffect("spell") + perCastEffect : 0, hasHasten, hasProfane, fortitudeStacks }, debuffs: { ...debuffs, infiltration: [...debuffs.infiltration], ownInfiltration: ownInfiltrationTypes(entries), followerInfiltration: [...debuffs.infiltration].filter(followerOnlyInfiltration) }, lucky, enemyDebuffCores: { selfDelusion, juggernaut, openWounds, escalatingAffliction }, iceCage, timedEffects, ...(arena ? { arena: { window: arena.window, renown: arena.renown, giantism: arena.giantism } } : {}), chanceParalysis, deemedRerun }, passSet.list, Object.fromEntries(ccForeignBy), { crowdControl: Object.fromEntries([...ccSchedules.keys()].map((type) => [type, { schedule: ccSchedules.get(type), scripted: ccScripted.get(type) ?? null, recipe: ccRecipeHolds.get(type) || [] }])), counters: busCounters, intimidated: busIntimidated, paralysis: busParalysis,
+  return withDummyHolds({ supportCrowdControl: supportCrowdControlStatus, crowdControl: [...ccSchedules.keys()], ownCrowdControl: [...ccSchedules.keys()].filter((type) => ownCcTypes.has(type)), crowdControlShares: Object.fromEntries([...ccSchedules].map(([type, schedule]) => [type, round(Math.min(1, sustainedLevel(schedule)))])), crowdControlReaders, ailmentReaders, centralize, regain, warcry: stormCommand, elixir: elixirs, ...(miraculousGain ? { miraculousGain } : {}), numbedRevived: revivedNumbed, entries,derived, buffs: { fervorRating, fervorLive, ...(devourFervorState ? { devourFervor: devourFervorState } : {}), fervorEffectPercent: fervorEffect, fervorAttackAilment, fervorSkillArea, ...(godOfWarSkillArea.length ? { godOfWarSkillArea } : {}), triggeredSkillAdditional, hasAttackAggression, hasSpellAggression, ...(spellAggressionStatic ? { spellAggressionStatic: true } : {}), attackAggressionEffectPercent: hasAttackAggression ? aggressionEffect("attack") : 0, spellAggressionEffectPercent: hasSpellAggression ? aggressionEffect("spell") + perCastEffect : 0, hasHasten, hasProfane, ...(profaneByFollower ? { profaneByFollower } : {}), fortitudeStacks }, debuffs: { ...debuffs, infiltration: [...debuffs.infiltration], ownInfiltration: ownInfiltrationTypes(entries), followerInfiltration: [...debuffs.infiltration].filter(followerOnlyInfiltration) }, lucky, enemyDebuffCores: { selfDelusion, juggernaut, openWounds, escalatingAffliction }, iceCage, timedEffects, ...(arena ? { arena: { window: arena.window, renown: arena.renown, giantism: arena.giantism } } : {}), chanceParalysis, deemedRerun }, passSet.list, Object.fromEntries(ccForeignBy), { crowdControl: Object.fromEntries([...ccSchedules.keys()].map((type) => [type, { schedule: ccSchedules.get(type), scripted: ccScripted.get(type) ?? null, recipe: ccRecipeHolds.get(type) || [] }])), counters: busCounters, intimidated: busIntimidated, paralysis: busParalysis,
     // First Flake of Strange Snow's deemed rating (W10 step 2): the types it counted, its per-type value and cap, and the rating it gave.
     deemedFrostbite: deemedFrostbite ? { ...deemedFrostbite, types: [...deemedFrostbite.types], rating: debuffs.frostbiteRating } : null });
 }

@@ -92,6 +92,7 @@ const AILMENT_DAMAGE_TYPE = { ignite: "Fire", trauma: "Physical", wilt: "Erosion
 // other triggered-only clauses (Instruction 906826944, Root Attack 584521024) stay on the hits and the skill's own DoT.
 export function ownAilmentSupportLines(setup, ailmentKey, { triggered = false, useSeconds = null } = {}) {
   if (!setup) return [];
+  if (setup.exceptedAilmentLines) return [...setup.exceptedAilmentLines, ...ownAilmentSupportLines({ ...setup, exceptedAilmentLines: null }, ailmentKey, { triggered, useSeconds })];
   const type = AILMENT_DAMAGE_TYPE[ailmentKey];
   const effects = supportEffectsFor(setup, {});
   const lines = [];

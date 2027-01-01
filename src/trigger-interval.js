@@ -1,12 +1,19 @@
 import { frameSnap as snapToFrames } from "./frame-snapping.js";
 
+/** Wind Rhythm's "Always attempts to trigger the supported skill … Cooldown: N s" (node 251, read with the supported skill's own tags). */
+export const WIND_RHYTHM_TRIGGER = 848719744;
+
 // Cast-speed-scaled Activation Medium trigger cooldowns (shared by src/skill-hit-model.js and src/selena-dance.js).
 // Activation Medium: Wind Rhythm ("X% of the bonuses and additional bonuses for Cast Speed is also applied to the Cooldown
 // Recovery Speed of this Support Skill and the supported skill"; provisional reading): the trigger cooldown is divided by
 // (1 + Σ Cooldown Recovery Speed + share × Σ Cast Speed) × Π(additional factors). The build creator's calculator (DonTheCrown's
 // "Selena DoT Stat Calc" v0.3, user-provided 2026-10-13) uses cooldown ÷ ((1 + CDR + castSpeed × share) × (1 + additional cast
-// speed)). Skill hits pass their whole cast-speed bonus as `castIncreasedPercent` (additional factor 1, no CDR term: the
-// skill's own cooldown caps the rate separately), so their reading is unchanged.
+// speed)). Skill hits pass their whole cast-speed bonus as `castIncreasedPercent` (additional factor 1) beside the skill's Cooldown Recovery Speed.
+//
+// In continuous time (coordinator decision, 2026-12-31), unlike the other gates of src/cooldown-gates.js, though its record holds the
+// same node 251: the same whole-frame reading of the client did not hold in game for Dark Gaze's Reaps, the sheet uses the continuous value, and no
+// test in game covers this one. Open question wind-rhythm-terra has whole frames as the alternative. The record of the share (649220224) writes
+// additional Cast Speed at X% too; it counts in full here, as in the sheet (no saved build has any on such a skill).
 export function castSpeedScaledTriggerInterval(intervalSeconds, { share = 0, castIncreasedPercent = 0, castAdditionalFactor = 1, cooldownRecoveryPercent = 0, cooldownAdditionalFactor = 1 } = {}) {
   const divisor = (1 + cooldownRecoveryPercent / 100 + share * castIncreasedPercent / 100) * castAdditionalFactor * cooldownAdditionalFactor;
   return intervalSeconds / Math.max(0.0001, divisor);

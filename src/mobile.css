@@ -27,6 +27,7 @@ html[data-pointer="touch"] :is(.catalogue-skill-row .skill-primary-socket,.catal
 .touch-sheet-body .planner-tooltip>span{max-height:none;overflow:visible}
 /* The details Alt shows are open in the sheet from the start, so its hint goes. */
 .touch-sheet .planner-tooltip.planner-tooltip :is(.memory-revived-hint,.keyword-roll-hint,.trait-keyword-hint,.core-slate-hint){display:none}
+.touch-sheet .planner-tooltip.hero-trait-tooltip .burst-section .burst-row{margin-bottom:2px}
 .touch-sheet-reason{display:block;flex:1 0 100%;grid-column:1/-1;margin:4px 0 2px;padding:5px 8px;border-left:2px solid #f9ca65;background:rgba(249,202,101,.08);color:#e9dfcb;font:400 10px/1.45 Arial,sans-serif}
 .touch-sheet-actions{flex:none;display:grid;gap:8px;padding:10px 12px calc(12px + env(safe-area-inset-bottom));border-top:1px solid #35404d}
 .touch-sheet-actions[hidden]{display:none}

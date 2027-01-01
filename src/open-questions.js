@@ -21,6 +21,7 @@ import { FIXED_BLUR_RATING } from "./blur-sources.js";
 import { followerGeometryBuffIds } from "./follower-model.js";
 import { allProfessionTalentCatalogueSs13 } from "./data/talents/all-profession-trees-ss13.generated.js";
 import { isMaxActiveDivinityAffix } from "./candidate-sources.js";
+import { cooldownRecoveryFactor, scaledGateRecord } from "./cooldown-gates.js";
 import { isFocusSkill, isPassiveInActiveSlot } from "./magus-active-slot.js";
 
 const names = (list, pick = (item) => item?.name) => (list || []).map(pick).filter(Boolean);
@@ -93,6 +94,7 @@ const FOLLOWER_AFFIX_NOTES = "research/followers/tartarus-skill-affixes-2026-10-
 const FOLLOWER_LETTER_NOTES = "research/followers/tartarus-skill-affixes-2026-10-19.md (Letter rarities, initial skill and ULT special effects)";
 const followerAffixes = (ctx) => (ctx.planner.follower?.selection?.skills || []).flatMap((entry) => (entry.affixes || []).map((item) => ({ name: item.affix.name, slot: item.slot, skill: entry.skill.name })));
 const hasFollowerAffix = (ctx, name) => followerAffixes(ctx).some((item) => item.name === name);
+const hasFollowerSkill = (ctx, name) => (ctx.planner?.follower?.selection?.skills || []).some((entry) => entry.skill?.name === name);
 
 // Hero trait audit 2026-10-19 (research/hero-traits-audit-2026-10-19.md, batch B1): Bing's sixth rank (Q-H2) and the
 // hero-exclusive revived affixes (Q-H11). The equipped memories with a hero-exclusive revival (src/hero-exclusive-revivals.js).
@@ -1214,12 +1216,15 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "wind-rhythm-terra",
     title: "Wind Rhythm on a Terra: does Cast Speed speed it up?",
-    question: "Does Activation Medium: Wind Rhythm recast the Terra every cooldown ÷ (1 + Cooldown Recovery + share × Cast Speed)?",
+    question: "Does Activation Medium: Wind Rhythm recast the Terra every cooldown ÷ (1 + Cooldown Recovery + share × Cast Speed), in continuous time?",
     evidence: "provisional",
-    current: "Provisional (DonTheCrown's Selena DoT sheet v0.3): yes, with the planner's own Cast Speed for the skill. This cadence feeds The Cycle I Resist and Terra Charge.",
-    alternatives: [{ reading: "Cast Speed does not shorten the trigger interval", effect: "far fewer recasts (about 9.5 → 2 per second on the Frost Terra v2 build)" }],
-    test: "Count Terra casts over 10 s with Wind Rhythm, then add or remove a Cast Speed source.",
-    source: "CLAUDE.md (Wind Rhythm on a recast Terra DoT); research/donthecrown-selena-calc-v0.3.md",
+    current: "Read as yes. The trigger's cooldown (848719744) is divided by the supported skill's Cooldown Recovery Speed, which holds the share of its Cast Speed (649220224); a build creator's sheet (DonTheCrown's, v0.3) has the same sum, in continuous time: every 0.1049 s on the Frost Terra v2 build. The game's code opens this gate on whole 1/30 s frames only, but that same reading did not hold in the user's dummy runs for Dark Gaze's Reaps, so it stays continuous until a test. This cadence feeds The Cycle I Resist and Terra Charge.",
+    alternatives: [
+      { reading: "Whole 1/30 s frames, rounded up, as the game's code checks it: 0.1049 s is 4 frames", effect: "7.5 recasts a second for 9.53 on the Frost Terra v2 build: ×0.806 on its sustained figure (15.86 T for 19.68 T), ×0.803 to ×0.805 in the windows" },
+      { reading: "Cast Speed does not shorten the trigger interval", effect: "far fewer recasts (about 9.5 → 2 per second on the Frost Terra v2 build)" }
+    ],
+    test: "A Frost Terra under Wind Rhythm (82% of Cast Speed, 0.5 s) at two Cast Speeds between two frame steps, for example +350% and +470%: count the Terra recasts over 30 s, or read the Terra's own damage a second. On whole frames both give 7.5 a second; in continuous time 7.7 and 9.7.",
+    source: "research/cooldown-charges-uptime-2026-12-03.md §6; research/donthecrown-selena-calc-v0.3.md; src/trigger-interval.js",
     appliesWhen: (ctx) => Object.keys(ctx.planner.windRhythmTerra || {}).length > 0
   },
   {
@@ -1544,7 +1549,7 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Follower Paralysis and crowd control on the dummy: duration and range",
     question: "Coercion ('Inflicts Paralysis on enemies within 10m of this unit when casting the supported skill') and Chance Paralysis put Paralysis on the dummy each cast / hit; Chance Weakness, Chance Slow, Provoke and Blind add Weaken, Slow, Taunt and Blind. Does the follower's Paralysis last the keyword's 4 s base duration, is the dummy within 10 m of the follower, and how long do the other crowd control effects last?",
     evidence: "provisional",
-    current: "Provisional (2026-10-27): Paralysis +15% damage taken, 1 stack, 4 s (keyword 704, manual rule 1002020420) from each follower cast, uptime min(1, 4 s × casts per second), from the first cast at t = 0; the dummy is within 10 m of the follower, which stays by you (best case); your 'inflicted Paralysis Effect' does not scale it; one Paralysis whoever inflicts it. Weaken / Slow / Taunt / Blind are held while the follower casts and count only as crowd control types. Chunk 14, 2026-11-01: the affixes add the buffs with duration -2, the record's default, and the records read 4 s on Paralysis 230, Slow 260, Weaken 270, Taunt 280 and Blind 20060 (Frail 3431 and the three Infiltrations 10 s), so only a skill cast less often than every 4 s drops a type; the 4 s is settled, the range stays.",
+    current: "Provisional (2026-10-27): Paralysis +15% damage taken, 1 stack, 4 s (keyword 704, manual rule 1002020420) from each follower cast, uptime min(1, 4 s × casts per second), from the skill's first cast on the ring (Chance Paralysis: its first landing hit); the dummy is within 10 m of the follower, which stays by you (best case); your 'inflicted Paralysis Effect' does not scale it; one Paralysis whoever inflicts it. Weaken / Slow / Taunt / Blind last their records' own 4 s from each cast and count only as crowd control types (a Taunt refuses a renewal while it is held, so it lapses between casts); Origin Flame Core's crowd control line holds its types the same way (2026-12-31). The 4 s is settled (config_char_buff 230, 260, 270, 280, 20060; Frail 3431 and the three Infiltrations 10 s), the range stays.",
     alternatives: [
       { reading: "The follower stands away from the dummy (outside 10 m)", effect: "no follower Paralysis: ×1 instead of ×1.15 damage taken" }
     ],
@@ -1570,7 +1575,7 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Follower debuffs and buffs (census #10): are the uptime and the readings right?",
     question: "The follower's support affixes Weakened Elements, Deep Corrosion, the Armor shreds (Armor Penetration, Tendonslicer, Bursting Pierce, Armorbreaker), Wound Ravager, Ailment Catalysis, Medium Penetration, Weakness Insight, Repeated Roars, Overload / Tenacious Warcry, Synchronized Haste, Evil Might, Potent Profane, Spell / Slash Aggression and Sentry Array Deployment are read at the follower's cadence. Does each hold for 'N s per hit or cast' of the follower's skill as modeled, and do the shreds act as the planner reads them?",
     evidence: "provisional",
-    current: "Provisional (2026-10-27; values from the affix text, which the decoded game rows match): each effect holds min(1, N s × casts per second) of the time, time-averaged. Resistance shred: Weakened Elements (record 1033360277: attr 57411 mod 1 on filter 101, user-approved 2026-11-30) the dummy's own Elemental Resistance lowered by 5% × the uptime, added into the 5741 sum with Ill Will's raise before the dummy's Max Resistance of 60, then your penetration (Fire through ignitedFireResistance; a fixed Fire Resistance keeps its total), which every attacker's Fire, Cold and Lightning reads; Deep Corrosion (record 1033360258: attr 54011 mod 1 on filter 101, G7 2026-11-30, user decision) the dummy's own Erosion Resistance lowered by 12% × the uptime, which every attacker reads (your Minions and the follower included); Armor shred = the dummy's Armor rating × (1 − X%) through the reference data Armor formula (hits only), averaged over on / off time; Wound Ravager reads the Armor the follower's shreds remove in whole 10% steps (Juggernaut's not counted); Ailment Catalysis counts the Ailment types the planner holds on the dummy; Medium Penetration (record 1033360261: no node 301, its node 306 on the dummy writes the holder's attr 34101 mod 3 on the Infiltration tag, so it casts no Infiltration) lifts each held Infiltration's own value, its caster's Effect in it (13 × (1 + your Infiltration Effect) for yours, 13 for one only the follower keeps; reach census fourth follow-ups, 2026-11-25), summed with Weakness Infiltration in that holder's Effect; Weakness Insight scales the Frail keyword's 15% without your own Effect lines; Overload / Tenacious Warcry are a Blessing gain source (stacks held at max); Hasten / Profane / Aggression part-time are their keyword values × uptime (held all the time: 'Has Hasten' / 'Has Profane'); 'Your Main Skill is supported by Lv. 20 Multifaceted Guard' is read as an item grant. The '-5% additional Elemental Damage dealt to the target' half of Weakened Elements is the dummy's own outgoing damage (attr 57271 mod 4 on the dummy: no DPS effect).",
+    current: "Provisional (2026-10-27; values from the affix text, which the decoded game rows match): each effect holds min(1, N s × casts per second) of the time, time-averaged. Resistance shred: Weakened Elements (record 1033360277: attr 57411 mod 1 on filter 101, user-approved 2026-11-30) the dummy's own Elemental Resistance lowered by 5% × the uptime, added into the 5741 sum with Ill Will's raise before the dummy's Max Resistance of 60, then your penetration (Fire through ignitedFireResistance; a fixed Fire Resistance keeps its total), which every attacker's Fire, Cold and Lightning reads; Deep Corrosion (record 1033360258: attr 54011 mod 1 on filter 101, G7 2026-11-30, user decision) the dummy's own Erosion Resistance lowered by 12% × the uptime, which every attacker reads (your Minions and the follower included); Armor shred = the dummy's Armor rating × (1 − X%) through the reference data Armor formula (hits only), averaged over on / off time; several shreds add up (increased writes, attr 40011 mod 3); Wound Ravager reads the Armor the follower's shreds remove, with no steps (Juggernaut's not counted); Ailment Catalysis counts the Ailment types the planner holds on the dummy; Medium Penetration (record 1033360261: no node 301, its node 306 on the dummy writes the holder's attr 34101 mod 3 on the Infiltration tag, so it casts no Infiltration) lifts each held Infiltration's own value, its caster's Effect in it (13 × (1 + your Infiltration Effect) for yours, 13 for one only the follower keeps; reach census fourth follow-ups, 2026-11-25), summed with Weakness Infiltration in that holder's Effect; Weakness Insight scales the Frail keyword's 15% without your own Effect lines; Overload / Tenacious Warcry are a Blessing gain source (stacks held at max); Hasten / Profane / Aggression part-time are their keyword values × uptime (held all the time: 'Has Hasten' / 'Has Profane'); 'Your Main Skill is supported by Lv. 20 Multifaceted Guard' is read as an item grant. The '-5% additional Elemental Damage dealt to the target' half of Weakened Elements is the dummy's own outgoing damage (attr 57271 mod 4 on the dummy: no DPS effect).",
     alternatives: [
       { reading: "Resistance shred below 0% resistance or Armor shred applied differently", effect: "a different factor than penetration / the Armor formula; equal at the dummy's 30% resistance" },
       { reading: "'-5% additional Elemental Damage dealt to the target' is a penalty on damage dealt to it", effect: "×0.95 on your Elemental damage while Weakened Elements holds" }
@@ -1765,9 +1770,9 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Catalyst (follower): how its Affliction Per Second joins the dummy's rating",
     question: "The follower's Catalyst writes +50 to its own Affliction Per Second (record 916010006, field 2006467), summed into the dummy's one rating while it holds a DoT record. How long does it hold one, and does its rate add to yours when your own sum is negative?",
     evidence: "game data (partial)",
-    current: "Proven: the follower is the holder; every attacker holding a DoT record adds its rate to the one rating (R1.3 / R1.9). Inferred: the follower holds a DoT record min(1, Σ casts/s × the DoT's seconds) of the time (its area DoTs and \"N per second for its T s\" skills such as Black Hole, overlaps read as one); on the 5 s / 20 s windows and the 60 s recount it joins from its first such cast and, like your rate, accrues only while one of your DoT records is held; your negative town sum stays floored at 0 and the follower's +50 is added to that (36 T Gemma: 9.68 + 50 = 59.68, not −47.6 + 9.68 + 50 = 12.1).",
+    current: "Proven: the follower is the holder; every attacker holding a DoT record adds its rate to the one rating (R1.3 / R1.9). Inferred: the follower holds a DoT record min(1, Σ casts/s × the DoT's seconds) of the time (its area DoTs and \"N per second for its T s\" skills such as Black Hole, overlaps read as one); on the 5 s / 20 s windows and the 60 s recount it joins from its first such cast and, like your rate, accrues only while one of your DoT records is held; your negative town sum stays floored at 0 and the follower's +50 is added to that (36 T Gemma: 9.6 + 50 = 59.6, not −47.6 + 9.6 + 50 = 12).",
     alternatives: [
-      { reading: "Each attacker's rate is its own (no floor of your negative sum before the follower's is added)", effect: "36 T Gemma: 12.1/s instead of 59.68/s (the rating still reaches 100 there); a build whose own sum is negative and floored gains less from Catalyst" },
+      { reading: "Each attacker's rate is its own (no floor of your negative sum before the follower's is added)", effect: "36 T Gemma: 12/s instead of 59.6/s (the rating still reaches 100 there); a build whose own sum is negative and floored gains less from Catalyst" },
       { reading: "The follower's rate accrues while its own DoT is held, whatever yours", effect: "a build whose own DoT starts after the follower's gains Affliction earlier on the windows" }
     ],
     test: "Dummy run with a DoT build and a follower with Catalyst on a DoT skill (Black Hole, a Terra): the Affliction readout's rise with and without Catalyst over the first 2 s.",
@@ -1970,11 +1975,11 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "deepened-curse-survival",
     title: "Does Deepened Curse hold when the curse is cleared and re-inflicted at once?",
-    question: "Deepened Curse needs the enemy to have been affected by the supported curse for at least 2 s. Shackles of Malice's explosion removes all Curse Effects from the enemy it hits, every 1.4 s on the 20 T Mind Control build (the follower's Origin Shackles of Malice runs the same explosion, every 3 s there), and Terrain of Malice's area inflicts them again at once. Does the 2 s count restart at each clear, so the debuff never holds?",
+    question: "Deepened Curse needs the enemy to have been affected by the supported curse for at least 2 s. Shackles of Malice's explosion removes all Curse Effects from the enemy it hits, every 1.4 s on the 20 T Mind Control build (the follower's Origin Shackles of Malice runs the same explosion, about every 0.35 s there at its own cast speed), and Terrain of Malice's area inflicts them again at once. Does the 2 s count restart at each clear, so the debuff never holds?",
     evidence: "game data (partial)",
     current: "Read as held: the curse stays on the dummy (curse uptime continuous), so Deepened Curse's +X% additional damage taken holds 2 s after engagement and through the clears (inferred). Its record 611820480 row 2 is node 101 on the enemy, attr 5720 mod 4 with no tag (all damage), gated on this skill's curse held 2 s; since 2026-11-12 it reaches the hits, a skill's own DoT, Ignite (the beam's and the generic one), Trauma and Wilt, and so their Reaps (one additional factor per copy in the damage-taken bucket, src/build-mechanics.js addLateDamageTakenLine; derived line `allDamageTaken`).",
     alternatives: [
-      { reading: "Each clear restarts the 2 s count, so with a clear every 1.4 s the debuff never holds", effect: "÷1.0537 per copy: ×1/(1.11) on the 20 T Mind Control build (two copies)" }
+      { reading: "Each clear restarts the 2 s count, so with a clear every 1.4 s the debuff never holds", effect: "÷1.0537 per copy: ×0.90 on the 20 T Mind Control build (two copies); its own Shackles of Malice alone already clears often enough" }
     ],
     test: "On the 20 T Mind Control build, watch the curse icons on the dummy while Shackles of Malice fires: does the curse timer restart every 1.4 s? Or compare a 20 s recount with Deepened Curse on and off.",
     source: "research/build-20t-mind-control-audit-2026-11-12.md (G6, G6b); src/planner.js (Deepened Curse); src/build-mechanics.js addLateDamageTakenLine",
@@ -2218,7 +2223,7 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Frostbite your Minions inflict (the Frost Magus)",
     question: "On the dummy, does the Frost Magus's Frostbite hold your Frostbite Rating (10 + your Max Frostbite Rating) plus Nature's Party's 5 per Nourishment stack, for 4 s from each Permafrost Cast / Ice Earthshaker hit, at no Frostbite Effect of yours? With a Frostbite of yours on the dummy too, which one stays?",
     evidence: "provisional",
-    current: "Game records (2026-11-14, src/minion-frostbite.js): Permafrost Cast and Ice Earthshaker (stones 1904 / 1905) hold affix 4826069, a 100% Frostbite chance on their own hits (no other Minion skill has a Frostbite row); the rating is the inflicter's field 2007015 (default 10); Summon Frost Magus's 11905909 sets the Magus's field −10 and adds yours by node 126 (fromMod 1: default plus flat writes), so the Magus inflicts your Frostbite Rating; Nature's Party's Frost row adds 5 × its Nourishment stacks (1953125); cap 120; 4 s (field 2006804). Read as: each landing (the cast's share: the Enhanced-skill chance, × the Magi out) sets the rating and restarts 4 s, the expected hold over the Minion cycle; the dummy starts clean. Inferred: the stacks read at the hit are those after the use's loss roll; the buff's Frostbite Effect is the Magus's own (GetEffectScale of buff 112: none of your lines reach it, read as 0); a Minion ailment-duration line is not read. With a Frostbite of yours on the dummy the planner keeps yours (one Frostbite per enemy: by the patch notes' priority, maximum rating then effect, the Magus's would replace yours only while its rating is higher: not modeled). Permafrost Cast's Stage 3 per-3-Frostbite-Rating line is not applied.",
+    current: "Game records (2026-11-14, src/minion-frostbite.js): Permafrost Cast and Ice Earthshaker (stones 1904 / 1905) hold affix 4826069, a 100% Frostbite chance on their own hits (no other Minion skill has a Frostbite row); the rating is the inflicter's field 2007015 (default 10); Summon Frost Magus's 11905909 sets the Magus's field −10 and adds yours by node 126 (fromMod 1: default plus flat writes), so the Magus inflicts your Frostbite Rating; Nature's Party's Frost row adds 5 × its Nourishment stacks (1953125); cap 120; 4 s (field 2006804). Read as: each landing (the cast's share: the Enhanced-skill chance, × the Magi out) sets the rating and restarts 4 s, the expected hold over the Minion cycle; the dummy starts clean. Inferred: the stacks read at the hit are those after the use's loss roll; the buff's Frostbite Effect is the Magus's own (GetEffectScale of buff 112: none of your lines reach it; a follower's ally buff that writes on each Minion does, Icy Blade's Frostbite Effect and Piercing Cold's rating); a Minion ailment-duration line is not read. With a Frostbite of yours on the dummy the planner keeps yours (one Frostbite per enemy: by the patch notes' priority, maximum rating then effect, the Magus's would replace yours only while its rating is higher: not modeled). Permafrost Cast's Stage 3 per-3-Frostbite-Rating line is not applied.",
     alternatives: [
       { reading: "The share reads only your Max Frostbite Rating lines (not the default 10)", effect: "the Magus's rating 10 lower: ×(1 − 10% ÷ (1 + rating%)) on Cold damage while held" },
       { reading: "The Magus's Frostbite replaces yours while its rating is higher (priority)", effect: "with Nature's Party stacks a higher rating but without your Frostbite Effect: more or less Cold Damage taken" },
@@ -2673,14 +2678,16 @@ export const OPEN_QUESTIONS = Object.freeze([
     // 2026-11-13, the 9 T Double Thrusts audit's follow-up (src/follower-model.js followerOriginFrostSpikeShadow).
     id: "follower-frost-spike-shadow-stacks",
     title: "Follower Origin Frost Spike: which of the follower's hits add a Shadow Damage layer?",
-    question: "Origin Frost Spike gives the follower and nearby allies +0.9% additional Shadow Damage (multiplies) per hit the follower landed in the last 4 s, up to 60. The planner counts each damaging skill's hits its text names (one thrust a use for Origin Frost Spike), not its own Shadows' hits, and the follower's casts at the planner's cadence. Do the follower's Shadows (and a skill's several projectiles landing on one frame) each add a layer?",
+    question: "Origin Frost Spike gives the follower and nearby allies +0.9% additional Shadow Damage (multiplies) per hit the follower landed in the last 4 s, up to 60, at most one a frame. The planner counts the hits each skill's text names, Frost Spike's two Icy Blades included, not the Shadows' hits. By the game files the Icy Blades never hit the lone dummy and every Shadow Strike cast has its Shadows' hits as well. Do the Shadows land on the thrust's frame, on one frame of their own, or each on its own?",
     evidence: "game data (partial)",
     current: "Record 7483005: trigger 1000033 with no tag (every hit the follower lands; bTriggerOnceWithSameSourceEntity, one per frame per target), two node-306 carriers mode 3 (each layer its own 4 s, the least-remaining renewed at the count) on the follower and on you, attr 57191 mod 4 on the Shadow tag 6020014. Inferred: the hits per use (its Shadow Strike skills' own Shadows not counted, as in its damage) and the cadence. The planner holds E[(1 + 0.9%)^min(60, N)], N Poisson with mean 4 s × the follower's hits per second, on your Shadows' hits, steady from engagement in the windows.",
     alternatives: [
-      { reading: "The follower's own Shadows hit too (Origin Frost Spike: its base Shadow + 1)", effect: "about 3 hits a use for 1: on the 9 T Double Thrusts build with the follower swapped in, +7.3% for +2.4% on your Shadows' hits" },
+      { reading: "Thrust and Shadows on two frames, no Icy Blades (most likely)", effect: "the planner's own count: ×1.000 on the Rosa 2 Frost Spike build" },
+      { reading: "All on the thrust's frame", effect: "×0.889 there" },
+      { reading: "Every Shadow on its own frame", effect: "×1.249 there; ×1.295 with the Icy Blades counted too, ×1.324 at the cap of 60" },
       { reading: "The layers build from 0 at engagement (gained only from the dummy)", effect: "the 5 s window below steady by the first 4 s's ramp" }
     ],
-    test: "With a Lone Wolf follower casting Origin Frost Spike next to you, read the buff's stack count on you over 10 s: about 2.6 per 4 s if only its thrusts count, about 8 if its Shadows do.",
+    test: "With the Rosa 2 Frost Spike build's follower (Origin Frost Spike and Frost Spike) attacking the dummy, read the count on your Shadow Damage buff icon after 10 s: about 28 = the planner's reading, about 14 = all on one frame, about 57 = every Shadow on its own frame.",
     source: "game record 7483005; research/oq-aeterna-stack-modes-2026-11-04.md (node 306 mode 3); src/follower-model.js followerHitsPerSecond",
     appliesWhen: (ctx) => ctx.texts.some((entry) => /Origin Tartarus: Frost Spike/.test(String(entry.source || "")) && /Shadow Damage$/.test(String(entry.text || "")))
   },
@@ -3220,16 +3227,17 @@ export const OPEN_QUESTIONS = Object.freeze([
   },
   {
     id: "rehan-burst-self-trigger",
-    title: "Burst: does its own hit fire the next Burst?",
-    question: "Burst is an Attack, so its own hit passes the row that triggers it. The game's code gives that hit 2 server frames (0.0667 s) after the cast. Does Burst keep itself going in game once its cooldown is that short?",
+    title: "Burst: its own hit fires the next Burst, and its cooldown in whole server frames",
+    question: "Burst is an Attack, so its own hit passes the row that triggers it. The game's code gives that hit 2 server frames (0.0667 s) after the cast. Does Burst keep itself going in game once its cooldown is that short, and above that does an attack that comes too soon trigger nothing, frame by frame?",
     evidence: "game code (not tested)",
-    current: "Read as yes (SS14 client, static, 2026-12-31). The row has no notMine and the dispatch no guard on a triggered skill; a Burst cast on frame F fires on F + 1 and hits on F + 2, and the gate opens on the first frame with cooldown ≤ elapsed. So at a cooldown of at most 2 frames (0.0667 s: ×4.5 of Burst and general Cooldown Recovery Speed together) it gives a Burst every 2 frames, 15 a second, until Berserk ends, whatever your attacks do; at 1 frame (×9) 30 a second. Furious Roar then takes Burst's crits too. A player reports having seen Burst chain (user-supplied, no cooldown given). Inferred: the general part reads untagged lines only. On 2 T Whirlwind it takes +92.52% more Attack Speed.",
+    current: "Read as yes (SS14 client, static, 2026-12-31). The row has no notMine and the dispatch no guard on a triggered skill; a Burst cast on frame F fires on F + 1 and hits on F + 2, and the gate opens on the first whole frame with cooldown ≤ elapsed. So at a cooldown of at most 2 frames (0.0667 s: ×4.5 of Burst and general Cooldown Recovery Speed together) it gives a Burst every 2 frames, 15 a second, until Berserk ends, whatever your attacks do; at 1 frame (×9) 30 a second. Above that each of your attacks triggers it where the gate is open and nothing where it is shut, so faster attacks can give fewer Bursts: against 3 frames 10 attacks a second give 10, 12 give 6. Burst's own Critical Strikes fire Furious Roar at any cooldown, and its Bursts pass Burst's row. A player reports having seen Burst chain (user-supplied, no cooldown given). Inferred: perfectly even attacks that carry the rest of a frame; the general part reads untagged lines only. On 2 T Whirlwind it takes +92.52% more Attack Speed.",
     alternatives: [
-      { reading: "Burst never triggers itself", effect: "past the threshold ×0.807 on 2 T Whirlwind with +92.52% Attack Speed (12 Bursts a second for 15), less with more Cooldown Recovery Speed; nothing below it" },
+      { reading: "Burst never triggers itself", effect: "past the threshold ×0.42 on 2 T Whirlwind with +92.52% Attack Speed (6 Bursts a second for 15); nothing below it" },
       { reading: "Its hit comes 3 frames after the cast", effect: "it chains from 0.1 s, 10 a second; 2 T Whirlwind (0.0935 s) would chain, at 10 for 8.56" },
-      { reading: "Furious Roar takes Burst's crits above the threshold too (the same links say so; not applied)", effect: "all Bursts together ×1.01 to ×1.17 at a cooldown of 5 to 7 frames, ×1.02 to ×1.41 at 3 to 4; no saved build has Furious Roar" }
+      { reading: "Your hits are uneven, or Whirlwind's steps take whole frames", effect: "an attack that comes too soon is made up for sooner: up to 10 Bursts a second for the 6 on 2 T Whirlwind just below the threshold; ×1 on the build as saved" },
+      { reading: "Burst's own hits fire neither row", effect: "with Furious Roar all Bursts together ×0.71 to ×0.98 at a cooldown of 3 to 4 frames, ×0.85 to ×1 at 5 to 9; no saved build has Furious Roar" }
     ],
-    test: "Anger in Berserk with a Burst cooldown under 0.0667 s (the planner's assumptions name it): use one attack, then stop. Bursts that go on, about 15 a second, mean it chains; none after a moment means it does not.",
+    test: "Anger in Berserk with a Burst cooldown under 0.0667 s (the planner's assumptions name it): use one attack, then stop. Bursts that go on, about 15 a second, mean it chains; none after a moment means it does not. Above that cooldown, count Bursts against attacks at about 10 and 12 attacks a second.",
     source: "research/rehan-burst-chain-2026-12-31.md; SS14 client 0x141acf9e0 / 0x141ad7c90 / 0x141df2c00 / 0x1423fb4b0 / 0x141b21f30 / 0x141f57840 (static, private copy)",
     appliesWhen: (ctx) => ctx.heroId === "rehan-anger" && Boolean(ctx.lineState.rehan?.burst)
   },
@@ -3380,7 +3388,7 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Shadowdancer: Physical Damage can't be converted, on a skill's own conversion",
     question: "\"Physical Damage can't be converted to other types of damage\" fixes the four Physical conversion attrs at 0. Does a fixed value with no tag also cover a skill's own conversion, which writes the same attrs with its own tag?",
     evidence: "game data (partial)",
-    current: "Game record 681539: node 336 sets attrs 5111, 5112, 5113, 5403 to 0. Read as covering every Physical conversion of your own hits: the skill's (Hammer of Ash), a support's, a passive line's. Added-as lines and Minions keep theirs. The link \"a set with no tag overrides a tagged write\" is inferred.",
+    current: "Game record 681539: node 336 sets attrs 5111, 5112, 5113, 5403 to 0. Read as covering every Physical conversion of your own hits: the skill's (Hammer of Ash), a support's, a passive line's. Added-as lines and Minions keep theirs. The link \"a set with no tag overrides a tagged write\" is inferred. Ferocity carries the same record (gear-ferocity) and is read alike.",
     alternatives: [{ reading: "A set with no tag leaves the tagged writes", effect: "skills with their own conversion stay converted: ×0.98 on Hammer of Ash Lv16" }],
     test: "Shadowdancer 6,0, Hammer of Ash, no gear: read one floating Pummel number with and without the node. A Physical number (mitigated by Armor) with the node = the reading holds.",
     source: "research/talents-chunk3-2026-11-01.md",
@@ -4085,13 +4093,13 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "Gear: \"Gains Ferocity when dealing Physical Damage\"",
     question: "Is Ferocity held all the time while the build deals Physical Damage, and how does \"Physical Damage cannot be converted\" act on a build that converts part of its Physical Damage?",
     evidence: "provisional",
-    current: "Game record: 16567469 adds buff 3493 for 4 s on dealing Physical Damage. The buff is +10% additional Physical Damage, -3% additional damage taken and 681539, which fixes the four Physical conversion attrs at 0 (as Shadowdancer's line, talent-physical-no-conversion). Provisional: the +10% held while a modeled hit, DoT or Trauma deals Physical Damage; the conversion lock is not modeled.",
+    current: "Game record: 16567469 adds buff 3493 for 4 s on dealing Physical Damage. The buff is +10% additional Physical Damage, -3% additional damage taken and 681539, which fixes the four Physical conversion attrs at 0 (as Shadowdancer's line, talent-physical-no-conversion). Provisional: the +10% held while a modeled hit, DoT or Trauma deals Physical Damage; the lock applies while Ferocity is up all the time, the gear's and the follower's Double Thrusts' alike (2026-12-31), so a build that converts its Physical Damage loses the conversion. Not modeled: a Ferocity up part of the time (no lock), a Minion's own conversion under a Ferocity it holds.",
     alternatives: [
-      { reading: "The conversion lock undoes partial conversions once Ferocity is up", effect: "more Physical, less converted damage" }
+      { reading: "The lock leaves a skill's own conversion alone (its write carries the skill's tag)", effect: "a converting build keeps its converted damage: ×8 on a Frost Spike build with the follower's Double Thrusts" }
     ],
     test: "Hit the dummy with a Physical attack and compare the damage numbers with and without the item.",
     source: "research/gear-affixes-audit-2026-10-22.md §8; game affix 16567469; keyword Ferocity (game hyperlink 10000118)",
-    appliesWhen: (ctx) => ctx.hasText(/^Gains Ferocity when dealing Physical Damage$/i)
+    appliesWhen: (ctx) => ctx.hasText(/^Gains Ferocity when dealing Physical Damage$/i) || (ctx.planner?.lineEffects?.follower?.timedEffects || []).some((effect) => effect.id === "followerFerocity" && effect.active)
   },
   // ---- Legendary audit 2026-10-22 (research/legendary-items-audit-2026-10-22.md §5): provisional readings of legendary lines ----
   {
@@ -5543,7 +5551,7 @@ export const OPEN_QUESTIONS = Object.freeze([
   {
     id: "follower-buff-ring-start",
     title: "Do the follower's buffs on you start only with its first cast at the dummy?",
-    question: "The follower's buffs and stacks (Origin Fearless Warcry, Ice Shot's Projectile Amplification, Lightning Beam, Mystic Spread, Shadow Dash, Frost Spike's Shadow, Euphoria, Berserking Blade) are read as starting at the follower's first cast of that skill once the fight starts, each cast adding its stacks on the ring's schedule. Does the follower cast before you engage (so a buff it gains with no target, a Warcry or Ice Shot's projectiles, would already be full), and is Rat Guard's first placement at the start of the fight?",
+    question: "The follower's buffs and stacks (Origin Fearless Warcry, Ice Shot's Projectile Amplification, Lightning Beam, Mystic Spread, Shadow Dash, Frost Spike's Shadow, Euphoria, Berserking Blade, and since 2026-12-31 its speed, crit, Double Damage and increased damage buffs) are read as starting at the follower's first cast of that skill once the fight starts, each cast adding its stacks on the ring's schedule. Does the follower cast before you engage (so a buff it gains with no target, a Warcry or Ice Shot's projectiles, would already be full), and is Rat Guard's first placement at the start of the fight?",
     evidence: "game code (not tested)",
     current: "The ring is the client's (AI_SelectMercenarySkill, chunk 14, proven): one skill at a time from slot 1 at engagement, so each skill's first use is at its ring slot. Read: every follower buff builds from that first use on a periodic schedule (a ring that bunches casts is averaged), each cast adding its stacks with their own duration, capped, the sustained level the ledger line's (sustained ×1). Rat Guard's own 10 s timer starts at t = 0, as Relentless Claws'. Inferred: no follower cast before engaging (the user's prebuiltSelfBuffs rule covers your own buffs); the periodic stand-in for the ring's real cast times; Rat Guard's phase.",
     alternatives: [
@@ -6749,13 +6757,94 @@ export const OPEN_QUESTIONS = Object.freeze([
     title: "The follower's ally buffs (Periodic Burst, the warcries, Tactical Synergy): do your Minions take them?",
     question: "The follower's Periodic Burst (config_modifier 773000024, record 10201693: +20% Attack and Cast Speed on filter targets [9]), its warcries (Charging 12040, Shockwave 12050, Raging 12030, Fearless 12020, Origin Fearless 11990: each Split's one search is a range shape with attitude \"friendly\", no character, label, tag or owner filter) and Tactical Synergy (9555221, targets [1, 20]) reach the follower's allies. The planner gives your Minions the same time-averaged buff as you, by its own tags. Do the Minions take them wherever they stand?",
     evidence: "game data (partial)",
-    current: "Provisional (G6 2026-11-30 and F7 of the 15 T Rock Magus audit, user-approved 2026-12-22; src/follower-model.js minionBody, minionTexts): every modeled Minion takes \"+X% Attack Speed\", \"+X% Critical Strike Rating\" and \"chance to deal Double Damage\" on its Attack skills, Skill Area where its damage reads it (Module: Punisher), \"+X% damage\" (increased) and Periodic Burst's speed, at the buff's time-averaged uptime (held from t = 0 in the windows, like your copy). That \"friendly\" and targets 9 / 20 include your Minions, and the range (position best case), are inferred, on the Blink precedent (12172341, A3). A community guide for this kind of build (\"Iris 2 Instinct\", nick instinct, edited 2026-12-21: sourced, not a test) recommends a Fearless + Charging + Shockwave / Raging Warcry follower for the damage of a build whose player deals none, which supports it. Your own Warcries reach no Minion (their Splits' component 798477 fills your list alone: proven). The same rule would give the Minions Elemental Intensification (1033360264, targets [1] and [20]) and Repeated Roars: not read on them.",
+    current: "Provisional (G6 2026-11-30 and F7 of the 15 T Rock Magus audit, user-approved 2026-12-22; src/follower-model.js minionBody, minionTexts): every modeled Minion takes, since 2026-12-31 for every follower buff whose record targets [9] or [20] (Chant of Conquest, Mystic Spread, Hasten, both Aggressions, Profane, Elemental Intensification, Projectile Amplification, Momentum Sweep, Leap Attack, Rat Guard, United Front's speed, Overload's 4 Focus stacks at +5% additional damage each, Fortify Line's Armor where a Minion's damage reads its Armor; and Icy Blade's Frostbite Effect, Piercing Cold's rating and Shaking Conduct's Numbed Effect on the Frostbite and Numbed only your Minions put there), \"+X% Attack Speed\", \"+X% Critical Strike Rating\" and \"chance to deal Double Damage\" on its Attack skills, Skill Area where its damage reads it (Module: Punisher), \"+X% damage\" (increased) and Periodic Burst's speed, at the buff's time-averaged uptime (held from t = 0 in the windows, like your copy). That \"friendly\" and targets 9 / 20 include your Minions, and the range (position best case), are inferred, on the Blink precedent (12172341, A3). A community guide for this kind of build (\"Iris 2 Instinct\", nick instinct, edited 2026-12-21: sourced, not a test) recommends a Fearless + Charging + Shockwave / Raging Warcry follower for the damage of a build whose player deals none, which supports it. Your own Warcries reach no Minion (their Splits' component 798477 fills your list alone: proven). Repeated Roars is not read on them.",
     alternatives: [
       { reading: "The Minions stand out of the follower's reach, or the filters leave them out", effect: "15 T Rock Magus: its warcries and Tactical Synergy off, ×1/1.269 (its leap 15 frames for 14); 22 T Iris's Periodic Burst: ×1/1.0107 sustained, ×1/1.039 on the 5 s window" }
     ],
     test: "With a Charging Warcry (or Periodic Burst) follower out and no other speed source, compare a Spirit Magus's attack rate on the dummy (its floating numbers per second) with and without the follower.",
     source: "config_modifier 773000024; records 10201693, 9555221; Splits 287909, 704917, 582365, 790981, 912661; research/build-22t-iris-thunder-magus-audit-2026-11-30.md G6; research/build-15t-rock-magus-audit-2026-12-21.md §5 and its \"Creator's guide\"",
     appliesWhen: (ctx) => ctx.minions.some((minion) => minion?.modeled && ["speed", "critRating", "doubleDamage", "increased", "skillArea"].some((key) => (minion.lines?.[key] || []).some((line) => /^Follower: /.test(String(line.source || "")))))
+  },
+  {
+    // 2026-12-31, research/followers/follower-effects-audit-2026-12-31.md F1 / F7 / F12 (src/follower-model.js, src/combat-states.js).
+    id: "follower-own-effect-values",
+    title: "What only the follower inflicts or grants: does it take the follower's own values?",
+    question: "A Frostbite, Numbed, Frail, Mark, Hasten, Aggression or Profane that only your follower casts is read at the follower's own values: rating 10, no \"+X% ... Effect\" line of yours. Is that so for a debuff's own fields too (the Frostbite Rating, read on the unit that inflicts it)?",
+    evidence: "game code (not tested)",
+    current: "A buff's strength reads its caster's Effect attributes times the holder's (proven for the shared buff routine), and the follower holds none of your lines. That the Frostbite Rating is read on the inflicting unit is inferred, as for a Minion's. Where you hold the same debuff or buff yourself, yours stays. The Fervor the follower grants is Fervor of yours, so your Fervor Effect lines raise it (user decision).",
+    alternatives: [
+      { reading: "Your Effect lines and Max Frostbite Rating raise the follower's too (the planner until 2026-12-31)", effect: "×1.545 on the 36 T build with +60 Max Frostbite Rating and only the follower's Frostbite; ×1.048 on the Youga Forking Thunder build with +100% Numbed Effect; ×1 on every saved build" }
+    ],
+    test: "With a follower that inflicts Frostbite and none of your own, read the Frostbite count on the dummy with and without a \"+X to Max Frostbite Rating\" item: 10 both times if the reading holds.",
+    source: "config_char_buff 112, 170, 330, 3421; research/followers/follower-effects-audit-2026-12-31.md F1, F7, F12",
+    appliesWhen: (ctx) => ctx.texts.some((entry) => /^The Follower inflicts (?:Frostbite|Numbed)/i.test(String(entry.text || ""))) || ["Synchronized Haste", "Potent Profane", "Spell Aggression", "Slash Aggression"].some((name) => hasFollowerAffix(ctx, name))
+  },
+  {
+    id: "follower-raging-warcry-mark",
+    title: "Origin Raging Warcry's mark: does each Attack hit on the dummy take one layer off?",
+    question: "Origin Raging Warcry leaves 5 layers on the enemy: +50% additional Attack Hit Damage taken while one is left, and each Attack hit removes one. The planner lets the mark last 5 Attack hits a cast, counting yours, your Minions' and the follower's own, and Repeated Roars' critical rating the same time. Does every Attack hit count, several on one frame included?",
+    evidence: "game data (partial)",
+    current: "Records 9398341 (additional damage taken while buff 12010 is held; trigger 1000037 with the Attack tag removes one layer) and 8878589 (Repeated Roars: only against the marked enemy). That trigger 1000037 is \"the holder is hit\" is read from the texts that use it. The value scales with the follower's Warcry Effect. The mark's time is an average, 5 ÷ the Attack hits a second, on the windows too.",
+    alternatives: [
+      { reading: "One layer a frame however many hits land on it", effect: "the mark lasts longer on a skill with many hits a frame" },
+      { reading: "The +50% and the critical rating hold the whole 4 s", effect: "×1.5 on Attack hits instead of about ×1.055 at 11 hits a second" }
+    ],
+    test: "With a Mammoth follower casting Origin Raging Warcry, watch the mark's count on the dummy while you attack.",
+    source: "Split 300581; records 9398341, 8878589; research/followers/follower-effects-audit-2026-12-31.md F5, N12",
+    appliesWhen: (ctx) => hasFollowerSkill(ctx, "Origin Tartarus: Raging Warcry")
+  },
+  {
+    id: "follower-synergy-blessing",
+    title: "Synergy Blessing: is its damage yours or the follower's?",
+    question: "Synergy Blessing gives +6% damage for each Blessing stack. The stacks counted are yours. Is the damage bonus yours as well, or the follower's own?",
+    evidence: "game data (partial)",
+    current: "Not counted. Record 916010022 counts the Blessing stacks on the follower's owner, you, and runs its +6% row once for each; whether that row then writes on you or on the follower is not in the file (node 116; it is settled for node 111 only).",
+    alternatives: [
+      { reading: "The bonus is yours", effect: "×1.095 on the 5 T Berserking build at 12 Blessing stacks" }
+    ],
+    test: "Hit the dummy with and without the affix at full Blessings, or read Damage Bonus on the character panel.",
+    source: "record 916010022; research/followers/follower-effects-audit-2026-12-31.md D1",
+    appliesWhen: (ctx) => followerAffixes(ctx).some((item) => /Synergy Blessing/.test(item.name))
+  },
+  {
+    id: "follower-harnessing-power",
+    title: "Harnessing Power: do the +2 Max Charges reach your skills?",
+    question: "\"+2 to your Max Charges when Stealth reaches max stacks\" says your charges. Its game record writes them on you but only for the follower's own Spiral Strike, which no skill of yours is. Which skills gain the charges?",
+    evidence: "game data (partial)",
+    current: "Not counted: record 1033360325 writes field 2006020 with the tag of the skill that carries the affix.",
+    alternatives: [
+      { reading: "Every skill of yours with charges gains 2", effect: "about ×1.03 on a build whose Main Skill is slowed by a press on cooldown (2 T Whirlwind)" }
+    ],
+    test: "With the affix and 10 Stealth stacks, read the charge count on a Mobility Skill's icon.",
+    source: "record 1033360325; research/followers/follower-effects-audit-2026-12-31.md N9",
+    appliesWhen: (ctx) => followerAffixes(ctx).some((item) => /Harnessing Power/.test(item.name))
+  },
+  {
+    id: "follower-bond-of-archery",
+    title: "Bond of Archery: when does your extra Sentry stand?",
+    question: "Bond of Archery halves your damage with skills that are not Sentry Skills and gives you +1 Max Sentry Quantity while its own Sentry stands, 4 s of every cast. Can you hold the extra Sentry all of that time, and does it vanish the moment the limit drops?",
+    evidence: "game data (partial)",
+    current: "The -50% holds while the skill is equipped (record 150487 hands its row to the follower's owner, you: proven). The extra Sentry is counted for the share of the time the follower's Sentry stands, and the +15% a Sentry on Spell Burst casts reads your Sentries and the follower's one (record 5454421).",
+    alternatives: [
+      { reading: "The extra Sentry stays until its own time is up", effect: "8 T Ghost Blade ×1.41 for about ×1.27" },
+      { reading: "You are too slow to deploy it", effect: "no gain, and still half damage on other skills" }
+    ],
+    test: "With the follower's Bond of Archery out, count your Sentries over 10 s.",
+    source: "records 150487, 5454421; research/followers/follower-effects-audit-2026-12-31.md N6",
+    appliesWhen: (ctx) => hasFollowerSkill(ctx, "Origin Tartarus: Bond of Archery")
+  },
+  {
+    id: "follower-unread-lines",
+    title: "Follower lines the planner does not count yet",
+    question: "Overlapping Soundwaves, Safeguard Ring with its curses, Transmutation: Deflection, Silence, Clinging Curse, Brand of Agony and the ailment half of Origin Fearless Warcry are read by nothing. The follower's own hits a cast are also counted simply: Thunder Spike, Wilt Spike, Double Thrusts, Icy Blade, Frigid Transmission and Origin Spiral Strike land more hits than counted, Lightning Beam's and Tidewell's later hits deal 30%, and each hit lands a quarter to a third into its cast, not at its end. What does each add?",
+    evidence: "game data (partial)",
+    current: "Listed as Not modeled on their lines. The hit counts and timings are read in the game files and change no figure of a saved build (the follower's own damage is tiny and nothing on them counts bare hits but Origin Frost Spike's Shadow line, its own question).",
+    alternatives: [
+      { reading: "They count", effect: "not sized: no saved build carries one that moves a figure" }
+    ],
+    test: "Dummy runs with and without the affix.",
+    source: "research/followers/follower-effects-audit-2026-12-31.md N10; research/followers/follower-mechanics-audit-2026-12-31.md \"Wrong, but no saved build moves\"",
+    appliesWhen: (ctx) => ["Origin Tartarus: Safeguard Ring", "Origin Tartarus: Fearless Warcry"].some((name) => hasFollowerSkill(ctx, name)) || followerAffixes(ctx).some((item) => /Overlapping Soundwaves|Transmutation: Deflection|^Silence$|Clinging Curse|Brand of Agony/.test(item.name))
   },
   {
     id: "module-protocols",
@@ -7410,17 +7499,30 @@ export const OPEN_QUESTIONS = Object.freeze([
   },
   {
     id: "heart-of-the-storm-gate-251",
-    title: "Heart of the Storm: does Cooldown Recovery Speed shorten the windfield's cooldown?",
-    question: "The windfield's record (420087264) casts it behind gate 251 with a 10 s cooldown. Does Cooldown Recovery Speed shorten that cooldown, and with a windfield that outlasts the cooldown, is it recast at the cooldown or only when Storm ends?",
+    title: "Heart of the Storm: what happens when the windfield outlasts its cooldown?",
+    question: "The windfield's record (420087264) casts it behind a 10 s cooldown and only while you do not hold Storm. With a windfield that outlasts the cooldown, is it recast at the cooldown or only when Storm ends?",
     evidence: "game data (partial)",
-    current: "Applied 2026-11-20 (15 T Split Shot audit G2; src/heart-of-the-storm.js). Gate 251's check divides the cooldown by Cooldown Recovery Speed (the SS13 client trace, research/tick-engine-investigation-2026-10-30.md §3.2; the SS14 check method was not found) and ends on the first tick with cooldown ≤ elapsed: 10 s ÷ 1.22 = 246 frames against the windfield's 240 (8 s × Skill Effect Duration), Storm up 97.56% on the 15 T Split Shot fixture. Below the cooldown the gate's And with 'not holding Storm' does not matter; at or above it Storm is read as always up.",
+    current: "Settled 2026-12-31 (SS14 client, 0x141b21f30 and 0x141f57840): Cooldown Recovery Speed shortens the cooldown, on whole server frames (10 s ÷ 1.22 = 246 frames against the windfield's 240, Storm up 97.56% on the 15 T Split Shot fixture). Still open: once the windfield (8 s × Skill Effect Duration) lasts at least as long as the cooldown, Storm is read as always up.",
     alternatives: [
-      { reading: "Gate 251 ignores Cooldown Recovery Speed (10 s cycle)", effect: "Storm up 80% on the 15 T fixture: ×0.859 on its sustained figure (12.24 T → about 10.51 T at 10 m)" },
       { reading: "With a windfield longer than the cooldown, recast only when Storm ends (2 × cooldown)", effect: "less than full uptime on builds with Skill Effect Duration past the cooldown; none on the fixture" }
     ],
-    test: "Equip Heart of the Storm and watch Storm's buff icon for 30 s with and without the +22% Cooldown Recovery belt: 8 s on and 2 s off, or 8 s on and 0.2 s off.",
+    test: "Equip Heart of the Storm with enough Cooldown Recovery Speed or Skill Effect Duration that the windfield outlasts the cooldown, and watch Storm's buff icon for 30 s: always there, or gone for a while after each windfield.",
     source: "research/build-15t-split-shot-g1-g2-2026-11-20.md §3 (a); src/heart-of-the-storm.js; tests/build-15t-split-shot.test.js",
     appliesWhen: (ctx) => ctx.hasText(/windfield centered on yourself/i)
+  },
+  {
+    id: "cooldown-gate-speed",
+    title: "A line's own \"Cooldown: N s\": which Cooldown Recovery Speed shortens it, and in whole frames?",
+    question: "Some lines print their own cooldown (\"+X% chance to trigger … on hit. Cooldown: 4s\"). The game's code divides it by your Cooldown Recovery Speed where the line's record says so, whatever the words are. Does that show in game, and with which of your lines?",
+    evidence: "game code (not tested)",
+    current: "Read as yes (SS14 client, static, 2026-12-31; src/cooldown-gates.js). Gates 251 and 6 with calcIncress divide by max(0.1, Cooldown Recovery Speed), increased and additional, and open on the first whole 1/30 s frame at or after that; gate 206 never does. The whole frames rest on this code reading alone: it is the same one that did not hold in game for Dark Gaze's Reap timer, and no run tests one of these gates (Wind Rhythm is read in continuous time, its own question). A gear, talent, pact or trait line has no skill of its own, so only the lines with no skill tag count; a support's line takes the speed of the skill it supports. Inferred: a line's own source is no skill; two additional lines are summed, as everywhere in the planner; a buff that gives Cooldown Recovery Speed only in a fight is not in it.",
+    alternatives: [
+      { reading: "The printed time stands", effect: "+50% on a no-gear Hammer of Ash with the Frost Shield pair: ×0.876 on its sustained figure; no saved build moves" },
+      { reading: "The rest of a frame carries over (continuous time), as the user's dummy runs showed for Dark Gaze's Reaps (Torturer's Touch keeps whole frames)", effect: "under 1% for a cooldown of 4 s; large only for Burst. 2 T Whirlwind (0.0935 s): ×1 as saved; with +92.51% Attack Speed, just below the point where Burst triggers itself, 12.2 Bursts a second for 6, sustained ×1.95; just above it ×1; with +250% 19.5 for 15, ×1.29" }
+    ],
+    test: "Wear a \"+X% chance to trigger Lv. N Frost Shield … on hit. Cooldown: 4s\" line and hit the dummy without a pause. Count the Frost Shields in 60 s, then again with a Cooldown Recovery Speed item: about 14 without, about 21 with +50%.",
+    source: "research/rehan-burst-chain-2026-12-31.md §5; research/cooldown-charges-uptime-2026-12-03.md §6; SS14 client 0x141b21f30 / 0x141b21a00 / 0x141f57840 (static, private copy)",
+    appliesWhen: (ctx) => cooldownRecoveryFactor(ctx.lineState) !== 1 && (ctx.planner.modifierTexts || []).some((line) => line.origin !== "derived" && !line.lineEffect && scaledGateRecord(line))
   },
   {
     id: "heart-of-the-storm-follow",

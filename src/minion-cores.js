@@ -1,6 +1,6 @@
 import { normalizePercentageText } from "./percentage-text.js";
 import { COMMAND_GAIN, COMMAND_RETURN_SPEED, COMMAND_SPEED, COMMAND_PERIODIC, COMMAND_ON_MINION_CRIT, MAX_COMMAND, COMMAND_GATED } from "./command-lines.js";
-import { blessingBaseEffects } from "./blessing-model.js";
+import { GAMBIT_SHARE, blessingBaseEffects } from "./blessing-layers.js";
 import { skillTimingSs13 } from "./data/skills/skill-timing-ss13.generated.js";
 import { recipeLineValue, recipeMinionFactsAsBearer, minionSignature } from "./recipe-minion-layers.js";
 import { classifyCritOnlyLine } from "./crit-only-lines.js";
@@ -25,7 +25,6 @@ const sourceOf = (lines, pattern) => lines.find((line) => pattern.test(norm(line
 // held by the Minions at three times your max stacks (own buffs pre-built; the Minions stand within 10 m), each stack with the
 // Blessing's base effect (Focus +5% additional damage, Agility +2% additional damage and +4% Attack and Cast Speed; Tenacity's damage
 // reduction is defence). Your own Blessing Effect lines and Divine Grace are yours, not the Minions'.
-const GAMBIT_SHARE = /^When gaining any Blessing, Minions within (\d+) ?m also gain it$/i;
 const GAMBIT_TRIPLE = /^Minions' Max Blessing Stacks are three times your own$/i;
 
 /** Commander's Gambit on the Minions: { share, triple, blessings: [{ name, stacks }], lines (Minion layers) } or null. */

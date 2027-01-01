@@ -3376,6 +3376,7 @@ export const TH = Object.freeze({
   "Burst": "ระเบิด",
   "From Attack Speed": "จาก ATK SPD",
   "From Rage": "จากโกรธ",
+  "From Spell Burst": "จากคาถาระเบิดออก",
   "From Cooldown Recovery Speed": "จากความเร็วฟื้นฟูคูลดาวน์",
   "Bursts per second (in Berserk)": "ระเบิดต่อวินาที (ขณะระเบิดอารมณ์)",
   "Casting itself": "ทริกเกอร์ตัวเอง",

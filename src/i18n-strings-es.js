@@ -3376,6 +3376,7 @@ export const ES = Object.freeze({
   "Burst": "Estallido",
   "From Attack Speed": "Por velocidad de ataque",
   "From Rage": "Por furia",
+  "From Spell Burst": "Por Estallido de Hechizo",
   "From Cooldown Recovery Speed": "Por recuperación de enfriamiento",
   "Bursts per second (in Berserk)": "Estallidos por segundo (en berserk)",
   "Casting itself": "Se activa solo",

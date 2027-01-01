@@ -3306,15 +3306,18 @@ export const OPEN_QUESTIONS = Object.freeze([
   },
   {
     id: "rehan-revived-burst",
-    title: "Furious Roar and Hero's Resourcefulness: Burst triggers",
-    question: "Hero's Resourcefulness gives Burst label 3001606: does Burst Blast then activate Spell Burst at its trigger rate, as a manual cast would?",
-    evidence: "game data (partial)",
-    current: "Game records (chunk 1, 2026-11-01): Furious Roar's row has its own gate, so its own 0.3 s: Bursts at 1 ÷ max(1 ÷ attack crits per second, that cooldown) in Berserk, and -20% additional Burst Damage on all of them. Hero's Resourcefulness: stone 401101 (row 90003: 1166–1944 Spell Physical at 288%) fires on the hits of every skill (label 3050011 routes the row), Rage comes from every skill use. Provisional: it activates Spell Burst at its trigger rate.",
+    title: "Hero's Resourcefulness and Furious Roar: Burst Blast's Spell Burst and the Burst triggers",
+    question: "With Hero's Resourcefulness and Max Spell Burst, does Burst Blast take the same Spell Burst Charge as your own casts, do its automatic casts trigger the next Burst, and which of your uses give Rage?",
+    evidence: "game code (not tested)",
+    current: "Read as yes (SS14 client, static, 2027-01-01). One charge for the whole character: every cast, yours or a triggered one, asks the same gate, which needs it full, and the first that finds it full takes it all and queues Max Spell Burst automatic casts. Burst Blast may (label 3001606 on the Burst tag), only in Berserk; the charge fills outside it too. Your cast asks as it starts and hits after its opening, a quarter of its use time, so a Burst can take a charge that fills in between. The automatic casts come 0.15 s apart once the activating cast is released; they never activate again (their tag 6010090 is excluded), but their hits trigger Burst where its cooldown is over, so a fast enough charge keeps Burst going by itself: at the base 0.3 s cooldown, full in 0.4 s with 3 Max Spell Burst or in 1 s with 6. Spell Burst Charge gained when using a skill fills the same charge: your presses, channel steps and your own automatic casts, nothing triggered. Rage: 10 from each use of yours and the automatic casts it activates, 5 from each paid channel step, none from a triggered cast. Righteous Fury's cost and Frenzy Furious's gain take the automatic Bursts too. Inferred: an automatic cast is released on the frame it is cast; perfectly even casts, so who gets the charge can lock to one side (averaged over eight starts). Furious Roar's row has its own gate, so its own 0.3 s, and its -20% additional Burst Damage is on all Bursts (game records).",
     alternatives: [
-      { reading: "Burst Blast cannot activate Spell Burst from triggers", effect: "no Spell Burst casts" }
+      { reading: "Burst Blast cannot activate Spell Burst from triggers", effect: "no-gear spells with 3 Max Spell Burst: ×0.81 (Ice Lances), ×1 (Ring of Ice), ×0.69 (Blizzard); channelled Path of Flames with Spell Burst Charge gained on use ×0.53" },
+      { reading: "Its automatic casts do not trigger Burst", effect: "×0.99, ×1 and ×0.91 on the same three; with +300% Spell Burst Charge Speed ×0.97, ×0.61 and ×0.59" },
+      { reading: "Your cast asks for the charge as it is released, not as it starts", effect: "×0.80, ×0.97 and ×0.67 on the same three; with +300% Spell Burst Charge Speed ×1.64, ×0.94 and ×0.99" },
+      { reading: "Each skill has its own charge, and Burst Blast activates at its average rate", effect: "×1.60, ×2.11 and ×1.64 (the reading before)" }
     ],
-    test: "With Furious Roar, count Bursts over 10 s of Berserk with a high-crit fast attack; with Hero's Resourcefulness and Max Spell Burst, watch for Spell Burst casts of Burst Blast.",
-    source: `${HERO_TRAIT_AUDIT} (§5 B10)`,
+    test: "With Hero's Resourcefulness and a few Max Spell Burst, cast a slow spell in Berserk and watch which casts come in a quick row after it: the spell's or Burst Blast's, never both from one charge. Then hold a channeled skill outside Berserk and read the Rage bar: 5 a step. With Furious Roar, count Bursts over 10 s of Berserk with a high-crit fast attack.",
+    source: "research/rehan-burst-chain-2026-12-31.md §6; SS14 client 0x141df2c00 / 0x142067f90 / 0x142081b20 / 0x141f3f2e0 (static, private copy); game records 102360002, 11182189, 121000001, 121000006",
     appliesWhen: (ctx) => ctx.heroId === "rehan-anger" && Boolean(ctx.lineState.rehan?.burst?.roar || ctx.lineState.rehan?.burst?.blast || ctx.lineState.rehan?.burst?.onHit)
   },
   {

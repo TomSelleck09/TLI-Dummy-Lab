@@ -34,8 +34,10 @@ export function burstTooltipFacts(cadence, burst) {
   }
   return {
     base, cooldown, frames: cadence.gateFrames, attackSpeed: share > 0 ? { percent: percent - burst.moonPercent, factor: additional } : null, ragePercent: burst.moonPercent || 0, general, recovery,
-    // Before your attacks are measured there is no rate to show.
-    perSecond: cadence.measured ? cadence.inBerserk : null, self
+    // Before your attacks are measured there is no rate to show. Burst Blast's automatic Spell Burst casts are Bursts too.
+    perSecond: cadence.measured ? cadence.spellBurst?.castsInBerserk ?? cadence.inBerserk : null,
+    // The automatic casts alone, so that the total does not read against "casts itself, 15 times a second" or a low "Casting itself".
+    spellBurstPerSecond: cadence.measured ? Math.max(0, (cadence.spellBurst?.castsInBerserk ?? cadence.inBerserk) - cadence.inBerserk) : 0, self
   };
 }
 
@@ -49,13 +51,14 @@ const speedText = ({ percent, factor }) => [...(isZero(percent) && factor !== 1 
 export function burstTooltipHtml(facts, { pending = false } = {}) {
   if (!facts) return "";
   const value = (text) => `<b class="burst-value">${text}</b>`, seconds = (amount) => t("{seconds} s", { seconds: plain(amount, 3) });
-  const { base, cooldown, frames, attackSpeed, ragePercent, general, perSecond, self } = facts, now = seconds(cooldown), rows = [];
+  const { base, cooldown, frames, attackSpeed, ragePercent, general, perSecond, spellBurstPerSecond, self } = facts, now = seconds(cooldown), rows = [];
   const row = (label, html) => rows.push(`<p class="burst-row"><span>${label}</span><span class="burst-amount">${html}</span></p>`);
   row(t("Cooldown"), `${seconds(base) === now ? "" : `<i class="burst-base">${seconds(base)}</i> → `}${value(now)} (${frames === 1 ? t("1 frame") : t("{count} frames", { count: frames })})`);
   if (attackSpeed) row(t("From Attack Speed"), value(speedText(attackSpeed)));
   if (!isZero(ragePercent)) row(t("From Rage"), value(signed(ragePercent)));
   if (!isZero(general.percent) || Math.abs(general.factor - 1) >= 0.005) row(t("From Cooldown Recovery Speed"), value(speedText(general)));
   if (perSecond !== null) row(t("Bursts per second (in Berserk)"), value(plain(perSecond, 2)));
+  if (perSecond !== null && spellBurstPerSecond >= 0.005) row(t("From Spell Burst"), value(plain(spellBurstPerSecond, 2)));
   if (self) {
     const percent = Math.round(self.share * 100);
     row(t("Casting itself"), value(`${percent}%`));

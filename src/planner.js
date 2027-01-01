@@ -3,7 +3,8 @@ import { allSkillEffectsSs13 } from "./data/skills/all-skill-effects-ss13.genera
 import { supportProgressionSs13 } from "./data/skills/support-progression-ss13.generated.js";
 import { maxSpellBurstTotal } from "./max-spell-burst.js";
 import { isBlurPenetrationLine } from "./penetration-quantity.js";
-import { SPELL_BURST_USE_GAIN } from "./spell-burst-refill.js";
+import { SPELL_BURST_USE_GAIN, spellBurstUseGainLines } from "./spell-burst-refill.js";
+import { SPELL_OPENING_SHARE } from "./burst-blast-walk.js";
 import { demolisherChargeGains, demolisherUseGainLines } from "./demolisher-charge-gains.js";
 import { prophecyOfRevelationInLines } from "./prophecy-of-revelation.js";
 import { calculateFiresAllure } from "./fires-allure.js";
@@ -149,7 +150,7 @@ import { GODS_BOON, GODS_BOON_SETUP_KEY, godsBoonProfile } from "./thea-gods-boo
 import { preparedCurseFactorOf, sageState, saltPreparedTags } from "./sage-traits.js";
 import { saltSkillTimings } from "./salt-skill-timing.js";
 import { carinoState, heatAilmentScale, CARINO_HEROES, RETURNING_SWITCH, SPECIAL_AMMO_LEVEL } from "./carino-traits.js";
-import { rehanState, withRehanHits, rehanPhaseLines, burstProfile, burstAdditionalLines, burstAilmentScale, BURST_SETUP_KEY, rehanReadsDamageTaken, measuredBurst } from "./rehan-traits.js";
+import { rehanState, withRehanHits, rehanPhaseLines, burstProfile, burstAdditionalLines, burstAilmentScale, BURST_SETUP_KEY, rehanReadsDamageTaken, measuredBurst, measuredBurstBlast } from "./rehan-traits.js";
 import { COLD_PULSE, COLD_PULSE_SETUP_KEY, coldPulseProfile, fusionEnergyPerUseIds } from "./gemma-traits.js";
 import { rosaState, mercuryBaptismSource, mercuryAttack, mercuryUsesOf, ROSA_PATTERNS, cleanRosa, CHARIOT, chariotDesperation, chariotDomainRecastSeconds } from "./rosa-traits.js";
 import { HERO_TRAIT_SUPPORT_SLOTS, heroTraitSlotSkill, settleTraitSlotEntries, traitSlotSupportRead } from "./hero-trait-slot-supports.js";
@@ -1601,7 +1602,7 @@ function withRecountConditionAssumptions(recount, groups, planner) {
       // The user's "Projectiles hitting the dummy" count (Config tab, 2026-11-12).
       hit.projectileLanding?.applied ? { id: `projectileHits:${hit.setupKey}`, value: hit.projectileLanding.landed, text: `${hit.name}: ${hit.projectileLanding.landed} of ${hit.projectileLanding.fired} projectiles hit the dummy (set by you; best case ${hit.projectileLanding.auto}).` } : null,
       hit.rate?.multistrike ? { id: `multistrike:${hit.setupKey}`, value: hit.rate.multistrike.expectedExtraAttacks, text: `${hit.name}: Multistrike ${hit.rate.multistrike.chancePercent}% → ${Math.round(hit.rate.multistrike.expectedExtraAttacks * 100) / 100} extra attacks per attack, +${hit.rate.multistrike.incrementPercent}% per Multistrike count (provisional).` } : null,
-      hit.rate?.spellBurst ? { id: `spellBurst:${hit.setupKey}`, value: hit.rate.spellBurst.maxSpellBurst, text: `${hit.name}: Spell Burst ${hit.rate.spellBurst.maxSpellBurst} stack(s), fully charged in ${Math.round(hit.rate.spellBurst.fullChargeSeconds * 1000) / 1000} s ${hit.rate.spellBurst.chargeSpeed?.refill ? `on average (the regular charge ${hit.rate.spellBurst.chargeSpeed.refill.regularSeconds} s, 2 s ÷ (1 + Charge Speed) ÷ Π(1 + additional), game manual, refilled by ${hit.rate.spellBurst.chargeSpeed.refill.lines.map((line) => line.source).join(", ")} on ${Math.round(hit.rate.spellBurst.chargeSpeed.refill.usesPerSecond * 100) / 100} uses/s of yours: a 30 Hz walk of the charge, src/spell-burst-refill.js, provisional)` : "(2 s ÷ (1 + Charge Speed) ÷ Π(1 + additional), game manual)"}, activated every ${Math.round(100 / hit.rate.spellBurst.activationsPerSecond) / 100} s = ${hit.rate.spellBurst.activationRule}; each activation is the activating cast + ${hit.rate.spellBurst.automaticCastsPerActivation} automatic cast(s), all cast by Spell Burst (game manual). User-confirmed 2026-10-12: automatic casts neither take up nor add to manual cast time; additional Charge Speed shortens the charge time. User decision 2026-12-02 (SS14 client): the charge caps at full and Spell Burst activates only at a cast that finds it full, so the period is rounded up to whole casts.` } : null
+      hit.rate?.spellBurst ? { id: `spellBurst:${hit.setupKey}`, value: hit.rate.spellBurst.maxSpellBurst, text: `${hit.name}: Spell Burst ${hit.rate.spellBurst.maxSpellBurst} stack(s), fully charged in ${Math.round(hit.rate.spellBurst.fullChargeSeconds * 1000) / 1000} s ${hit.rate.spellBurst.chargeSpeed?.refill ? `on average (the regular charge ${hit.rate.spellBurst.chargeSpeed.refill.regularSeconds} s, 2 s ÷ (1 + Charge Speed) ÷ Π(1 + additional), game manual, refilled by ${hit.rate.spellBurst.chargeSpeed.refill.lines.map((line) => line.source).join(", ")} on ${Math.round(hit.rate.spellBurst.chargeSpeed.refill.usesPerSecond * 100) / 100} uses/s of yours: a 30 Hz walk of the charge, src/spell-burst-refill.js, provisional)` : "(2 s ÷ (1 + Charge Speed) ÷ Π(1 + additional), game manual)"}, activated ${hit.rate.spellBurst.activationsPerSecond > 0 ? `every ${Math.round(100 / hit.rate.spellBurst.activationsPerSecond) / 100} s` : "never"} = ${hit.rate.spellBurst.activationRule}; each activation is the activating cast + ${hit.rate.spellBurst.automaticCastsPerActivation} automatic cast(s), all cast by Spell Burst (game manual). User-confirmed 2026-10-12: automatic casts neither take up nor add to manual cast time; additional Charge Speed shortens the charge time. User decision 2026-12-02 (SS14 client): the charge caps at full and Spell Burst activates only at a cast that finds it full, so the period is rounded up to whole casts.` } : null
     ].filter(Boolean)),
     // Activation Medium triggers (src/skill-hit-model.js). Rate 1 / max(trigger interval, effective cooldown): user-confirmed
     // 2026-10-12 (Q2: Frost Shield with Activation Medium: Boss fires every 6 s, its cooldown; a Cooldown Recovery roll on the
@@ -3645,7 +3646,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // its amount a second (src/self-damage.js selfDamageTaken), measured on the hit pass with the ailment results (hitRateFacts.rehan.selfDamageTaken).
   const ownAilmentNames = () => { const buffSet = enemyBuffSet(lineConditionState); return buffSet ? ["Trauma", "Wilt", "Ignite"].filter((name) => buffSet.holds(name, { by: BY_YOU })) : lineConditionState.ownAilments || []; };
   const ownSelfDamageText = () => selfDamageText(activeSelfDamage(lineConditionState.selfDamage || [], ownAilmentNames())) || null;
-  const settleRehan = () => { const rehanLifeConsume = rehanLifeConsumeAt(consumeCurrentLife()); const selfDamage = ownSelfDamageText(); const selfTaken = selfDamage ? hitRateFacts?.rehan?.selfDamageTaken ?? null : null; lineConditionState.rehan = rehanState({ heroId: lineConditionState.heroId, modifierTexts, requestedConditions, facts: hitRateFacts?.rehan ?? null, inputs: { ...(lineConditionState.rehanInputs || {}), cooldownRecoverySpeedPercent: lineConditionState.cooldownRecoverySpeedPercent, additionalCooldownRecoverySpeedPercent: lineConditionState.additionalCooldownRecoverySpeedPercent, ...(rehanLifeConsume ? { lifeConsume: rehanLifeConsume } : {}), ...(selfDamage ? { selfDamage } : {}), ...(selfTaken ? { selfDamageTaken: selfTaken } : {}) } }); };
+  const rehanStateOn = (facts) => { const rehanLifeConsume = rehanLifeConsumeAt(consumeCurrentLife()); const selfDamage = ownSelfDamageText(); const selfTaken = selfDamage ? hitRateFacts?.rehan?.selfDamageTaken ?? null : null; return rehanState({ heroId: lineConditionState.heroId, modifierTexts, requestedConditions, facts, inputs: { ...(lineConditionState.rehanInputs || {}), cooldownRecoverySpeedPercent: lineConditionState.cooldownRecoverySpeedPercent, additionalCooldownRecoverySpeedPercent: lineConditionState.additionalCooldownRecoverySpeedPercent, ...(rehanLifeConsume ? { lifeConsume: rehanLifeConsume } : {}), ...(selfDamage ? { selfDamage } : {}), ...(selfTaken ? { selfDamageTaken: selfTaken } : {}) } }); };
+  const settleRehan = () => { lineConditionState.rehan = rehanStateOn(hitRateFacts?.rehan ?? null); };
   settleRehan();
   // The Life balance (2026-11-11 build audit G4; user decision "look at the regain stats"; src/life-balance.js): a build whose consumes take
   // a share of current Life settles its current Life against its Life recovery, frame by frame in the client's order, on the uses the hit
@@ -5731,6 +5733,13 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
   // triggers here (src/main-skill-retriggers.js): why there are none on this build, or null.
   const miraculousMainUses = new Map();
   const miraculousMainBlock = (setup, profile) => setup.itemGranted ? null : isFocusSkill(setup) ? "its cast picks an Active skill (record 944547904, tag 6000200); a Focus Skill is Passive" : (setup.tags || []).includes("Channeled") ? "a channeled Main Skill is not retriggered" : skillHitTiming(profile)?.cooldownSeconds > 0 ? "the Main Skill's cooldown sets its rate" : null;
+  // A skill's Spell Burst activations where Burst Blast shares the one charge with your casts (facts.rehan.burst, src/rehan-traits.js measuredBurst): per use of
+  // its own, and a second (a trigger that waits for the full charge); null for any other skill and on every other build.
+  const sharedSpellBurstOf = (rehanFacts, setupKey) => {
+    const burst = rehanFacts?.spellBurst ? rehanFacts.burst : null, own = burst?.ownActivations?.[setupKey];
+    const gains = Boolean(burst) && rehanFacts.spellBurst.charge.lines.length > 0 && rehanFacts.spellBurst.streams.some((stream) => stream.own);
+    return !burst ? null : setupKey === BURST_SETUP_KEY ? { activationsPerUse: burst.activationsPerTrigger, gains } : own ? { activationsPerUse: own.activationsPerUse, activationsPerSecond: own.activationsPerSecond, gains } : null;
+  };
   // Streams folded into a stored hit after it is computed (the Spacetime Illusion's casts, the Seething Spirit's casts, Carino's Special Ammo and
   // Heat Up): each is a fold a source registers (`registerStreamFold`), applied again to every later computation of that source, so a recompute
   // (the hit pass's Spell Burst refill) keeps them (P1 of research/remediation-plumbing-2026-11-21.md, 2026-11-22). A copy of a source (`extraOrigin`,
@@ -5883,6 +5892,8 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // Spell Burst Charge gained on your uses (src/spell-burst-refill.js; 15 T Chain Lightning audit G1): the uses of yours that raise 1000074,
     // measured by the hit pass (hitRateFacts.playerUseStreams, present only on a build with a refill line).
     if (hitRateFacts?.playerUseStreams) common.spellBurstUseStreams = hitRateFacts.playerUseStreams;
+    // One Spell Burst Charge for your casts and Burst Blast's (src/burst-blast-walk.js): who takes it, measured by the hit pass.
+    common.sharedSpellBurst = sharedSpellBurstOf(hitRateFacts?.rehan, setup.setupKey);
     // Demolisher Charges gained on your uses of a tagged skill (src/demolisher-charge-gains.js; 10 T Hammer of Ash audit G2): the hit pass's use
     // streams, on every Demolisher skill.
     // The "broken" pass (src/standing-still-break.js): a Sentry an auto-use medium recasts while standing still (Motionless) casts nothing
@@ -7846,7 +7857,43 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     ];
     return { stacks: keepItUpStacks(keepItUpRule(keepItUpLine.params, { keepItUpSources: sources })), sources };
   };
-  const measureRehanUses = () => {
+  // Hero's Resourcefulness (label 3050011) takes the Melee tag off Anger's two Rage rows, so they hear any skill of yours: 121000001 row 3 each use
+  // (1000070, raised as a cast of yours is released: presses, Multistrike repeats, Combo steps, the automatic casts of a Spell Burst you activated; never
+  // by a triggered use, and by a channel only once, as it starts), 121000006 row 2 each paid channel step (1000072). playerSkillUses lists the uses.
+  const rehanRageUses = (pressSkills) => playerSkillUses(triggeredDotKeys(), pressSkills).reduce((sum, use) => {
+    const setup = setups.find((item) => item.setupKey === use.setupKey), hit = skillHits.find((item) => item.modeled && item.setupKey === use.setupKey);
+    const channeled = Boolean(setup) && skillTagsWithSupportChanges(setup.tags || [], setup).has("Channeled"), released = hit?.profile?.useModel?.kind === "channel-release";
+    if (!channeled || released) sum.ownUses += use.usesPerSecond * (use.stepsPerUse || 1);
+    if (channeled) sum.channelSteps += use.usesPerSecond * (released ? hit.channel?.maxStacks || 1 : 1);
+    return sum;
+  }, { ownUses: 0, channelSteps: 0 });
+  // Burst Blast that activates Spell Burst: the one charge, and the casts that can take it, hit beside it or gain it (src/burst-blast-walk.js). A skill's own
+  // automatic casts are left to the walk. Null where Burst Blast activates none.
+  const burstBlastInputs = (burstHit, pressSkills) => {
+    const burst = lineConditionState.rehan?.burst?.blast && burstHit?.modeled ? burstHit.rate?.spellBurst : null;
+    if (!burst) return null;
+    const lines = spellBurstUseGainLines(modifierTexts, (line) => normalizeLineText(String(line.text ?? "")).replace(/\s+/g, " ").trim()).map(({ chance, stacks, gateSeconds }) => ({ chance, stacks, gateSeconds }));
+    const charge = { seconds: burst.chargeSpeed?.refill?.regularSeconds ?? burst.fullChargeSeconds, max: burst.maxSpellBurst, automatic: burst.automaticCastsPerActivation, lines };
+    const streams = activeNames.has("Scorching Beam") && beamCastRate.castsPerSecond > 0 ? [{ usesPerSecond: beamCastRate.castsPerSecond, hit: true, own: true }] : [];
+    let automaticUses = 0;
+    for (const hit of skillHits.filter((item) => item.modeled && item.setupKey !== BURST_SETUP_KEY)) {
+      const tags = setups.find((setup) => setup.setupKey === hit.setupKey)?.tags || hit.profile?.tags || [], by = hit.rate?.usesBySource || {}, own = hit.rate?.spellBurst || null;
+      const steps = hit.rate?.useModel === "combo cycle" ? Math.max(1, (hit.profile?.cycle?.steps?.length || 1) - 1 + (Number(hit.combo?.finishersPerCycle) || 1)) : 1, share = hit.rate?.rotation?.share;
+      const common = { setupKey: hit.setupKey, hit: true, attack: tags.includes("Attack"), crit: 1 - (1 - Math.max(0, Math.min(100, hit.crit?.chancePercent || 0)) / 100) ** Math.max(1, (hit.rate?.critChecksPerUse || 1) / steps) };
+      const automatic = own?.automaticCastsPerActivation || 0, atFull = Boolean(own && (own.chargeTrigger || own.burstActivation)), pressed = ((Number(by.manual) || 0) + (Number(by.multistrikeRepeat) || 0)) * steps;
+      if (own && !tags.includes("Focus")) automaticUses += Number(by.spellBurstAuto) || 0;
+      if (pressed > 1e-9) streams.push({ ...common, usesPerSecond: pressed, own: !tags.includes("Focus"), ...(automatic > 0 && !atFull ? { automatic, opening: SPELL_OPENING_SHARE } : {}), ...(share > 0 && share < 1 ? { share } : {}) });
+      if (atFull) streams.push({ ...common, atFull: true, automatic });
+      // (Triggered casts activate none, but for a skill whose every cast is one and that can all the same: Barrier Burst.)
+      const casts = automatic > 0 && !atFull && !(pressed > 1e-9);
+      if (by.triggered > 1e-9 && !own?.burstActivation) streams.push({ ...common, usesPerSecond: by.triggered * steps / (casts ? own.rateFactor : 1), own: false, ...(casts ? { automatic } : {}) });
+    }
+    // Your uses with no hit roll the gains, and one starts a Berserk where nothing of yours hits.
+    const listed = new Set(streams.map((stream) => stream.setupKey));
+    if (lines.length || !streams.some((stream) => stream.own)) for (const use of playerSkillUses(triggeredDotKeys(), pressSkills)) if (use.usesPerSecond > 1e-9 && !listed.has(use.setupKey) && use.from !== "beam casts") streams.push({ setupKey: use.setupKey, usesPerSecond: use.usesPerSecond * (use.stepsPerUse || 1), hit: false, own: true });
+    return { charge, streams, automaticUses };
+  };
+  const measureRehanUses = (pressSkills = []) => {
     const beamCasts = activeNames.has("Scorching Beam") ? beamCastRate.castsPerSecond || 0 : 0;
     const rehan = { meleeCasts: 0, channelStacks: 0, skillUses: beamCasts, rangedUses: 0, attackUses: 0, attackCritUses: 0, hitUses: beamCasts, mainUses: 0, spiritMainUses: 0, attackSteps: 0, mainStepsPerUse: 1, mainIsAttack: false };
     // Burst's row on whole frames (src/burst-walk.js): each hitting skill's own uses (a Combo cycle's steps apart) and its triggered ones, each an even
@@ -7881,8 +7928,10 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     const selfTaken = measureSelfDamageTaken();
     const burstCritChance = burstHit ? Math.max(0, Math.min(100, burstHit.crit?.chancePercent || 0)) / 100 : 0;
     // One Burst rate for the damage and the Rage cycle (Righteous Fury's cost and Frenzy Furious's gain per Burst): on these attacks and the final weapon.
-    const burst = measuredBurst(lineConditionState.rehan, { attackStreams, burstCritChance }, weaponAttack.attackSpeed);
-    return { ...rehan, ...(burst ? { attackStreams, burst } : {}), burstCritChance, attackIncreasedPercent: weaponAttack.attackSpeed?.increasedPercent || 0,
+    const shared = burstBlastInputs(burstHit, pressSkills), rageUses = lineConditionState.rehan?.rage?.resource ? rehanRageUses(pressSkills) : null;
+    const blast = shared ? measuredBurstBlast(rehanStateOn, { ...rehan, attackStreams, burstCritChance, channelSteps: 0, ...rageUses, ownUses: Math.max(0, (rageUses?.ownUses ?? rehan.skillUses) - shared.automaticUses) }, shared, weaponAttack.attackSpeed) : null;
+    const burst = blast?.burst ?? measuredBurst(lineConditionState.rehan, { attackStreams, burstCritChance }, weaponAttack.attackSpeed);
+    return { ...rehan, ...rageUses, ...(blast && rageUses ? { ownUses: blast.ownUses } : {}), ...(burst ? { attackStreams, burst } : {}), ...(blast ? { spellBurst: blast.spellBurst } : {}), burstCritChance, attackIncreasedPercent: weaponAttack.attackSpeed?.increasedPercent || 0,
       rageAttackSpeedPercent: (lineConditionState.rehan?.averageBodies || []).find((item) => item.key === "attackSpeedPerRage")?.value || 0, ...(selfTaken ? { selfDamageTaken: selfTaken } : {}) };
   };
   // Mana / Life consumed recently (census #4, src/resource-consumption.js): each setup's player-cast uses per second; triggered
@@ -8058,6 +8107,12 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     if (spellBurstRefillRates) {
       playerUseStreams = playerSkillUses(triggeredDotKeys(), pressInputs?.skills || []).filter((use) => use.usesPerSecond > 0).map((use) => ({ setupKey: use.setupKey, name: use.name, usesPerSecond: use.usesPerSecond * (use.stepsPerUse || 1), from: use.from }));
       if (!given) skillHits = skillHits.map((hit, index) => hit?.modeled && hit.rate?.spellBurst && allHitSources[index] ? computeSkillHit(allHitSources[index], { spellBurstUseStreams: playerUseStreams }) : hit);
+    }
+    // One Spell Burst Charge for your casts and Burst Blast's (src/burst-blast-walk.js): the walk of this pass's uses says who takes it, and each of those
+    // hits is computed again with its share before any fact reads it, as the second pass's are.
+    if (!given && rehanRates && skillHits.some((hit) => hit.setupKey === BURST_SETUP_KEY && hit.modeled && hit.rate?.spellBurst)) {
+      const shared = measureRehanUses(pressInputs?.skills || []);
+      if (shared.spellBurst) skillHits = skillHits.map((hit, index) => { const sharedSpellBurst = hit?.modeled && hit.rate?.spellBurst && allHitSources[index] ? sharedSpellBurstOf(shared, hit.setupKey) : null; return sharedSpellBurst ? computeSkillHit(allHitSources[index], { sharedSpellBurst }) : hit; });
     }
     // Demolisher Charges gained on your uses of a tagged skill (src/demolisher-charge-gains.js; 10 T Hammer of Ash audit G2, user-approved
     // 2026-12-04): the uses above that raise 1000074 (a using Activation Medium's casts are yours: Motionless, user-confirmed 2026-11-11), each
@@ -8490,7 +8545,7 @@ function calculatePlannerOnce(input, conditionOverrides = {}, { skipVariation = 
     // ammo factor (this pass applies none).
     // (With Disarmed, Ritual of Offering's rehanPlayer, a second pass's Attack hits carry its own use-rate factor and player-phase lines, which the Rage
     // cycle applies again to the rates it reads: its facts stay the measuring pass's. No fixture has it.)
-    if (rehanRates) facts.rehan = given?.rehan && rehanPlayer ? given.rehan : measureRehanUses();
+    if (rehanRates) facts.rehan = given?.rehan && rehanPlayer ? given.rehan : measureRehanUses(pressInputs?.skills || []);
     if (governanceRates) facts.governanceStacks = yougaUltimateOne?.governanceStacks || 0;
     const mobilityLines = mobilityCooldownLines(modifierTexts);
     if (mobilityLines.length) facts.mobilityCooldownLines = mobilityLines;

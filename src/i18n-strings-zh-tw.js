@@ -3376,6 +3376,7 @@ export const ZH_TW = Object.freeze({
   "Burst": "爆裂",
   "From Attack Speed": "來自攻擊速度",
   "From Rage": "來自怒氣",
+  "From Spell Burst": "來自法術迸發",
   "From Cooldown Recovery Speed": "來自冷卻恢復速度",
   "Bursts per second (in Berserk)": "每秒爆裂次數（暴氣中）",
   "Casting itself": "自我觸發",

@@ -3376,6 +3376,7 @@ export const KO = Object.freeze({
   "Burst": "폭발",
   "From Attack Speed": "공격 속도로",
   "From Rage": "분노로",
+  "From Spell Burst": "매직 버스트로",
   "From Cooldown Recovery Speed": "쿨타임 회복 속도로",
   "Bursts per second (in Berserk)": "초당 폭발 횟수 (광분 중)",
   "Casting itself": "자체 발동",

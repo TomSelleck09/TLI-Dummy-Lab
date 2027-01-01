@@ -3376,6 +3376,7 @@ export const VI = Object.freeze({
   "Burst": "Bùng Nổ",
   "From Attack Speed": "Từ Tốc Đánh",
   "From Rage": "Từ Nộ Khí",
+  "From Spell Burst": "Từ Bùng Nổ Pháp Thuật",
   "From Cooldown Recovery Speed": "Từ Tốc độ hồi CD",
   "Bursts per second (in Berserk)": "Số Bùng Nổ mỗi giây (khi Thịnh Nộ)",
   "Casting itself": "Tự kích hoạt",

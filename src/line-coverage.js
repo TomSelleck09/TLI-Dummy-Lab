@@ -1634,7 +1634,7 @@ function clauseStatus(text, planner, { allowGeneric = true } = {}) {
   // "+X% chance to immediately gain N stack(s) of Spell Burst Charge when using a skill" (record 32278; src/spell-burst-refill.js, 15 T Chain
   // Lightning audit G1, 2026-11-18): In calc where a modeled hit's Spell Burst is refilled by it (Burst Activation's activations, a Spell-Bursting
   // skill's full charge), else Inactive (no Spell-Bursting hit, or no use of yours raises 1000074 to roll it).
-  if (SPELL_BURST_USE_GAIN.test(text) && planner?.activation) return (planner.skillHits || []).some((hit) => hit.modeled && hit.rate?.spellBurst?.chargeSpeed?.refill) ? "In calc" : "Inactive";
+  if (SPELL_BURST_USE_GAIN.test(text) && planner?.activation) return (planner.skillHits || []).some((hit) => hit.modeled && (hit.rate?.spellBurst?.chargeSpeed?.refill || hit.rate?.spellBurst?.chargeSpeed?.sharedGains)) ? "In calc" : "Inactive";
   if (/^\+\d+ Max Spell Burst$|^[+-]?[\d.]+% additional Hit Damage for skills cast by Spell Burst$|^[+-]?[\d.]+\s?% (?:additional )?Spell Burst Charge Speed$|^[\d.]+% chance to immediately gain \d+ stack\(s\) of Spell Burst Charge\. Interval: [\d.]+ ?s$/i.test(text) && planner?.activation) {
     return (planner.skillHits || []).some((hit) => hit.modeled && hit.rate?.spellBurst) ? "In calc" : "Inactive";
   }

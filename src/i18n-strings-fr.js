@@ -3376,6 +3376,7 @@ export const FR = Object.freeze({
   "Burst": "Éclatement",
   "From Attack Speed": "Grâce à la vitesse d'attaque",
   "From Rage": "Grâce à la Rage",
+  "From Spell Burst": "Grâce à Éclatement de sort",
   "From Cooldown Recovery Speed": "Grâce à la récupération du rechargement",
   "Bursts per second (in Berserk)": "Éclatements par seconde (en Berserk)",
   "Casting itself": "Se déclenche seul",

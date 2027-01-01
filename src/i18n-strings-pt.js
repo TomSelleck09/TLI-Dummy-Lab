@@ -3376,6 +3376,7 @@ export const PT = Object.freeze({
   "Burst": "Explosão",
   "From Attack Speed": "Da Velocidade de Ataque",
   "From Rage": "Da Raiva",
+  "From Spell Burst": "Da Rajada de Feitiço",
   "From Cooldown Recovery Speed": "Da Velocidade de Recarga",
   "Bursts per second (in Berserk)": "Explosões por segundo (em Furioso)",
   "Casting itself": "Ativa-se sozinha",

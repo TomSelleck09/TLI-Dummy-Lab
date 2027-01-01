@@ -3376,6 +3376,7 @@ export const RU = Object.freeze({
   "Burst": "Разрыв",
   "From Attack Speed": "От скорости атаки",
   "From Rage": "От ярости",
+  "From Spell Burst": "От запуска заклинания",
   "From Cooldown Recovery Speed": "От скорости перезарядки",
   "Bursts per second (in Berserk)": "Разрывов в секунду (Берсерк)",
   "Casting itself": "Срабатывает сам",

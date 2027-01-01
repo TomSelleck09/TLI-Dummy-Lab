@@ -3376,6 +3376,7 @@ export const JA = Object.freeze({
   "Burst": "バースト",
   "From Attack Speed": "攻撃速度から",
   "From Rage": "アンガーから",
+  "From Spell Burst": "魔法バーストから",
   "From Cooldown Recovery Speed": "CD回復速度から",
   "Bursts per second (in Berserk)": "毎秒のバースト回数（レイジ中）",
   "Casting itself": "自己発動",

@@ -3376,6 +3376,7 @@ export const ID = Object.freeze({
   "Burst": "Meletus",
   "From Attack Speed": "Dari Kecepatan Serangan",
   "From Rage": "Dari Amarah",
+  "From Spell Burst": "Dari Ledakan Mantra",
   "From Cooldown Recovery Speed": "Dari Kecepatan Pemulihan Cooldown",
   "Bursts per second (in Berserk)": "Meletus per detik (saat Ledakan Amarah)",
   "Casting itself": "Memicu sendiri",

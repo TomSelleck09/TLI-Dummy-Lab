@@ -3376,6 +3376,7 @@ export const DE = Object.freeze({
   "Burst": "Explosion",
   "From Attack Speed": "Durch Angriffsgeschwindigkeit",
   "From Rage": "Durch Wut",
+  "From Spell Burst": "Durch Magieausbruch",
   "From Cooldown Recovery Speed": "Durch Abklingzeit-Regeneration",
   "Bursts per second (in Berserk)": "Explosionen pro Sekunde (im Wüten)",
   "Casting itself": "Löst sich selbst aus",
